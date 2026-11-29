@@ -555,6 +555,8 @@ fun KOnNumberBombContent(llmManager: LocalLLMManager? = null) {
 @Composable
 fun KOnPartySheetDialog(manager: AudioPlayerManager, llmManager: LocalLLMManager? = null, onDismiss: () -> Unit) {
     val lang by manager.language.collectAsState()
+    var selectedPartyTab by remember { mutableIntStateOf(0) }
+    var undercoverStopSignal by remember { mutableIntStateOf(0) }
     fun tr(s: String, t: String, e: String) = when (lang) {
         AppLanguage.ZH_HANS -> s
         AppLanguage.ZH_HANT -> t
@@ -590,8 +592,59 @@ fun KOnPartySheetDialog(manager: AudioPlayerManager, llmManager: LocalLLMManager
                         Text(tr("关闭", "關閉", "Close"), color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF221338))
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val tab0Selected = selectedPartyTab == 0
+                    val tab1Selected = selectedPartyTab == 1
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (tab0Selected) Color(0xFFFAD048) else Color.White.copy(alpha = 0.1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable {
+                                if (selectedPartyTab != 0) {
+                                    undercoverStopSignal += 1
+                                    selectedPartyTab = 0
+                                }
+                            }
+                    ) {
+                        Text(
+                            text = tr("💣 数字炸弹", "💣 數字炸彈", "💣 Number Bomb"),
+                            color = if (tab0Selected) Color.Black else Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (tab1Selected) Color(0xFFFAD048) else Color.White.copy(alpha = 0.1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { selectedPartyTab = 1 }
+                    ) {
+                        Text(
+                            text = tr("🕵️ 谁是卧底", "🕵️ 誰是臥底", "🕵️ Undercover"),
+                            color = if (tab1Selected) Color.Black else Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+                    }
+                }
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    KOnNumberBombContent(llmManager = llmManager)
+                    if (selectedPartyTab == 0) {
+                        KOnNumberBombContent(llmManager = llmManager)
+                    } else {
+                        KOnUndercoverContent(llmManager = llmManager, stopSignal = undercoverStopSignal)
+                    }
                 }
             }
         }
