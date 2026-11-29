@@ -82,6 +82,8 @@ fun CockpitScreen(
     var showSearchDialog by remember { mutableStateOf(false) }
     var showSoundboardDialog by remember { mutableStateOf(false) }
     var showGameRoomDialog by remember { mutableStateOf(false) }
+    var showPartyDialog by remember { mutableStateOf(false) }
+    var showCreativeHubDialog by remember { mutableStateOf(false) }
     var showAIChatDialog by remember { mutableStateOf(false) }
     var showVehicleDialog by remember { mutableStateOf(false) }
 
@@ -133,6 +135,8 @@ fun CockpitScreen(
                     onStartFloatingPet = onStartFloatingPet,
                     onOpenAIChat = { showAIChatDialog = true },
                     onOpenGameRoom = { showGameRoomDialog = true },
+                    onOpenParty = { showPartyDialog = true },
+                    onOpenCreativeHub = { showCreativeHubDialog = true },
                     onOpenVehicle = { showVehicleDialog = true }
                 )
 
@@ -208,6 +212,8 @@ fun CockpitScreen(
                         onStartFloatingPet = onStartFloatingPet,
                         onOpenAIChat = { showAIChatDialog = true },
                         onOpenGameRoom = { showGameRoomDialog = true },
+                    onOpenParty = { showPartyDialog = true },
+                    onOpenCreativeHub = { showCreativeHubDialog = true },
                         onOpenVehicle = { showVehicleDialog = true }
                     )
                     SpeedometerCockpit(manager = manager, isCompact = false)
@@ -267,6 +273,18 @@ fun CockpitScreen(
         if (showGameRoomDialog) {
             KOnGameRoomSheetDialog(onDismiss = { showGameRoomDialog = false })
         }
+        if (showPartyDialog) {
+            KOnPartySheetDialog(manager = manager, onDismiss = { showPartyDialog = false })
+        }
+        if (showCreativeHubDialog) {
+            KOnCreativeHubDialog(manager = manager, onDismiss = { showCreativeHubDialog = false })
+        }
+        if (KOnConvoyManager.showSetupDialog) {
+            KOnConvoySetupDialog(manager = manager, onDismiss = { KOnConvoyManager.showSetupDialog = false })
+        }
+        if (KOnTransitNapManager.showConfigDialog) {
+            KOnTransitNapDialog(manager = manager, onDismiss = { KOnTransitNapManager.showConfigDialog = false })
+        }
         if (showVehicleDialog) {
             VehicleAndPlateSettingsDialog(onDismiss = { showVehicleDialog = false })
         }
@@ -283,6 +301,8 @@ fun TopBezelBar(
     onStartFloatingPet: () -> Unit,
     onOpenAIChat: () -> Unit,
     onOpenGameRoom: () -> Unit,
+    onOpenParty: () -> Unit,
+    onOpenCreativeHub: () -> Unit,
     onOpenVehicle: () -> Unit
 ) {
     val showMapMode by manager.showMapMode.collectAsState()
@@ -409,6 +429,56 @@ fun TopBezelBar(
                     AppLanguage.ZH_HANS -> "放课后棋牌室"
                     AppLanguage.ZH_HANT -> "放課後棋牌室"
                     AppLanguage.EN -> "Game Room"
+                },
+                color = Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+        }
+
+        // 4.6 K-ON! Ho-kago Party (放课后派对：独立入口，含数字炸弹)
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFF7B1FA2))
+                .border(1.dp, HTTGold, RoundedCornerShape(8.dp))
+                .clickable { onOpenParty() }
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text("🎉", fontSize = 11.sp)
+            Text(
+                when (lang) {
+                    AppLanguage.ZH_HANS -> "放课后派对"
+                    AppLanguage.ZH_HANT -> "放課後派對"
+                    AppLanguage.EN -> "Party"
+                },
+                color = Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+        }
+
+        // 4.7 K-ON! Creative Hub (放课后创意工坊：12项旅伴/语音/车载扩展)
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFF00695C))
+                .border(1.dp, HTTGold, RoundedCornerShape(8.dp))
+                .clickable { onOpenCreativeHub() }
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text("✨", fontSize = 11.sp)
+            Text(
+                when (lang) {
+                    AppLanguage.ZH_HANS -> "创意工坊"
+                    AppLanguage.ZH_HANT -> "創意工坊"
+                    AppLanguage.EN -> "Studio"
                 },
                 color = Color.White,
                 fontSize = 11.sp,
@@ -576,37 +646,26 @@ fun SpeedometerCockpit(manager: AudioPlayerManager, isCompact: Boolean) {
 
         HorizontalDivider(color = Color.White.copy(alpha = 0.15f))
 
-        // Speed Limit Row: 60 / 80 / 100 / 120 + MAX
+        // Live GPS Weather Row (Replaces 限速播报)
+        val wCtx = LocalContext.current
+        val curCoord by manager.userCoord.collectAsState()
+        LaunchedEffect(curCoord.latitude, curCoord.longitude) {
+            KOnHomeWeatherManager.refreshIfNeeded(curCoord)
+        }
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    KOnHomeWeatherManager.refreshIfNeeded(curCoord, force = true)
+                    KOnCreativeSpeechHelper.speak(wCtx, "当前定位天气：${KOnHomeWeatherManager.summaryText}。${KOnHomeWeatherManager.tipText}")
+                },
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(
-                modifier = Modifier.clickable { manager.triggerSpeedLimitPrompt() },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Icon(Icons.Default.Speed, contentDescription = null, tint = HTTGold, modifier = Modifier.size(13.dp))
-                Text("限速播报:", color = HTTGold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            }
-
-            listOf(60, 80, 100, 120).forEach { lim ->
-                val sel = speedLimit == lim
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(if (sel) HTTCrimson else Color.White.copy(alpha = 0.1f))
-                        .clickable { manager.setSpeedLimit(lim) }
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                ) {
-                    Text("$lim", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-
-            Spacer(modifier = Modifier.weight(1f))
-
-            Text("最高: $maxSpeed", color = HTTGold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text(KOnHomeWeatherManager.emoji, fontSize = 14.sp)
+            Text(KOnHomeWeatherManager.summaryText, color = HTTGold, fontSize = 11.5.sp, fontWeight = FontWeight.Black)
+            Text(KOnHomeWeatherManager.tipText, color = Color.White.copy(alpha = 0.85f), fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Icon(Icons.Default.Refresh, contentDescription = null, tint = HTTGold.copy(alpha = 0.8f), modifier = Modifier.size(13.dp))
         }
     }
 }
@@ -1873,6 +1932,66 @@ fun EnlargedNavigationHUDView(
                         NavigationTravelMode.WALKING -> Icons.Default.DirectionsWalk to "步行"
                         NavigationTravelMode.TRANSIT -> Icons.Default.DirectionsTransit to "公交/地铁"
                     }
+            val mapCtx = LocalContext.current
+            val napCoord by manager.userCoord.collectAsState()
+            LaunchedEffect(napCoord.latitude, napCoord.longitude) {
+                KOnTransitNapManager.checkLocation(mapCtx, napCoord)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (KOnConvoyManager.isConnected) Color(0xFF6B2D9E) else Color(0xFF141824).copy(alpha = 0.88f))
+                        .border(1.dp, HTTGold.copy(alpha = 0.8f), RoundedCornerShape(10.dp))
+                        .clickable { KOnConvoyManager.showSetupDialog = true }
+                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        if (KOnConvoyManager.isConnected) "🚗 #${KOnConvoyManager.roomCode}(${KOnConvoyManager.members.size})" else "🚗 车队",
+                        color = if (KOnConvoyManager.isConnected) Color.White else HTTGold,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                }
+                if (KOnConvoyManager.isConnected) {
+                    Box(
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFF2E7D32))
+                            .clickable { KOnConvoyManager.sendShout(manager, "出发啦！") }
+                            .padding(horizontal = 7.dp, vertical = 5.dp)
+                    ) { Text("出发!", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                    Box(
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFFE65100))
+                            .clickable { KOnConvoyManager.sendShout(manager, "稍等我一下！") }
+                            .padding(horizontal = 7.dp, vertical = 5.dp)
+                    ) { Text("等我!", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                    Box(
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFF4A148C))
+                            .clickable { KOnConvoyManager.showSetupDialog = true }
+                            .padding(horizontal = 7.dp, vertical = 5.dp)
+                    ) { Text("🎙️ 对讲", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                }
+                if (travelMode == NavigationTravelMode.TRANSIT) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (KOnTransitNapManager.isArmed) Color(0xFF2E7D32) else Color(0xFF141824).copy(alpha = 0.88f))
+                            .border(1.dp, HTTGold.copy(alpha = 0.8f), RoundedCornerShape(10.dp))
+                            .clickable { KOnTransitNapManager.showConfigDialog = true }
+                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            if (KOnTransitNapManager.isArmed) "😴 闹钟已开" else "😴 防坐过站",
+                            color = if (KOnTransitNapManager.isArmed) Color.White else HTTGold,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
+                }
+            }
                     Row(
                         modifier = Modifier
                             .weight(if (mode == NavigationTravelMode.TRANSIT) 1.25f else 1f)
@@ -1970,60 +2089,9 @@ fun EnlargedNavigationHUDView(
 
             // Lane Guidance Strip + Traffic Light Countdown Pill (1:1 iOS Parity during active navigation)
             if (hasNav && !isRoutePreviewing) {
-                val lowerStep = stepInstruction.lowercase()
-                val isUturn = lowerStep.contains("调头") || lowerStep.contains("掉头") || lowerStep.contains("u-turn")
-                val isKeepRight = lowerStep.contains("稍向右") || lowerStep.contains("靠右") || lowerStep.contains("出口") || lowerStep.contains("右前方")
-                val isKeepLeft = lowerStep.contains("稍向左") || lowerStep.contains("靠左") || lowerStep.contains("左前方")
-                val isRightTurn = !isKeepRight && (lowerStep.contains("右") && !lowerStep.contains("左") || lowerStep.contains("right"))
-                val isLeftTurn = !isKeepLeft && (lowerStep.contains("左") && !lowerStep.contains("右") || lowerStep.contains("left"))
-                val isHwy = listOf("高速", "高架", "环线", "匝道", "出口").any { lowerStep.contains(it) } || speedLimit >= 80
-                val isArt = listOf("大道", "快速", "隧道", "大桥", "中路").any { lowerStep.contains(it) } || speedLimit in 60..79
-                val isNarrow = listOf("巷", "弄", "胡同", "村", "里", "支路", "小区", "内部").any { lowerStep.contains(it) } || (!isHwy && !isArt && (speedLimit <= 40 || lowerStep.contains("开始")))
-                val laneCnt = when {
-                    isHwy -> 4
-                    isArt -> 3
-                    isNarrow -> 1
-                    else -> 2
-                }
-                // bitmask: 1=uturn, 2=left, 4=straight, 8=right
-                fun lblOf(m: Int): String = when (m) {
-                    2 -> "左转"; 4 -> "直行"; 8 -> "右转"; 1 -> "掉头"
-                    else -> buildString {
-                        if ((m and 1) != 0) append("掉")
-                        if ((m and 4) != 0) append("直")
-                        if ((m and 2) != 0) append("左")
-                        if ((m and 8) != 0) append("右")
-                    }.ifEmpty { "直行" }
-                }
-                val lanes: List<Pair<Int, Int>> = when (laneCnt) {
-                    1 -> {
-                        val alw = if (isUturn) 15 else 14
-                        val rec = when { isUturn -> 1; isLeftTurn || isKeepLeft -> 2; isRightTurn || isKeepRight -> 8; else -> 4 }
-                        listOf(alw to rec)
-                    }
-                    2 -> when {
-                        isUturn -> listOf(7 to 1, 12 to 0)
-                        isLeftTurn || isKeepLeft -> listOf(6 to 2, 12 to 0)
-                        isRightTurn || isKeepRight -> listOf(6 to 0, 12 to 8)
-                        else -> listOf(6 to 4, 12 to 4)
-                    }
-                    3 -> when {
-                        isUturn -> listOf(3 to 1, 4 to 0, 12 to 0)
-                        isLeftTurn -> listOf(2 to 2, 4 to 0, 12 to 0)
-                        isKeepLeft -> listOf(6 to 2, 4 to 4, 12 to 0)
-                        isRightTurn -> listOf(6 to 0, 4 to 0, 8 to 8)
-                        isKeepRight -> listOf(6 to 0, 4 to 0, 12 to 8)
-                        else -> listOf(2 to 0, 4 to 4, 12 to 4)
-                    }
-                    else -> when {
-                        isUturn -> listOf(3 to 1, 4 to 0, 4 to 0, 12 to 0)
-                        isKeepRight -> listOf(4 to 0, 4 to 0, 12 to 8, 8 to 8)
-                        isKeepLeft -> listOf(2 to 2, 6 to 2, 4 to 0, 4 to 0)
-                        isRightTurn -> listOf(6 to 0, 4 to 0, 4 to 0, 8 to 8)
-                        isLeftTurn -> listOf(2 to 2, 4 to 0, 4 to 0, 12 to 0)
-                        else -> listOf(4 to 4, 4 to 4, 4 to 4, 12 to 4)
-                    }
-                }
+                val isLeftTurn = stepInstruction.contains("左") && !stepInstruction.contains("右")
+                val isRightTurn = stepInstruction.contains("右") && !stepInstruction.contains("左")
+                val isStraight = !isLeftTurn && !isRightTurn
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -2034,71 +2102,27 @@ fun EnlargedNavigationHUDView(
                             .clip(RoundedCornerShape(10.dp))
                             .background(Color(0xFF141824).copy(alpha = 0.92f))
                             .border(1.dp, HTTGold.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 5.dp, vertical = 3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        lanes.forEach { (allowed, rec) ->
-                            val active = rec != 0
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(if (active) HTTCrimson.copy(alpha = 0.85f) else Color.Transparent)
-                                    .padding(horizontal = 4.dp, vertical = 2.dp)
-                            ) {
-                                androidx.compose.foundation.Canvas(modifier = Modifier.size(width = 22.dp, height = 18.dp)) {
-                                    val w = size.width
-                                    val h = size.height
-                                    val cx = w * 0.50f
-                                    val by = h * 0.92f
-                                    val sy = h * 0.54f
-                                    val st = androidx.compose.ui.graphics.drawscope.Stroke(
-                                        width = 2.1.dp.toPx(),
-                                        cap = androidx.compose.ui.graphics.StrokeCap.Round,
-                                        join = androidx.compose.ui.graphics.StrokeJoin.Round
-                                    )
-                                    val dimC = Color.Gray.copy(alpha = 0.45f)
-                                    val actC = Color.White
-                                    fun drawDir(d: Int, c: Color) {
-                                        val p = androidx.compose.ui.graphics.Path()
-                                        when (d) {
-                                            4 -> {
-                                                p.moveTo(cx, sy); p.lineTo(cx, h * 0.14f)
-                                                p.moveTo(cx - w * 0.16f, h * 0.30f); p.lineTo(cx, h * 0.12f); p.lineTo(cx + w * 0.16f, h * 0.30f)
-                                            }
-                                            2 -> {
-                                                p.moveTo(cx, sy); p.quadraticTo(cx, h * 0.36f, w * 0.16f, h * 0.34f)
-                                                p.moveTo(w * 0.28f, h * 0.22f); p.lineTo(w * 0.14f, h * 0.34f); p.lineTo(w * 0.28f, h * 0.46f)
-                                            }
-                                            8 -> {
-                                                p.moveTo(cx, sy); p.quadraticTo(cx, h * 0.36f, w * 0.84f, h * 0.34f)
-                                                p.moveTo(w * 0.72f, h * 0.22f); p.lineTo(w * 0.86f, h * 0.34f); p.lineTo(w * 0.72f, h * 0.46f)
-                                            }
-                                            1 -> {
-                                                p.moveTo(cx, sy); p.lineTo(cx, h * 0.30f)
-                                                p.quadraticTo(w * 0.33f, h * 0.10f, w * 0.16f, h * 0.32f)
-                                                p.lineTo(w * 0.16f, h * 0.68f)
-                                                p.moveTo(w * 0.06f, h * 0.56f); p.lineTo(w * 0.16f, h * 0.70f); p.lineTo(w * 0.26f, h * 0.56f)
-                                            }
-                                        }
-                                        drawPath(p, color = c, style = st)
-                                    }
-                                    for (d in listOf(1, 2, 4, 8)) {
-                                        if ((allowed and d) != 0 && (rec and d) == 0) drawDir(d, dimC)
-                                    }
-                                    val stem = androidx.compose.ui.graphics.Path().apply { moveTo(cx, by); lineTo(cx, sy) }
-                                    drawPath(stem, color = if (active) actC else dimC, style = st)
-                                    for (d in listOf(1, 2, 4, 8)) {
-                                        if ((allowed and d) != 0 && (rec and d) != 0) drawDir(d, actC)
-                                    }
-                                }
+                        listOf(
+                            Triple(Icons.Default.TurnLeft, "左转", isLeftTurn),
+                            Triple(Icons.Default.ArrowUpward, "直行", isStraight),
+                            Triple(Icons.Default.TurnRight, "右转", isRightTurn)
+                        ).forEach { (ic, lbl, active) ->
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(
+                                    ic,
+                                    contentDescription = null,
+                                    tint = if (active) Color(0xFF4ADE80) else Color.Gray.copy(alpha = 0.65f),
+                                    modifier = Modifier.size(14.dp)
+                                )
                                 Text(
-                                    lblOf(allowed),
-                                    color = if (active) HTTGold else Color.Gray.copy(alpha = 0.55f),
-                                    fontSize = 8.sp,
-                                    fontWeight = if (active) FontWeight.Black else FontWeight.Normal,
-                                    maxLines = 1
+                                    lbl,
+                                    color = if (active) Color.White else Color.Gray,
+                                    fontSize = 8.5.sp,
+                                    fontWeight = if (active) FontWeight.Black else FontWeight.Normal
                                 )
                             }
                         }
