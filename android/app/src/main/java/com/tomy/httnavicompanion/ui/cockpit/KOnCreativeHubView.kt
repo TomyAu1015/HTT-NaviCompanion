@@ -47,6 +47,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import com.tomy.httnavicompanion.audio.AudioPlayerManager
+import com.tomy.httnavicompanion.HTTNaviApp
 import com.tomy.httnavicompanion.audio.LocalLLMManager
 import com.tomy.httnavicompanion.data.LatLng
 import kotlinx.coroutines.delay
@@ -402,7 +403,7 @@ fun KOnCreativeHubDialog(
     onDismiss: () -> Unit
 ) {
     val ctx = LocalContext.current
-    val effectiveLlm = llmManager ?: remember { LocalLLMManager.getInstance(ctx) }
+    val effectiveLlm = llmManager ?: remember { (ctx.applicationContext as HTTNaviApp).localLLMManager }
     val userCoord by manager.userCoordinate.collectAsState()
     val speedKmh by manager.currentSpeedKmh.collectAsState()
     val tripKm by manager.tripDistanceKm.collectAsState()

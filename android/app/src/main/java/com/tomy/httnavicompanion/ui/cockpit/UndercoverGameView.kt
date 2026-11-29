@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tomy.httnavicompanion.HTTNaviApp
 import com.tomy.httnavicompanion.audio.LocalLLMManager
 import org.json.JSONArray
 import org.json.JSONObject
@@ -340,7 +341,7 @@ private object UndercoverWordBank {
 @Composable
 fun KOnUndercoverContent(llmManager: LocalLLMManager? = null, stopSignal: Int = 0) {
     val ctx = LocalContext.current
-    val effectiveLlm = llmManager ?: remember { LocalLLMManager.getInstance(ctx) }
+    val effectiveLlm = llmManager ?: remember { (ctx.applicationContext as HTTNaviApp).localLLMManager }
 
     var phase by remember { mutableStateOf(UndercoverPhase.SETUP) }
     var players by remember { mutableStateOf(listOf("大强", "冰冰", "小唯", "阿梓")) }
@@ -564,7 +565,7 @@ fun KOnUndercoverContent(llmManager: LocalLLMManager? = null, stopSignal: Int = 
                 .background(
                     when (phase) {
                         UndercoverPhase.FINISHED -> Color(0xFF3E1E5A)
-                        else -> Color.Black.opacityCompat(0.35f)
+                        else -> Color.Black.copy(alpha = 0.35f)
                     }
                 )
                 .border(1.5.dp, Color(0xFFFAD048).copy(alpha = 0.6f), RoundedCornerShape(16.dp))
@@ -1138,4 +1139,3 @@ fun KOnUndercoverContent(llmManager: LocalLLMManager? = null, stopSignal: Int = 
     }
 }
 
-private fun Color.Companion.opacityCompat(alpha: Float): Color = Black.copy(alpha = alpha)
