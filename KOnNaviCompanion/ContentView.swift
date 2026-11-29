@@ -13527,7 +13527,7 @@ final class KOnUndercoverController: ObservableObject {
         KOnUndercoverWordPair(civilian: "金鱼", undercover: "锦鲤", category: "动物")
     ]
 
-    init {
+    init() {
         allPairsCount = allPairs().count
         if shouldAutoSync() {
             syncWordBank(forceAI: false)
