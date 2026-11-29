@@ -2397,9 +2397,11 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             let charName = AudioPlayerManager.shared.selectedCharacter.displayName(.zhHans)
+            let stylePrefix = UserDefaults.standard.string(forKey: "htt_tts_style_prompt") ?? ""
+            let styledChunk = (!stylePrefix.isEmpty && !chunk.contains("<|endofprompt|>")) ? (stylePrefix + chunk) : chunk
             let payload: [String: Any] = [
-                "input": chunk,
-                "text": chunk,
+                "input": styledChunk,
+                "text": styledChunk,
                 "voice": charName,
                 "character": charName,
                 "emotion": emotion,

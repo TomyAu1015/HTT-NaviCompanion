@@ -1198,6 +1198,7 @@ struct ContentView: View {
     @State private var activeModalSheet: ActiveModalSheet? = nil
     @State private var showGameRoomFullScreen: Bool = false
     @State private var showPartyFullScreen: Bool = false
+    @State private var showCreativeHubFullScreen: Bool = false
     @State private var showAIChatSheet: Bool = false
     @State private var showSoundboardSheet: Bool = false
     @State private var showSearchSheet: Bool = false
@@ -1488,6 +1489,9 @@ struct ContentView: View {
         }
         .fullScreenCover(isPresented: $showPartyFullScreen) {
             KOnPartySheetView(manager: manager)
+        }
+        .fullScreenCover(isPresented: $showCreativeHubFullScreen) {
+            KOnCreativeHubSheetView(manager: manager)
         }
         .sheet(isPresented: $showAIChatSheet) {
             KOnAIChatSheetView(manager: manager, onOpenGameRoom: { showGameRoomFullScreen = true })
@@ -3111,6 +3115,24 @@ struct ContentView: View {
                 .padding(.horizontal, 7)
                 .padding(.vertical, 6)
                 .background(LinearGradient(colors: [Color(red: 0.65, green: 0.20, blue: 0.55), Color(red: 0.90, green: 0.36, blue: 0.24)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .foregroundColor(.white)
+                .cornerRadius(8)
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(httGold, lineWidth: 1.2))
+            }
+            Button(action: {
+                showCreativeHubFullScreen = true
+            }) {
+                HStack(spacing: 3) {
+                    Text("✨")
+                        .font(.system(size: 10))
+                    Text(tr("创意工坊", "創意工坊", "Studio"))
+                        .font(.system(size: 11, weight: .heavy))
+                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                        .minimumScaleFactor(0.8)
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 6)
+                .background(Color(red: 0.0, green: 0.41, blue: 0.36))
                 .foregroundColor(.white)
                 .cornerRadius(8)
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(httGold, lineWidth: 1.2))
@@ -13384,6 +13406,7 @@ struct KOnUndercoverPlayer: Identifiable {
     let role: KOnUndercoverRole
     let word: String
     var alive: Bool
+    var isBot: Bool
 }
 
 enum KOnUndercoverPhase {
@@ -13736,18 +13759,29 @@ final class KOnUndercoverController: ObservableObject {
             case .undercover: w = pair.undercover
             case .blank: w = ""
             }
-            return KOnUndercoverPlayer(id: UUID(), name: name, role: r, word: w, alive: true)
+            return KOnUndercoverPlayer(id: UUID(), name: name, role: r, word: w, alive: true, isBot: name.hasPrefix("🤖"))
         }
         currentPair = pair
-        dealIndex = 0
+        let firstHuman = playerStates.firstIndex(where: { !$0.isBot })
         isWordRevealed = false
         roundNum = 1
         speakerIndex = 0
         pendingEliminateId = nil
         winnerMessage = ""
-        gameBanner = "请 \(players[0]) 查看词语"
-        phase = .dealing
-        speak("谁是卧底开始发牌，请第一位玩家 \(players[0]) 点击查看词语")
+        KOnPartyLiveBoardServer.shared.currentGameTitle = "🕵️ 放课后派对 · 谁是卧底"
+        KOnPartyLiveBoardServer.shared.currentRoundInfo = "发牌阶段"
+        KOnPartyLiveBoardServer.shared.alivePlayers = playerStates.map { $0.name }
+        KOnPartyLiveBoardServer.shared.eliminatedLog = []
+        if let fh = firstHuman {
+            dealIndex = fh
+            gameBanner = "请 \(playerStates[fh].name) 查看词语（AI 角色已自动记词）"
+            phase = .dealing
+            speak("谁是卧底开始发牌，轻音 AI 角色已悄悄记词，请 \(playerStates[fh].name) 查看词语")
+        } else {
+            dealIndex = 0
+            gameBanner = "全员 AI 表演赛开始！"
+            phase = .speaking
+        }
 
         let usedCount = (UserDefaults.standard.stringArray(forKey: kUsedKeysKey) ?? []).count
         if allPairs().count - usedCount <= 10 && !isSyncing && KOnLocalLLMManager.shared.hasSavedCloudKey {
@@ -13757,8 +13791,8 @@ final class KOnUndercoverController: ObservableObject {
 
     func advanceDeal() {
         isWordRevealed = false
-        if dealIndex + 1 < playerStates.count {
-            dealIndex += 1
+        if let nextHuman = playerStates.indices.first(where: { $0 > dealIndex && !playerStates[$0].isBot }) {
+            dealIndex = nextHuman
             let nextName = playerStates[dealIndex].name
             gameBanner = "请 \(nextName) 查看词语"
             speak("请下一位玩家 \(nextName) 查看词语")
@@ -13779,9 +13813,36 @@ final class KOnUndercoverController: ObservableObject {
             ?? playerStates.firstIndex(where: { $0.alive })
             ?? 0
         speakerIndex = nextIdx
-        let name = playerStates[nextIdx].name
-        gameBanner = "请 \(name) 描述自己的词语"
-        speak("请 \(name) 发言")
+        let sp = playerStates[nextIdx]
+        KOnPartyLiveBoardServer.shared.currentRoundInfo = "第 \(roundNum) 轮 · \(sp.name) 发言"
+        KOnPartyLiveBoardServer.shared.alivePlayers = alive.map { $0.name }
+        if sp.isBot {
+            let w = sp.role == .blank ? "一个常见事物" : sp.word
+            let persona = sp.name.contains("唯") ? "呆萌容易说漏嘴" : (sp.name.contains("澪") ? "害羞认真" : (sp.name.contains("律") ? "大大咧咧爱搞笑" : (sp.name.contains("紬") ? "温柔大小姐" : "冷静有逻辑")))
+            if KOnLocalLLMManager.shared.hasSavedCloudKey {
+                gameBanner = "🤖 \(sp.name) 正在思考发言..."
+                let sys = "你正在玩「谁是卧底」，扮演轻音少女「\(sp.name)」（性格：\(persona)）。你的词语是「\(w)」。请用1句话（12~25字）含蓄描述这个词，绝对不能直接说出词里的任何字！"
+                KOnLocalLLMManager.shared.askCloudAIForPartyGame(systemPrompt: sys, userPrompt: "现在是第\(roundNum)轮，请你发言。") { [weak self] raw in
+                    guard let self = self else { return }
+                    let cleaned = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let line = cleaned.isEmpty ? "这个东西平时大家应该都挺熟悉的，很有特点哦！" : String(cleaned.prefix(40))
+                    DispatchQueue.main.async {
+                        self.gameBanner = "🤖 \(sp.name) 说：「\(line)」"
+                        KOnPartyLiveBoardServer.shared.currentBanner = self.gameBanner
+                        self.speak("\(sp.name.replacingOccurrences(of: "🤖", with: ""))说：\(line)")
+                    }
+                }
+            } else {
+                let fallback = sp.name.contains("唯") ? "唔…这个东西感觉很好玩，平时经常能看到呢！" : (sp.name.contains("梓") ? "从特征来看，它和日常生活中某类物品非常相似。" : "这个词大家一定不陌生，特点挺明显的哦！")
+                gameBanner = "🤖 \(sp.name) 说：「\(fallback)」"
+                KOnPartyLiveBoardServer.shared.currentBanner = gameBanner
+                speak("\(sp.name.replacingOccurrences(of: "🤖", with: ""))说：\(fallback)")
+            }
+        } else {
+            gameBanner = "请 \(sp.name) 描述自己的词语"
+            KOnPartyLiveBoardServer.shared.currentBanner = gameBanner
+            speak("请 \(sp.name) 发言")
+        }
     }
 
     func eliminatePlayer(_ targetId: UUID) {
@@ -13791,6 +13852,9 @@ final class KOnUndercoverController: ObservableObject {
         pendingEliminateId = nil
 
         let aliveList = playerStates.filter { $0.alive }
+        KOnPartyLiveBoardServer.shared.alivePlayers = aliveList.map { $0.name }
+        KOnPartyLiveBoardServer.shared.eliminatedLog.append("第\(roundNum)轮淘汰：\(target.name)（\(target.role.rawValue)）")
+        KOnPartyLiveBoardServer.shared.pendingPunishmentPlayer = target.name
         let aliveSpies = aliveList.filter { $0.role == .undercover }.count
         let aliveBlanks = aliveList.filter { $0.role == .blank }.count
         let aliveCivilians = aliveList.filter { $0.role == .civilian }.count
@@ -13932,6 +13996,22 @@ struct KOnUndercoverView: View {
                             }
                         }
 
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(["🤖平泽唯", "🤖秋山澪", "🤖田井中律", "🤖琴吹紬", "🤖中野梓"], id: \.self) { botName in
+                                    let joined = ctrl.players.contains(botName)
+                                    Button(joined ? "✓ \(botName)" : "+ \(botName)") {
+                                        if !joined { ctrl.addPlayer(botName) } else { ctrl.removePlayer(botName) }
+                                    }
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(joined ? Color.green.opacity(0.75) : Color(red: 0.29, green: 0.17, blue: 0.48))
+                                    .cornerRadius(12)
+                                }
+                            }
+                        }
                         HStack(spacing: 8) {
                             TextField("输入玩家昵称", text: $newPlayerInput)
                                 .textFieldStyle(RoundedBorderTextFieldStyle())
@@ -14233,9 +14313,10 @@ struct KOnUndercoverView: View {
     }
 }
 
-// MARK: - Ho-kago Party Sheet (放课后派对：独立于棋牌室，内含语音数字炸弹 + 谁是卧底)
+// MARK: - Ho-kago Party Sheet (放课后派对：数字炸弹 + 谁是卧底 + 惩罚转盘 + 客厅大屏投屏)
 struct KOnPartySheetView: View {
     @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject private var liveBoard = KOnPartyLiveBoardServer.shared
     @Environment(\.dismiss) var dismiss
     @State private var selectedPartyTab: Int = 0
     private let httGold = Color(red: 0.98, green: 0.80, blue: 0.28)
@@ -14254,10 +14335,18 @@ struct KOnPartySheetView: View {
                     startPoint: .topLeading, endPoint: .bottomTrailing
                 ).ignoresSafeArea()
                 VStack(spacing: 0) {
-                    HStack(spacing: 8) {
+                    if liveBoard.isRunning && !liveBoard.castURL.isEmpty {
+                        Text("📺 同局域网 iPad / 电视浏览器打开：\(liveBoard.castURL)")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(.green)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 5)
+                            .background(Color.black.opacity(0.45))
+                    }
+                    HStack(spacing: 6) {
                         Button(action: { selectedPartyTab = 0 }) {
-                            Text(tr("💣 数字炸弹", "💣 數字炸彈", "💣 Number Bomb"))
-                                .font(.system(size: 13, weight: .heavy))
+                            Text(tr("💣 数字炸弹", "💣 數字炸彈", "💣 Bomb"))
+                                .font(.system(size: 12, weight: .heavy))
                                 .foregroundColor(selectedPartyTab == 0 ? .black : .white)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 8)
@@ -14265,28 +14354,46 @@ struct KOnPartySheetView: View {
                                 .cornerRadius(12)
                         }
                         Button(action: { selectedPartyTab = 1 }) {
-                            Text(tr("🕵️ 谁是卧底", "🕵️ 誰是臥底", "🕵️ Undercover"))
-                                .font(.system(size: 13, weight: .heavy))
+                            Text(tr("🕵️ 谁是卧底", "🕵️ 誰是臥底", "🕵️ Spy"))
+                                .font(.system(size: 12, weight: .heavy))
                                 .foregroundColor(selectedPartyTab == 1 ? .black : .white)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 8)
                                 .background(selectedPartyTab == 1 ? httGold : Color.white.opacity(0.1))
                                 .cornerRadius(12)
                         }
+                        Button(action: { selectedPartyTab = 2 }) {
+                            Text(tr("🎡 惩罚转盘", "🎡 懲罰轉盤", "🎡 Wheel"))
+                                .font(.system(size: 12, weight: .heavy))
+                                .foregroundColor(selectedPartyTab == 2 ? .black : .white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(selectedPartyTab == 2 ? httGold : Color.white.opacity(0.1))
+                                .cornerRadius(12)
+                        }
                     }
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 10)
                     .padding(.vertical, 8)
                     .background(Color.black.opacity(0.2))
 
                     if selectedPartyTab == 0 {
                         KOnNumberBombView()
-                    } else {
+                    } else if selectedPartyTab == 1 {
                         KOnUndercoverView()
+                    } else {
+                        KOnPartyPunishmentWheelView()
                     }
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button(liveBoard.isRunning ? "📺 投屏中" : "📺 大屏") {
+                        if liveBoard.isRunning { liveBoard.stop() } else { liveBoard.start() }
+                    }
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(liveBoard.isRunning ? .green : httGold)
+                }
                 ToolbarItem(placement: .principal) {
                     Text(tr("🎉 放课后派对", "🎉 放課後派對", "🎉 Ho-kago Party"))
                         .font(.system(size: 16, weight: .heavy))
