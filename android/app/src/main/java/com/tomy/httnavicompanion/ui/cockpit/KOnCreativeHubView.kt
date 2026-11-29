@@ -705,7 +705,7 @@ private fun KOnPilgrimageTab(manager: AudioPlayerManager, onDismiss: () -> Unit)
                 }
                 Text(quote, color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { manager.calculateAndStartRoute(coord, title); onDismiss() }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32))) {
+                    Button(onClick = { manager.startRouteToPlace(title, coord); onDismiss() }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32))) {
                         Text("🧭 一键巡礼", fontSize = 12.sp)
                     }
                     Button(onClick = {
@@ -1051,10 +1051,121 @@ private fun KOnFoodBoxTab(manager: AudioPlayerManager, onDismiss: () -> Unit) {
             Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF281642)).border(1.5.dp, Color(0xFFFAD048), RoundedCornerShape(14.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("🍽️ ${p.name}", color = Color(0xFFFAD048), fontSize = 16.sp, fontWeight = FontWeight.Black)
                 Text("距离约 ${p.distMeters} 米 · 分类：${p.cuisine}", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
-                Button(onClick = { manager.calculateAndStartRoute(LatLng(p.lat, p.lon), p.name); onDismiss() }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)), modifier = Modifier.fillMaxWidth()) {
+                Button(onClick = { manager.startRouteToPlace(p.name, LatLng(p.lat, p.lon)); onDismiss() }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)), modifier = Modifier.fillMaxWidth()) {
                     Text("🧭 立即一键导航前往", fontWeight = FontWeight.Bold)
                 }
             }
+        }
+    }
+}
+
+
+@Composable
+fun KOnPartyPunishmentWheelContent(initialTargetPlayer: String = "") {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("htt_party_wheel", Context.MODE_PRIVATE) }
+    val defaultItems = remember {
+        listOf(
+            "请大家喝奶茶 / 买单零食 🧋",
+            "清唱一首《ふわふわ時間》副歌 🎤",
+            "模仿平泽唯撒娇说「再来一块蛋糕！」🍰",
+            "微信/QQ 群发自拍比耶照 ✌️",
+            "真心话：坦白最近一次尴尬经历 💬",
+            "做 15 个深蹲或平板支撑 30 秒 💪",
+            "学阿梓喵连续说三遍「喵～」🐱",
+            "下局游戏前帮大家倒水服务 ☕"
+        )
+    }
+    var wheelItems by remember {
+        mutableStateOf(
+            (prefs.getString("items_json", null)?.let { raw ->
+                try {
+                    val arr = org.json.JSONArray(raw)
+                    List(arr.length()) { arr.getString(it) }
+                } catch (_: Exception) { null }
+            } ?: defaultItems).toMutableList()
+        )
+    }
+    var customInput by remember { mutableStateOf("") }
+    var targetPlayer by remember { mutableStateOf(initialTargetPlayer.ifBlank { KOnPartyLiveBoardServer.pendingPunishmentPlayer }) }
+    var isSpinning by remember { mutableStateOf(false) }
+    var highlightedIdx by remember { mutableIntStateOf(-1) }
+    var resultText by remember { mutableStateOf("") }
+
+    fun saveItems(list: List<String>) {
+        val arr = org.json.JSONArray()
+        list.forEach { arr.put(it) }
+        prefs.edit().putString("items_json", arr.toString()).apply()
+    }
+
+    LaunchedEffect(isSpinning) {
+        if (!isSpinning || wheelItems.isEmpty()) return@LaunchedEffect
+        val totalSteps = (18..28).random()
+        for (step in 0 until totalSteps) {
+            highlightedIdx = step % wheelItems.size
+            delay(55L + (step * 10L))
+        }
+        val picked = wheelItems[highlightedIdx]
+        val who = if (targetPlayer.isBlank()) "受罚玩家" else targetPlayer
+        resultText = "🎯 $who 抽中惩罚：$picked"
+        KOnPartyLiveBoardServer.lastPunishment = resultText
+        KOnCreativeSpeechHelper.speak(context, "$who 抽中惩罚：$picked")
+        isSpinning = false
+    }
+
+    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("🎡 放课后惩罚转盘", color = Color(0xFFFAD048), fontSize = 18.sp, fontWeight = FontWeight.Black)
+        OutlinedTextField(
+            value = targetPlayer,
+            onValueChange = { targetPlayer = it },
+            label = { Text("受罚玩家昵称") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        if (resultText.isNotBlank()) {
+            Box(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF4A1942)).border(1.5.dp, Color(0xFFFAD048), RoundedCornerShape(14.dp)).padding(14.dp)) {
+                Text(resultText, color = Color(0xFFFAD048), fontSize = 15.sp, fontWeight = FontWeight.Black)
+            }
+        }
+        Button(
+            onClick = { if (!isSpinning && wheelItems.isNotEmpty()) isSpinning = true },
+            enabled = !isSpinning && wheelItems.isNotEmpty(),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFAD048), contentColor = Color.Black),
+            modifier = Modifier.fillMaxWidth().height(50.dp)
+        ) {
+            Text(if (isSpinning) "🎡 命运转盘飞速旋转中..." else "🎲 开始抽取放课后惩罚！", fontWeight = FontWeight.Black, fontSize = 15.sp)
+        }
+        Text("📝 惩罚词条池（可自定义增删）", color = Color(0xFFFAD048), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        wheelItems.forEachIndexed { idx, item ->
+            val active = idx == highlightedIdx
+            Row(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                    .background(if (active) Color(0xFF6B2D9E) else Color.White.copy(alpha = 0.08f))
+                    .border(if (active) 2.dp else 0.dp, if (active) Color(0xFFFAD048) else Color.Transparent, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("${idx + 1}. $item", color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                if (wheelItems.size > 2) {
+                    Text("✕", color = Color(0xFFFF8A80), fontWeight = FontWeight.Bold, modifier = Modifier.clickable {
+                        val next = wheelItems.toMutableList(); next.removeAt(idx); wheelItems = next; saveItems(next)
+                    }.padding(start = 8.dp))
+                }
+            }
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(value = customInput, onValueChange = { customInput = it }, label = { Text("添加自定义惩罚") }, singleLine = true, modifier = Modifier.weight(1f))
+            Button(
+                onClick = {
+                    val c = customInput.trim()
+                    if (c.isNotEmpty() && wheelItems.size < 20) {
+                        val next = (wheelItems + c).toMutableList()
+                        wheelItems = next; saveItems(next); customInput = ""
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFAD048), contentColor = Color.Black)
+            ) { Text("添加", fontWeight = FontWeight.Bold) }
         }
     }
 }
