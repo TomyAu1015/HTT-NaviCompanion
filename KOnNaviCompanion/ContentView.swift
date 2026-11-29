@@ -239,6 +239,19 @@ struct HTTSmoothMapView: UIViewRepresentable {
         let camHeading = (manager.cameraMode == .headingUp) ? manager.headingDegrees : 0.0
         let camPitch: CGFloat = (manager.cameraMode == .headingUp) ? ((manager.hasActiveNavigation && manager.travelMode != .walking) ? 52.0 : 45.0) : 0.0
         
+        // 0. Sync Convoy Teammate Annotations & Transit Nap Geofence
+        let existingConvoy = mapView.annotations.compactMap { $0 as? KOnConvoyAnnotation }
+        let desiredMembers = KOnConvoyManager.shared.isConnected ? Array(KOnConvoyManager.shared.members.values) : []
+        if !existingConvoy.isEmpty || !desiredMembers.isEmpty {
+            mapView.removeAnnotations(existingConvoy)
+            for m in desiredMembers {
+                mapView.addAnnotation(KOnConvoyAnnotation(member: m))
+            }
+        }
+        if KOnTransitNapManager.shared.isArmed {
+            KOnTransitNapManager.shared.checkLocation(manager.userCoordinate)
+        }
+
         // 1. Route Overlays, Candidate Alternate Routes, Route Time Bubbles & Tapped POI Pins
         let tappedChanged = (context.coordinator.lastTappedLat != manager.tappedMapCoord?.latitude) ||
                             (context.coordinator.lastTappedLon != manager.tappedMapCoord?.longitude)
@@ -268,7 +281,7 @@ struct HTTSmoothMapView: UIViewRepresentable {
             context.coordinator.lastTappedLon = manager.tappedMapCoord?.longitude
             
             mapView.removeOverlays(mapView.overlays)
-            mapView.removeAnnotations(mapView.annotations.filter { !($0 is MKUserLocation || $0 is VehicleAvatarAnnotation) })
+            mapView.removeAnnotations(mapView.annotations.filter { !($0 is MKUserLocation || $0 is VehicleAvatarAnnotation || $0 is KOnConvoyAnnotation) })
             if !mapView.annotations.contains(where: { $0 is VehicleAvatarAnnotation }) {
                 mapView.addAnnotation(context.coordinator.vehicleAnnotation)
             }
@@ -912,6 +925,18 @@ struct HTTSmoothMapView: UIViewRepresentable {
                     break
                 }
                 return hView
+            } else if let convoyAnn = annotation as? KOnConvoyAnnotation {
+                let cId = "KOnConvoyPin"
+                var cView = mapView.dequeueReusableAnnotationView(withIdentifier: cId) as? MKMarkerAnnotationView
+                if cView == nil {
+                    cView = MKMarkerAnnotationView(annotation: convoyAnn, reuseIdentifier: cId)
+                    cView?.canShowCallout = true
+                } else {
+                    cView?.annotation = convoyAnn
+                }
+                cView?.markerTintColor = UIColor.systemPurple
+                cView?.glyphImage = UIImage(systemName: "car.fill")
+                return cView
             } else if let bubble = annotation as? RouteTimeBubbleAnnotation {
                 let bId = "AppleMapsRouteTimeBubbleView"
                 var bView = mapView.dequeueReusableAnnotationView(withIdentifier: bId)
@@ -1175,6 +1200,19 @@ struct HTTSmoothMapView: UIViewRepresentable {
 }
 
 // MARK: - Main Content View with Dynamic Auto-Enlarging Navigation HUD
+final class KOnConvoyAnnotation: NSObject, MKAnnotation {
+    let memberId: String
+    dynamic var coordinate: CLLocationCoordinate2D
+    var title: String?
+    var subtitle: String?
+    init(member: KOnConvoyMember) {
+        self.memberId = member.id
+        self.coordinate = CLLocationCoordinate2D(latitude: member.lat, longitude: member.lon)
+        self.title = "🚗 \(member.name) (\(member.character))"
+        self.subtitle = "\(member.speed) km/h" + (member.msg.isEmpty ? "" : " · \(member.msg)")
+    }
+}
+
 enum ActiveModalSheet: String, Identifiable {
     case soundboard
     case music
@@ -1195,6 +1233,9 @@ enum ActiveModalSheet: String, Identifiable {
 struct ContentView: View {
     @StateObject private var manager = AudioPlayerManager.shared
     @ObservedObject private var musicManager = KOnMusicManager.shared
+    @ObservedObject private var convoyMgr = KOnConvoyManager.shared
+    @ObservedObject private var napMgr = KOnTransitNapManager.shared
+    @ObservedObject private var weatherMgr = KOnHomeWeatherManager.shared
     @State private var activeModalSheet: ActiveModalSheet? = nil
     @State private var showGameRoomFullScreen: Bool = false
     @State private var showPartyFullScreen: Bool = false
@@ -1493,6 +1534,12 @@ struct ContentView: View {
         .fullScreenCover(isPresented: $showCreativeHubFullScreen) {
             KOnCreativeHubSheetView(manager: manager)
         }
+        .sheet(isPresented: $convoyMgr.showSetupSheet) {
+            KOnConvoySetupSheetView()
+        }
+        .sheet(isPresented: $napMgr.showConfigSheet) {
+            KOnTransitNapSheetView(manager: manager)
+        }
         .sheet(isPresented: $showAIChatSheet) {
             KOnAIChatSheetView(manager: manager, onOpenGameRoom: { showGameRoomFullScreen = true })
         }
@@ -1697,6 +1744,44 @@ struct ContentView: View {
                             .padding(.top, manager.hasActiveNavigation ? 0 : 6)
                             .zIndex(25)
                     }
+                    if convoyMgr.isConnected || manager.travelMode == .transit {
+                        HStack(spacing: 6) {
+                            if convoyMgr.isConnected {
+                                HStack(spacing: 5) {
+                                    Text("📡 #\(convoyMgr.roomCode)(\(convoyMgr.members.count))")
+                                        .font(.system(size: 10, weight: .heavy)).foregroundColor(httGold)
+                                    Button("出发!") { convoyMgr.sendShout("出发啦！") }
+                                        .font(.system(size: 10, weight: .bold)).padding(.horizontal, 6).padding(.vertical, 4)
+                                        .background(Color.green.opacity(0.85)).foregroundColor(.white).cornerRadius(6)
+                                    Button("等我!") { convoyMgr.sendShout("稍等我一下！") }
+                                        .font(.system(size: 10, weight: .bold)).padding(.horizontal, 6).padding(.vertical, 4)
+                                        .background(Color.orange.opacity(0.85)).foregroundColor(.white).cornerRadius(6)
+                                    Button("🎙️ 对讲") { convoyMgr.showSetupSheet = true }
+                                        .font(.system(size: 10, weight: .bold)).padding(.horizontal, 6).padding(.vertical, 4)
+                                        .background(Color.purple.opacity(0.85)).foregroundColor(.white).cornerRadius(6)
+                                }
+                                .padding(.horizontal, 8).padding(.vertical, 5)
+                                .background(Color.black.opacity(0.82)).cornerRadius(10)
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(httGold.opacity(0.6), lineWidth: 1))
+                            }
+                            if manager.travelMode == .transit {
+                                Button(action: { napMgr.showConfigSheet = true }) {
+                                    HStack(spacing: 4) {
+                                        Text(napMgr.isArmed ? "😴 闹钟已开" : "😴 防坐过站")
+                                            .font(.system(size: 10, weight: .heavy))
+                                    }
+                                    .padding(.horizontal, 8).padding(.vertical, 6)
+                                    .background(napMgr.isArmed ? Color.green.opacity(0.9) : Color.black.opacity(0.85))
+                                    .foregroundColor(napMgr.isArmed ? .white : httGold)
+                                    .cornerRadius(10)
+                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(httGold.opacity(0.75), lineWidth: 1))
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 12)
+                        .zIndex(24)
+                    }
                     
                     // Electronic Speed Camera + Traffic Status (Left) vs Right Side Tool Column (Separated below travelModeSelectorBar so [搜索] and [返回驾驶舱] never overlap [步行] or [公交/地铁]!)
                     HStack(alignment: .top, spacing: 6) {
@@ -1706,8 +1791,24 @@ struct ContentView: View {
                         
                         // Right Side Stack: Top Row [搜索] [🎵 音乐] [返回驾驶舱] + Vertical Toolbar (Compass, Recenter, Zoom)
                         VStack(alignment: .trailing, spacing: 6) {
-                            // Row 1: [🔍 搜索] + [🎵 音乐] + [缩小] Cockpit Button
+                            // Row 1: [🔍 搜索] + [🚗 车队] + [🎵 音乐] + [缩小] Cockpit Button
                             HStack(spacing: 5) {
+                                Button(action: {
+                                    convoyMgr.showSetupSheet = true
+                                }) {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "car.2.fill")
+                                            .font(.system(size: 10, weight: .bold))
+                                        Text(convoyMgr.isConnected ? "#\(convoyMgr.roomCode)" : tr("车队", "車隊", "Convoy"))
+                                            .font(.system(size: 11, weight: .heavy))
+                                    }
+                                    .padding(.horizontal, 6)
+                                    .frame(height: 32)
+                                    .background(convoyMgr.isConnected ? Color.purple.opacity(0.9) : Color.black.opacity(0.85))
+                                    .foregroundColor(convoyMgr.isConnected ? .white : httGold)
+                                    .cornerRadius(8)
+                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(httGold.opacity(0.8), lineWidth: 1.2))
+                                }
                                 Button(action: {
                                     activeModalSheet = .search
                                 }) {
@@ -3265,45 +3366,28 @@ struct ContentView: View {
                 }
             }
             
-            if manager.travelMode.supportsSpeedLimit {
-                Divider().background(Color.white.opacity(0.15))
-                
-                HStack(spacing: 4) {
-                    Button(action: { manager.triggerSpeedLimitPrompt() }) {
-                        HStack(spacing: 2) {
-                            Image(systemName: "speedometer")
-                            Text(tr("限速播报:", "限速播報:", "Limit:"))
-                                .lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                                .minimumScaleFactor(0.75)
-                        }
-                        .font(.system(size: isCompact ? 10 : 11, weight: .bold))
+            Divider().background(Color.white.opacity(0.15))
+            Button(action: {
+                weatherMgr.refreshIfNeeded(coord: manager.userCoordinate, force: true)
+                KOnCreativeSpeechHelper.shared.speak("当前定位天气：\(weatherMgr.summaryText)。\(weatherMgr.tipText)")
+            }) {
+                HStack(spacing: 6) {
+                    Text(weatherMgr.emoji).font(.system(size: isCompact ? 13 : 15))
+                    Text(weatherMgr.summaryText)
+                        .font(.system(size: isCompact ? 11 : 12, weight: .heavy))
                         .foregroundColor(httGold)
-                    }
-                    
-                    let limitOptions: [Double] = (manager.travelMode == .ebike) ? [15.0, 20.0, 25.0, 35.0] : [60.0, 80.0, 100.0, 120.0]
-                    ForEach(limitOptions, id: \.self) { limit in
-                        Button(action: {
-                            if manager.speedLimitKmh == limit {
-                                manager.triggerSpeedLimitPrompt()
-                            } else {
-                                manager.speedLimitKmh = limit
-                            }
-                        }) {
-                            Text("\(Int(limit))")
-                                .font(.system(size: isCompact ? 10 : 11, weight: .bold))
-                                .padding(.horizontal, isCompact ? 5 : 7)
-                                .padding(.vertical, 2.5)
-                                .background(manager.speedLimitKmh == limit ? httCrimson : Color.white.opacity(0.1))
-                                .foregroundColor(.white)
-                                .cornerRadius(5)
-                        }
-                    }
-                            Text("\(tr("最高", "最高", "MAX")): \(Int(manager.maxSpeedKmh))")
-                        .font(.system(size: isCompact ? 10 : 11, weight: .bold))
-                        .foregroundColor(httGold)
-                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                        .minimumScaleFactor(0.8)
+                    Text(weatherMgr.tipText)
+                        .font(.system(size: isCompact ? 10 : 11, weight: .medium))
+                        .foregroundColor(.white.opacity(0.85))
+                        .lineLimit(1)
+                    Spacer(minLength: 2)
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(httGold.opacity(0.8))
                 }
+            }
+            .onAppear {
+                weatherMgr.refreshIfNeeded(coord: manager.userCoordinate)
             }
         }
         .padding(isCompact ? 7 : 10)
@@ -12861,31 +12945,49 @@ final class KOnNumberBombController: NSObject, ObservableObject, AVSpeechSynthes
         return players[currentTurnIdx % players.count]
     }
 
-    private func speakAndThenListen(_ text: String) {
-        stopListeningInternal()
-        statusLine = text
-        isSpeaking = true
+    private func configureSpeakerAudioSession() {
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+            try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+            try session.overrideOutputAudioPort(.speaker)
             try session.setActive(true, options: .notifyOthersOnDeactivation)
         } catch {}
+    }
+
+    private func speakAndThenListen(_ text: String) {
+        statusLine = text
+        isSpeaking = true
+        configureSpeakerAudioSession()
         if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
-        let utt = AVSpeechUtterance(string: text)
-        utt.voice = AVSpeechSynthesisVoice(language: "zh-CN")
-        utt.rate = 0.52
-        synthesizer.speak(utt)
+        KOnLocalLLMManager.shared.stopPartyVoice()
+
+        let hasCloudOrPack = !KOnLocalLLMManager.shared.effectiveCloudTtsEndpoint().isEmpty ||
+                             !KOnLocalLLMManager.shared.activeVoicePackName.isEmpty
+        if hasCloudOrPack {
+            KOnLocalLLMManager.shared.speakPartyLine(text)
+            if isHandsFreeActive && !isListening {
+                startListeningInternal()
+            }
+            // Release speaking flag shortly after or when KOnLocalLLMManager finishes
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                self.isSpeaking = false
+            }
+        } else {
+            let utt = AVSpeechUtterance(string: text)
+            utt.voice = AVSpeechSynthesisVoice(language: "zh-CN")
+            utt.rate = 0.52
+            synthesizer.speak(utt)
+            if isHandsFreeActive && !isListening {
+                startListeningInternal()
+            }
+        }
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         DispatchQueue.main.async {
             self.isSpeaking = false
-            if self.isHandsFreeActive {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) {
-                    if self.isHandsFreeActive && !self.isSpeaking {
-                        self.startListeningInternal()
-                    }
-                }
+            if self.isHandsFreeActive && !self.isListening {
+                self.startListeningInternal()
             }
         }
     }
@@ -12904,14 +13006,10 @@ final class KOnNumberBombController: NSObject, ObservableObject, AVSpeechSynthes
     }
 
     private func startListeningInternal() {
-        guard isHandsFreeActive, !isSpeaking, let recognizer = speechRecognizer, recognizer.isAvailable else { return }
+        guard isHandsFreeActive, let recognizer = speechRecognizer, recognizer.isAvailable else { return }
         stopListeningInternal()
         lastProcessedUtterance = ""
-        do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetooth])
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
-        } catch {}
+        configureSpeakerAudioSession()
 
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
@@ -12947,10 +13045,10 @@ final class KOnNumberBombController: NSObject, ObservableObject, AVSpeechSynthes
                         DispatchQueue.main.asyncAfter(deadline: .now() + (res.isFinal ? 0.15 : 0.85), execute: item)
                     }
                 }
-                if error != nil && self.isHandsFreeActive && !self.isSpeaking {
+                if error != nil && self.isHandsFreeActive {
                     self.stopListeningInternal()
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                        if self.isHandsFreeActive && !self.isSpeaking {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        if self.isHandsFreeActive {
                             self.startListeningInternal()
                         }
                     }
@@ -12962,6 +13060,12 @@ final class KOnNumberBombController: NSObject, ObservableObject, AVSpeechSynthes
     private func processSpokenUtterance(_ raw: String) {
         let txt = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !txt.isEmpty, txt != lastProcessedUtterance else { return }
+        // Ignore TTS self-echo if it matches current prompt text
+        if !statusLine.isEmpty && statusLine.contains(txt) && txt.count >= 4 { return }
+        // Barge-in: stop ongoing TTS immediately when user speaks
+        if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
+        KOnLocalLLMManager.shared.stopPartyVoice()
+        isSpeaking = false
         lastProcessedUtterance = txt
 
         if txt.contains("停止") || txt.contains("退出") {
@@ -13556,8 +13660,12 @@ final class KOnUndercoverController: ObservableObject {
     }
 
     func removePlayer(_ name: String) {
-        guard players.count > 3 else { return }
         players.removeAll { $0 == name }
+        normalizeRules()
+    }
+
+    func clearPlayers() {
+        players.removeAll()
         normalizeRules()
     }
 
@@ -13881,14 +13989,11 @@ final class KOnUndercoverController: ObservableObject {
 
     func speak(_ text: String) {
         guard voiceHostEnabled else { return }
-        if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
-        let u = AVSpeechUtterance(string: text)
-        u.voice = AVSpeechSynthesisVoice(language: "zh-CN")
-        u.rate = 0.50
-        synth.speak(u)
+        KOnCreativeSpeechHelper.shared.speak(text)
     }
 
     func stopVoice() {
+        KOnCreativeSpeechHelper.shared.stop()
         if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
     }
 }
@@ -13969,9 +14074,19 @@ struct KOnUndercoverView: View {
 
                     // Players
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("👥 参与玩家 (\(ctrl.players.count)/12 人，至少 3 人)")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundColor(httGold)
+                        let botCnt = ctrl.players.filter { $0.hasPrefix("🤖") }.count
+                        let humanCnt = ctrl.players.count - botCnt
+                        HStack {
+                            Text("👥 参与 \(ctrl.players.count)/12（真人\(humanCnt) + AI\(botCnt)，≥3人可开局）")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(httGold)
+                            Spacer()
+                            if !ctrl.players.isEmpty {
+                                Button("清空") { ctrl.clearPlayers() }
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(.red.opacity(0.9))
+                            }
+                        }
 
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 6) {
@@ -13980,12 +14095,10 @@ struct KOnUndercoverView: View {
                                         Text(name)
                                             .font(.system(size: 12, weight: .semibold))
                                             .foregroundColor(.white)
-                                        if ctrl.players.count > 3 {
-                                            Button(action: { ctrl.removePlayer(name) }) {
-                                                Text("✕")
-                                                    .font(.system(size: 11, weight: .bold))
-                                                    .foregroundColor(Color(red: 1.0, green: 0.54, blue: 0.50))
-                                            }
+                                        Button(action: { ctrl.removePlayer(name) }) {
+                                            Text("✕")
+                                                .font(.system(size: 11, weight: .bold))
+                                                .foregroundColor(Color(red: 1.0, green: 0.54, blue: 0.50))
                                         }
                                     }
                                     .padding(.horizontal, 10)

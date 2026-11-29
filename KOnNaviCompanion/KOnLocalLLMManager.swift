@@ -2352,6 +2352,17 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
         return chunks
     }
 
+    func speakPartyLine(_ text: String) {
+        let prev = enableVoiceBroadcast
+        enableVoiceBroadcast = true
+        speakOfflineTTSOnly(text)
+        enableVoiceBroadcast = prev
+    }
+
+    func stopPartyVoice() {
+        stopSpeaking()
+    }
+
     private func speakOfflineTTSOnly(_ text: String) {
         guard enableVoiceBroadcast else {
             DispatchQueue.main.async { self.isTtsSpeaking = false }
@@ -2397,11 +2408,9 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             let charName = AudioPlayerManager.shared.selectedCharacter.displayName(.zhHans)
-            let stylePrefix = UserDefaults.standard.string(forKey: "htt_tts_style_prompt") ?? ""
-            let styledChunk = (!stylePrefix.isEmpty && !chunk.contains("<|endofprompt|>")) ? (stylePrefix + chunk) : chunk
             let payload: [String: Any] = [
-                "input": styledChunk,
-                "text": styledChunk,
+                "input": chunk,
+                "text": chunk,
                 "voice": charName,
                 "character": charName,
                 "emotion": emotion,
