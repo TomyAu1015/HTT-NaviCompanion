@@ -9,6 +9,7 @@ import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.media.AudioManager
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.compose.foundation.background
@@ -302,7 +303,7 @@ fun KOnNumberBombContent(llmManager: LocalLLMManager? = null) {
     }
 
     startListen = {
-        if (activeState.value && !isSpeaking) {
+        if (activeState.value) {
             val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             if (!granted) {
                 statusLine = "⚠️ 请先授予麦克风权限"
@@ -320,15 +321,15 @@ fun KOnNumberBombContent(llmManager: LocalLLMManager? = null) {
                                     override fun onEndOfSpeech() { isListening = false }
                                     override fun onError(error: Int) {
                                         isListening = false
-                                        if (activeState.value && !isSpeaking) {
-                                            mainHandler.postDelayed({ startListen() }, 450)
+                                        if (activeState.value) {
+                                            mainHandler.postDelayed({ startListen() }, 150)
                                         }
                                     }
                                     override fun onResults(results: Bundle?) {
                                         isListening = false
                                         val txt = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                                         if (txt.isNotBlank()) handleSpoken(txt)
-                                        else if (activeState.value && !isSpeaking) mainHandler.postDelayed({ startListen() }, 350)
+                                        else if (activeState.value) mainHandler.postDelayed({ startListen() }, 150)
                                     }
                                     override fun onPartialResults(partialResults: Bundle?) {
                                         val p = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
@@ -353,15 +354,28 @@ fun KOnNumberBombContent(llmManager: LocalLLMManager? = null) {
     }
 
     speakAndListen = { text ->
-        stopListen()
         statusLine = text
         isSpeaking = true
-        val tts = ttsRef
-        if (tts != null) {
-            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
-        } else {
+        try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            am?.mode = AudioManager.MODE_NORMAL
+            @Suppress("DEPRECATION")
+            am?.isSpeakerphoneOn = true
+        } catch (_: Exception) {}
+        val llm = (context.applicationContext as? com.tomy.httnavicompanion.HTTNaviApp)?.localLLMManager
+        if (llm != null && (llm.effectiveCloudTtsEndpoint().isNotBlank() || llm.activeVoicePackName.value.isNotBlank())) {
+            llm.speakPartyLine(text)
             isSpeaking = false
-            if (activeState.value) mainHandler.postDelayed({ startListen() }, 300)
+            if (activeState.value && !isListening) mainHandler.postDelayed({ startListen() }, 150)
+        } else {
+            val tts = ttsRef
+            if (tts != null) {
+                tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
+                if (activeState.value && !isListening) mainHandler.postDelayed({ startListen() }, 150)
+            } else {
+                isSpeaking = false
+                if (activeState.value) mainHandler.postDelayed({ startListen() }, 150)
+            }
         }
     }
 

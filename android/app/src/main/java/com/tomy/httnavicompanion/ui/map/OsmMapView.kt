@@ -16,6 +16,7 @@ import com.tomy.httnavicompanion.audio.MapTileSourceMode
 import com.tomy.httnavicompanion.audio.NavigationCameraMode
 import com.tomy.httnavicompanion.data.CoordinateConverter
 import com.tomy.httnavicompanion.data.LatLng
+import com.tomy.httnavicompanion.ui.cockpit.KOnConvoyManager
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapEventsReceiver
 import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
@@ -104,6 +105,7 @@ fun OsmMapView(
     val userMarkerHolder = remember { arrayOfNulls<Marker>(1) }
     val destMarkerHolder = remember { arrayOfNulls<Marker>(1) }
     val tappedMarkerHolder = remember { arrayOfNulls<Marker>(1) }
+    val convoyMarkersHolder = remember { mutableListOf<Marker>() }
     val traveledPolyHolder = remember { arrayOfNulls<Polyline>(1) }
     val outerPolyHolder = remember { arrayOfNulls<Polyline>(1) }
     val lastUserPanMsHolder = remember { longArrayOf(0L) }
@@ -360,6 +362,25 @@ fun OsmMapView(
             val targetOrient = if (camMode == NavigationCameraMode.HEADING_UP) -heading.toFloat() else 0f
             if (kotlin.math.abs(mapView.mapOrientation - targetOrient) >= 3.0f) {
                 mapView.mapOrientation = targetOrient
+                needsRedraw = true
+            }
+
+            // 5.5 Sync Convoy Teammate Markers
+            convoyMarkersHolder.forEach { mapView.overlays.remove(it) }
+            convoyMarkersHolder.clear()
+            if (KOnConvoyManager.isConnected) {
+                KOnConvoyManager.members.values.forEach { m ->
+                    val raw = LatLng(m.lat, m.lon)
+                    val disp = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(raw) else raw
+                    val cm = Marker(mapView).apply {
+                        position = GeoPoint(disp.latitude, disp.longitude)
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                        title = "🚗 ${m.name} (${m.character})"
+                        snippet = "${m.speed} km/h" + if (m.msg.isNotEmpty()) " · ${m.msg}" else ""
+                    }
+                    mapView.overlays.add(cm)
+                    convoyMarkersHolder.add(cm)
+                }
                 needsRedraw = true
             }
 

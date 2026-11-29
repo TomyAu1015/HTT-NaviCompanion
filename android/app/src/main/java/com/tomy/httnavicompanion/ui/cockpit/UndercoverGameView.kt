@@ -381,14 +381,12 @@ fun KOnUndercoverContent(llmManager: LocalLLMManager? = null, stopSignal: Int = 
     }
 
     fun speak(text: String) {
-        if (!voiceHostEnabled || !ttsReady) return
-        try {
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
-        } catch (_: Exception) {
-        }
+        if (!voiceHostEnabled) return
+        KOnCreativeSpeechHelper.speak(ctx, text)
     }
 
     fun stopVoice() {
+        KOnCreativeSpeechHelper.stop(ctx)
         try {
             tts?.stop()
         } catch (_: Exception) {
@@ -651,7 +649,14 @@ fun KOnUndercoverContent(llmManager: LocalLLMManager? = null, stopSignal: Int = 
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("👥 参与玩家 (${players.size}/12 人，至少 3 人)", color = Color(0xFFFAD048), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    val botCnt = players.count { it.startsWith("🤖") }
+                    val humanCnt = players.size - botCnt
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("👥 参与 ${players.size}/12（真人$humanCnt + AI$botCnt，≥3人开局）", color = Color(0xFFFAD048), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        if (players.isNotEmpty()) {
+                            Text("清空", color = Color(0xFFFF8A80), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { players = emptyList() })
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -666,18 +671,16 @@ fun KOnUndercoverContent(llmManager: LocalLLMManager? = null, stopSignal: Int = 
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 ) {
                                     Text(name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                    if (players.size > 3) {
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            "✕",
-                                            color = Color(0xFFFF8A80),
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.clickable {
-                                                players = players.filterNot { it == name }
-                                            }
-                                        )
-                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        "✕",
+                                        color = Color(0xFFFF8A80),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.clickable {
+                                            players = players.filterNot { it == name }
+                                        }
+                                    )
                                 }
                             }
                         }
@@ -695,7 +698,7 @@ fun KOnUndercoverContent(llmManager: LocalLLMManager? = null, stopSignal: Int = 
                                 modifier = Modifier.clickable {
                                     if (!joined && players.size < 12) {
                                         players = players + botName
-                                    } else if (joined && players.size > 3) {
+                                    } else if (joined) {
                                         players = players.filterNot { it == botName }
                                     }
                                 }

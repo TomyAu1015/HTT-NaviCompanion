@@ -279,6 +279,12 @@ fun CockpitScreen(
         if (showCreativeHubDialog) {
             KOnCreativeHubDialog(manager = manager, onDismiss = { showCreativeHubDialog = false })
         }
+        if (KOnConvoyManager.showSetupDialog) {
+            KOnConvoySetupDialog(manager = manager, onDismiss = { KOnConvoyManager.showSetupDialog = false })
+        }
+        if (KOnTransitNapManager.showConfigDialog) {
+            KOnTransitNapDialog(manager = manager, onDismiss = { KOnTransitNapManager.showConfigDialog = false })
+        }
         if (showVehicleDialog) {
             VehicleAndPlateSettingsDialog(onDismiss = { showVehicleDialog = false })
         }
@@ -640,37 +646,26 @@ fun SpeedometerCockpit(manager: AudioPlayerManager, isCompact: Boolean) {
 
         HorizontalDivider(color = Color.White.copy(alpha = 0.15f))
 
-        // Speed Limit Row: 60 / 80 / 100 / 120 + MAX
+        // Live GPS Weather Row (Replaces 限速播报)
+        val wCtx = LocalContext.current
+        val curCoord by manager.userCoord.collectAsState()
+        LaunchedEffect(curCoord.latitude, curCoord.longitude) {
+            KOnHomeWeatherManager.refreshIfNeeded(curCoord)
+        }
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    KOnHomeWeatherManager.refreshIfNeeded(curCoord, force = true)
+                    KOnCreativeSpeechHelper.speak(wCtx, "当前定位天气：${KOnHomeWeatherManager.summaryText}。${KOnHomeWeatherManager.tipText}")
+                },
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(
-                modifier = Modifier.clickable { manager.triggerSpeedLimitPrompt() },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Icon(Icons.Default.Speed, contentDescription = null, tint = HTTGold, modifier = Modifier.size(13.dp))
-                Text("限速播报:", color = HTTGold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            }
-
-            listOf(60, 80, 100, 120).forEach { lim ->
-                val sel = speedLimit == lim
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(if (sel) HTTCrimson else Color.White.copy(alpha = 0.1f))
-                        .clickable { manager.setSpeedLimit(lim) }
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                ) {
-                    Text("$lim", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-
-            Spacer(modifier = Modifier.weight(1f))
-
-            Text("最高: $maxSpeed", color = HTTGold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text(KOnHomeWeatherManager.emoji, fontSize = 14.sp)
+            Text(KOnHomeWeatherManager.summaryText, color = HTTGold, fontSize = 11.5.sp, fontWeight = FontWeight.Black)
+            Text(KOnHomeWeatherManager.tipText, color = Color.White.copy(alpha = 0.85f), fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Icon(Icons.Default.Refresh, contentDescription = null, tint = HTTGold.copy(alpha = 0.8f), modifier = Modifier.size(13.dp))
         }
     }
 }
@@ -1937,6 +1932,66 @@ fun EnlargedNavigationHUDView(
                         NavigationTravelMode.WALKING -> Icons.Default.DirectionsWalk to "步行"
                         NavigationTravelMode.TRANSIT -> Icons.Default.DirectionsTransit to "公交/地铁"
                     }
+            val mapCtx = LocalContext.current
+            val napCoord by manager.userCoord.collectAsState()
+            LaunchedEffect(napCoord.latitude, napCoord.longitude) {
+                KOnTransitNapManager.checkLocation(mapCtx, napCoord)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (KOnConvoyManager.isConnected) Color(0xFF6B2D9E) else Color(0xFF141824).copy(alpha = 0.88f))
+                        .border(1.dp, HTTGold.copy(alpha = 0.8f), RoundedCornerShape(10.dp))
+                        .clickable { KOnConvoyManager.showSetupDialog = true }
+                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        if (KOnConvoyManager.isConnected) "🚗 #${KOnConvoyManager.roomCode}(${KOnConvoyManager.members.size})" else "🚗 车队",
+                        color = if (KOnConvoyManager.isConnected) Color.White else HTTGold,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                }
+                if (KOnConvoyManager.isConnected) {
+                    Box(
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFF2E7D32))
+                            .clickable { KOnConvoyManager.sendShout(manager, "出发啦！") }
+                            .padding(horizontal = 7.dp, vertical = 5.dp)
+                    ) { Text("出发!", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                    Box(
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFFE65100))
+                            .clickable { KOnConvoyManager.sendShout(manager, "稍等我一下！") }
+                            .padding(horizontal = 7.dp, vertical = 5.dp)
+                    ) { Text("等我!", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                    Box(
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFF4A148C))
+                            .clickable { KOnConvoyManager.showSetupDialog = true }
+                            .padding(horizontal = 7.dp, vertical = 5.dp)
+                    ) { Text("🎙️ 对讲", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                }
+                if (travelMode == NavigationTravelMode.TRANSIT) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (KOnTransitNapManager.isArmed) Color(0xFF2E7D32) else Color(0xFF141824).copy(alpha = 0.88f))
+                            .border(1.dp, HTTGold.copy(alpha = 0.8f), RoundedCornerShape(10.dp))
+                            .clickable { KOnTransitNapManager.showConfigDialog = true }
+                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            if (KOnTransitNapManager.isArmed) "😴 闹钟已开" else "😴 防坐过站",
+                            color = if (KOnTransitNapManager.isArmed) Color.White else HTTGold,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
+                }
+            }
                     Row(
                         modifier = Modifier
                             .weight(if (mode == NavigationTravelMode.TRANSIT) 1.25f else 1f)
