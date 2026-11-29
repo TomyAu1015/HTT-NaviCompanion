@@ -102,7 +102,7 @@ object KOnCreativeSpeechHelper {
 
     fun stop(context: Context? = null) {
         if (context != null) {
-            try { (context.applicationContext as? HTTNaviApp)?.localLLMManager?.stopSpeaking() } catch (_: Exception) {}
+            try { (context.applicationContext as? HTTNaviApp)?.localLLMManager?.stopAllSpeech() } catch (_: Exception) {}
         }
         try { fallbackTts?.stop() } catch (_: Exception) {}
     }
@@ -423,7 +423,7 @@ fun KOnTransitNapDialog(manager: AudioPlayerManager, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val destName by manager.destinationName.collectAsState()
     val destCoord by manager.destinationCoord.collectAsState()
-    val userCoord by manager.userCoord.collectAsState()
+    val userCoord by manager.userCoordinate.collectAsState()
 
     var stationInput by remember { mutableStateOf(KOnTransitNapManager.stationName.ifBlank { destName.ifBlank { "目标下车点" } }) }
     var radiusMeters by remember { mutableIntStateOf(KOnTransitNapManager.radiusMeters) }
@@ -524,8 +524,8 @@ object KOnConvoyManager {
                             id = sid,
                             name = o.optString("name", "队友"),
                             character = o.optString("char", "YUI"),
-                            lat = o.optDouble("lat", manager.userCoord.value.latitude),
-                            lon = o.optDouble("lon", manager.userCoord.value.longitude),
+                            lat = o.optDouble("lat", manager.userCoordinate.value.latitude),
+                            lon = o.optDouble("lon", manager.userCoordinate.value.longitude),
                             speed = o.optInt("speed", 0),
                             msg = o.optString("msg", "")
                         )
@@ -563,8 +563,8 @@ object KOnConvoyManager {
             put("sender", myId)
             put("name", myNick)
             put("char", manager.selectedCharacter.value.name)
-            put("lat", manager.userCoord.value.latitude)
-            put("lon", manager.userCoord.value.longitude)
+            put("lat", manager.userCoordinate.value.latitude)
+            put("lon", manager.userCoordinate.value.longitude)
             put("speed", manager.currentSpeedKmh.value.toInt())
             put("msg", msg)
         }
@@ -619,7 +619,7 @@ fun KOnConvoySetupDialog(manager: AudioPlayerManager, onDismiss: () -> Unit) {
                     }
                     Text("👥 在线队友（${KOnConvoyManager.members.size} 人）", color = Color(0xFFFAD048), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     KOnConvoyManager.members.values.forEach { m ->
-                        val d = konHaversineMeters(manager.userCoord.value.latitude, manager.userCoord.value.longitude, m.lat, m.lon)
+                        val d = konHaversineMeters(manager.userCoordinate.value.latitude, manager.userCoordinate.value.longitude, m.lat, m.lon)
                         val dStr = if (d < 1000) "${d.toInt()}m" else String.format("%.1fkm", d / 1000.0)
                         Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.08f)).padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("🚗 ${m.name} (${m.character})", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -686,7 +686,7 @@ private fun KOnPilgrimageTab(manager: AudioPlayerManager, onDismiss: () -> Unit)
     }
     val prefs = remember { context.getSharedPreferences("htt_pilgrimage", Context.MODE_PRIVATE) }
     var checkedSet by remember { mutableStateOf(prefs.getStringSet("checked", emptySet())?.toSet() ?: emptySet()) }
-    val userCoord by manager.userCoord.collectAsState()
+    val userCoord by manager.userCoordinate.collectAsState()
 
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("⛩️ 轻音圣地巡礼雷达（已点亮 ${checkedSet.size}/${spots.size} 枚电子印章）", color = Color(0xFFFAD048), fontSize = 14.sp, fontWeight = FontWeight.Bold)
@@ -750,7 +750,7 @@ private fun KOnConvoyTab(manager: AudioPlayerManager) {
                 Button(onClick = { KOnConvoyManager.sendShout(manager, shoutText); shoutText = "" }) { Text("🎙️ 发送") }
             }
             KOnConvoyManager.members.values.forEach { m ->
-                val d = konHaversineMeters(manager.userCoord.value.latitude, manager.userCoord.value.longitude, m.lat, m.lon)
+                val d = konHaversineMeters(manager.userCoordinate.value.latitude, manager.userCoordinate.value.longitude, m.lat, m.lon)
                 val dStr = if (d < 1000) "${d.toInt()}m" else String.format("%.1fkm", d / 1000.0)
                 Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.08f)).padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("🚗 ${m.name} (${m.character})", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -888,12 +888,12 @@ private fun KOnJournalTab(manager: AudioPlayerManager) {
         p.style = Paint.Style.STROKE; p.strokeWidth = 4f; p.color = android.graphics.Color.rgb(245, 184, 199)
         c.drawRoundRect(RectF(46f, 245f, 854f, 585f), 24f, 24f, p)
         p.style = Paint.Style.FILL
-        manager.mascotBitmap.value?.let { mBmp ->
+        manager.currentSpriteFrame.value?.let { mBmp ->
             c.drawBitmap(mBmp, null, RectF(68f, 285f, 288f, 505f), p)
         }
         p.color = android.graphics.Color.rgb(72, 36, 78); p.textSize = 26f; p.isFakeBoldText = true
         c.drawText("🎵 BGM：$favoriteSong", 315f, 330f, p)
-        c.drawText("📍 坐标：${String.format("%.4f, %.4f", manager.userCoord.value.latitude, manager.userCoord.value.longitude)}", 315f, 395f, p)
+        c.drawText("📍 坐标：${String.format("%.4f, %.4f", manager.userCoordinate.value.latitude, manager.userCoordinate.value.longitude)}", 315f, 395f, p)
         c.drawText("🍰 茶会甜点：草莓蛋糕 & 大吉岭红茶", 315f, 460f, p)
         c.drawText("🏫 樱丘高中轻音部 · 认证出行", 315f, 525f, p)
         // Memo pad
@@ -949,7 +949,7 @@ private fun KOnFoodBoxTab(manager: AudioPlayerManager, onDismiss: () -> Unit) {
     var drawn by remember { mutableStateOf<KOnFoodPlace?>(null) }
     val recentNames = remember { mutableStateListOf<String>() }
     var statusText by remember { mutableStateOf("基于真实地图 POI 搜索附近 2.5km 好店，绝不连续重复") }
-    val userCoord by manager.userCoord.collectAsState()
+    val userCoord by manager.userCoordinate.collectAsState()
 
     fun drawFood() {
         if (isSearching) return
