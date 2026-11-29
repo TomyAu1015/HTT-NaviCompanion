@@ -13353,10 +13353,891 @@ struct KOnNumberBombView: View {
 
 
 
-// MARK: - Ho-kago Party Sheet (放课后派对：独立于棋牌室，内含全自动语音数字炸弹)
+// MARK: - Ho-kago Party Undercover Game (放课后派对 · 谁是卧底 · 自动更新题库)
+struct KOnUndercoverWordPair: Codable, Equatable {
+    let civilian: String
+    let undercover: String
+    let category: String
+
+    enum CodingKeys: String, CodingKey {
+        case civilian = "c"
+        case undercover = "u"
+        case category = "cat"
+    }
+
+    var symmetricKey: String {
+        let a = civilian.trimmingCharacters(in: .whitespacesAndNewlines)
+        let b = undercover.trimmingCharacters(in: .whitespacesAndNewlines)
+        return a <= b ? "\(a)|\(b)" : "\(b)|\(a)"
+    }
+}
+
+enum KOnUndercoverRole: String {
+    case civilian = "平民"
+    case undercover = "卧底"
+    case blank = "白板"
+}
+
+struct KOnUndercoverPlayer: Identifiable {
+    let id: UUID
+    let name: String
+    let role: KOnUndercoverRole
+    let word: String
+    var alive: Bool
+}
+
+enum KOnUndercoverPhase {
+    case setup
+    case dealing
+    case speaking
+    case finished
+}
+
+final class KOnUndercoverController: ObservableObject {
+    @Published var phase: KOnUndercoverPhase = .setup
+    @Published var players: [String] = ["大强", "冰冰", "小唯", "阿梓"]
+    @Published var spyCount: Int = 1
+    @Published var includeBlank: Bool = false
+    @Published var selectedCategory: String = "全部"
+    @Published var voiceHostEnabled: Bool = true
+
+    @Published var allPairsCount: Int = 0
+    @Published var syncStatus: String = "已就绪（离线+自动更新）"
+    @Published var isSyncing: Bool = false
+
+    @Published var currentPair: KOnUndercoverWordPair? = nil
+    @Published var playerStates: [KOnUndercoverPlayer] = []
+    @Published var dealIndex: Int = 0
+    @Published var isWordRevealed: Bool = false
+    @Published var roundNum: Int = 1
+    @Published var speakerIndex: Int = 0
+    @Published var pendingEliminateId: UUID? = nil
+    @Published var gameBanner: String = "请大家依次查看词语"
+    @Published var winnerMessage: String = ""
+
+    private let synth = AVSpeechSynthesizer()
+    private let kCustomWordsKey = "htt_undercover_custom_words_v1"
+    private let kUsedKeysKey = "htt_undercover_used_keys_v1"
+    private let kLastSyncKey = "htt_undercover_last_sync_v1"
+    private let remoteURLs = [
+        "https://azusa.online/party/undercover_words.json",
+        "https://raw.githubusercontent.com/TomyAu1015/HTT-NaviCompanion/main/party_words/undercover_words.json"
+    ]
+
+    static let builtInPairs: [KOnUndercoverWordPair] = [
+        // 美食
+        KOnUndercoverWordPair(civilian: "奶茶", undercover: "咖啡", category: "美食"),
+        KOnUndercoverWordPair(civilian: "饺子", undercover: "馄饨", category: "美食"),
+        KOnUndercoverWordPair(civilian: "包子", undercover: "馒头", category: "美食"),
+        KOnUndercoverWordPair(civilian: "可乐", undercover: "雪碧", category: "美食"),
+        KOnUndercoverWordPair(civilian: "火锅", undercover: "麻辣烫", category: "美食"),
+        KOnUndercoverWordPair(civilian: "烤肉", undercover: "铁板烧", category: "美食"),
+        KOnUndercoverWordPair(civilian: "米线", undercover: "螺蛳粉", category: "美食"),
+        KOnUndercoverWordPair(civilian: "汉堡", undercover: "肉夹馍", category: "美食"),
+        KOnUndercoverWordPair(civilian: "西瓜", undercover: "哈密瓜", category: "美食"),
+        KOnUndercoverWordPair(civilian: "草莓", undercover: "蓝莓", category: "美食"),
+        KOnUndercoverWordPair(civilian: "薯片", undercover: "锅巴", category: "美食"),
+        KOnUndercoverWordPair(civilian: "豆浆", undercover: "牛奶", category: "美食"),
+        KOnUndercoverWordPair(civilian: "油条", undercover: "麻花", category: "美食"),
+        KOnUndercoverWordPair(civilian: "蛋挞", undercover: "泡芙", category: "美食"),
+        KOnUndercoverWordPair(civilian: "寿司", undercover: "饭团", category: "美食"),
+        KOnUndercoverWordPair(civilian: "披萨", undercover: "煎饼果子", category: "美食"),
+        KOnUndercoverWordPair(civilian: "红茶", undercover: "绿茶", category: "美食"),
+        KOnUndercoverWordPair(civilian: "冰淇淋", undercover: "酸奶", category: "美食"),
+        // 日常
+        KOnUndercoverWordPair(civilian: "电梯", undercover: "扶梯", category: "日常"),
+        KOnUndercoverWordPair(civilian: "空调", undercover: "电风扇", category: "日常"),
+        KOnUndercoverWordPair(civilian: "眼镜", undercover: "墨镜", category: "日常"),
+        KOnUndercoverWordPair(civilian: "枕头", undercover: "抱枕", category: "日常"),
+        KOnUndercoverWordPair(civilian: "牙刷", undercover: "牙线", category: "日常"),
+        KOnUndercoverWordPair(civilian: "雨伞", undercover: "雨衣", category: "日常"),
+        KOnUndercoverWordPair(civilian: "自行车", undercover: "电动车", category: "日常"),
+        KOnUndercoverWordPair(civilian: "地铁", undercover: "高铁", category: "日常"),
+        KOnUndercoverWordPair(civilian: "微信", undercover: "QQ", category: "日常"),
+        KOnUndercoverWordPair(civilian: "抖音", undercover: "快手", category: "日常"),
+        KOnUndercoverWordPair(civilian: "微博", undercover: "小红书", category: "日常"),
+        KOnUndercoverWordPair(civilian: "耳机", undercover: "音响", category: "日常"),
+        KOnUndercoverWordPair(civilian: "充电宝", undercover: "数据线", category: "日常"),
+        KOnUndercoverWordPair(civilian: "笔记本", undercover: "平板电脑", category: "日常"),
+        KOnUndercoverWordPair(civilian: "闹钟", undercover: "秒表", category: "日常"),
+        KOnUndercoverWordPair(civilian: "镜子", undercover: "玻璃", category: "日常"),
+        KOnUndercoverWordPair(civilian: "拖鞋", undercover: "凉鞋", category: "日常"),
+        KOnUndercoverWordPair(civilian: "背包", undercover: "手提包", category: "日常"),
+        KOnUndercoverWordPair(civilian: "信用卡", undercover: "储蓄卡", category: "日常"),
+        KOnUndercoverWordPair(civilian: "电影院", undercover: "KTV", category: "日常"),
+        // 娱乐
+        KOnUndercoverWordPair(civilian: "斗地主", undercover: "麻将", category: "娱乐"),
+        KOnUndercoverWordPair(civilian: "狼人杀", undercover: "剧本杀", category: "娱乐"),
+        KOnUndercoverWordPair(civilian: "王者荣耀", undercover: "和平精英", category: "娱乐"),
+        KOnUndercoverWordPair(civilian: "Switch", undercover: "PS5", category: "娱乐"),
+        KOnUndercoverWordPair(civilian: "演唱会", undercover: "音乐节", category: "娱乐"),
+        KOnUndercoverWordPair(civilian: "相声", undercover: "小品", category: "娱乐"),
+        KOnUndercoverWordPair(civilian: "魔术", undercover: "杂技", category: "娱乐"),
+        KOnUndercoverWordPair(civilian: "小说", undercover: "漫画", category: "娱乐"),
+        KOnUndercoverWordPair(civilian: "电影", undercover: "电视剧", category: "娱乐"),
+        KOnUndercoverWordPair(civilian: "吉他", undercover: "贝斯", category: "娱乐"),
+        KOnUndercoverWordPair(civilian: "架子鼓", undercover: "电子琴", category: "娱乐"),
+        KOnUndercoverWordPair(civilian: "合唱", undercover: "独唱", category: "娱乐"),
+        // 二次元
+        KOnUndercoverWordPair(civilian: "平泽唯", undercover: "秋山澪", category: "二次元"),
+        KOnUndercoverWordPair(civilian: "田井中律", undercover: "琴吹紬", category: "二次元"),
+        KOnUndercoverWordPair(civilian: "中野梓", undercover: "平泽忧", category: "二次元"),
+        KOnUndercoverWordPair(civilian: "轻音部", undercover: "音乐社", category: "二次元"),
+        KOnUndercoverWordPair(civilian: "手办", undercover: "徽章", category: "二次元"),
+        KOnUndercoverWordPair(civilian: "漫展", undercover: "同人展", category: "二次元"),
+        KOnUndercoverWordPair(civilian: "番剧", undercover: "剧场版", category: "二次元"),
+        KOnUndercoverWordPair(civilian: "初音未来", undercover: "洛天依", category: "二次元"),
+        KOnUndercoverWordPair(civilian: "Cosplay", undercover: "JK制服", category: "二次元"),
+        KOnUndercoverWordPair(civilian: "弹幕", undercover: "评论区", category: "二次元"),
+        // 校园 & 动物
+        KOnUndercoverWordPair(civilian: "作业", undercover: "试卷", category: "校园"),
+        KOnUndercoverWordPair(civilian: "图书馆", undercover: "自习室", category: "校园"),
+        KOnUndercoverWordPair(civilian: "班主任", undercover: "辅导员", category: "校园"),
+        KOnUndercoverWordPair(civilian: "同桌", undercover: "室友", category: "校园"),
+        KOnUndercoverWordPair(civilian: "黑板", undercover: "白板", category: "校园"),
+        KOnUndercoverWordPair(civilian: "奖学金", undercover: "压岁钱", category: "校园"),
+        KOnUndercoverWordPair(civilian: "熊猫", undercover: "考拉", category: "动物"),
+        KOnUndercoverWordPair(civilian: "猫咪", undercover: "小狗", category: "动物"),
+        KOnUndercoverWordPair(civilian: "老虎", undercover: "狮子", category: "动物"),
+        KOnUndercoverWordPair(civilian: "企鹅", undercover: "海豚", category: "动物"),
+        KOnUndercoverWordPair(civilian: "蝴蝶", undercover: "蜜蜂", category: "动物"),
+        KOnUndercoverWordPair(civilian: "金鱼", undercover: "锦鲤", category: "动物")
+    ]
+
+    init {
+        allPairsCount = allPairs().count
+        if shouldAutoSync() {
+            syncWordBank(forceAI: false)
+        }
+    }
+
+    var maxSpiesAllowed: Int {
+        min(3, max(1, (players.count - 1) / 3))
+    }
+
+    var canIncludeBlank: Bool {
+        players.count - spyCount - 1 >= 2
+    }
+
+    func normalizeRules() {
+        if spyCount > maxSpiesAllowed { spyCount = maxSpiesAllowed }
+        if spyCount < 1 { spyCount = 1 }
+        if includeBlank && !canIncludeBlank { includeBlank = false }
+    }
+
+    func addPlayer(_ rawName: String) {
+        let clean = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, !players.contains(clean), players.count < 12 else { return }
+        players.append(clean)
+        normalizeRules()
+    }
+
+    func removePlayer(_ name: String) {
+        guard players.count > 3 else { return }
+        players.removeAll { $0 == name }
+        normalizeRules()
+    }
+
+    func loadCustomPairs() -> [KOnUndercoverWordPair] {
+        guard let data = UserDefaults.standard.data(forKey: kCustomWordsKey),
+              let arr = try? JSONDecoder().decode([KOnUndercoverWordPair].self, from: data) else {
+            return []
+        }
+        return arr
+    }
+
+    func allPairs() -> [KOnUndercoverWordPair] {
+        var seen = Set<String>()
+        var result: [KOnUndercoverWordPair] = []
+        for p in Self.builtInPairs + loadCustomPairs() {
+            if seen.insert(p.symmetricKey).inserted {
+                result.append(p)
+            }
+        }
+        return result
+    }
+
+    private func mergeAndSaveCustomPairs(_ incoming: [KOnUndercoverWordPair]) -> Int {
+        guard !incoming.isEmpty else { return 0 }
+        var existingKeys = Set(allPairs().map { $0.symmetricKey })
+        var currentCustom = loadCustomPairs()
+        var added = 0
+        for p in incoming {
+            let c = p.civilian.trimmingCharacters(in: .whitespacesAndNewlines)
+            let u = p.undercover.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !c.isEmpty, !u.isEmpty, c != u, c.count <= 14, u.count <= 14 else { continue }
+            let clean = KOnUndercoverWordPair(civilian: c, undercover: u, category: p.category.isEmpty ? "在线更新" : p.category)
+            if existingKeys.insert(clean.symmetricKey).inserted {
+                currentCustom.append(clean)
+                added += 1
+            }
+        }
+        if added > 0 {
+            let toSave = currentCustom.count > 500 ? Array(currentCustom.suffix(500)) : currentCustom
+            if let encoded = try? JSONEncoder().encode(toSave) {
+                UserDefaults.standard.set(encoded, forKey: kCustomWordsKey)
+            }
+        }
+        return added
+    }
+
+    private func parseWordPairs(from raw: String, defaultCat: String) -> [KOnUndercoverWordPair] {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var jsonSlice = trimmed
+        if let sIdx = trimmed.firstIndex(of: "["), let eIdx = trimmed.lastIndex(of: "]"), sIdx < eIdx {
+            jsonSlice = String(trimmed[sIdx...eIdx])
+        }
+        guard let data = jsonSlice.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) else {
+            return []
+        }
+        var items: [[String: Any]] = []
+        if let arr = obj as? [[String: Any]] {
+            items = arr
+        } else if let dict = obj as? [String: Any],
+                  let arr = (dict["words"] ?? dict["pairs"] ?? dict["data"]) as? [[String: Any]] {
+            items = arr
+        }
+        var out: [KOnUndercoverWordPair] = []
+        for item in items {
+            let c = ((item["c"] as? String) ?? (item["civilian"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let u = ((item["u"] as? String) ?? (item["undercover"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let cat = ((item["cat"] as? String) ?? (item["category"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !c.isEmpty && !u.isEmpty && c != u {
+                out.append(KOnUndercoverWordPair(civilian: c, undercover: u, category: cat.isEmpty ? defaultCat : cat))
+            }
+        }
+        return out
+    }
+
+    private func shouldAutoSync() -> Bool {
+        let last = UserDefaults.standard.double(forKey: kLastSyncKey)
+        return Date().timeIntervalSince1970 - last > 12 * 3600
+    }
+
+    func syncWordBank(forceAI: Bool) {
+        guard !isSyncing else { return }
+        isSyncing = true
+        syncStatus = "正在同步在线题库..."
+
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let self = self else { return }
+            var addedRemote = 0
+            var remoteOk = false
+            for urlStr in self.remoteURLs {
+                guard let url = URL(string: urlStr) else { continue }
+                var req = URLRequest(url: url, timeoutInterval: 8.0)
+                req.setValue("application/json", forHTTPHeaderField: "Accept")
+                let sem = DispatchSemaphore(value: 0)
+                URLSession.shared.dataTask(with: req) { data, resp, _ in
+                    if let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                       let data = data, let text = String(data: data, encoding: .utf8) {
+                        let parsed = self.parseWordPairs(from: text, defaultCat: "在线更新")
+                        if !parsed.isEmpty {
+                            addedRemote += self.mergeAndSaveCustomPairs(parsed)
+                            remoteOk = true
+                        }
+                    }
+                    sem.signal()
+                }.resume()
+                _ = sem.wait(timeout: .now() + 8.5)
+                if remoteOk { break }
+            }
+            if remoteOk {
+                UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: self.kLastSyncKey)
+            }
+
+            DispatchQueue.main.async {
+                self.allPairsCount = self.allPairs().count
+                if (forceAI || !remoteOk) && KOnLocalLLMManager.shared.hasSavedCloudKey {
+                    self.syncStatus = "正在用 AI 扩充新词..."
+                    self.expandWithAI(addedRemote: addedRemote, remoteOk: remoteOk)
+                } else {
+                    self.isSyncing = false
+                    if remoteOk {
+                        self.syncStatus = addedRemote > 0 ? "在线同步 +\(addedRemote) 组（共 \(self.allPairsCount) 组）" : "题库已是最新（共 \(self.allPairsCount) 组）"
+                    } else {
+                        self.syncStatus = "本地题库就绪（共 \(self.allPairsCount) 组）"
+                    }
+                }
+            }
+        }
+    }
+
+    private func expandWithAI(addedRemote: Int, remoteOk: Bool) {
+        let sample = allPairs().shuffled().prefix(15).map { "\($0.civilian)/\($0.undercover)" }.joined(separator: "、")
+        let sys = "你是「谁是卧底」中文词库策划专家。请严格只输出纯JSON数组（不要markdown代码块，不要任何多余解释），格式：[{\"c\":\"平民词\",\"u\":\"卧底词\",\"cat\":\"在线更新\"}]. 要求：1) 生成12组高质量、生活中常见、意思相近但有明显区分度的中文词对；2) 每词2到6个汉字；3) 不要与这些已有词重复：\(sample)。"
+        KOnLocalLLMManager.shared.askCloudAIForPartyGame(systemPrompt: sys, userPrompt: "请生成12组全新有趣的「谁是卧底」词对。") { [weak self] raw in
+            guard let self = self else { return }
+            var addedAi = 0
+            var aiOk = false
+            if let raw = raw, !raw.isEmpty {
+                let parsed = self.parseWordPairs(from: raw, defaultCat: "在线更新")
+                if !parsed.isEmpty {
+                    addedAi = self.mergeAndSaveCustomPairs(parsed)
+                    aiOk = true
+                    UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: self.kLastSyncKey)
+                }
+            }
+            DispatchQueue.main.async {
+                self.allPairsCount = self.allPairs().count
+                self.isSyncing = false
+                let total = addedRemote + addedAi
+                if total > 0 {
+                    self.syncStatus = "已更新 +\(total) 组新词（共 \(self.allPairsCount) 组）"
+                } else if remoteOk || aiOk {
+                    self.syncStatus = "题库已是最新（共 \(self.allPairsCount) 组）"
+                } else {
+                    self.syncStatus = "离线词库就绪（共 \(self.allPairsCount) 组）"
+                }
+            }
+        }
+    }
+
+    private func pickNextPair() -> KOnUndercoverWordPair {
+        let all = allPairs()
+        let filtered = selectedCategory == "全部" ? all : all.filter { $0.category == selectedCategory }
+        let pool = filtered.isEmpty ? all : filtered
+        var used = Set(UserDefaults.standard.stringArray(forKey: kUsedKeysKey) ?? [])
+        var unused = pool.filter { !used.contains($0.symmetricKey) }
+        if unused.isEmpty {
+            let poolKeys = Set(pool.map { $0.symmetricKey })
+            used = used.filter { !poolKeys.contains($0) }
+            UserDefaults.standard.set(Array(used), forKey: kUsedKeysKey)
+            unused = pool
+        }
+        let chosen = unused.randomElement() ?? Self.builtInPairs[0]
+        used.insert(chosen.symmetricKey)
+        UserDefaults.standard.set(Array(used), forKey: kUsedKeysKey)
+        if Bool.random() {
+            return chosen
+        } else {
+            return KOnUndercoverWordPair(civilian: chosen.undercover, undercover: chosen.civilian, category: chosen.category)
+        }
+    }
+
+    func startNewDeal() {
+        guard players.count >= 3 else { return }
+        normalizeRules()
+        let pair = pickNextPair()
+        let safeSpies = min(max(1, spyCount), maxSpiesAllowed)
+        let useBlank = includeBlank && canIncludeBlank
+
+        var roles: [KOnUndercoverRole] = Array(repeating: .undercover, count: safeSpies)
+        if useBlank { roles.append(.blank) }
+        while roles.count < players.count { roles.append(.civilian) }
+        roles.shuffle()
+
+        playerStates = players.enumerated().map { idx, name in
+            let r = roles[idx]
+            let w: String
+            switch r {
+            case .civilian: w = pair.civilian
+            case .undercover: w = pair.undercover
+            case .blank: w = ""
+            }
+            return KOnUndercoverPlayer(id: UUID(), name: name, role: r, word: w, alive: true)
+        }
+        currentPair = pair
+        dealIndex = 0
+        isWordRevealed = false
+        roundNum = 1
+        speakerIndex = 0
+        pendingEliminateId = nil
+        winnerMessage = ""
+        gameBanner = "请 \(players[0]) 查看词语"
+        phase = .dealing
+        speak("谁是卧底开始发牌，请第一位玩家 \(players[0]) 点击查看词语")
+
+        let usedCount = (UserDefaults.standard.stringArray(forKey: kUsedKeysKey) ?? []).count
+        if allPairs().count - usedCount <= 10 && !isSyncing && KOnLocalLLMManager.shared.hasSavedCloudKey {
+            syncWordBank(forceAI: true)
+        }
+    }
+
+    func advanceDeal() {
+        isWordRevealed = false
+        if dealIndex + 1 < playerStates.count {
+            dealIndex += 1
+            let nextName = playerStates[dealIndex].name
+            gameBanner = "请 \(nextName) 查看词语"
+            speak("请下一位玩家 \(nextName) 查看词语")
+        } else {
+            let firstAlive = playerStates.firstIndex(where: { $0.alive }) ?? 0
+            speakerIndex = firstAlive
+            let firstName = playerStates.indices.contains(firstAlive) ? playerStates[firstAlive].name : ""
+            gameBanner = "全员看词完毕！请 \(firstName) 先描述词语"
+            phase = .speaking
+            speak("全员看词完毕！第 1 轮发言开始，请 \(firstName) 先描述你的词语")
+        }
+    }
+
+    func nextSpeaker() {
+        let alive = playerStates.filter { $0.alive }
+        guard !alive.isEmpty else { return }
+        let nextIdx = playerStates.indices.first(where: { $0 > speakerIndex && playerStates[$0].alive })
+            ?? playerStates.firstIndex(where: { $0.alive })
+            ?? 0
+        speakerIndex = nextIdx
+        let name = playerStates[nextIdx].name
+        gameBanner = "请 \(name) 描述自己的词语"
+        speak("请 \(name) 发言")
+    }
+
+    func eliminatePlayer(_ targetId: UUID) {
+        guard let idx = playerStates.firstIndex(where: { $0.id == targetId && $0.alive }) else { return }
+        playerStates[idx].alive = false
+        let target = playerStates[idx]
+        pendingEliminateId = nil
+
+        let aliveList = playerStates.filter { $0.alive }
+        let aliveSpies = aliveList.filter { $0.role == .undercover }.count
+        let aliveBlanks = aliveList.filter { $0.role == .blank }.count
+        let aliveCivilians = aliveList.filter { $0.role == .civilian }.count
+
+        if aliveSpies == 0 && aliveBlanks == 0 {
+            winnerMessage = "🎉 平民阵营胜利！"
+            gameBanner = "\(target.name)（\(target.role.rawValue)）出局，卧底已全部找出！"
+            phase = .finished
+            speak("\(target.name) 出局，身份是\(target.role.rawValue)。恭喜平民阵营获胜！")
+        } else if aliveSpies + aliveBlanks >= aliveCivilians {
+            winnerMessage = (aliveBlanks > 0 && aliveSpies == 0) ? "⬜ 白板胜利！" : "🕵️ 卧底阵营胜利！"
+            gameBanner = "\(target.name)（\(target.role.rawValue)）出局，卧底人数已占优！"
+            phase = .finished
+            speak("\(target.name) 出局，身份是\(target.role.rawValue)。游戏结束，卧底阵营获胜！")
+        } else {
+            roundNum += 1
+            let firstAlive = playerStates.firstIndex(where: { $0.alive }) ?? 0
+            speakerIndex = firstAlive
+            let nextName = playerStates.indices.contains(firstAlive) ? playerStates[firstAlive].name : ""
+            gameBanner = "\(target.name)（\(target.role.rawValue)）已淘汰！进入第 \(roundNum) 轮"
+            speak("\(target.name) 出局，身份是\(target.role.rawValue)。游戏继续，第 \(roundNum) 轮请 \(nextName) 先发言")
+        }
+    }
+
+    func speak(_ text: String) {
+        guard voiceHostEnabled else { return }
+        if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
+        let u = AVSpeechUtterance(string: text)
+        u.voice = AVSpeechSynthesisVoice(language: "zh-CN")
+        u.rate = 0.50
+        synth.speak(u)
+    }
+
+    func stopVoice() {
+        if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
+    }
+}
+
+struct KOnUndercoverView: View {
+    @StateObject private var ctrl = KOnUndercoverController()
+    @State private var newPlayerInput: String = ""
+    private let httGold = Color(red: 0.98, green: 0.80, blue: 0.28)
+    private let categories = ["全部", "美食", "日常", "娱乐", "二次元", "校园", "动物", "在线更新"]
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                // Top Banner
+                VStack(spacing: 6) {
+                    Text(
+                        ctrl.phase == .setup ? "🕵️ 放课后派对 · 谁是卧底" :
+                        ctrl.phase == .dealing ? "🃏 秘密发牌中 (\(ctrl.dealIndex + 1) / \(ctrl.playerStates.count))" :
+                        ctrl.phase == .speaking ? "🎙️ 第 \(ctrl.roundNum) 轮发言与投票" :
+                        ctrl.winnerMessage
+                    )
+                    .font(.system(size: 15, weight: .heavy))
+                    .foregroundColor(httGold)
+
+                    Text(ctrl.phase == .setup ? ctrl.syncStatus : ctrl.gameBanner)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.9))
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 16).fill(ctrl.phase == .finished ? Color(red: 0.25, green: 0.12, blue: 0.36) : Color.black.opacity(0.35)))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(httGold.opacity(0.6), lineWidth: 1.5))
+
+                if ctrl.phase == .setup {
+                    // Word Bank Sync Card
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("📚 智能题库：\(ctrl.allPairsCount) 组词对")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundColor(.white)
+                            Text("每次开局不重样 · 支持在线/AI 自动扩充")
+                                .font(.system(size: 11))
+                                .foregroundColor(.white.opacity(0.65))
+                        }
+                        Spacer()
+                        Button(action: { ctrl.syncWordBank(forceAI: true) }) {
+                            Text(ctrl.isSyncing ? "更新中..." : "🔄 更新题库")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Color(red: 0.29, green: 0.17, blue: 0.48))
+                                .cornerRadius(8)
+                        }
+                        .disabled(ctrl.isSyncing)
+                    }
+                    .padding(12)
+                    .background(Color.white.opacity(0.08))
+                    .cornerRadius(12)
+
+                    // Categories
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(categories, id: \.self) { cat in
+                                Button(action: { ctrl.selectedCategory = cat }) {
+                                    Text(cat)
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundColor(ctrl.selectedCategory == cat ? .black : .white)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(ctrl.selectedCategory == cat ? httGold : Color.white.opacity(0.1))
+                                        .cornerRadius(16)
+                                }
+                            }
+                        }
+                    }
+
+                    // Players
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("👥 参与玩家 (\(ctrl.players.count)/12 人，至少 3 人)")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(httGold)
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(ctrl.players, id: \.self) { name in
+                                    HStack(spacing: 6) {
+                                        Text(name)
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundColor(.white)
+                                        if ctrl.players.count > 3 {
+                                            Button(action: { ctrl.removePlayer(name) }) {
+                                                Text("✕")
+                                                    .font(.system(size: 11, weight: .bold))
+                                                    .foregroundColor(Color(red: 1.0, green: 0.54, blue: 0.50))
+                                            }
+                                        }
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Color(red: 0.24, green: 0.14, blue: 0.41))
+                                    .cornerRadius(14)
+                                }
+                            }
+                        }
+
+                        HStack(spacing: 8) {
+                            TextField("输入玩家昵称", text: $newPlayerInput)
+                                .textFieldStyle(RoundedBorderTextFieldStyle())
+                                .foregroundColor(.primary)
+                            Button(action: {
+                                ctrl.addPlayer(newPlayerInput)
+                                newPlayerInput = ""
+                            }) {
+                                Text("添加")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundColor(.black)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    .background(httGold)
+                                    .cornerRadius(8)
+                            }
+                        }
+                    }
+                    .padding(12)
+                    .background(Color.white.opacity(0.08))
+                    .cornerRadius(14)
+
+                    // Rules
+                    VStack(spacing: 10) {
+                        HStack {
+                            Text("🕵️ 卧底数量")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundColor(.white)
+                            Spacer()
+                            HStack(spacing: 6) {
+                                ForEach(1...3, id: \.self) { cnt in
+                                    let allowed = cnt <= ctrl.maxSpiesAllowed
+                                    Button(action: { if allowed { ctrl.spyCount = cnt; ctrl.normalizeRules() } }) {
+                                        Text("\(cnt)人")
+                                            .font(.system(size: 12, weight: .bold))
+                                            .foregroundColor(ctrl.spyCount == cnt ? .black : (allowed ? .white : .gray))
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 6)
+                                            .background(ctrl.spyCount == cnt ? httGold : Color.white.opacity(allowed ? 0.14 : 0.04))
+                                            .cornerRadius(10)
+                                    }
+                                    .disabled(!allowed)
+                                }
+                            }
+                        }
+
+                        Toggle(isOn: $ctrl.includeBlank) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("⬜ 加入 1 名白板玩家")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundColor(.white)
+                                Text(ctrl.canIncludeBlank ? "白板没有词语，需靠听描述猜测自保" : "至少需要 4 人且保留 2 名平民")
+                                    .font(.system(size: 11))
+                                    .foregroundColor(.white.opacity(0.6))
+                            }
+                        }
+                        .disabled(!ctrl.canIncludeBlank)
+                        .tint(httGold)
+
+                        Toggle(isOn: $ctrl.voiceHostEnabled) {
+                            Text("🔊 语音法官播报")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundColor(.white)
+                        }
+                        .tint(httGold)
+                    }
+                    .padding(12)
+                    .background(Color.white.opacity(0.08))
+                    .cornerRadius(14)
+
+                    Button(action: { ctrl.startNewDeal() }) {
+                        Text("🃏 开始发牌")
+                            .font(.system(size: 16, weight: .heavy))
+                            .foregroundColor(.black)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 50)
+                            .background(httGold)
+                            .cornerRadius(14)
+                    }
+                    .disabled(ctrl.players.count < 3)
+                } else if ctrl.phase == .dealing {
+                    if ctrl.playerStates.indices.contains(ctrl.dealIndex) {
+                        let cur = ctrl.playerStates[ctrl.dealIndex]
+                        VStack(spacing: 16) {
+                            Text("请把手机交给")
+                                .font(.system(size: 13))
+                                .foregroundColor(.white.opacity(0.7))
+                            Text(cur.name)
+                                .font(.system(size: 26, weight: .black))
+                                .foregroundColor(httGold)
+
+                            if !ctrl.isWordRevealed {
+                                Button(action: { ctrl.isWordRevealed = true }) {
+                                    Text("👆 点击查看我的词语\n（请勿让旁人看到）")
+                                        .font(.system(size: 15, weight: .bold))
+                                        .foregroundColor(.white)
+                                        .multilineTextAlignment(.center)
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 110)
+                                        .background(Color(red: 0.29, green: 0.17, blue: 0.48))
+                                        .cornerRadius(16)
+                                }
+                            } else {
+                                Text(cur.role == .blank ? "⬜ 你是白板（无词语）" : cur.word)
+                                    .font(.system(size: 28, weight: .black))
+                                    .foregroundColor(.white)
+                                    .multilineTextAlignment(.center)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 26)
+                                    .padding(.horizontal, 16)
+                                    .background(Color.black.opacity(0.45))
+                                    .cornerRadius(16)
+                                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(httGold, lineWidth: 2))
+
+                                Button(action: { ctrl.advanceDeal() }) {
+                                    Text(ctrl.dealIndex + 1 < ctrl.playerStates.count ? "🙈 记住了，传给下一位" : "🎙️ 记住了，开始发言")
+                                        .font(.system(size: 15, weight: .heavy))
+                                        .foregroundColor(.black)
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 48)
+                                        .background(httGold)
+                                        .cornerRadius(14)
+                                }
+                            }
+                        }
+                        .padding(20)
+                        .background(Color(red: 0.16, green: 0.09, blue: 0.26))
+                        .cornerRadius(18)
+                        .overlay(RoundedRectangle(cornerRadius: 18).stroke(httGold.opacity(0.5), lineWidth: 1.5))
+                    }
+                    Button("返回重新设置") {
+                        ctrl.stopVoice()
+                        ctrl.phase = .setup
+                    }
+                    .foregroundColor(.white.opacity(0.7))
+                    .font(.system(size: 13))
+                } else if ctrl.phase == .speaking {
+                    let alive = ctrl.playerStates.filter { $0.alive }
+                    let curSpeaker = ctrl.playerStates.indices.contains(ctrl.speakerIndex) && ctrl.playerStates[ctrl.speakerIndex].alive
+                        ? ctrl.playerStates[ctrl.speakerIndex]
+                        : alive.first
+
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("当前发言：\(curSpeaker?.name ?? "-")")
+                                .font(.system(size: 15, weight: .heavy))
+                                .foregroundColor(httGold)
+                            Text("存活 \(alive.count) 人 · 描述后点击玩家淘汰")
+                                .font(.system(size: 11))
+                                .foregroundColor(.white.opacity(0.7))
+                        }
+                        Spacer()
+                        Button(action: { ctrl.nextSpeaker() }) {
+                            Text("下一位 ▶")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(Color(red: 0.29, green: 0.17, blue: 0.48))
+                                .cornerRadius(10)
+                        }
+                    }
+                    .padding(12)
+                    .background(Color(red: 0.16, green: 0.09, blue: 0.26))
+                    .cornerRadius(14)
+
+                    VStack(spacing: 8) {
+                        ForEach(ctrl.playerStates) { p in
+                            let isCurrent = p.id == curSpeaker?.id && p.alive
+                            HStack {
+                                Text(p.alive ? p.name : "\(p.name)（已出局 · \(p.role.rawValue)）")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundColor(p.alive ? .white : .gray)
+                                Spacer()
+                                if p.alive {
+                                    if ctrl.pendingEliminateId == p.id {
+                                        HStack(spacing: 6) {
+                                            Button(action: { ctrl.eliminatePlayer(p.id) }) {
+                                                Text("确认淘汰")
+                                                    .font(.system(size: 11, weight: .bold))
+                                                    .foregroundColor(.white)
+                                                    .padding(.horizontal, 10)
+                                                    .padding(.vertical, 6)
+                                                    .background(Color.red)
+                                                    .cornerRadius(8)
+                                            }
+                                            Button("取消") { ctrl.pendingEliminateId = nil }
+                                                .font(.system(size: 11))
+                                                .foregroundColor(.gray)
+                                        }
+                                    } else {
+                                        Button(action: { ctrl.pendingEliminateId = p.id }) {
+                                            Text("投票淘汰")
+                                                .font(.system(size: 12, weight: .bold))
+                                                .foregroundColor(.white)
+                                                .padding(.horizontal, 12)
+                                                .padding(.vertical, 6)
+                                                .background(Color.orange)
+                                                .cornerRadius(8)
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .background(p.alive ? (isCurrent ? Color(red: 0.26, green: 0.14, blue: 0.45) : Color.white.opacity(0.09)) : Color.white.opacity(0.04))
+                            .cornerRadius(12)
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(isCurrent ? httGold : Color.white.opacity(0.15), lineWidth: isCurrent ? 1.5 : 0.5))
+                        }
+                    }
+
+                    HStack(spacing: 24) {
+                        Button("🔄 换词重发") { ctrl.startNewDeal() }
+                            .foregroundColor(httGold)
+                        Button("⚙️ 返回设置") { ctrl.stopVoice(); ctrl.phase = .setup }
+                            .foregroundColor(.white.opacity(0.7))
+                    }
+                    .font(.system(size: 13, weight: .bold))
+                } else {
+                    if let pair = ctrl.currentPair {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("📖 本局词牌揭晓（\(pair.category)）")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundColor(httGold)
+                            HStack(spacing: 10) {
+                                Text("平民词：\(pair.civilian)")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(10)
+                                    .background(Color.green.opacity(0.45))
+                                    .cornerRadius(10)
+                                Text("卧底词：\(pair.undercover)")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(10)
+                                    .background(Color.red.opacity(0.45))
+                                    .cornerRadius(10)
+                            }
+                        }
+                        .padding(14)
+                        .background(Color.white.opacity(0.08))
+                        .cornerRadius(14)
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("🎭 玩家身份总览")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(httGold)
+                        ForEach(ctrl.playerStates) { p in
+                            HStack {
+                                Text("\(p.name) \(p.alive ? "(存活)" : "(已淘汰)")")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(p.alive ? .white : .gray)
+                                Spacer()
+                                Text(
+                                    p.role == .civilian ? "平民 · \(p.word)" :
+                                    p.role == .undercover ? "🕵️ 卧底 · \(p.word)" : "⬜ 白板"
+                                )
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundColor(
+                                    p.role == .civilian ? Color.green :
+                                    p.role == .undercover ? Color(red: 1.0, green: 0.54, blue: 0.50) : httGold
+                                )
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                    .padding(12)
+                    .background(Color.white.opacity(0.06))
+                    .cornerRadius(14)
+
+                    HStack(spacing: 10) {
+                        Button(action: { ctrl.startNewDeal() }) {
+                            Text("🔄 再来一局")
+                                .font(.system(size: 14, weight: .heavy))
+                                .foregroundColor(.black)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 48)
+                                .background(httGold)
+                                .cornerRadius(12)
+                        }
+                        Button(action: { ctrl.stopVoice(); ctrl.phase = .setup }) {
+                            Text("⚙️ 返回设置")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundColor(.white)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 48)
+                                .background(Color(red: 0.29, green: 0.17, blue: 0.48))
+                                .cornerRadius(12)
+                        }
+                    }
+                }
+            }
+            .padding(14)
+        }
+        .onDisappear { ctrl.stopVoice() }
+    }
+}
+
+// MARK: - Ho-kago Party Sheet (放课后派对：独立于棋牌室，内含语音数字炸弹 + 谁是卧底)
 struct KOnPartySheetView: View {
     @ObservedObject var manager: AudioPlayerManager
     @Environment(\.dismiss) var dismiss
+    @State private var selectedPartyTab: Int = 0
     private let httGold = Color(red: 0.98, green: 0.80, blue: 0.28)
     private func tr(_ s: String, _ t: String, _ e: String) -> String {
         switch manager.language {
@@ -13372,7 +14253,37 @@ struct KOnPartySheetView: View {
                     colors: [Color(red: 0.14, green: 0.08, blue: 0.24), Color(red: 0.08, green: 0.06, blue: 0.16)],
                     startPoint: .topLeading, endPoint: .bottomTrailing
                 ).ignoresSafeArea()
-                KOnNumberBombView()
+                VStack(spacing: 0) {
+                    HStack(spacing: 8) {
+                        Button(action: { selectedPartyTab = 0 }) {
+                            Text(tr("💣 数字炸弹", "💣 數字炸彈", "💣 Number Bomb"))
+                                .font(.system(size: 13, weight: .heavy))
+                                .foregroundColor(selectedPartyTab == 0 ? .black : .white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(selectedPartyTab == 0 ? httGold : Color.white.opacity(0.1))
+                                .cornerRadius(12)
+                        }
+                        Button(action: { selectedPartyTab = 1 }) {
+                            Text(tr("🕵️ 谁是卧底", "🕵️ 誰是臥底", "🕵️ Undercover"))
+                                .font(.system(size: 13, weight: .heavy))
+                                .foregroundColor(selectedPartyTab == 1 ? .black : .white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(selectedPartyTab == 1 ? httGold : Color.white.opacity(0.1))
+                                .cornerRadius(12)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(Color.black.opacity(0.2))
+
+                    if selectedPartyTab == 0 {
+                        KOnNumberBombView()
+                    } else {
+                        KOnUndercoverView()
+                    }
+                }
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
