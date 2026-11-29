@@ -2360,7 +2360,7 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
     }
 
     func stopPartyVoice() {
-        stopSpeaking()
+        stopAllSpeech()
     }
 
     private func speakOfflineTTSOnly(_ text: String) {

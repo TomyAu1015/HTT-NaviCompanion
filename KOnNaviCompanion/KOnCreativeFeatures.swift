@@ -937,7 +937,7 @@ private struct KOnTravelJournalSubView: View {
             cardStroke.lineWidth = 4
             cardStroke.stroke()
 
-            if let mascot = manager.currentMascotImage {
+            if let mascot = manager.currentSpriteFrame {
                 mascot.draw(in: CGRect(x: 68, y: 278, width: 220, height: 220))
             }
             let bodyAttr: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 28), .foregroundColor: UIColor(red: 0.28, green: 0.14, blue: 0.30, alpha: 1.0)]
@@ -1138,6 +1138,69 @@ private struct KOnFoodBlindBoxSubView: View {
                     .overlay(RoundedRectangle(cornerRadius: 14).stroke(httGold, lineWidth: 1.5))
                 }
             }.padding(14)
+        }
+    }
+}
+
+struct KOnTransitNapSheetView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject var nap = KOnTransitNapManager.shared
+    @Environment(\.dismiss) var dismiss
+    @State private var stationInput: String = ""
+    @State private var radiusMeters: Int = 500
+    private let httGold = Color(red: 0.98, green: 0.80, blue: 0.28)
+
+    var body: some View {
+        NavigationView {
+            ZStack {
+                Color(red: 0.10, green: 0.06, blue: 0.18).ignoresSafeArea()
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("😴 公交/地铁 防坐过站").font(.system(size: 16, weight: .heavy)).foregroundColor(httGold)
+                    Text(nap.statusLine).font(.system(size: 12)).foregroundColor(.white.opacity(0.85))
+                    TextField("下车站点名称", text: $stationInput)
+                        .textFieldStyle(RoundedBorderTextFieldStyle())
+                    HStack(spacing: 8) {
+                        ForEach([300, 500, 1000], id: \.self) { r in
+                            Button("\(r)米提醒") { radiusMeters = r }
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(radiusMeters == r ? .black : .white)
+                                .padding(.horizontal, 12).padding(.vertical, 6)
+                                .background(radiusMeters == r ? httGold : Color.white.opacity(0.12))
+                                .cornerRadius(10)
+                        }
+                    }
+                    Button(action: {
+                        if nap.isArmed {
+                            nap.disarm()
+                        } else {
+                            let target = manager.destinationCoordinate ?? CLLocationCoordinate2D(
+                                latitude: manager.userCoordinate.latitude + 0.005,
+                                longitude: manager.userCoordinate.longitude + 0.005
+                            )
+                            nap.arm(name: stationInput, lat: target.latitude, lon: target.longitude, radius: radiusMeters)
+                        }
+                    }) {
+                        Text(nap.isArmed ? "🛑 关闭闹钟" : "⏰ 以当前导航终点开启守护")
+                            .font(.system(size: 14, weight: .heavy))
+                            .foregroundColor(nap.isArmed ? .white : .black)
+                            .frame(maxWidth: .infinity).frame(height: 46)
+                            .background(nap.isArmed ? Color.red : httGold)
+                            .cornerRadius(12)
+                    }
+                    Spacer()
+                }
+                .padding(16)
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) { Text("😴 防坐过站").font(.system(size: 15, weight: .heavy)).foregroundColor(httGold) }
+                ToolbarItem(placement: .navigationBarTrailing) { Button("完成") { dismiss() }.foregroundColor(.white) }
+            }
+        }
+        .navigationViewStyle(.stack)
+        .onAppear {
+            stationInput = nap.stationName.isEmpty ? (manager.destinationName.isEmpty ? "目标下车点" : manager.destinationName) : nap.stationName
+            radiusMeters = nap.radiusMeters
         }
     }
 }
