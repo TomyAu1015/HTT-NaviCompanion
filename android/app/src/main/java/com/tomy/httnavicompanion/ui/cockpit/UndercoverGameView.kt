@@ -58,7 +58,8 @@ data class UndercoverPlayerState(
     val name: String,
     val role: UndercoverRole,
     val word: String,
-    val alive: Boolean = true
+    val alive: Boolean = true,
+    val isBot: Boolean = false
 )
 
 enum class UndercoverPhase {
@@ -476,18 +477,29 @@ fun KOnUndercoverContent(llmManager: LocalLLMManager? = null, stopSignal: Int = 
                 UndercoverRole.UNDERCOVER -> pair.undercover
                 UndercoverRole.BLANK -> ""
             }
-            UndercoverPlayerState(name = name, role = r, word = w, alive = true)
+            UndercoverPlayerState(name = name, role = r, word = w, alive = true, isBot = name.startsWith("🤖"))
         }
         currentPair = pair
-        dealIndex = 0
+        val firstHumanIdx = playerStates.indexOfFirst { !it.isBot }
         isWordRevealed = false
         roundNum = 1
         speakerIndex = 0
         pendingEliminateId = null
         winnerMessage = ""
-        gameBanner = "请 ${players[0]} 查看词语"
-        phase = UndercoverPhase.DEALING
-        speak("谁是卧底开始发牌，请第一位玩家 ${players[0]} 点击查看词语")
+        KOnPartyLiveBoardServer.currentGameTitle = "🕵️ 放课后派对 · 谁是卧底"
+        KOnPartyLiveBoardServer.currentRoundInfo = "发牌阶段"
+        KOnPartyLiveBoardServer.alivePlayers = playerStates.map { it.name }
+        KOnPartyLiveBoardServer.eliminatedLog = emptyList()
+        if (firstHumanIdx >= 0) {
+            dealIndex = firstHumanIdx
+            gameBanner = "请 ${playerStates[firstHumanIdx].name} 查看词语（AI 角色已自动记词）"
+            phase = UndercoverPhase.DEALING
+            speak("谁是卧底开始发牌，轻音 AI 角色已悄悄记词，请 ${playerStates[firstHumanIdx].name} 查看词语")
+        } else {
+            dealIndex = 0
+            gameBanner = "全员 AI 表演赛开始！"
+            phase = UndercoverPhase.SPEAKING
+        }
 
         // Background auto-refresh if unused words running low
         val allCount = UndercoverWordBank.getAllPairs(ctx).size
@@ -506,6 +518,9 @@ fun KOnUndercoverContent(llmManager: LocalLLMManager? = null, stopSignal: Int = 
         pendingEliminateId = null
 
         val aliveList = updated.filter { it.alive }
+        KOnPartyLiveBoardServer.alivePlayers = aliveList.map { it.name }
+        KOnPartyLiveBoardServer.eliminatedLog = KOnPartyLiveBoardServer.eliminatedLog + "第${roundNum}轮淘汰：${target.name}（${target.role.label}）"
+        KOnPartyLiveBoardServer.pendingPunishmentPlayer = target.name
         val aliveSpies = aliveList.count { it.role == UndercoverRole.UNDERCOVER }
         val aliveBlanks = aliveList.count { it.role == UndercoverRole.BLANK }
         val aliveCivilians = aliveList.count { it.role == UndercoverRole.CIVILIAN }
@@ -668,6 +683,33 @@ fun KOnUndercoverContent(llmManager: LocalLLMManager? = null, stopSignal: Int = 
                     }
 
                     Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("🤖平泽唯", "🤖秋山澪", "🤖田井中律", "🤖琴吹紬", "🤖中野梓").forEach { botName ->
+                            val joined = players.contains(botName)
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (joined) Color(0xFF2E7D32) else Color(0xFF4A2B7A),
+                                modifier = Modifier.clickable {
+                                    if (!joined && players.size < 12) {
+                                        players = players + botName
+                                    } else if (joined && players.size > 3) {
+                                        players = players.filterNot { it == botName }
+                                    }
+                                }
+                            ) {
+                                Text(
+                                    if (joined) "✓ $botName" else "+ $botName",
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -824,8 +866,9 @@ fun KOnUndercoverContent(llmManager: LocalLLMManager? = null, stopSignal: Int = 
                             Button(
                                 onClick = {
                                     isWordRevealed = false
-                                    if (dealIndex + 1 < playerStates.size) {
-                                        dealIndex += 1
+                                    val nextHuman = playerStates.indices.firstOrNull { it > dealIndex && !playerStates[it].isBot }
+                                    if (nextHuman != null) {
+                                        dealIndex = nextHuman
                                         val nextName = playerStates[dealIndex].name
                                         gameBanner = "请 $nextName 查看词语"
                                         speak("请下一位玩家 $nextName 查看词语")
@@ -886,9 +929,45 @@ fun KOnUndercoverContent(llmManager: LocalLLMManager? = null, stopSignal: Int = 
                                 } ?: playerStates.indexOfFirst { it.alive }
                                 if (nextAlive >= 0) {
                                     speakerIndex = nextAlive
-                                    val sName = playerStates[nextAlive].name
-                                    gameBanner = "请 $sName 描述自己的词语"
-                                    speak("请 $sName 发言")
+                                    val sp = playerStates[nextAlive]
+                                    KOnPartyLiveBoardServer.currentRoundInfo = "第 $roundNum 轮 · ${sp.name} 发言"
+                                    KOnPartyLiveBoardServer.alivePlayers = alivePlayers.map { it.name }
+                                    if (sp.isBot) {
+                                        val w = if (sp.role == UndercoverRole.BLANK) "一个常见事物" else sp.word
+                                        val persona = when {
+                                            sp.name.contains("唯") -> "呆萌容易说漏嘴"
+                                            sp.name.contains("澪") -> "害羞认真"
+                                            sp.name.contains("律") -> "大大咧咧爱搞笑"
+                                            sp.name.contains("紬") -> "温柔大小姐"
+                                            else -> "冷静有逻辑"
+                                        }
+                                        if (effectiveLlm.hasSavedCloudKey()) {
+                                            gameBanner = "🤖 ${sp.name} 正在思考发言..."
+                                            val sys = "你正在玩「谁是卧底」，扮演轻音少女「${sp.name}」（性格：$persona）。你的词语是「$w」。请用1句话（12~25字）含蓄描述这个词，绝对不能直接说出词里的任何字！"
+                                            effectiveLlm.askCloudAIForPartyGame(sys, "现在是第${roundNum}轮，请你发言。") { raw ->
+                                                val line = raw?.trim()?.take(40)?.ifBlank { null }
+                                                    ?: "这个东西平时大家应该都挺熟悉的，很有特点哦！"
+                                                Handler(Looper.getMainLooper()).post {
+                                                    gameBanner = "🤖 ${sp.name} 说：「$line」"
+                                                    KOnPartyLiveBoardServer.currentBanner = gameBanner
+                                                    speak("${sp.name.removePrefix("🤖")}说：$line")
+                                                }
+                                            }
+                                        } else {
+                                            val fallback = when {
+                                                sp.name.contains("唯") -> "唔…这个东西感觉很好玩，平时经常能看到呢！"
+                                                sp.name.contains("梓") -> "从特征来看，它和日常生活中某类物品非常相似。"
+                                                else -> "这个词大家一定不陌生，特点挺明显的哦！"
+                                            }
+                                            gameBanner = "🤖 ${sp.name} 说：「$fallback」"
+                                            KOnPartyLiveBoardServer.currentBanner = gameBanner
+                                            speak("${sp.name.removePrefix("🤖")}说：$fallback")
+                                        }
+                                    } else {
+                                        gameBanner = "请 ${sp.name} 描述自己的词语"
+                                        KOnPartyLiveBoardServer.currentBanner = gameBanner
+                                        speak("请 ${sp.name} 发言")
+                                    }
                                 }
                             }
                         },

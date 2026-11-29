@@ -557,6 +557,7 @@ fun KOnPartySheetDialog(manager: AudioPlayerManager, llmManager: LocalLLMManager
     val lang by manager.language.collectAsState()
     var selectedPartyTab by remember { mutableIntStateOf(0) }
     var undercoverStopSignal by remember { mutableIntStateOf(0) }
+    var castUrl by remember { mutableStateOf(if (KOnPartyLiveBoardServer.isRunning) "http://${KOnPartyLiveBoardServer.getLocalLanIp()}:${KOnPartyLiveBoardServer.boundPort}" else "") }
     fun tr(s: String, t: String, e: String) = when (lang) {
         AppLanguage.ZH_HANS -> s
         AppLanguage.ZH_HANT -> t
@@ -569,7 +570,7 @@ fun KOnPartySheetDialog(manager: AudioPlayerManager, llmManager: LocalLLMManager
         Surface(
             modifier = Modifier
                 .fillMaxWidth(0.95f)
-                .fillMaxHeight(0.88f),
+                .fillMaxHeight(0.90f),
             shape = RoundedCornerShape(18.dp),
             color = Color(0xFF1A102B)
         ) {
@@ -578,7 +579,7 @@ fun KOnPartySheetDialog(manager: AudioPlayerManager, llmManager: LocalLLMManager
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(Color(0xFF281642))
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -588,62 +589,82 @@ fun KOnPartySheetDialog(manager: AudioPlayerManager, llmManager: LocalLLMManager
                         fontSize = 16.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
-                    TextButton(onClick = onDismiss) {
-                        Text(tr("关闭", "關閉", "Close"), color = Color.White, fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (castUrl.isNotEmpty()) Color(0xFF2E7D32) else Color(0xFF4A2B7A),
+                            modifier = Modifier.clickable {
+                                if (castUrl.isNotEmpty()) {
+                                    KOnPartyLiveBoardServer.stop()
+                                    castUrl = ""
+                                } else {
+                                    castUrl = KOnPartyLiveBoardServer.start()
+                                }
+                            }
+                        ) {
+                            Text(
+                                if (castUrl.isNotEmpty()) "📺 投屏中" else "📺 客厅大屏",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                            )
+                        }
+                        TextButton(onClick = onDismiss) {
+                            Text(tr("关闭", "關閉", "Close"), color = Color.White, fontWeight = FontWeight.Bold)
+                        }
                     }
+                }
+                if (castUrl.isNotEmpty()) {
+                    Text(
+                        text = "📺 同局域网 iPad / 电视浏览器打开：$castUrl",
+                        color = Color(0xFF81C784),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().background(Color(0xFF122618)).padding(vertical = 4.dp)
+                    )
                 }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(Color(0xFF221338))
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    val tab0Selected = selectedPartyTab == 0
-                    val tab1Selected = selectedPartyTab == 1
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (tab0Selected) Color(0xFFFAD048) else Color.White.copy(alpha = 0.1f),
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable {
-                                if (selectedPartyTab != 0) {
-                                    undercoverStopSignal += 1
-                                    selectedPartyTab = 0
+                    val labels = listOf(
+                        tr("💣 数字炸弹", "💣 數字炸彈", "💣 Bomb"),
+                        tr("🕵️ 谁是卧底", "🕵️ 誰是臥底", "🕵️ Spy"),
+                        tr("🎡 惩罚转盘", "🎡 懲罰轉盤", "🎡 Wheel")
+                    )
+                    labels.forEachIndexed { idx, lbl ->
+                        val sel = selectedPartyTab == idx
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (sel) Color(0xFFFAD048) else Color.White.copy(alpha = 0.1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable {
+                                    if (selectedPartyTab == 1 && idx != 1) undercoverStopSignal += 1
+                                    selectedPartyTab = idx
                                 }
-                            }
-                    ) {
-                        Text(
-                            text = tr("💣 数字炸弹", "💣 數字炸彈", "💣 Number Bomb"),
-                            color = if (tab0Selected) Color.Black else Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(vertical = 8.dp)
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (tab1Selected) Color(0xFFFAD048) else Color.White.copy(alpha = 0.1f),
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable { selectedPartyTab = 1 }
-                    ) {
-                        Text(
-                            text = tr("🕵️ 谁是卧底", "🕵️ 誰是臥底", "🕵️ Undercover"),
-                            color = if (tab1Selected) Color.Black else Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(vertical = 8.dp)
-                        )
+                        ) {
+                            Text(
+                                text = lbl,
+                                color = if (sel) Color.Black else Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        }
                     }
                 }
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    if (selectedPartyTab == 0) {
-                        KOnNumberBombContent(llmManager = llmManager)
-                    } else {
-                        KOnUndercoverContent(llmManager = llmManager, stopSignal = undercoverStopSignal)
+                    when (selectedPartyTab) {
+                        0 -> KOnNumberBombContent(llmManager = llmManager)
+                        1 -> KOnUndercoverContent(llmManager = llmManager, stopSignal = undercoverStopSignal)
+                        else -> KOnPartyPunishmentWheelContent()
                     }
                 }
             }

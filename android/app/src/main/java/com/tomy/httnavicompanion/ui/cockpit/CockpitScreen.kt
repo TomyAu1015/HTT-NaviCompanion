@@ -83,6 +83,7 @@ fun CockpitScreen(
     var showSoundboardDialog by remember { mutableStateOf(false) }
     var showGameRoomDialog by remember { mutableStateOf(false) }
     var showPartyDialog by remember { mutableStateOf(false) }
+    var showCreativeHubDialog by remember { mutableStateOf(false) }
     var showAIChatDialog by remember { mutableStateOf(false) }
     var showVehicleDialog by remember { mutableStateOf(false) }
 
@@ -135,6 +136,7 @@ fun CockpitScreen(
                     onOpenAIChat = { showAIChatDialog = true },
                     onOpenGameRoom = { showGameRoomDialog = true },
                     onOpenParty = { showPartyDialog = true },
+                    onOpenCreativeHub = { showCreativeHubDialog = true },
                     onOpenVehicle = { showVehicleDialog = true }
                 )
 
@@ -211,6 +213,7 @@ fun CockpitScreen(
                         onOpenAIChat = { showAIChatDialog = true },
                         onOpenGameRoom = { showGameRoomDialog = true },
                     onOpenParty = { showPartyDialog = true },
+                    onOpenCreativeHub = { showCreativeHubDialog = true },
                         onOpenVehicle = { showVehicleDialog = true }
                     )
                     SpeedometerCockpit(manager = manager, isCompact = false)
@@ -273,6 +276,9 @@ fun CockpitScreen(
         if (showPartyDialog) {
             KOnPartySheetDialog(manager = manager, onDismiss = { showPartyDialog = false })
         }
+        if (showCreativeHubDialog) {
+            KOnCreativeHubDialog(manager = manager, onDismiss = { showCreativeHubDialog = false })
+        }
         if (showVehicleDialog) {
             VehicleAndPlateSettingsDialog(onDismiss = { showVehicleDialog = false })
         }
@@ -290,6 +296,7 @@ fun TopBezelBar(
     onOpenAIChat: () -> Unit,
     onOpenGameRoom: () -> Unit,
     onOpenParty: () -> Unit,
+    onOpenCreativeHub: () -> Unit,
     onOpenVehicle: () -> Unit
 ) {
     val showMapMode by manager.showMapMode.collectAsState()
@@ -441,6 +448,31 @@ fun TopBezelBar(
                     AppLanguage.ZH_HANS -> "放课后派对"
                     AppLanguage.ZH_HANT -> "放課後派對"
                     AppLanguage.EN -> "Party"
+                },
+                color = Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+        }
+
+        // 4.7 K-ON! Creative Hub (放课后创意工坊：12项旅伴/语音/车载扩展)
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFF00695C))
+                .border(1.dp, HTTGold, RoundedCornerShape(8.dp))
+                .clickable { onOpenCreativeHub() }
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text("✨", fontSize = 11.sp)
+            Text(
+                when (lang) {
+                    AppLanguage.ZH_HANS -> "创意工坊"
+                    AppLanguage.ZH_HANT -> "創意工坊"
+                    AppLanguage.EN -> "Studio"
                 },
                 color = Color.White,
                 fontSize = 11.sp,

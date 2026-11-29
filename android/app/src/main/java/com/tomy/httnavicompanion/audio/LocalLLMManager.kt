@@ -2058,9 +2058,11 @@ ${personaRole}你们五人组成了“放课后茶会”(HTT)乐队。你正坐�
                         setRequestProperty("Content-Type", "application/json")
                     }
                     val charName = audioManager.selectedCharacter.value.displayName(AppLanguage.ZH_HANS)
+                    val stylePrefix = context.getSharedPreferences("htt_tts_style_v1", Context.MODE_PRIVATE).getString("style_prompt", "") ?: ""
+                    val styledChunk = if (stylePrefix.isNotEmpty() && !nextChunk.contains("<|endofprompt|>")) "$stylePrefix$nextChunk" else nextChunk
                     val bodyJson = JSONObject()
-                        .put("input", nextChunk)
-                        .put("text", nextChunk)
+                        .put("input", styledChunk)
+                        .put("text", styledChunk)
                         .put("voice", charName)
                         .put("character", charName)
                         .put("emotion", emotion)
