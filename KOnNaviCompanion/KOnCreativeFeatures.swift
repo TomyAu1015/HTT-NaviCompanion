@@ -1173,7 +1173,7 @@ struct KOnTransitNapSheetView: View {
                         if nap.isArmed {
                             nap.disarm()
                         } else {
-                            let target = manager.destinationCoordinate ?? CLLocationCoordinate2D(
+                            let target = manager.destinationCoord ?? CLLocationCoordinate2D(
                                 latitude: manager.userCoordinate.latitude + 0.005,
                                 longitude: manager.userCoordinate.longitude + 0.005
                             )
