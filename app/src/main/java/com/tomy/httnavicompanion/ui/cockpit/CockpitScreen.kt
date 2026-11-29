@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
@@ -648,7 +649,7 @@ fun SpeedometerCockpit(manager: AudioPlayerManager, isCompact: Boolean) {
 
         // Live GPS Weather Row (Replaces 限速播报)
         val wCtx = LocalContext.current
-        val curCoord by manager.userCoord.collectAsState()
+        val curCoord by manager.userCoordinate.collectAsState()
         LaunchedEffect(curCoord.latitude, curCoord.longitude) {
             KOnHomeWeatherManager.refreshIfNeeded(curCoord)
         }
@@ -1933,7 +1934,7 @@ fun EnlargedNavigationHUDView(
                         NavigationTravelMode.TRANSIT -> Icons.Default.DirectionsTransit to "公交/地铁"
                     }
             val mapCtx = LocalContext.current
-            val napCoord by manager.userCoord.collectAsState()
+            val napCoord by manager.userCoordinate.collectAsState()
             LaunchedEffect(napCoord.latitude, napCoord.longitude) {
                 KOnTransitNapManager.checkLocation(mapCtx, napCoord)
             }

@@ -1588,7 +1588,7 @@ ${personaRole}你们五人组成了“放课后茶会”(HTT)乐队。你正坐�
     }
 
     fun stopPartyVoice() {
-        stopSpeaking()
+        stopAllSpeech()
     }
 
     private fun speakOfflineTTS(text: String) {
