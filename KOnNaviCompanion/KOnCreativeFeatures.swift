@@ -552,25 +552,7 @@ struct KOnConvoySetupSheetView: View {
                         TextField("我的车队昵称", text: $convoy.myNick).textFieldStyle(RoundedBorderTextFieldStyle())
 
                         Button(action: {
-                            if convoy.isConnected {
-                    Button(action: {
-                        manager.isMapEnlarged = true
-                        onDismiss()
-                    }) {
-                        Text("🗺️ 查看同行地图（实时定位队友）")
-                            .font(.system(size: 14, weight: .heavy)).foregroundColor(.white)
-                            .frame(maxWidth: .infinity).frame(height: 44).background(Color.green.opacity(0.88)).cornerRadius(12)
-                    }
-                            Button(action: {
-                                AudioPlayerManager.shared.isMapEnlarged = true
-                                dismiss()
-                            }) {
-                                Text("🗺️ 查看同行地图（实时定位队友）")
-                                    .font(.system(size: 14, weight: .heavy))
-                                    .foregroundColor(.white)
-                                    .frame(maxWidth: .infinity).frame(height: 44)
-                                    .background(Color.green.opacity(0.88)).cornerRadius(12)
-                            } convoy.leaveRoom() } else { convoy.joinRoom() }
+                            if convoy.isConnected { convoy.leaveRoom() } else { convoy.joinRoom() }
                         }) {
                             Text(convoy.isConnected ? "🚪 退出车队" : "📡 加入车队并在地图显示队友")
                                 .font(.system(size: 14, weight: .heavy))
@@ -580,6 +562,16 @@ struct KOnConvoySetupSheetView: View {
                         }
 
                         if convoy.isConnected {
+                            Button(action: {
+                                AudioPlayerManager.shared.isMapEnlarged = true
+                                dismiss()
+                            }) {
+                                Text("🗺️ 查看同行地图（实时定位队友）")
+                                    .font(.system(size: 14, weight: .heavy))
+                                    .foregroundColor(.white)
+                                    .frame(maxWidth: .infinity).frame(height: 44)
+                                    .background(Color.green.opacity(0.88)).cornerRadius(12)
+                            }
                             HStack(spacing: 8) {
                                 TextField("对讲机喊话（例：前方服务区集合）", text: $shoutInput).textFieldStyle(RoundedBorderTextFieldStyle())
                                 Button("🎙️ 发送") {

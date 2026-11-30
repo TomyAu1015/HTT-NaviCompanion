@@ -745,6 +745,8 @@ class PlaceSearchEngine: NSObject, ObservableObject, MKLocalSearchCompleterDeleg
     
     private let completer = MKLocalSearchCompleter()
     private var activeSearch: MKLocalSearch?
+    private var secondarySearch: MKLocalSearch?
+    private var searchToken: Int = 0
     
     override init() {
         super.init()
@@ -806,34 +808,73 @@ class PlaceSearchEngine: NSObject, ObservableObject, MKLocalSearchCompleterDeleg
     
     func performFullSearch(query: String, center: CLLocationCoordinate2D) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty else {
+            mapItems = []
+            isSearching = false
+            return
+        }
         activeSearch?.cancel()
+        secondarySearch?.cancel()
+        searchToken += 1
+        let myToken = searchToken
         isSearching = true
-        
+
+        let region = MKCoordinateRegion(center: center, latitudinalMeters: 45000, longitudinalMeters: 45000)
+        let centerLoc = CLLocation(latitude: center.latitude, longitude: center.longitude)
+
+        func mergeAndSort(_ list: [MKMapItem]) {
+            guard self.searchToken == myToken else { return }
+            var merged = self.mapItems
+            var seen = Set(merged.map { "\($0.name ?? "")_\(Int($0.placemark.coordinate.latitude * 10000))_\(Int($0.placemark.coordinate.longitude * 10000))" })
+            for item in list {
+                let k = "\(item.name ?? "")_\(Int(item.placemark.coordinate.latitude * 10000))_\(Int(item.placemark.coordinate.longitude * 10000))"
+                if seen.insert(k).inserted {
+                    merged.append(item)
+                }
+            }
+            self.mapItems = merged.sorted { a, b in
+                let da = CLLocation(latitude: a.placemark.coordinate.latitude, longitude: a.placemark.coordinate.longitude).distance(from: centerLoc)
+                let db = CLLocation(latitude: b.placemark.coordinate.latitude, longitude: b.placemark.coordinate.longitude).distance(from: centerLoc)
+                return da < db
+            }
+        }
+
+        self.mapItems = []
         let req = MKLocalSearch.Request()
         req.naturalLanguageQuery = trimmed
         req.resultTypes = [.address, .pointOfInterest]
-        // 45km local search radius!
-        req.region = MKCoordinateRegion(
-            center: center,
-            latitudinalMeters: 45000,
-            longitudinalMeters: 45000
-        )
-        
+        req.region = region
         let search = MKLocalSearch(request: req)
         activeSearch = search
         search.start { [weak self] response, _ in
             DispatchQueue.main.async {
-                self?.isSearching = false
+                guard let self = self, self.searchToken == myToken else { return }
+                self.isSearching = false
                 if let items = response?.mapItems, !items.isEmpty {
-                    let centerLoc = CLLocation(latitude: center.latitude, longitude: center.longitude)
-                    // Sort items by true distance to user location: closest places first!
-                    let sorted = items.sorted { a, b in
-                        let da = CLLocation(latitude: a.placemark.coordinate.latitude, longitude: a.placemark.coordinate.longitude).distance(from: centerLoc)
-                        let db = CLLocation(latitude: b.placemark.coordinate.latitude, longitude: b.placemark.coordinate.longitude).distance(from: centerLoc)
-                        return da < db
+                    mergeAndSort(items)
+                }
+            }
+        }
+
+        // 高德/Apple 地图模式：搜索「XX地铁站」时，自动补充检索核心站名与出入口(A口/B口/C口等系列)
+        let strippedStation = trimmed
+            .replacingOccurrences(of: "地铁站", with: "")
+            .replacingOccurrences(of: "地铁", with: "")
+            .replacingOccurrences(of: "轻轨站", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !strippedStation.isEmpty && strippedStation != trimmed && strippedStation.count >= 2 {
+            let req2 = MKLocalSearch.Request()
+            req2.naturalLanguageQuery = "\(strippedStation) 地铁"
+            req2.resultTypes = [.pointOfInterest, .address]
+            req2.region = region
+            let s2 = MKLocalSearch(request: req2)
+            secondarySearch = s2
+            s2.start { [weak self] resp2, _ in
+                DispatchQueue.main.async {
+                    guard let self = self, self.searchToken == myToken else { return }
+                    if let items2 = resp2?.mapItems, !items2.isEmpty {
+                        mergeAndSort(items2)
                     }
-                    self?.mapItems = sorted
                 }
             }
         }
