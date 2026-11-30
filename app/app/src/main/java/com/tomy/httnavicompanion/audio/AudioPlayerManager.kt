@@ -1,0 +1,1843 @@
+package com.tomy.httnavicompanion.audio
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.tomy.httnavicompanion.MainActivity
+import com.tomy.httnavicompanion.R
+import com.tomy.httnavicompanion.HTTNaviApp
+import com.tomy.httnavicompanion.data.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import java.io.File
+import java.io.FileOutputStream
+import kotlin.random.Random
+
+enum class AppLanguage(val label: String) {
+    ZH_HANS("简体中文"),
+    ZH_HANT("繁體中文"),
+    EN("English")
+}
+
+enum class CharacterFilter(
+    val id: String,
+    val charId: Int,
+    val mainSheetName: String,
+    val cakeSheetName: String,
+    val navBaseId: Int,
+    val menuStartId: Int,
+    val bonusId: Int
+) {
+    ALL("all", 0, "yui01", "yui00", 157, 877, 1112),
+    YUI("yui", 1, "yui01", "yui00", 157, 877, 1112),
+    MIO("mio", 2, "mio01", "mio00", 301, 924, 1113),
+    RITSU("ritsu", 3, "ritsu01", "ritsu00", 445, 971, 1114),
+    MUGI("mugi", 4, "tsumugi01", "tsumugi00", 589, 1018, 1115),
+    AZUSA("azusa", 5, "azusa01", "azusa00", 733, 1065, 1116);
+
+    fun displayName(lang: AppLanguage): String = when (this) {
+        ALL -> when (lang) {
+            AppLanguage.ZH_HANS, AppLanguage.ZH_HANT -> "五人同台"
+            AppLanguage.EN -> "All 5 HTT"
+        }
+        YUI -> if (lang == AppLanguage.EN) "Yui" else "平泽唯"
+        MIO -> if (lang == AppLanguage.EN) "Mio" else "秋山澪"
+        RITSU -> if (lang == AppLanguage.EN) "Ritsu" else "田井中律"
+        MUGI -> if (lang == AppLanguage.EN) "Mugi" else "琴吹紬"
+        AZUSA -> if (lang == AppLanguage.EN) "Azusa" else "中野梓"
+    }
+
+    fun roleTag(lang: AppLanguage): String = when (this) {
+        YUI -> when (lang) {
+            AppLanguage.ZH_HANS -> "平泽唯 · 主音吉他 (CV: 丰崎爱生)"
+            AppLanguage.ZH_HANT -> "平澤唯 · 主音吉他 (CV: 豐崎愛生)"
+            AppLanguage.EN -> "Yui Hirasawa · Lead Guitar"
+        }
+        MIO -> when (lang) {
+            AppLanguage.ZH_HANS -> "秋山澪 · 贝斯手 (CV: 日笠阳子)"
+            AppLanguage.ZH_HANT -> "秋山澪 · 貝斯手 (CV: 日笠陽子)"
+            AppLanguage.EN -> "Mio Akiyama · Bass"
+        }
+        RITSU -> when (lang) {
+            AppLanguage.ZH_HANS -> "田井中律 · 架子鼓部长 (CV: 佐藤聪美)"
+            AppLanguage.ZH_HANT -> "田井中律 · 爵士鼓部長 (CV: 佐藤聰美)"
+            AppLanguage.EN -> "Ritsu Tainaka · Drums"
+        }
+        MUGI -> when (lang) {
+            AppLanguage.ZH_HANS -> "琴吹紬 · 键盘手 (CV: 寿美菜子)"
+            AppLanguage.ZH_HANT -> "琴吹紬 · 鍵盤手 (CV: 壽美菜子)"
+            AppLanguage.EN -> "Tsumugi Kotobuki · Keyboard"
+        }
+        AZUSA -> when (lang) {
+            AppLanguage.ZH_HANS -> "中野梓 · 节奏吉他 (CV: 竹达彩奈)"
+            AppLanguage.ZH_HANT -> "中野梓 · 節奏吉他 (CV: 竹達彩奈)"
+            AppLanguage.EN -> "Azusa Nakano · Rhythm Guitar"
+        }
+        ALL -> when (lang) {
+            AppLanguage.ZH_HANS -> "放课后茶会 (HTT 全员同台模式)"
+            AppLanguage.ZH_HANT -> "放課後茶會 (HTT 全員同台模式)"
+            AppLanguage.EN -> "Ho-kago Tea Time (All 5 Members)"
+        }
+    }
+
+    val verifiedVoiceIds: List<Int>
+        get() = if (this == ALL) {
+            (157..1122).toList()
+        } else {
+            (navBaseId..(navBaseId + 143)).toList() + (menuStartId..(menuStartId + 46)).toList() + listOf(bonusId)
+        }
+
+    companion object {
+        val fiveIndividuals = listOf(YUI, MIO, RITSU, MUGI, AZUSA)
+    }
+}
+
+enum class MascotActionState {
+    IDLE, WALK_LEFT, WALK_RIGHT, SPECIAL, GRABBED, PANIC, TEA_CAKE;
+
+    fun localizedTitle(lang: AppLanguage): String = when (this) {
+        IDLE -> when (lang) {
+            AppLanguage.ZH_HANS -> "待机互动"
+            AppLanguage.ZH_HANT -> "待機互動"
+            AppLanguage.EN -> "Idle"
+        }
+        WALK_LEFT, WALK_RIGHT -> when (lang) {
+            AppLanguage.ZH_HANS, AppLanguage.ZH_HANT -> "散步中"
+            AppLanguage.EN -> "Walking"
+        }
+        SPECIAL -> when (lang) {
+            AppLanguage.ZH_HANS -> "招牌动作"
+            AppLanguage.ZH_HANT -> "招牌動作"
+            AppLanguage.EN -> "Dance"
+        }
+        GRABBED -> when (lang) {
+            AppLanguage.ZH_HANS -> "提起挣扎"
+            AppLanguage.ZH_HANT -> "提起掙扎"
+            AppLanguage.EN -> "Lifted!"
+        }
+        PANIC -> when (lang) {
+            AppLanguage.ZH_HANS -> "超速惊慌"
+            AppLanguage.ZH_HANT -> "超速驚慌"
+            AppLanguage.EN -> "Overspeed!"
+        }
+        TEA_CAKE -> when (lang) {
+            AppLanguage.ZH_HANS -> "喝下午茶"
+            AppLanguage.ZH_HANT -> "喝下午茶"
+            AppLanguage.EN -> "Tea & Cake"
+        }
+    }
+}
+
+enum class RM500ArrowOutfit(val rawValue: Int) {
+    WINTER_UNIFORM(0),
+    SUMMER_UNIFORM(1),
+    MAID(2),
+    HTT_SHIRT(3),
+    KIGURUMI(4),
+    TONCHAN(5),
+    CLASSIC_3D(6);
+
+    fun title(lang: AppLanguage): String = when (this) {
+        WINTER_UNIFORM -> if (lang == AppLanguage.EN) "Winter Uniform" else "冬季制服"
+        SUMMER_UNIFORM -> if (lang == AppLanguage.EN) "Summer Uniform" else "夏季制服"
+        MAID -> when (lang) {
+            AppLanguage.ZH_HANS -> "女仆装"
+            AppLanguage.ZH_HANT -> "女僕裝"
+            AppLanguage.EN -> "Maid Outfit"
+        }
+        HTT_SHIRT -> if (lang == AppLanguage.EN) "HTT T-Shirt" else "HTT文化衫"
+        KIGURUMI -> when (lang) {
+            AppLanguage.ZH_HANS -> "布偶装"
+            AppLanguage.ZH_HANT -> "布偶裝"
+            AppLanguage.EN -> "Animal Suit"
+        }
+        TONCHAN -> when (lang) {
+            AppLanguage.ZH_HANS -> "小猪(猪鼻龟)"
+            AppLanguage.ZH_HANT -> "小豬(豬鼻龜)"
+            AppLanguage.EN -> "Ton-chan"
+        }
+        CLASSIC_3D -> when (lang) {
+            AppLanguage.ZH_HANS -> "经典3D箭头"
+            AppLanguage.ZH_HANT -> "經典3D箭頭"
+            AppLanguage.EN -> "3D Arrow"
+        }
+    }
+}
+
+enum class NavigationTravelMode {
+    DRIVING, EBIKE, WALKING, TRANSIT;
+
+    fun title(lang: AppLanguage): String = when (this) {
+        DRIVING -> when (lang) {
+            AppLanguage.ZH_HANS -> "开车"
+            AppLanguage.ZH_HANT -> "開車"
+            AppLanguage.EN -> "Drive"
+        }
+        EBIKE -> when (lang) {
+            AppLanguage.ZH_HANS -> "电动车"
+            AppLanguage.ZH_HANT -> "電動車"
+            AppLanguage.EN -> "e-Bike"
+        }
+        WALKING -> if (lang == AppLanguage.EN) "Walk" else "步行"
+        TRANSIT -> when (lang) {
+            AppLanguage.ZH_HANS -> "公交/地铁"
+            AppLanguage.ZH_HANT -> "公車/地鐵"
+            AppLanguage.EN -> "Transit"
+        }
+    }
+
+    val defaultSpeedLimit: Int
+        get() = when (this) {
+            DRIVING -> 80
+            EBIKE -> 25
+            WALKING -> 10
+            TRANSIT -> 80
+        }
+}
+
+enum class NavigationCameraMode {
+    HEADING_UP, NORTH_UP;
+
+    fun title(lang: AppLanguage): String = when (this) {
+        HEADING_UP -> when (lang) {
+            AppLanguage.ZH_HANS -> "车头朝上(地图动)"
+            AppLanguage.ZH_HANT -> "車頭朝上(地圖動)"
+            AppLanguage.EN -> "Heading Up"
+        }
+        NORTH_UP -> when (lang) {
+            AppLanguage.ZH_HANS -> "正北朝上(车标动)"
+            AppLanguage.ZH_HANT -> "正北朝上(車標動)"
+            AppLanguage.EN -> "North Up"
+        }
+    }
+
+    fun shortTitle(lang: AppLanguage): String = when (this) {
+        HEADING_UP -> when (lang) {
+            AppLanguage.ZH_HANS -> "地图动"
+            AppLanguage.ZH_HANT -> "地圖動"
+            AppLanguage.EN -> "Map Rot"
+        }
+        NORTH_UP -> when (lang) {
+            AppLanguage.ZH_HANS -> "车标动"
+            AppLanguage.ZH_HANT -> "車標動"
+            AppLanguage.EN -> "Icon Mov"
+        }
+    }
+}
+
+enum class MapTileSourceMode(val label: String) {
+    AUTO("智能切换 (中国大陆高德 / 港澳海外Google)"),
+    AMAP_CHINA("高德矢量地图 (中国大陆 GCJ-02)"),
+    OSM_GLOBAL("Google 地图 (港澳台及海外 WGS-84)"),
+    CARTODB_DARK("暗夜车载地图 (Dark)")
+}
+
+enum class VehicleEnergyType(val label: String) {
+    FUEL("蓝牌燃油车"),
+    EV_GREEN("绿牌纯电车"),
+    HYBRID("混动新能源")
+}
+
+enum class VehicleBodyType(val label: String) {
+    SEDAN("轿车"),
+    SUV("SUV / 越野"),
+    MPV("MPV / 商务")
+}
+
+enum class DrivingAvoidanceOption(val label: String) {
+    AVOID_HIGHWAY("不走高速"),
+    AVOID_TOLL("少收费"),
+    AVOID_CONGESTION("躲避拥堵"),
+    AVOID_FERRY("不走轮渡")
+}
+
+data class PlaceSearchItem(
+    val name: String,
+    val address: String,
+    val distanceKm: Double,
+    val coordinate: LatLng,
+    val category: String
+)
+
+class AudioPlayerManager(
+    private val context: Context,
+    val assetDecryptor: AssetDecryptor
+) {
+    private val TAG = "AudioPlayerManager"
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private var mediaPlayer: MediaPlayer? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    // App & Language State
+    private val _language = MutableStateFlow(AppLanguage.ZH_HANS)
+    val language: StateFlow<AppLanguage> = _language
+
+    private val cockpitPrefs by lazy { context.getSharedPreferences("HTT_CockpitPrefs", Context.MODE_PRIVATE) }
+
+    private val _showMapMode = MutableStateFlow(cockpitPrefs.getBoolean("show_map_mode", false))
+    val showMapMode: StateFlow<Boolean> = _showMapMode
+
+    private val _isMapEnlarged = MutableStateFlow(false) // Always launch on Main Cockpit Page!
+    val isMapEnlarged: StateFlow<Boolean> = _isMapEnlarged
+
+    private val _isHUDMirrored = MutableStateFlow(false)
+    val isHUDMirrored: StateFlow<Boolean> = _isHUDMirrored
+
+    // Character & Mascot State (Remember last selected Stage Mode!)
+    private val _selectedCharacter = MutableStateFlow(
+        CharacterFilter.entries.firstOrNull { it.charId == cockpitPrefs.getInt("stage_char_id", CharacterFilter.ALL.charId) } ?: CharacterFilter.ALL
+    )
+    val selectedCharacter: StateFlow<CharacterFilter> = _selectedCharacter
+
+    private val _activeAllMemberChar = MutableStateFlow(CharacterFilter.YUI)
+    val activeAllMemberChar: StateFlow<CharacterFilter> = _activeAllMemberChar
+
+    private val _mascotAction = MutableStateFlow(MascotActionState.TEA_CAKE)
+    val mascotAction: StateFlow<MascotActionState> = _mascotAction
+
+    private val _mascotOffsetX = MutableStateFlow(0f)
+    val mascotOffsetX: StateFlow<Float> = _mascotOffsetX
+
+    private val _mascotOffsetY = MutableStateFlow(0f)
+    val mascotOffsetY: StateFlow<Float> = _mascotOffsetY
+
+    private val _isDraggingMascot = MutableStateFlow(false)
+    val isDraggingMascot: StateFlow<Boolean> = _isDraggingMascot
+
+    private val _draggedMemberId = MutableStateFlow<Int?>(null)
+    val draggedMemberId: StateFlow<Int?> = _draggedMemberId
+
+    private val _memberPositions = MutableStateFlow<Map<Int, Pair<Float, Float>>>(emptyMap())
+    val memberPositions: StateFlow<Map<Int, Pair<Float, Float>>> = _memberPositions
+
+    private val _unseatedTeaMemberIds = MutableStateFlow<Set<Int>>(emptySet())
+    val unseatedTeaMemberIds: StateFlow<Set<Int>> = _unseatedTeaMemberIds
+
+    private val _memberSpecificActions = MutableStateFlow<Map<Int, MascotActionState>>(emptyMap())
+    val memberSpecificActions: StateFlow<Map<Int, MascotActionState>> = _memberSpecificActions
+
+    private var dragLastActiveTick = 0
+
+    private val _currentSpeechBubble = MutableStateFlow("[五人同台] 放课后茶会 (HTT) v1.6.3 专属导航与桌面伴侣已就绪♪")
+    val currentSpeechBubble: StateFlow<String> = _currentSpeechBubble
+
+    private val _isPlaying = MutableStateFlow(false)
+    val isPlaying: StateFlow<Boolean> = _isPlaying
+
+    private val _currentPlayingId = MutableStateFlow<Int?>(null)
+    val currentPlayingId: StateFlow<Int?> = _currentPlayingId
+
+    // Sprites State
+    private val _allMemberFrames = MutableStateFlow<Map<Int, Bitmap>>(emptyMap())
+    val allMemberFrames: StateFlow<Map<Int, Bitmap>> = _allMemberFrames
+
+    private val _currentSpriteFrame = MutableStateFlow<Bitmap?>(null)
+    val currentSpriteFrame: StateFlow<Bitmap?> = _currentSpriteFrame
+
+    private val _teaPartyCompositedFrame = MutableStateFlow<Bitmap?>(null)
+    val teaPartyCompositedFrame: StateFlow<Bitmap?> = _teaPartyCompositedFrame
+
+    private val _currentNavArrowBitmap = MutableStateFlow<Bitmap?>(null)
+    val currentNavArrowBitmap: StateFlow<Bitmap?> = _currentNavArrowBitmap
+
+    private val _themeBackgroundBitmap = MutableStateFlow<Bitmap?>(null)
+    val themeBackgroundBitmap: StateFlow<Bitmap?> = _themeBackgroundBitmap
+
+    // Outfit & Camera & Map Tiles
+    private val _arrowOutfit = MutableStateFlow(RM500ArrowOutfit.WINTER_UNIFORM)
+    val arrowOutfit: StateFlow<RM500ArrowOutfit> = _arrowOutfit
+
+    private val _travelMode = MutableStateFlow(NavigationTravelMode.DRIVING)
+    val travelMode: StateFlow<NavigationTravelMode> = _travelMode
+
+    private val _cameraMode = MutableStateFlow(NavigationCameraMode.HEADING_UP)
+    val cameraMode: StateFlow<NavigationCameraMode> = _cameraMode
+
+    private val _mapTileMode = MutableStateFlow(MapTileSourceMode.AUTO)
+    val mapTileMode: StateFlow<MapTileSourceMode> = _mapTileMode
+
+    // Vehicle & Plate Settings (v1.6.3)
+    private val _vehicleLicensePlate = MutableStateFlow("粤B·HTT01")
+    val vehicleLicensePlate: StateFlow<String> = _vehicleLicensePlate
+
+    private val _vehicleEnergyType = MutableStateFlow(VehicleEnergyType.FUEL)
+    val vehicleEnergyType: StateFlow<VehicleEnergyType> = _vehicleEnergyType
+
+    private val _vehicleBodyType = MutableStateFlow(VehicleBodyType.SEDAN)
+    val vehicleBodyType: StateFlow<VehicleBodyType> = _vehicleBodyType
+
+    private val _drivingAvoidOptions = MutableStateFlow<Set<DrivingAvoidanceOption>>(emptySet())
+    val drivingAvoidOptions: StateFlow<Set<DrivingAvoidanceOption>> = _drivingAvoidOptions
+
+    // Speed, Real GPS Location & Telemetry (Defaults to Hong Kong / Shenzhen Bay)
+    private val _userCoordinate = MutableStateFlow(LatLng(22.3193, 114.1694))
+    val userCoordinate: StateFlow<LatLng> = _userCoordinate
+
+    private val _mapTrackingUser = MutableStateFlow(true)
+    val mapTrackingUser: StateFlow<Boolean> = _mapTrackingUser
+
+    private val _recenterTrigger = MutableStateFlow(0)
+    val recenterTrigger: StateFlow<Int> = _recenterTrigger
+
+    private val _zoomCommandTrigger = MutableStateFlow(0) // +1 zoom in, -1 zoom out
+    val zoomCommandTrigger: StateFlow<Int> = _zoomCommandTrigger
+
+    private val _currentSpeedKmh = MutableStateFlow(0)
+    val currentSpeedKmh: StateFlow<Int> = _currentSpeedKmh
+
+    private val _maxSpeedKmh = MutableStateFlow(0)
+    val maxSpeedKmh: StateFlow<Int> = _maxSpeedKmh
+
+    private val _speedLimitKmh = MutableStateFlow(80)
+    val speedLimitKmh: StateFlow<Int> = _speedLimitKmh
+
+    private val _isGPSSignalPoor = MutableStateFlow(false)
+    val isGPSSignalPoor: StateFlow<Boolean> = _isGPSSignalPoor
+
+    private val _tripDistanceKm = MutableStateFlow(0.0)
+    val tripDistanceKm: StateFlow<Double> = _tripDistanceKm
+
+    private val _drivingSeconds = MutableStateFlow(0)
+    val drivingSeconds: StateFlow<Int> = _drivingSeconds
+
+    private val _headingDegrees = MutableStateFlow(0.0)
+    val headingDegrees: StateFlow<Double> = _headingDegrees
+
+    // Cruise Mode
+    private val _isCruiseModeActive = MutableStateFlow(false)
+    val isCruiseModeActive: StateFlow<Boolean> = _isCruiseModeActive
+
+    private val _cruiseIntervalMinutes = MutableStateFlow(10)
+    val cruiseIntervalMinutes: StateFlow<Int> = _cruiseIntervalMinutes
+
+    private val _cruiseRemainingSeconds = MutableStateFlow(600)
+    val cruiseRemainingSeconds: StateFlow<Int> = _cruiseRemainingSeconds
+
+    // Real Navigation, Search & Route State
+    private val _isDemoSimulating = MutableStateFlow(false)
+    val isDemoSimulating: StateFlow<Boolean> = _isDemoSimulating
+
+    private val _hasActiveNavigation = MutableStateFlow(false)
+    val hasActiveNavigation: StateFlow<Boolean> = _hasActiveNavigation
+
+    private val _destinationName = MutableStateFlow("")
+    val destinationName: StateFlow<String> = _destinationName
+
+    private val _destinationCoord = MutableStateFlow<LatLng?>(null)
+    val destinationCoord: StateFlow<LatLng?> = _destinationCoord
+
+    private val _candidateRoutes = MutableStateFlow<List<ComputedRoute>>(emptyList())
+    val candidateRoutes: StateFlow<List<ComputedRoute>> = _candidateRoutes
+
+    private val _isTouchingMap = MutableStateFlow(false)
+    val isTouchingMap: StateFlow<Boolean> = _isTouchingMap
+
+    private val _isRoutePreviewing = MutableStateFlow(false)
+    val isRoutePreviewing: StateFlow<Boolean> = _isRoutePreviewing
+
+    private val _transitFirstLegUseBike = MutableStateFlow(false)
+    val transitFirstLegUseBike: StateFlow<Boolean> = _transitFirstLegUseBike
+
+    private val _selectedRouteIndex = MutableStateFlow(0)
+    val selectedRouteIndex: StateFlow<Int> = _selectedRouteIndex
+
+    private val _activeRoutePoints = MutableStateFlow<List<LatLng>>(emptyList())
+    val activeRoutePoints: StateFlow<List<LatLng>> = _activeRoutePoints
+
+    private val _transitSegments = MutableStateFlow<List<RouteSegment>>(emptyList())
+    val transitSegments: StateFlow<List<RouteSegment>> = _transitSegments
+
+    private val _remainingRouteDistanceKm = MutableStateFlow(0.0)
+    val remainingRouteDistanceKm: StateFlow<Double> = _remainingRouteDistanceKm
+
+    private val _remainingRouteMinutes = MutableStateFlow(0)
+    val remainingRouteMinutes: StateFlow<Int> = _remainingRouteMinutes
+
+    private val _currentStepInstruction = MutableStateFlow("准备出发 · 请选择目的地或点按地图")
+    val currentStepInstruction: StateFlow<String> = _currentStepInstruction
+
+    private val _distanceToNextStepMeters = MutableStateFlow(0)
+    val distanceToNextStepMeters: StateFlow<Int> = _distanceToNextStepMeters
+
+    private val _trafficLightCountdown = MutableStateFlow(18)
+    val trafficLightCountdown: StateFlow<Int> = _trafficLightCountdown
+
+    private val _trafficLightColor = MutableStateFlow(2) // 0=Red, 1=Yellow, 2=Green
+    val trafficLightColor: StateFlow<Int> = _trafficLightColor
+
+    private val _trafficLightIsHighwayNonStop = MutableStateFlow(true)
+    val trafficLightIsHighwayNonStop: StateFlow<Boolean> = _trafficLightIsHighwayNonStop
+
+    private var routeTrafficSignals: List<LatLng> = emptyList()
+    private val _routeTrafficSignalPoints = MutableStateFlow<List<LatLng>>(emptyList())
+    val routeTrafficSignalPoints: StateFlow<List<LatLng>> = _routeTrafficSignalPoints
+    private val searchSeq = java.util.concurrent.atomic.AtomicInteger(0)
+    private var trafficLightCalibrationOffset: Int = 0
+    private val announcedStepThresholds = HashSet<String>()
+    @Volatile private var isRecalculatingRoute = false
+
+    private val _upcomingCameraDistance = MutableStateFlow(350)
+    val upcomingCameraDistance: StateFlow<Int> = _upcomingCameraDistance
+
+    private val _upcomingServiceAreaDist = MutableStateFlow(2400)
+    val upcomingServiceAreaDist: StateFlow<Int> = _upcomingServiceAreaDist
+
+    private val _upcomingServiceAreaName = MutableStateFlow("樱丘高速服务区(SA)")
+    val upcomingServiceAreaName: StateFlow<String> = _upcomingServiceAreaName
+
+    // Map Tap POI Card State
+    private val _tappedCoord = MutableStateFlow<LatLng?>(null)
+    val tappedCoord: StateFlow<LatLng?> = _tappedCoord
+
+    private val _tappedTitle = MutableStateFlow("")
+    val tappedTitle: StateFlow<String> = _tappedTitle
+
+    private val _tappedAddress = MutableStateFlow("")
+    val tappedAddress: StateFlow<String> = _tappedAddress
+
+    private val _tappedCategory = MutableStateFlow("")
+    val tappedCategory: StateFlow<String> = _tappedCategory
+
+    private val _isReverseGeocoding = MutableStateFlow(false)
+    val isReverseGeocoding: StateFlow<Boolean> = _isReverseGeocoding
+
+    // Online Place Search Results
+    private val _onlineSearchResults = MutableStateFlow<List<PlaceSearchItem>>(emptyList())
+    val onlineSearchResults: StateFlow<List<PlaceSearchItem>> = _onlineSearchResults
+
+    private val _recentDestinations = MutableStateFlow<List<PlaceSearchItem>>(emptyList())
+    val recentDestinations: StateFlow<List<PlaceSearchItem>> = _recentDestinations
+    private val recentPrefs by lazy { context.getSharedPreferences("HTT_RecentDest", Context.MODE_PRIVATE) }
+
+    fun loadAndPruneRecentDestinations() {
+        val raw = recentPrefs.getString("items_json", null) ?: return
+        val now = System.currentTimeMillis()
+        val sevenDaysMs = 7L * 86400_000L
+        val validList = ArrayList<PlaceSearchItem>()
+        val validJson = org.json.JSONArray()
+        try {
+            val arr = org.json.JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val ts = o.optLong("ts", 0L)
+                if (now - ts <= sevenDaysMs) {
+                    val lat = o.optDouble("lat", 0.0)
+                    val lon = o.optDouble("lon", 0.0)
+                    val name = o.optString("name", "")
+                    val addr = o.optString("addr", "")
+                    if (name.isNotBlank()) {
+                        validList.add(PlaceSearchItem(name, addr, 0.0, LatLng(lat, lon), "🕒 最近导航"))
+                        validJson.put(o)
+                    }
+                }
+            }
+            if (validJson.length() != arr.length()) {
+                recentPrefs.edit().putString("items_json", validJson.toString()).apply()
+            }
+        } catch (_: Exception) {}
+        _recentDestinations.value = validList
+    }
+
+    fun deleteRecentDestination(name: String, coord: LatLng) {
+        val current = _recentDestinations.value.filterNot {
+            it.name.equals(name, ignoreCase = true) &&
+                CoordinateConverter.distanceMeters(it.coordinate, coord) <= 50.0
+        }
+        _recentDestinations.value = current
+        val oldRaw = recentPrefs.getString("items_json", null) ?: return
+        try {
+            val arr = org.json.JSONArray(oldRaw)
+            val kept = org.json.JSONArray()
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val oName = o.optString("name", "").trim()
+                val oLat = o.optDouble("lat", 0.0)
+                val oLon = o.optDouble("lon", 0.0)
+                val same = oName.equals(name.trim(), ignoreCase = true) &&
+                    CoordinateConverter.distanceMeters(LatLng(oLat, oLon), coord) <= 50.0
+                if (!same) kept.put(o)
+            }
+            recentPrefs.edit().putString("items_json", kept.toString()).apply()
+        } catch (_: Exception) {}
+    }
+
+    fun recordRecentDestination(name: String, address: String, coord: LatLng) {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty() || cleanName == "目的地") return
+        val now = System.currentTimeMillis()
+        val sevenDaysMs = 7L * 86400_000L
+        val oldRaw = recentPrefs.getString("items_json", null)
+        val kept = ArrayList<org.json.JSONObject>()
+        if (oldRaw != null) {
+            try {
+                val arr = org.json.JSONArray(oldRaw)
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val ts = o.optLong("ts", 0L)
+                    if (now - ts > sevenDaysMs) continue
+                    val oldName = o.optString("name", "").trim()
+                    val oldLat = o.optDouble("lat", 0.0)
+                    val oldLon = o.optDouble("lon", 0.0)
+                    val sameName = oldName.equals(cleanName, ignoreCase = true)
+                    val dist = CoordinateConverter.distanceMeters(coord, LatLng(oldLat, oldLon))
+                    if (!sameName && dist > 150.0) {
+                        kept.add(o)
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+        val newObj = org.json.JSONObject().apply {
+            put("name", cleanName)
+            put("addr", address.trim())
+            put("lat", coord.latitude)
+            put("lon", coord.longitude)
+            put("ts", now)
+        }
+        val outArr = org.json.JSONArray()
+        outArr.put(newObj)
+        for (i in 0 until minOf(19, kept.size)) outArr.put(kept[i])
+        recentPrefs.edit().putString("items_json", outArr.toString()).apply()
+        loadAndPruneRecentDestinations()
+    }
+
+    private val _isSearchingPlaces = MutableStateFlow(false)
+    val isSearchingPlaces: StateFlow<Boolean> = _isSearchingPlaces
+
+    private var animTick = 0
+    private var walkStepFrame = 0
+    private var nextAllMemberSwitchTick = 45
+    private val voiceQueue = ArrayList<Pair<Int, String>>()
+    private var demoStepCounter = 0
+    private var lastRealLoc: LatLng? = null
+
+    val doudizhuEngine: DoudizhuEngine by lazy { DoudizhuEngine(context, this) }
+    val mahjongEngine: MahjongEngine by lazy { MahjongEngine(context, this) }
+    val rummikubEngine: RummikubEngine by lazy { RummikubEngine(context, this) }
+
+    @Volatile var isAppInForeground: Boolean = true
+    private var lastBgNotifStep: String = ""
+    private var lastBgNotifAtMs: Long = 0L
+
+    fun onAppForegroundChanged(inForeground: Boolean) {
+        isAppInForeground = inForeground
+        if (inForeground) {
+            cancelBackgroundNavNotification()
+        } else if (_hasActiveNavigation.value) {
+            postOrUpdateBackgroundNavNotification(forceAlert = true)
+        }
+    }
+
+    private fun postOrUpdateBackgroundNavNotification(forceAlert: Boolean = false) {
+        if (isAppInForeground || !_hasActiveNavigation.value) return
+        val ctx = HTTNaviApp.instance
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                return
+            }
+        }
+        val step = _currentStepInstruction.value.ifBlank { "沿当前路线继续前行" }
+        val now = System.currentTimeMillis()
+        if (!forceAlert && step == lastBgNotifStep && (now - lastBgNotifAtMs) < 8000L) return
+        lastBgNotifStep = step
+        lastBgNotifAtMs = now
+
+        val channelId = "htt_bg_nav_channel"
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val ch = NotificationChannel(channelId, "后台实时导航弹窗", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "App 退入后台时实时推送转向与距离提醒"
+                enableVibration(false)
+            }
+            nm.createNotificationChannel(ch)
+        }
+
+        val launchIntent = Intent(ctx, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+        val pendingIntent = PendingIntent.getActivity(ctx, 20261, launchIntent, piFlags)
+
+        val remKm = String.format(java.util.Locale.US, "%.1f", _remainingRouteDistanceKm.value)
+        val remMin = maxOf(1, _remainingRouteMinutes.value)
+        val dest = _destinationName.value.ifBlank { "目的地" }
+        val bodyText = " · 距目的地  km · 约  分钟"
+
+        val notif = NotificationCompat.Builder(ctx, channelId)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("🧭 正在导航前往 ")
+            .setContentText(bodyText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
+            .setOngoing(true)
+            .setOnlyAlertOnce(!forceAlert)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(ctx).notify(20261, notif)
+        } catch (_: Throwable) {}
+    }
+
+    fun cancelBackgroundNavNotification() {
+        lastBgNotifStep = ""
+        try {
+            NotificationManagerCompat.from(HTTNaviApp.instance).cancel(20261)
+        } catch (_: Throwable) {}
+    }
+    val appVersion: String = com.tomy.httnavicompanion.BuildConfig.APP_BUILD_DATE
+    val appShortVersion: String = com.tomy.httnavicompanion.BuildConfig.APP_SHORT_VER
+
+    fun appAuthorLabel(): String = when (_language.value) {
+        AppLanguage.ZH_HANS -> "制作作者: 君殇"
+        AppLanguage.ZH_HANT -> "製作作者: Tomy"
+        AppLanguage.EN -> "Author: Tomy"
+    }
+
+    fun compassDirectionString(): String {
+        val h = ((_headingDegrees.value % 360.0) + 360.0) % 360.0
+        return when {
+            h < 22.5 || h >= 337.5 -> "北 N"
+            h < 67.5 -> "东北 NE"
+            h < 112.5 -> "东 E"
+            h < 157.5 -> "东南 SE"
+            h < 202.5 -> "南 S"
+            h < 247.5 -> "西南 SW"
+            h < 292.5 -> "西 W"
+            else -> "西北 NW"
+        }
+    }
+
+    fun formattedDrivingTime(): String {
+        val hrs = _drivingSeconds.value / 3600
+        val mins = (_drivingSeconds.value % 3600) / 60
+        val secs = _drivingSeconds.value % 60
+        return if (hrs > 0) String.format("%d:%02d:%02d", hrs, mins, secs)
+        else String.format("%02d:%02d", mins, secs)
+    }
+
+    fun formattedCruiseCountdown(): String {
+        val m = _cruiseRemainingSeconds.value / 60
+        val s = _cruiseRemainingSeconds.value % 60
+        return String.format("%02d:%02d", m, s)
+    }
+
+    fun initVoicePackage() {
+        refreshThemeBackground()
+        updateAllSpriteFrames()
+        mainHandler.post {
+            loadAndPruneRecentDestinations()
+            startSpriteAnimatorLoop()
+            startMasterClockLoop()
+        }
+    }
+
+    private var currentRouteStepIdx: Int = 0
+    private var routeMaxSpeedPoints: List<Pair<LatLng, Int>> = emptyList()
+
+    fun recommendedZoomLevel(): Double {
+        val mode = _travelMode.value
+        if (mode == NavigationTravelMode.WALKING) return 17.6
+        if (mode == NavigationTravelMode.EBIKE) {
+            return if (_hasActiveNavigation.value && _distanceToNextStepMeters.value in 1..120) 17.8 else 16.9
+        }
+        if (_hasActiveNavigation.value && _distanceToNextStepMeters.value in 1..180) return 17.8
+        val spd = _currentSpeedKmh.value
+        return when {
+            spd < 24 -> 17.1
+            spd >= 80 -> 15.2
+            spd >= 60 -> 15.8
+            else -> 16.5
+        }
+    }
+
+    private fun refreshRoadSpeedLimit(coord: LatLng, roadHint: String) {
+        val mode = _travelMode.value
+        if (mode != NavigationTravelMode.DRIVING && mode != NavigationTravelMode.EBIKE) {
+            _speedLimitKmh.value = 0
+            return
+        }
+        var bestDist = 180.0
+        var osmLim: Int? = null
+        for ((pt, lim) in routeMaxSpeedPoints) {
+            val d = CoordinateConverter.distanceMeters(coord, pt)
+            if (d < bestDist) {
+                bestDist = d
+                osmLim = lim
+            }
+        }
+        val detected = osmLim ?: MapAndRouteEngine.detectRoadSpeedLimit(roadHint, mode.name)
+        if (detected > 0) _speedLimitKmh.value = detected
+    }
+    private var offRouteStrikeCount: Int = 0
+    private var lastRerouteMillis: Long = 0L
+
+    private var lastGpsFixMillis: Long = 0L
+    private var lastGpsAccuracyMeters: Float = 999f
+    private var lastRealLocTimeMs: Long = 0L
+    private var smoothedSpeedKmh: Double = 0.0
+    private var consecutiveLowSpeedFixes: Int = 0
+    private var lastValidSpeedMs: Long = 0L
+
+    fun triggerRecenter() {
+        _mapTrackingUser.value = true
+        _recenterTrigger.value += 1
+    }
+
+    fun setMapTracking(enabled: Boolean) {
+        _mapTrackingUser.value = enabled
+    }
+
+    fun updateRealLocation(lat: Double, lon: Double, speedMps: Float, bearingDeg: Float, accuracyMeters: Float = 15f) {
+        val nowMs = System.currentTimeMillis()
+        if (accuracyMeters > 65f && (nowMs - lastGpsFixMillis) < 4000L && lastGpsAccuracyMeters <= 35f) {
+            return // Ignore coarse cell/network fix when a fresh high-accuracy GPS fix is active
+        }
+        if (accuracyMeters in 0.1f..35f) {
+            lastGpsFixMillis = nowMs
+            lastGpsAccuracyMeters = accuracyMeters
+        }
+        val newCoord = LatLng(lat, lon)
+        if (!_isDemoSimulating.value) {
+            var movedMeters = 0.0
+            val dtSec = if (lastRealLocTimeMs > 0L) ((nowMs - lastRealLocTimeMs) / 1000.0).coerceAtLeast(0.05) else 1.0
+            lastRealLoc?.let { prev ->
+                val moved = CoordinateConverter.distanceMeters(prev, newCoord)
+                movedMeters = moved
+                if (_hasActiveNavigation.value && moved in 2.5..1500.0) {
+                    _tripDistanceKm.value += moved / 1000.0
+                }
+            }
+            lastRealLoc = newCoord
+            lastRealLocTimeMs = nowMs
+            _userCoordinate.value = newCoord
+
+            // Stationary anti-jitter + responsive EMA aligned 1:1 with iOS
+            val rawKmh: Double? = when {
+                accuracyMeters in 0.1f..45f && speedMps >= 0f -> (speedMps * 3.6).coerceIn(0.0, 260.0)
+                accuracyMeters in 0.1f..18f && dtSec >= 0.9 && movedMeters >= 2.5 && movedMeters <= 75.0 * dtSec ->
+                    ((movedMeters / dtSec) * 3.6).coerceIn(0.0, 260.0)
+                else -> null
+            }
+            val sampleKmh = if (rawKmh != null && rawKmh < 6.5 && movedMeters < 2.2 && accuracyMeters > 12f) 0.0 else rawKmh
+            if (sampleKmh != null) {
+                if (sampleKmh < 3.0) {
+                    consecutiveLowSpeedFixes += 1
+                    if (consecutiveLowSpeedFixes >= 2 || smoothedSpeedKmh < 6.0) {
+                        smoothedSpeedKmh = 0.0
+                    }
+                } else {
+                    consecutiveLowSpeedFixes = 0
+                    smoothedSpeedKmh = if (smoothedSpeedKmh < 1.0 || kotlin.math.abs(sampleKmh - smoothedSpeedKmh) > 12.0) {
+                        sampleKmh
+                    } else {
+                        smoothedSpeedKmh * 0.25 + sampleKmh * 0.75
+                    }
+                    lastValidSpeedMs = nowMs
+                }
+            } else if (nowMs - lastValidSpeedMs > 2500L) {
+                smoothedSpeedKmh = 0.0
+            }
+            val kmh = kotlin.math.round(smoothedSpeedKmh).toInt().coerceAtLeast(0)
+            _currentSpeedKmh.value = kmh
+            if (kmh > _maxSpeedKmh.value) _maxSpeedKmh.value = kmh
+            if (bearingDeg > 0f && kmh >= 3) _headingDegrees.value = bearingDeg.toDouble()
+            _isGPSSignalPoor.value = false
+            updateAndroidNavigationProgress(newCoord)
+        }
+    }
+
+    private fun pointToSegmentMeters(p: LatLng, a: LatLng, b: LatLng): Double {
+        val ax = a.longitude
+        val ay = a.latitude
+        val bx = b.longitude
+        val by = b.latitude
+        val px = p.longitude
+        val py = p.latitude
+        val dx = bx - ax
+        val dy = by - ay
+        val lenSq = dx * dx + dy * dy
+        val t = if (lenSq > 1e-12) (((px - ax) * dx + (py - ay) * dy) / lenSq).coerceIn(0.0, 1.0) else 0.0
+        val proj = LatLng(ay + t * dy, ax + t * dx)
+        return CoordinateConverter.distanceMeters(p, proj)
+    }
+
+    private fun updateAndroidNavigationProgress(coord: LatLng) {
+        if (!_hasActiveNavigation.value) return
+        val routes = _candidateRoutes.value
+        val rIdx = _selectedRouteIndex.value
+        val route = routes.getOrNull(rIdx) ?: return
+        val pts = route.points
+        if (pts.isEmpty()) return
+
+        val dest = _destinationCoord.value
+        if (dest != null && CoordinateConverter.distanceMeters(coord, dest) <= 38.0) {
+            _distanceToNextStepMeters.value = 0
+            _remainingRouteDistanceKm.value = 0.0
+            _remainingRouteMinutes.value = 0
+            _currentStepInstruction.value = "🎉 已抵达目的地：${_destinationName.value}"
+            _hasActiveNavigation.value = false
+            _activeRoutePoints.value = emptyList()
+            _transitSegments.value = emptyList()
+            _candidateRoutes.value = emptyList()
+            _destinationCoord.value = null
+            _isDemoSimulating.value = false
+            cancelBackgroundNavNotification()
+            return
+        }
+
+        var minSegDist = Double.MAX_VALUE
+        if (pts.size >= 2) {
+            for (i in 0 until pts.size - 1) {
+                val d = pointToSegmentMeters(coord, pts[i], pts[i + 1])
+                if (d < minSegDist) minSegDist = d
+            }
+        } else {
+            minSegDist = CoordinateConverter.distanceMeters(coord, pts[0])
+        }
+
+        val offLimit = when (_travelMode.value) {
+            NavigationTravelMode.WALKING -> 22.0
+            NavigationTravelMode.EBIKE -> 26.0
+            else -> 30.0
+        }
+        if (minSegDist > offLimit && !_isRoutePreviewing.value && !isRecalculatingRoute) {
+            offRouteStrikeCount += if (minSegDist > 42.0) 2 else 1
+            val now = System.currentTimeMillis()
+            if (offRouteStrikeCount >= 2 && dest != null && now - lastRerouteMillis > 3500L) {
+                offRouteStrikeCount = 0
+                lastRerouteMillis = now
+                playVoice(id = activeBaseId() + 43, customQuote = "🔄 你已偏离路线，正在为您重新规划路线...", clearQueue = true)
+                startRouteToPlace(_destinationName.value, dest, isReroute = true)
+                return
+            }
+        } else {
+            offRouteStrikeCount = 0
+        }
+
+        val steps = route.steps
+        if (steps.isNotEmpty()) {
+            if (currentRouteStepIdx >= steps.size) currentRouteStepIdx = steps.lastIndex
+            val step = steps[currentRouteStepIdx]
+            val distToManeuver = CoordinateConverter.distanceMeters(coord, step.maneuverLocation).toInt()
+            _distanceToNextStepMeters.value = distToManeuver
+            _currentStepInstruction.value = step.instruction
+            refreshRoadSpeedLimit(coord, step.instruction)
+            if (!isAppInForeground && _hasActiveNavigation.value) { postOrUpdateBackgroundNavNotification(forceAlert = false) }
+            var futureDist = distToManeuver.toDouble()
+            for (idx in (currentRouteStepIdx + 1) until steps.size) {
+                futureDist += steps[idx].distanceMeters
+            }
+            _remainingRouteDistanceKm.value = (futureDist / 1000.0).coerceAtLeast(0.01)
+            val ratio = if (route.totalDistanceMeters > 1.0) (futureDist / route.totalDistanceMeters).coerceIn(0.02, 1.0) else 1.0
+            _remainingRouteMinutes.value = ((route.durationSeconds * ratio) / 60.0).toInt().coerceAtLeast(1)
+
+            // Turn-by-Turn Junction Voice Announcements (500m / 300m / 100m / 35m + Arrival!)
+            val thresholds = listOf(
+                Triple(360, 580, "500米"),
+                Triple(170, 355, "300米"),
+                Triple(60, 165, "100米"),
+                Triple(0, 59, "前方路口")
+            )
+            for ((minD, maxD, label) in thresholds) {
+                val key = "${currentRouteStepIdx}_$label"
+                if (distToManeuver in minD..maxD && !announcedStepThresholds.contains(key)) {
+                    announcedStepThresholds.add(key)
+                    val instrText = step.instruction
+                    val quote = if (label == "前方路口") "↪️ 即将到达路口：$instrText" else "📍 前方约${label}：${instrText}"
+                    val turnOffset = when {
+                        instrText.contains("调头") || instrText.contains("掉头") -> 21
+                        instrText.contains("左") -> 32
+                        instrText.contains("右") -> 33
+                        else -> 34
+                    }
+                    playVoice(id = activeBaseId() + turnOffset, customQuote = quote, clearQueue = false)
+                    break
+                }
+            }
+
+            if (currentRouteStepIdx == steps.lastIndex && distToManeuver <= 40 && !announcedStepThresholds.contains("ARRIVED")) {
+                announcedStepThresholds.add("ARRIVED")
+                playVoice(id = activeBaseId() + 38, customQuote = "🎉 已到达目的地 ${_destinationName.value} 附近，本次导航结束！", clearQueue = true)
+            }
+
+            if (distToManeuver <= 32 && currentRouteStepIdx < steps.lastIndex) {
+                currentRouteStepIdx += 1
+                val nextStep = steps[currentRouteStepIdx]
+                val enterKey = "${currentRouteStepIdx}_ENTER"
+                if (!announcedStepThresholds.contains(enterKey) && nextStep.instruction.isNotBlank()) {
+                    announcedStepThresholds.add(enterKey)
+                    playVoice(id = activeBaseId() + 34, customQuote = "↪️ ${nextStep.instruction}", clearQueue = false)
+                }
+            }
+        }
+    }
+
+    fun handleMapTap(coord: LatLng) {
+        _tappedCoord.value = coord
+        val nearestLocal = MapAndRouteEngine.domesticLandmarksDatabase.minByOrNull {
+            CoordinateConverter.distanceMeters(coord, it.coordinate)
+        }
+        val nearDist = nearestLocal?.let { CoordinateConverter.distanceMeters(coord, it.coordinate) } ?: 999999.0
+        if (nearestLocal != null && nearDist <= 260.0) {
+            _tappedTitle.value = nearestLocal.name
+            _tappedAddress.value = nearestLocal.address
+            _tappedCategory.value = nearestLocal.category
+            _isReverseGeocoding.value = false
+            return
+        }
+        _tappedTitle.value = String.format("地图选点 (%.4f, %.4f)", coord.latitude, coord.longitude)
+        _tappedAddress.value = String.format("坐标: %.5f, %.5f (可立即点击导航)", coord.latitude, coord.longitude)
+        _tappedCategory.value = "地图兴趣点"
+        _isReverseGeocoding.value = true
+
+        Thread {
+            val res = MapAndRouteEngine.reverseGeocode(context, coord)
+            mainHandler.post {
+                _isReverseGeocoding.value = false
+                _tappedTitle.value = res.title
+                _tappedAddress.value = res.address
+                _tappedCategory.value = res.category
+            }
+        }.start()
+    }
+
+    fun clearTappedPOI() {
+        _tappedCoord.value = null
+    }
+
+    fun performOnlineSearch(query: String) {
+        val seq = searchSeq.incrementAndGet()
+        if (query.isBlank()) {
+            _isSearchingPlaces.value = false
+            _onlineSearchResults.value = emptyList()
+            return
+        }
+        _isSearchingPlaces.value = true
+        val origin = _userCoordinate.value
+        Thread {
+            val items = MapAndRouteEngine.searchPlacesOnline(context, query, origin)
+            mainHandler.post {
+                if (searchSeq.get() != seq) return@post
+                _isSearchingPlaces.value = false
+                _onlineSearchResults.value = items
+            }
+        }.start()
+    }
+
+    fun startRouteToPlace(destName: String, destCoord: LatLng, isReroute: Boolean = false) {
+        if (isReroute && isRecalculatingRoute) return
+        isRecalculatingRoute = true
+        mainHandler.postDelayed({ isRecalculatingRoute = false }, 12000L)
+        val recAddr = if (_tappedTitle.value == destName && _tappedAddress.value.isNotBlank()) _tappedAddress.value else String.format("%.4f, %.4f", destCoord.latitude, destCoord.longitude)
+        recordRecentDestination(destName, recAddr, destCoord)
+        _tappedCoord.value = null
+        _destinationName.value = destName
+        _destinationCoord.value = destCoord
+        _hasActiveNavigation.value = true
+        _showMapMode.value = true
+        _isMapEnlarged.value = true
+        _mapTrackingUser.value = true
+        cockpitPrefs.edit().putBoolean("show_map_mode", true).apply()
+        _currentStepInstruction.value = "正在规划前往 $destName 的路线..."
+
+        val start = _userCoordinate.value
+        val mode = _travelMode.value
+
+        Thread {
+            val avoids = _drivingAvoidOptions.value
+            val routes = MapAndRouteEngine.calculateRoute(
+                startWgs = start,
+                destWgs = destCoord,
+                travelMode = mode,
+                avoidHighways = avoids.contains(DrivingAvoidanceOption.AVOID_HIGHWAY),
+                avoidTolls = avoids.contains(DrivingAvoidanceOption.AVOID_TOLL),
+                transitFirstLegUseBike = _transitFirstLegUseBike.value
+            )
+            mainHandler.post {
+                isRecalculatingRoute = false
+                _candidateRoutes.value = routes
+                selectRoute(0)
+                if (!isReroute) {
+                    _isRoutePreviewing.value = true
+                } else {
+                    _mapTrackingUser.value = true
+                    _recenterTrigger.value += 1
+                }
+            }
+        }.start()
+    }
+
+    fun selectRoute(index: Int) {
+        val routes = _candidateRoutes.value
+        if (index !in routes.indices) return
+        _selectedRouteIndex.value = index
+        val r = routes[index]
+        _activeRoutePoints.value = r.points
+        _transitSegments.value = r.segments
+        _remainingRouteDistanceKm.value = r.totalDistanceMeters / 1000.0
+        _remainingRouteMinutes.value = (r.durationSeconds / 60.0).toInt().coerceAtLeast(1)
+        offRouteStrikeCount = 0
+        lastRerouteMillis = 0L
+        announcedStepThresholds.clear()
+        val ptsCopy = r.points.toList()
+        routeMaxSpeedPoints = emptyList()
+        Thread {
+            val realSignals = MapAndRouteEngine.fetchTrafficSignalsAlongRoute(ptsCopy)
+            val maxSpeeds = MapAndRouteEngine.fetchMaxSpeedAlongRoute(ptsCopy)
+            mainHandler.post {
+                if (maxSpeeds.isNotEmpty()) {
+                    routeMaxSpeedPoints = maxSpeeds
+                    refreshRoadSpeedLimit(_userCoordinate.value, _currentStepInstruction.value)
+                }
+                if (realSignals.isNotEmpty()) {
+                    routeTrafficSignals = realSignals
+                } else {
+                    routeTrafficSignals = r.steps.drop(1).dropLast(1)
+                        .filter { !it.instruction.contains("高速") && !it.instruction.contains("高架") }
+                        .map { it.maneuverLocation }
+                }
+                _routeTrafficSignalPoints.value = routeTrafficSignals
+            }
+        }.start()
+        currentRouteStepIdx = if (r.steps.size > 1 && (r.steps[0].instruction.contains("出发"))) 1 else 0
+        val activeStep = r.steps.getOrNull(currentRouteStepIdx) ?: r.steps.firstOrNull()
+        _currentStepInstruction.value = activeStep?.instruction ?: "沿规划路线前往 ${_destinationName.value}"
+        _distanceToNextStepMeters.value = activeStep?.distanceMeters?.toInt() ?: r.totalDistanceMeters.toInt()
+    }
+
+    fun calibrateTrafficLight() {
+        val cycleSecs = 60
+        val userPt = _userCoordinate.value
+        val nearestSig = routeTrafficSignals.minByOrNull { CoordinateConverter.distanceMeters(userPt, it) }
+        val seed = nearestSig?.let { kotlin.math.abs((it.latitude * 10000 + it.longitude * 10000).toInt()) } ?: 0
+        val baseNow = (System.currentTimeMillis() / 1000L).toInt() + seed
+        val targetSec = if (_trafficLightColor.value == 0) 0 else 35
+        val currentMod = ((baseNow + trafficLightCalibrationOffset) % cycleSecs + cycleSecs) % cycleSecs
+        trafficLightCalibrationOffset += (targetSec - currentMod)
+        if (targetSec == 0) {
+            _trafficLightColor.value = 2
+            _trafficLightCountdown.value = 32
+        } else {
+            _trafficLightColor.value = 0
+            _trafficLightCountdown.value = 25
+        }
+        playVoice(id = activeBaseId() + 39, customQuote = "🚦 已为您校准当前路口红绿灯倒计时！", clearQueue = true)
+    }
+
+    fun setTouchingMap(touching: Boolean) {
+        _isTouchingMap.value = touching
+    }
+
+    fun confirmStartNavigation() {
+        _isRoutePreviewing.value = false
+        isRecalculatingRoute = false
+        // 保留已获取的红绿灯坐标，绝不清空！若尚未获取完，用转向点兜底
+        if (routeTrafficSignals.isEmpty()) {
+            val r = _candidateRoutes.value.getOrNull(_selectedRouteIndex.value)
+            if (r != null) {
+                routeTrafficSignals = r.steps.drop(1).dropLast(1)
+                    .filter { !it.instruction.contains("高速") && !it.instruction.contains("高架") }
+                    .map { it.maneuverLocation }
+                _routeTrafficSignalPoints.value = routeTrafficSignals
+            }
+        }
+        announcedStepThresholds.clear()
+        triggerDepartureGreeting()
+    }
+
+    fun setTransitFirstLegUseBike(useBike: Boolean) {
+        if (_transitFirstLegUseBike.value == useBike) return
+        _transitFirstLegUseBike.value = useBike
+        val dest = _destinationCoord.value
+        if (dest != null && _hasActiveNavigation.value && _travelMode.value == NavigationTravelMode.TRANSIT) {
+            startRouteToPlace(_destinationName.value, dest)
+        }
+    }
+
+    fun switchTransitToDirectMode(mode: NavigationTravelMode) {
+        _transitFirstLegUseBike.value = false
+        setTravelMode(mode)
+    }
+
+    fun stopNavigation() {
+        _hasActiveNavigation.value = false
+        _isRoutePreviewing.value = false
+        _activeRoutePoints.value = emptyList()
+        routeTrafficSignals = emptyList()
+        _routeTrafficSignalPoints.value = emptyList()
+        _transitSegments.value = emptyList()
+        _candidateRoutes.value = emptyList()
+        _destinationCoord.value = null
+        _destinationName.value = "目的地"
+        _currentStepInstruction.value = "準備OK！出発進行～！"
+        _remainingRouteDistanceKm.value = 0.0
+        _remainingRouteMinutes.value = 0
+        _isDemoSimulating.value = false
+        _isMapEnlarged.value = false
+        cancelBackgroundNavNotification()
+    }
+
+    fun triggerFastRecenter() {
+        _mapTrackingUser.value = true
+        _recenterTrigger.value += 1
+    }
+
+    fun setMapTrackingUser(tracking: Boolean) {
+        _mapTrackingUser.value = tracking
+    }
+
+    fun triggerZoom(delta: Int) {
+        _zoomCommandTrigger.value = delta
+    }
+
+    fun setMapTileMode(mode: MapTileSourceMode) {
+        _mapTileMode.value = mode
+    }
+
+    fun setVehicleLicensePlate(plate: String) {
+        _vehicleLicensePlate.value = plate
+    }
+
+    fun setVehicleEnergyType(energy: VehicleEnergyType) {
+        _vehicleEnergyType.value = energy
+    }
+
+    fun setVehicleBodyType(body: VehicleBodyType) {
+        _vehicleBodyType.value = body
+    }
+
+    fun toggleDrivingAvoidOption(opt: DrivingAvoidanceOption) {
+        val cur = _drivingAvoidOptions.value.toMutableSet()
+        if (cur.contains(opt)) cur.remove(opt) else cur.add(opt)
+        _drivingAvoidOptions.value = cur
+    }
+
+    private fun startSpriteAnimatorLoop() {
+        val runnable = object : Runnable {
+            override fun run() {
+                animTick += 1
+                stepMascotBehavior()
+                updateAllSpriteFrames()
+                mainHandler.postDelayed(this, 180L)
+            }
+        }
+        mainHandler.post(runnable)
+    }
+
+    private fun startMasterClockLoop() {
+        val runnable = object : Runnable {
+            override fun run() {
+                if (_hasActiveNavigation.value && _currentSpeedKmh.value > 3) {
+                    _drivingSeconds.value += 1
+                }
+
+                val userPt = _userCoordinate.value
+                val nearestSig = routeTrafficSignals.minByOrNull { CoordinateConverter.distanceMeters(userPt, it) }
+                val sigDist = nearestSig?.let { CoordinateConverter.distanceMeters(userPt, it) } ?: 9999.0
+                val curInstr = _currentStepInstruction.value
+                val isHwy = curInstr.contains("高速") || curInstr.contains("高架") || curInstr.contains("匝道")
+                if (!_hasActiveNavigation.value || isHwy || (sigDist > 380.0 && _distanceToNextStepMeters.value > 380)) {
+                    _trafficLightIsHighwayNonStop.value = true
+                    _trafficLightColor.value = 2
+                    _trafficLightCountdown.value = 99
+                } else {
+                    _trafficLightIsHighwayNonStop.value = false
+                    val seed = nearestSig?.let { kotlin.math.abs((it.latitude * 10000 + it.longitude * 10000).toInt()) } ?: 0
+                    val nowSec = (System.currentTimeMillis() / 1000L).toInt() + trafficLightCalibrationOffset + seed
+                    val secInCycle = ((nowSec % 60) + 60) % 60
+                    when {
+                        secInCycle < 32 -> {
+                            _trafficLightColor.value = 2
+                            _trafficLightCountdown.value = 32 - secInCycle
+                        }
+                        secInCycle < 35 -> {
+                            _trafficLightColor.value = 1
+                            _trafficLightCountdown.value = 35 - secInCycle
+                        }
+                        else -> {
+                            _trafficLightColor.value = 0
+                            _trafficLightCountdown.value = 60 - secInCycle
+                        }
+                    }
+                }
+
+                if (_isCruiseModeActive.value) {
+                    if (_cruiseRemainingSeconds.value > 1) {
+                        _cruiseRemainingSeconds.value -= 1
+                    } else {
+                        _cruiseRemainingSeconds.value = _cruiseIntervalMinutes.value * 60
+                        playRandomCruiseVoice()
+                    }
+                }
+
+                if (_isDemoSimulating.value && _drivingSeconds.value % 7 == 0) {
+                    advanceDemoSimulationStep()
+                }
+
+                mainHandler.postDelayed(this, 1000L)
+            }
+        }
+        mainHandler.postDelayed(runnable, 1000L)
+    }
+
+    private fun stepMascotBehavior() {
+        if (_isDraggingMascot.value) {
+            if (animTick - dragLastActiveTick > 40) {
+                _isDraggingMascot.value = false
+                _draggedMemberId.value = null
+            } else {
+                return
+            }
+        }
+        if (_currentSpeedKmh.value > _speedLimitKmh.value) {
+            _mascotAction.value = MascotActionState.PANIC
+            return
+        }
+        val act = _mascotAction.value
+        if (act == MascotActionState.WALK_LEFT) {
+            _mascotOffsetX.value -= 4.5f
+            if (_mascotOffsetX.value < -65f) _mascotAction.value = MascotActionState.WALK_RIGHT
+        } else if (act == MascotActionState.WALK_RIGHT) {
+            _mascotOffsetX.value += 4.5f
+            if (_mascotOffsetX.value > 65f) _mascotAction.value = MascotActionState.WALK_LEFT
+        }
+    }
+
+    fun markDragActive(memberId: Int? = null) {
+        dragLastActiveTick = animTick
+        val wasDragging = _isDraggingMascot.value && _draggedMemberId.value == memberId
+        _isDraggingMascot.value = true
+        _draggedMemberId.value = memberId
+        updateAllSpriteFrames()
+        if (!wasDragging) {
+            val target = memberId?.let { id -> CharacterFilter.fiveIndividuals.firstOrNull { it.charId == id } }
+            playMascotVoice(target)
+        }
+    }
+
+    fun finishDraggingMascot(memberId: Int? = null, dropX: Float = 0f, dropY: Float = 0f) {
+        val randomPool = listOf(MascotActionState.IDLE, MascotActionState.WALK_RIGHT, MascotActionState.SPECIAL)
+        val chosenAction = randomPool.random()
+        _isDraggingMascot.value = false
+        _draggedMemberId.value = null
+
+        if (_selectedCharacter.value == CharacterFilter.ALL && memberId != null) {
+            val posMap = _memberPositions.value.toMutableMap()
+            posMap[memberId] = Pair(dropX, dropY)
+            _memberPositions.value = posMap
+            if (_mascotAction.value == MascotActionState.TEA_CAKE) {
+                _unseatedTeaMemberIds.value = _unseatedTeaMemberIds.value + memberId
+            }
+            val actMap = _memberSpecificActions.value.toMutableMap()
+            actMap[memberId] = chosenAction
+            _memberSpecificActions.value = actMap
+        } else {
+            _mascotOffsetX.value = dropX
+            _mascotOffsetY.value = dropY
+            _mascotAction.value = chosenAction
+        }
+        updateAllSpriteFrames()
+    }
+
+    private fun updateAllSpriteFrames() {
+        if (!assetDecryptor.isInitialized) return
+        val newFrames = HashMap<Int, Bitmap>()
+        val isPlay = _isPlaying.value
+        val dragging = _isDraggingMascot.value
+        val draggedId = _draggedMemberId.value
+        val specActions = _memberSpecificActions.value
+        val unseatedIds = _unseatedTeaMemberIds.value
+
+        for (member in CharacterFilter.fiveIndividuals) {
+            val phaseTick = animTick + (member.charId * 3)
+            val memberAction: MascotActionState = when {
+                dragging && (draggedId == null || draggedId == member.charId) -> MascotActionState.GRABBED
+                _selectedCharacter.value == CharacterFilter.ALL -> {
+                    specActions[member.charId]
+                        ?: if (unseatedIds.contains(member.charId)) MascotActionState.IDLE
+                        else if (_hasActiveNavigation.value && _currentSpeedKmh.value > 3) MascotActionState.WALK_RIGHT
+                        else _mascotAction.value
+                }
+                _hasActiveNavigation.value && _currentSpeedKmh.value > 3 -> MascotActionState.WALK_RIGHT
+                else -> _mascotAction.value
+            }
+            val bmp = assetDecryptor.sliceMascotFrame(member, memberAction, phaseTick, isPlay)
+            if (bmp != null) {
+                newFrames[member.charId] = bmp
+                if (member == _selectedCharacter.value) {
+                    _currentSpriteFrame.value = bmp
+                }
+            }
+        }
+        _allMemberFrames.value = newFrames
+
+        if (_selectedCharacter.value == CharacterFilter.ALL) {
+            if (animTick >= nextAllMemberSwitchTick && !isPlay && !dragging) {
+                val others = CharacterFilter.fiveIndividuals.filter { it != _activeAllMemberChar.value }
+                _activeAllMemberChar.value = others.random()
+                nextAllMemberSwitchTick = animTick + Random.nextInt(46, 138)
+                refreshThemeBackground()
+            }
+            val activeCharId = if (dragging && draggedId != null) draggedId else _activeAllMemberChar.value.charId
+            _currentSpriteFrame.value = newFrames[activeCharId] ?: newFrames[1]
+        }
+
+        // Update Tea Party composited frame (excluding any lifted/unseated members!)
+        val seatedIds = if (_selectedCharacter.value == CharacterFilter.ALL) {
+            val base = setOf(1, 2, 3, 4, 5) - unseatedIds
+            if (dragging && draggedId != null) base - draggedId else base
+        } else {
+            if (dragging) emptySet() else setOf(_selectedCharacter.value.charId)
+        }
+        _teaPartyCompositedFrame.value = assetDecryptor.renderTeaPartySceneFrame(seatedIds, animTick / 2)
+
+        walkStepFrame = (animTick / 2) % 2
+        val camHeading = if (_cameraMode.value == NavigationCameraMode.HEADING_UP) _headingDegrees.value else 0.0
+        val isMoving = (_currentSpeedKmh.value > 2 || _isDemoSimulating.value)
+        _currentNavArrowBitmap.value = assetDecryptor.getRM500NavigationArrowFrame(
+            selectedChar = _selectedCharacter.value,
+            activeAllChar = _activeAllMemberChar.value,
+            outfit = _arrowOutfit.value,
+            travelMode = _travelMode.value,
+            walkStep = walkStepFrame,
+            headingDeg = _headingDegrees.value,
+            cameraHeadingDeg = camHeading,
+            isMoving = isMoving
+        )
+    }
+
+    fun refreshThemeBackground() {
+        val eff = if (_selectedCharacter.value == CharacterFilter.ALL) _activeAllMemberChar.value else _selectedCharacter.value
+        val bgName = when (eff) {
+            CharacterFilter.YUI, CharacterFilter.ALL -> "rm_bg_yui"
+            CharacterFilter.MIO -> "rm_bg_mio"
+            CharacterFilter.RITSU -> "rm_bg_ritsu"
+            CharacterFilter.MUGI -> "rm_bg_mugi"
+            CharacterFilter.AZUSA -> "rm_bg_azusa"
+        }
+        _themeBackgroundBitmap.value = assetDecryptor.getSpriteBitmap(bgName)
+    }
+
+    fun setLanguage(lang: AppLanguage) { _language.value = lang }
+    fun toggleMapMode() { val nv = !_showMapMode.value; _showMapMode.value = nv; cockpitPrefs.edit().putBoolean("show_map_mode", nv).apply() }
+    fun setMapEnlarged(enlarged: Boolean) { _isMapEnlarged.value = enlarged }
+    fun toggleHUDMirror() { _isHUDMirrored.value = !_isHUDMirrored.value }
+
+    fun setMascotPose(pose: MascotActionState) {
+        _isDraggingMascot.value = false
+        _draggedMemberId.value = null
+        _memberSpecificActions.value = emptyMap()
+        if (pose == MascotActionState.TEA_CAKE) {
+            _unseatedTeaMemberIds.value = emptySet()
+            _memberPositions.value = emptyMap()
+            _mascotOffsetX.value = 0f
+            _mascotOffsetY.value = 0f
+        }
+        _mascotAction.value = pose
+        updateAllSpriteFrames()
+        if (pose == MascotActionState.TEA_CAKE) {
+            triggerTeaTimeReminder()
+        } else {
+            playMascotVoice(null)
+        }
+    }
+
+    fun resetPositions() {
+        _isDraggingMascot.value = false
+        _draggedMemberId.value = null
+        _mascotOffsetX.value = 0f
+        _mascotOffsetY.value = 0f
+        _memberPositions.value = emptyMap()
+        _unseatedTeaMemberIds.value = emptySet()
+        _memberSpecificActions.value = emptyMap()
+        updateAllSpriteFrames()
+    }
+
+    fun selectCharacter(char: CharacterFilter) {
+        _selectedCharacter.value = char
+        cockpitPrefs.edit().putInt("stage_char_id", char.charId).apply()
+        if (char == CharacterFilter.ALL) {
+            _mascotAction.value = MascotActionState.TEA_CAKE
+        }
+        _mascotOffsetX.value = 0f
+        refreshThemeBackground()
+        updateAllSpriteFrames()
+        playMascotVoice(char)
+    }
+
+    fun setSpeedLimit(limit: Int) {
+        _speedLimitKmh.value = limit
+        triggerSpeedLimitPrompt()
+    }
+
+    fun setTravelMode(mode: NavigationTravelMode) {
+        _travelMode.value = mode
+        _speedLimitKmh.value = mode.defaultSpeedLimit
+        val base = activeBaseId()
+        val msg = "[${mode.title(_language.value)}] モード切替完了！制限速度: ${mode.defaultSpeedLimit} km/h"
+        playVoice(base + 39, msg)
+        // Recalculate active route if destination exists
+        _destinationCoord.value?.let { dest ->
+            startRouteToPlace(_destinationName.value, dest)
+        }
+    }
+
+    fun toggleCameraMode() {
+        _cameraMode.value = if (_cameraMode.value == NavigationCameraMode.HEADING_UP) {
+            NavigationCameraMode.NORTH_UP
+        } else {
+            NavigationCameraMode.HEADING_UP
+        }
+    }
+
+    fun cycleNextArrowOutfit() {
+        val all = RM500ArrowOutfit.values()
+        _arrowOutfit.value = all[(_arrowOutfit.value.ordinal + 1) % all.size]
+        triggerCharacterTap(null)
+    }
+
+    fun selectArrowOutfit(outfit: RM500ArrowOutfit) {
+        _arrowOutfit.value = outfit
+        triggerCharacterTap(null)
+    }
+
+    fun toggleCruiseMode() {
+        _isCruiseModeActive.value = !_isCruiseModeActive.value
+        if (_isCruiseModeActive.value) {
+            _cruiseRemainingSeconds.value = _cruiseIntervalMinutes.value * 60
+            playRandomCruiseVoice()
+        }
+    }
+
+    fun setCruiseInterval(mins: Int) {
+        _cruiseIntervalMinutes.value = mins
+        _cruiseRemainingSeconds.value = mins * 60
+    }
+
+    private fun playRandomCruiseVoice() {
+        val base = activeBaseId()
+        val offsets = listOf(1, 5, 12, 28, 39, 67, 73, 84, 94)
+        playVoice(base + offsets.random(), "🚗 巡航陪伴播报 · 注意保持安全车距哦♪")
+    }
+
+    fun triggerCharacterTap(member: CharacterFilter? = null) {
+        _mascotAction.value = MascotActionState.SPECIAL
+        val target = member ?: if (_selectedCharacter.value == CharacterFilter.ALL) _activeAllMemberChar.value else _selectedCharacter.value
+        playMascotVoice(target)
+    }
+
+    fun triggerDepartureGreeting() {
+        _mascotAction.value = MascotActionState.SPECIAL
+        val base = activeBaseId()
+        val offsets = if (_selectedCharacter.value == CharacterFilter.ALL) listOf(135, 142) else listOf(39, 87, 94)
+        val msg = when (_language.value) {
+            AppLanguage.ZH_HANS -> "ルート案内を始めるよ！出発進行～！(开始路线引导，出发咯！)"
+            AppLanguage.ZH_HANT -> "ルート案内を始めるよ！出発進行～！(開始路線引導，出發囉！)"
+            AppLanguage.EN -> "Starting route guidance! Let's roll!"
+        }
+        playVoice(base + offsets.random(), msg)
+    }
+
+    fun triggerBanter() {
+        _mascotAction.value = MascotActionState.SPECIAL
+        val base = activeBaseId()
+        val banterOffsets = listOf(67, 68, 69, 70, 73, 84, 85, 86, 87, 91, 94, 95, 115, 116, 118, 121, 132, 135, 140, 142, 143)
+        val chosenId = if (Random.nextInt(5) == 0) (1112..1122).random() else (base + banterOffsets.random())
+        val msg = when (_language.value) {
+            AppLanguage.ZH_HANS -> "【放課後掛け合い】轻音部多人互动对话彩蛋♪"
+            AppLanguage.ZH_HANT -> "【放課後掛け合い】輕音部多人互動對話彩蛋♪"
+            AppLanguage.EN -> "[HTT Banter] K-ON! Multi-Character Dialogue Event ♪"
+        }
+        playVoice(chosenId, msg)
+    }
+
+    fun triggerTeaTimeReminder() {
+        _mascotAction.value = MascotActionState.TEA_CAKE
+        val base = activeBaseId()
+        val offset = listOf(73, 121).random()
+        val msg = when (_language.value) {
+            AppLanguage.ZH_HANS -> "🍰 疲れてるなら休憩しよう♪ (放课后下午茶时间，吃块蛋糕休息一下吧！)"
+            AppLanguage.ZH_HANT -> "🍰 疲れてるなら休憩しよう♪ (放學後下午茶時間，吃塊蛋糕休息一下吧！)"
+            AppLanguage.EN -> "🍰 Tired from driving? Let's take a Tea & Cake break ♪"
+        }
+        playVoice(base + offset, msg)
+    }
+
+    fun triggerBirthdaySpecialVoice() {
+        _mascotAction.value = MascotActionState.SPECIAL
+        val chosenId = (1112..1122).random()
+        val msg = when (_language.value) {
+            AppLanguage.ZH_HANS -> "🎂 【RM-500HTT 生日与全员纪念特典】放课后茶会特别祝福原声♪"
+            AppLanguage.ZH_HANT -> "🎂 【RM-500HTT 生日與全員紀念特典】放學後茶會特別祝福原聲♪"
+            AppLanguage.EN -> "🎂 [RM-500HTT Special Event] K-ON! Birthday & Celebration Voice ♪"
+        }
+        playVoice(chosenId, msg)
+    }
+
+    fun triggerGPSSignalAlert() {
+        val base = activeBaseId()
+        val offset = if (_selectedCharacter.value == CharacterFilter.ALL) 140 else listOf(44, 92, 140).random()
+        val msg = when (_language.value) {
+            AppLanguage.ZH_HANS -> "📡 えっと、GPS信号が… (GPS信号状态播报，请检查卫星接收！)"
+            AppLanguage.ZH_HANT -> "📡 えっと、GPS信号が… (GPS訊號狀態播報，請檢查衛星接收！)"
+            AppLanguage.EN -> "📡 Checking GPS satellite signal reception...!"
+        }
+        playVoice(base + offset, msg)
+    }
+
+    fun triggerSpeedLimitPrompt() {
+        val base = activeBaseId()
+        val msg = "⚠️ 制限速度は ${_speedLimitKmh.value} km/h です！安全運転でいこう♪"
+        playVoice(base + 42, msg)
+    }
+
+    fun toggleDemoSimulation() {
+        if (_isDemoSimulating.value) stopDemoSimulation() else startDemoSimulation()
+    }
+
+    fun startDemoSimulation() {
+        _isDemoSimulating.value = true
+        _hasActiveNavigation.value = true
+        if (_activeRoutePoints.value.isEmpty()) {
+            val start = _userCoordinate.value
+            val dest = LatLng(start.latitude + 0.015, start.longitude + 0.018)
+            _destinationName.value = "模拟巡航路线"
+            _destinationCoord.value = dest
+            startRouteToPlace("模拟巡航路线", dest)
+        }
+        val simSpeed = when (_travelMode.value) {
+            NavigationTravelMode.DRIVING -> 52
+            NavigationTravelMode.EBIKE -> 18
+            NavigationTravelMode.WALKING -> 5
+            NavigationTravelMode.TRANSIT -> 34
+        }
+        _currentSpeedKmh.value = simSpeed
+        if (_maxSpeedKmh.value < simSpeed) _maxSpeedKmh.value = simSpeed
+        demoStepCounter = 0
+    }
+
+    fun stopDemoSimulation() {
+        _isDemoSimulating.value = false
+        _currentSpeedKmh.value = 0
+        if (_destinationCoord.value == null || _destinationName.value == "模拟巡航路线") {
+            _hasActiveNavigation.value = false
+            _activeRoutePoints.value = emptyList()
+            _routeTrafficSignalPoints.value = emptyList()
+            _currentStepInstruction.value = "导航已结束 · 放课后茶会伴侣待机中"
+        }
+        stopAudio()
+    }
+
+    private fun advanceDemoSimulationStep() {
+        demoStepCounter += 1
+        val b = activeBaseId()
+        val pts = _activeRoutePoints.value
+        val mode = _travelMode.value
+        val simSpeed = when (mode) {
+            NavigationTravelMode.DRIVING -> Random.nextInt(44, 68)
+            NavigationTravelMode.EBIKE -> Random.nextInt(15, 22)
+            NavigationTravelMode.WALKING -> Random.nextInt(4, 6)
+            NavigationTravelMode.TRANSIT -> Random.nextInt(24, 46)
+        }
+        _currentSpeedKmh.value = simSpeed
+        if (simSpeed > _maxSpeedKmh.value) _maxSpeedKmh.value = simSpeed
+
+        if (pts.size >= 2) {
+            val totalSteps = 20
+            val frac = (demoStepCounter.coerceAtMost(totalSteps)).toDouble() / totalSteps.toDouble()
+            val idx = (frac * (pts.size - 1)).toInt().coerceIn(0, pts.lastIndex)
+            val nextPt = pts[idx]
+            val stepMeters = CoordinateConverter.distanceMeters(_userCoordinate.value, nextPt)
+            _headingDegrees.value = CoordinateConverter.bearingDegrees(_userCoordinate.value, nextPt)
+            _userCoordinate.value = nextPt
+            _tripDistanceKm.value += (stepMeters / 1000.0).coerceAtLeast(0.05)
+            updateAndroidNavigationProgress(nextPt)
+            if (idx >= pts.lastIndex || !_hasActiveNavigation.value) {
+                enqueueVoiceCombo(listOf(Pair(b + 37, "🎉 目的地周辺に到着したよ！"), Pair(b + 38, "✨ お疲れ様♪")))
+                stopDemoSimulation()
+            } else if (demoStepCounter % 4 == 1) {
+                enqueueVoiceCombo(listOf(Pair(b + 13, "📍 およそ 300m先"), Pair(b + 18, "⬆️ そのまま道なりだよ！")))
+            }
+        } else {
+            _tripDistanceKm.value += 0.12
+            if (demoStepCounter % 4 == 0) {
+                playVoice(b + 12, "📍 およそ 300m先 直進だよ♪")
+            }
+        }
+    }
+
+    private fun enqueueVoiceCombo(items: List<Pair<Int, String>>) {
+        if (items.isEmpty()) return
+        voiceQueue.clear()
+        for (i in 1 until items.size) voiceQueue.add(items[i])
+        playVoice(items[0].first, items[0].second, clearQueue = false)
+    }
+
+    fun activeBaseId(): Int {
+        return if (_selectedCharacter.value == CharacterFilter.ALL) {
+            CharacterFilter.fiveIndividuals.random().navBaseId
+        } else {
+            _selectedCharacter.value.navBaseId
+        }
+    }
+
+    fun characterForVoiceId(id: Int): CharacterFilter = when (id) {
+        in 157..300, in 877..923, 1112 -> CharacterFilter.YUI
+        in 301..444, in 924..970, 1113 -> CharacterFilter.MIO
+        in 445..588, in 971..1017, 1114 -> CharacterFilter.RITSU
+        in 589..732, in 1018..1064, 1115 -> CharacterFilter.MUGI
+        in 733..876, in 1065..1111, 1116 -> CharacterFilter.AZUSA
+        else -> CharacterFilter.ALL
+    }
+
+    fun playVoice(id: Int, customQuote: String? = null, clearQueue: Boolean = true) {
+        if (!isAppInForeground && !_hasActiveNavigation.value && !_isCruiseModeActive.value) return
+        if (clearQueue) voiceQueue.clear()
+        val safeId = if (id < 157) (157 + (id % 144)) else id
+        val spk = characterForVoiceId(safeId)
+        if (spk != CharacterFilter.ALL) {
+            _activeAllMemberChar.value = spk
+            refreshThemeBackground()
+        }
+        val quote = customQuote ?: "放课后茶会原版导航语音播报中♪"
+        _currentPlayingId.value = safeId
+        _currentSpeechBubble.value = "[${spk.displayName(_language.value)}] $quote (#$safeId)"
+
+        // 中文导航转弯/偏航/到达指令优先用已配置的云端 CosyVoice2 / Sherpa 轻音语音清晰读出
+        val isCnNavPrompt = customQuote != null && (
+            customQuote.contains("前方") || customQuote.contains("右转") || customQuote.contains("左转") ||
+            customQuote.contains("调头") || customQuote.contains("偏离") || customQuote.contains("到达") ||
+            customQuote.contains("红绿灯")
+        )
+        val llm = try { HTTNaviApp.instance.localLLMManager } catch (_: Exception) { null }
+        if (isCnNavPrompt && llm != null && (llm.effectiveCloudTtsEndpoint().isNotBlank() || llm.activeVoicePackName.value.isNotBlank())) {
+            val cleanText = customQuote!!.replace(Regex("[📍↪️🎉🔄🚦✨]"), "").trim()
+            llm.speakPartyLine(cleanText)
+            return
+        }
+
+        val audioBytes = assetDecryptor.decryptVoiceChunk(safeId)
+        if (audioBytes != null) {
+            playAudioData(audioBytes)
+        } else if (isCnNavPrompt && llm != null) {
+            llm.speakPartyLine(customQuote!!.replace(Regex("[📍↪️🎉🔄🚦✨]"), "").trim())
+        }
+    }
+
+    fun playMascotVoice(character: CharacterFilter? = null) {
+        if (!isAppInForeground && !_hasActiveNavigation.value && !_isCruiseModeActive.value) return
+        voiceQueue.clear()
+        val target = character ?: if (_selectedCharacter.value == CharacterFilter.ALL) _activeAllMemberChar.value else _selectedCharacter.value
+        val entries = if (target == CharacterFilter.ALL) {
+            assetDecryptor.mascotVoiceEntries
+        } else {
+            assetDecryptor.mascotVoiceEntries.filter { it.charId == target.charId }
+        }
+
+        if (entries.isEmpty()) {
+            playVoice(target.navBaseId + 39)
+            return
+        }
+        val chosen = entries.random()
+        val audioBytes = assetDecryptor.decryptMascotVoice(chosen) ?: return
+        val speakerChar = CharacterFilter.fiveIndividuals.find { it.charId == chosen.charId } ?: CharacterFilter.YUI
+        _activeAllMemberChar.value = speakerChar
+        refreshThemeBackground()
+
+        val quote = when (chosen.charId) {
+            1 -> "うんたん♪ 今日も楽しくドライブしようね！(平泽唯桌宠原声)"
+            2 -> "もう、急に触るなよ…安全運転で行こう！(秋山澪桌宠原声)"
+            3 -> "よっしゃー！ノリノリで出発だぜ～！(田井中律桌宠原声)"
+            4 -> "ふふっ、紅茶とケーキを用意しましたよ♪ (琴吹紬桌宠原声)"
+            else -> "先輩！ちゃんと前を見て運転してくださいね！(中野梓桌宠原声)"
+        }
+        _currentSpeechBubble.value = "[${speakerChar.displayName(_language.value)}] $quote"
+        playAudioData(audioBytes)
+    }
+
+    fun stopAudio() {
+        voiceQueue.clear()
+        try { mediaPlayer?.stop() } catch (_: Exception) {}
+        _isPlaying.value = false
+        _currentPlayingId.value = null
+        HTTNaviApp.instance.musicManager.duckForVoice(false)
+    }
+
+    private fun playAudioData(audioBytes: ByteArray) {
+        mainHandler.post {
+            try {
+                requestAudioFocus()
+                HTTNaviApp.instance.musicManager.duckForVoice(true)
+
+                val tempFile = File.createTempFile("htt_voice_", ".mp3", context.cacheDir)
+                FileOutputStream(tempFile).use { it.write(audioBytes) }
+
+                try { mediaPlayer?.stop() } catch (_: Exception) {}
+                try { mediaPlayer?.release() } catch (_: Exception) {}
+                mediaPlayer = MediaPlayer().apply {
+                    setDataSource(tempFile.absolutePath)
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    setOnCompletionListener {
+                        try { tempFile.delete() } catch (_: Exception) {}
+                        if (voiceQueue.isNotEmpty()) {
+                            val next = voiceQueue.removeAt(0)
+                            playVoice(next.first, next.second, clearQueue = false)
+                        } else {
+                            _isPlaying.value = false
+                            _currentPlayingId.value = null
+                            HTTNaviApp.instance.musicManager.duckForVoice(false)
+                        }
+                    }
+                    setOnErrorListener { _, _, _ ->
+                        try { tempFile.delete() } catch (_: Exception) {}
+                        _isPlaying.value = false
+                        HTTNaviApp.instance.musicManager.duckForVoice(false)
+                        true
+                    }
+                    prepare()
+                    start()
+                }
+                _isPlaying.value = true
+            } catch (e: Exception) {
+                Log.e(TAG, "Error playing voice audio", e)
+                _isPlaying.value = false
+                HTTNaviApp.instance.musicManager.duckForVoice(false)
+            }
+        }
+    }
+
+    private fun requestAudioFocus() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .build()
+            audioManager.requestAudioFocus(req)
+        }
+    }
+}
