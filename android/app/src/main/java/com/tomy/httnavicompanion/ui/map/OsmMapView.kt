@@ -366,6 +366,7 @@ fun OsmMapView(
             }
 
             // 5.5 Sync Convoy Teammate Markers
+            val convoyTick = KOnConvoyManager.members.size + (if (KOnConvoyManager.isConnected) 1 else 0)
             convoyMarkersHolder.forEach { mapView.overlays.remove(it) }
             convoyMarkersHolder.clear()
             if (KOnConvoyManager.isConnected) {

@@ -480,8 +480,8 @@ object KOnConvoyManager {
     val members = mutableStateMapOf<String, KOnConvoyMember>()
 
     private var ws: WebSocket? = null
-    private val myId = UUID.randomUUID().toString().take(8)
-    private val client = OkHttpClient()
+    private val myId = "convoy_" + UUID.randomUUID().toString().take(8)
+    private val client = OkHttpClient.Builder().pingInterval(15, java.util.concurrent.TimeUnit.SECONDS).build()
     private val handler = Handler(Looper.getMainLooper())
     private var heartbeatRunnable: Runnable? = null
 
@@ -500,26 +500,26 @@ object KOnConvoyManager {
                 handler.post {
                     isConnected = true
                     statusText = "✅ 已加入车队 #$num · 地图同步中"
-                    sendPayload(manager, "join", "")
+                    sendPayload(manager, "joinRequest", "")
                     sendPayload(manager, "convoy_pos", "")
                     heartbeatRunnable = object : Runnable {
                         override fun run() {
                             if (isConnected) {
                                 sendPayload(manager, "convoy_pos", "")
-                                handler.postDelayed(this, 4000L)
+                                handler.postDelayed(this, 3500L)
                             }
                         }
                     }
-                    handler.postDelayed(heartbeatRunnable!!, 4000L)
+                    handler.postDelayed(heartbeatRunnable!!, 3500L)
                 }
             }
 
-            override fun onMessage(webSocket: WebSocket, text: String) {
+            private fun handleRawMsg(text: String) {
                 try {
                     val o = JSONObject(text)
-                    val t = o.optString("type")
-                    val sid = o.optString("sender")
-                    if ((t == "convoy_pos" || t == "convoy_shout") && sid.isNotEmpty() && sid != myId) {
+                    val t = o.optString("type").ifBlank { o.optString("kind") }
+                    val sid = o.optString("sender").ifBlank { o.optString("senderPeerName") }
+                    if ((t == "convoy_pos" || t == "convoy_shout" || t == "joinRequest") && sid.isNotEmpty() && sid != myId) {
                         val m = KOnConvoyMember(
                             id = sid,
                             name = o.optString("name", "队友"),
@@ -531,6 +531,7 @@ object KOnConvoyManager {
                         )
                         handler.post {
                             members[sid] = m
+                            if (t == "joinRequest") sendPayload(manager, "convoy_pos", "")
                             if (t == "convoy_shout" && m.msg.isNotEmpty()) {
                                 lastShoutBubble = "📣 ${m.name}：${m.msg}"
                                 statusText = lastShoutBubble
@@ -540,6 +541,9 @@ object KOnConvoyManager {
                     }
                 } catch (_: Exception) {}
             }
+
+            override fun onMessage(webSocket: WebSocket, text: String) = handleRawMsg(text)
+            override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) = handleRawMsg(bytes.utf8())
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 handler.post { isConnected = false; statusText = "⚠️ 车队连接已断开" }
@@ -557,9 +561,12 @@ object KOnConvoyManager {
 
     private fun sendPayload(manager: AudioPlayerManager, type: String, msg: String) {
         val o = JSONObject().apply {
+            put("kind", type)
             put("type", type)
             put("room", "convoy_$roomCode")
             put("roomCode", "convoy_$roomCode")
+            put("senderPeerName", myId)
+            put("senderCharId", manager.selectedCharacter.value.charId)
             put("sender", myId)
             put("name", myNick)
             put("char", manager.selectedCharacter.value.name)
@@ -613,6 +620,11 @@ fun KOnConvoySetupDialog(manager: AudioPlayerManager, onDismiss: () -> Unit) {
                     Text(if (KOnConvoyManager.isConnected) "🚪 退出车队" else "📡 加入车队并在地图显示队友", color = if (KOnConvoyManager.isConnected) Color.White else Color.Black, fontWeight = FontWeight.Black)
                 }
                 if (KOnConvoyManager.isConnected) {
+                    Button(
+                        onClick = { manager.setMapEnlarged(true); onDismiss() },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("🗺️ 查看同行地图（实时定位队友）", color = Color.White, fontWeight = FontWeight.Black) }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(value = shoutText, onValueChange = { shoutText = it }, label = { Text("对讲机喊话") }, singleLine = true, modifier = Modifier.weight(1f))
                         Button(onClick = { KOnConvoyManager.sendShout(manager, shoutText); shoutText = "" }) { Text("🎙️ 发送") }
@@ -661,7 +673,7 @@ fun KOnCreativeHubDialog(manager: AudioPlayerManager, onDismiss: () -> Unit) {
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     when (selectedTab) {
                         0 -> KOnPilgrimageTab(manager, onDismiss)
-                        1 -> KOnConvoyTab(manager)
+                        1 -> KOnConvoyTab(manager, onDismiss)
                         2 -> KOnRehearsalTab()
                         3 -> KOnJournalTab(manager)
                         else -> KOnFoodBoxTab(manager, onDismiss)
@@ -723,7 +735,7 @@ private fun KOnPilgrimageTab(manager: AudioPlayerManager, onDismiss: () -> Unit)
 }
 
 @Composable
-private fun KOnConvoyTab(manager: AudioPlayerManager) {
+private fun KOnConvoyTab(manager: AudioPlayerManager, onDismiss: () -> Unit) {
     val context = LocalContext.current
     var shoutText by remember { mutableStateOf("") }
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -745,6 +757,11 @@ private fun KOnConvoyTab(manager: AudioPlayerManager) {
         ) { Text(if (KOnConvoyManager.isConnected) "🚪 退出车队" else "📡 加入车队（地图显示队友）", color = if (KOnConvoyManager.isConnected) Color.White else Color.Black, fontWeight = FontWeight.Black) }
 
         if (KOnConvoyManager.isConnected) {
+            Button(
+                onClick = { manager.setMapEnlarged(true); onDismiss() },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("🗺️ 查看同行地图（实时定位队友）", color = Color.White, fontWeight = FontWeight.Black) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(value = shoutText, onValueChange = { shoutText = it }, label = { Text("对讲机喊话") }, singleLine = true, modifier = Modifier.weight(1f))
                 Button(onClick = { KOnConvoyManager.sendShout(manager, shoutText); shoutText = "" }) { Text("🎙️ 发送") }
