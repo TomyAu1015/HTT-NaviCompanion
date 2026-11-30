@@ -133,7 +133,9 @@ object MapAndRouteEngine {
         val seenNames = HashSet<String>()
 
         fun addUnique(item: PlaceSearchItem) {
-            val key = item.name.lowercase()
+            val latGrid = (item.coordinate.latitude * 2000).toInt()
+            val lonGrid = (item.coordinate.longitude * 2000).toInt()
+            val key = "${item.name.trim().lowercase()}_${latGrid}_${lonGrid}"
             if (seenNames.add(key)) {
                 val distKm = CoordinateConverter.distanceMeters(userLoc, item.coordinate) / 1000.0
                 combined.add(item.copy(distanceKm = distKm))
@@ -212,8 +214,54 @@ object MapAndRouteEngine {
             if (combined.size >= 14) break
         }
 
+        // 2.5 Amap Full POI Search (poiInfo TQUERY — 专门检索街边小店铺、琴行、工作室、小区底商)
+        try {
+            val encoded = URLEncoder.encode(trimmed, "UTF-8")
+            val dLat = 0.22
+            val dLon = 0.25
+            val geoobj = "${gcjUser.longitude - dLon}|${gcjUser.latitude - dLat}|${gcjUser.longitude + dLon}|${gcjUser.latitude + dLat}"
+            val poiUrl = "https://ditu.amap.com/service/poiInfo?query_type=TQUERY&pagesize=20&pagenum=1&qii=true&cluster_state=5&need_utd=true&utd_sceneid=1000&div=PC1000&addr_poi_merge=true&is_classify=true&zoom=14&keywords=$encoded&geoobj=${URLEncoder.encode(geoobj, "UTF-8")}"
+            val conn = (URL(poiUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 3500
+                readTimeout = 3500
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36")
+                setRequestProperty("Referer", "https://ditu.amap.com/")
+            }
+            if (conn.responseCode == 200) {
+                val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                val root = JSONObject(body)
+                val poiList = root.optJSONObject("data")?.optJSONArray("poi_list")
+                if (poiList != null) {
+                    for (i in 0 until poiList.length()) {
+                        val poi = poiList.getJSONObject(i)
+                        val name = poi.optString("name", "").trim()
+                        val gcjLon = poi.optString("longitude", "").toDoubleOrNull()
+                        val gcjLat = poi.optString("latitude", "").toDoubleOrNull()
+                        val addr = poi.optString("address", "").trim()
+                        val city = poi.optString("cityname", "").trim()
+                        val disp = listOf(city, addr).filter { it.isNotBlank() }.joinToString(" · ")
+                        if (name.isNotBlank() && gcjLat != null && gcjLon != null && gcjLat > 1.0 && gcjLon > 70.0) {
+                            val wgs = CoordinateConverter.gcj02ToWGS84(LatLng(gcjLat, gcjLon))
+                            addUnique(
+                                PlaceSearchItem(
+                                    name = name,
+                                    address = disp.ifBlank { "高德全量商户" },
+                                    distanceKm = 0.0,
+                                    coordinate = wgs,
+                                    category = "高德商户"
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            conn.disconnect()
+        } catch (e: Exception) {
+            Log.w(TAG, "Amap poiInfo fallback: ${e.message}")
+        }
+
         // 3. Android Built-in Geocoder (System level geocoding)
-        if (combined.size < 5) {
+        if (combined.count { it.distanceKm <= 50.0 } < 8) {
             try {
                 if (Geocoder.isPresent()) {
                     val geocoder = Geocoder(context, Locale.CHINA)
@@ -318,7 +366,13 @@ object MapAndRouteEngine {
             } catch (_: Exception) {}
         }
 
-        return combined.sortedBy { it.distanceKm }
+        return combined.sortedWith(
+            compareBy<PlaceSearchItem>(
+                { if (it.distanceKm <= 50.0) 0 else 1 },
+                { if (it.name.contains(trimmed, ignoreCase = true)) 0 else 1 },
+                { it.distanceKm }
+            )
+        ).take(30)
     }
 
     fun reverseGeocode(context: Context, coord: LatLng): ReverseGeocodeResult {

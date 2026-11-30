@@ -1179,6 +1179,8 @@ class AudioPlayerManager(
         _hasActiveNavigation.value = false
         _isRoutePreviewing.value = false
         _activeRoutePoints.value = emptyList()
+        routeTrafficSignals = emptyList()
+        _routeTrafficSignalPoints.value = emptyList()
         _transitSegments.value = emptyList()
         _candidateRoutes.value = emptyList()
         _destinationCoord.value = null
