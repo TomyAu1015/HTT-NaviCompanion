@@ -386,7 +386,8 @@ final class KOnConvoyManager: ObservableObject {
 
     private var wsTask: URLSessionWebSocketTask? = nil
     private var heartbeatTimer: Timer? = nil
-    private let myId = UUID().uuidString.prefix(8).description
+    private var pingTimer: Timer? = nil
+    private let myId = "convoy_" + UUID().uuidString.prefix(8).description
 
     var isValidRoomCode: Bool {
         if let n = Int(roomCode.trimmingCharacters(in: .whitespaces)), (1...99999).contains(n) {
@@ -408,18 +409,35 @@ final class KOnConvoyManager: ObservableObject {
         wsTask = ws
         ws.resume()
         isConnected = true
-        statusText = "✅ 已加入车队 #\(num) · 地图同步中"
-        sendPayload("join")
-        sendPayload("convoy_pos")
+        statusText = "🌐 正在连接车队 #\(num)..."
         receiveLoop(ws)
-        heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 4.0, repeats: true) { [weak self] _ in
+
+        // 按 azusa.online/ddz 协议：先发 kind=joinRequest 注册房间，再发坐标包
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self = self, self.isConnected else { return }
+            self.sendPayload("joinRequest")
+            self.sendPayload("convoy_pos")
+            self.statusText = "✅ 已加入车队 #\(num) · 地图同步中"
+        }
+
+        let hb = Timer(timeInterval: 3.5, repeats: true) { [weak self] _ in
             self?.sendPayload("convoy_pos")
         }
+        RunLoop.main.add(hb, forMode: .common)
+        heartbeatTimer = hb
+
+        let pt = Timer(timeInterval: 15.0, repeats: true) { [weak self] _ in
+            self?.wsTask?.sendPing { _ in }
+        }
+        RunLoop.main.add(pt, forMode: .common)
+        pingTimer = pt
     }
 
     func leaveRoom() {
         heartbeatTimer?.invalidate()
         heartbeatTimer = nil
+        pingTimer?.invalidate()
+        pingTimer = nil
         wsTask?.cancel(with: .goingAway, reason: nil)
         wsTask = nil
         isConnected = false
@@ -435,13 +453,16 @@ final class KOnConvoyManager: ObservableObject {
         statusText = lastShoutBubble
     }
 
-    private func sendPayload(_ type: String, msg: String = "") {
+    private func sendPayload(_ kindName: String, msg: String = "") {
         guard let ws = wsTask else { return }
         let mgr = AudioPlayerManager.shared
         let dict: [String: Any] = [
-            "type": type,
+            "kind": kindName,
+            "type": kindName,
             "room": "convoy_\(roomCode)",
             "roomCode": "convoy_\(roomCode)",
+            "senderPeerName": myId,
+            "senderCharId": mgr.selectedCharacter.charId,
             "sender": myId,
             "name": myNick,
             "char": mgr.selectedCharacter.rawValue,
@@ -460,12 +481,14 @@ final class KOnConvoyManager: ObservableObject {
             guard let self = self else { return }
             switch result {
             case .success(let message):
-                if case .string(let txt) = message,
-                   let d = txt.data(using: .utf8),
+                var rawData: Data? = nil
+                if case .data(let d) = message { rawData = d }
+                else if case .string(let txt) = message { rawData = txt.data(using: .utf8) }
+                if let d = rawData,
                    let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
-                    let t = o["type"] as? String ?? ""
-                    let sid = o["sender"] as? String ?? ""
-                    if (t == "convoy_pos" || t == "convoy_shout"), !sid.isEmpty, sid != self.myId {
+                    let t = (o["type"] as? String) ?? (o["kind"] as? String) ?? ""
+                    let sid = (o["sender"] as? String) ?? (o["senderPeerName"] as? String) ?? ""
+                    if (t == "convoy_pos" || t == "convoy_shout" || t == "joinRequest"), !sid.isEmpty, sid != self.myId {
                         let m = KOnConvoyMember(
                             id: sid,
                             name: o["name"] as? String ?? "队友",
@@ -477,6 +500,9 @@ final class KOnConvoyManager: ObservableObject {
                         )
                         DispatchQueue.main.async {
                             self.members[sid] = m
+                            if t == "joinRequest" {
+                                self.sendPayload("convoy_pos")
+                            }
                             if t == "convoy_shout", !m.msg.isEmpty {
                                 self.lastShoutBubble = "📣 \(m.name)：\(m.msg)"
                                 self.statusText = self.lastShoutBubble
@@ -488,8 +514,10 @@ final class KOnConvoyManager: ObservableObject {
                 if self.isConnected { self.receiveLoop(ws) }
             case .failure:
                 DispatchQueue.main.async {
-                    self.isConnected = false
-                    self.statusText = "⚠️ 车队连接已断开"
+                    if self.isConnected {
+                        self.isConnected = false
+                        self.statusText = "⚠️ 车队连接已断开，请重试"
+                    }
                 }
             }
         }
@@ -524,7 +552,25 @@ struct KOnConvoySetupSheetView: View {
                         TextField("我的车队昵称", text: $convoy.myNick).textFieldStyle(RoundedBorderTextFieldStyle())
 
                         Button(action: {
-                            if convoy.isConnected { convoy.leaveRoom() } else { convoy.joinRoom() }
+                            if convoy.isConnected {
+                    Button(action: {
+                        manager.isMapEnlarged = true
+                        onDismiss()
+                    }) {
+                        Text("🗺️ 查看同行地图（实时定位队友）")
+                            .font(.system(size: 14, weight: .heavy)).foregroundColor(.white)
+                            .frame(maxWidth: .infinity).frame(height: 44).background(Color.green.opacity(0.88)).cornerRadius(12)
+                    }
+                            Button(action: {
+                                AudioPlayerManager.shared.isMapEnlarged = true
+                                dismiss()
+                            }) {
+                                Text("🗺️ 查看同行地图（实时定位队友）")
+                                    .font(.system(size: 14, weight: .heavy))
+                                    .foregroundColor(.white)
+                                    .frame(maxWidth: .infinity).frame(height: 44)
+                                    .background(Color.green.opacity(0.88)).cornerRadius(12)
+                            } convoy.leaveRoom() } else { convoy.joinRoom() }
                         }) {
                             Text(convoy.isConnected ? "🚪 退出车队" : "📡 加入车队并在地图显示队友")
                                 .font(.system(size: 14, weight: .heavy))
@@ -607,7 +653,7 @@ struct KOnCreativeHubSheetView: View {
                     Group {
                         switch selectedTab {
                         case 0: KOnPilgrimageRadarSubView(manager: manager, onDismiss: { dismiss() })
-                        case 1: KOnConvoyHubSubView(manager: manager)
+                        case 1: KOnConvoyHubSubView(manager: manager, onDismiss: { dismiss() })
                         case 2: KOnRehearsalStudioSubView()
                         case 3: KOnTravelJournalSubView(manager: manager)
                         default: KOnFoodBlindBoxSubView(manager: manager, onDismiss: { dismiss() })
@@ -714,6 +760,7 @@ private struct KOnPilgrimageRadarSubView: View {
 
 private struct KOnConvoyHubSubView: View {
     @ObservedObject var manager: AudioPlayerManager
+    let onDismiss: () -> Void
     @ObservedObject var convoy = KOnConvoyManager.shared
     @State private var shoutInput: String = ""
     private let httGold = Color(red: 0.98, green: 0.80, blue: 0.28)

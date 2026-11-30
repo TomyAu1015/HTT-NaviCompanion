@@ -185,6 +185,7 @@ class RouteTimeBubbleAnnotation: NSObject, MKAnnotation {
 // MARK: - Native 3D AutoNavi/MapKit Route & 60fps Smooth Tracking View
 struct HTTSmoothMapView: UIViewRepresentable {
     @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject var convoyMgr = KOnConvoyManager.shared
     
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
