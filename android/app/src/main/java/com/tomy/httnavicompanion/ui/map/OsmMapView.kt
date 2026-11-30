@@ -79,6 +79,8 @@ fun OsmMapView(
     val routePoints by manager.activeRoutePoints.collectAsState()
     val transitSegments by manager.transitSegments.collectAsState()
     val navArrowBmp by manager.currentNavArrowBitmap.collectAsState()
+    val trafficSignals by manager.routeTrafficSignalPoints.collectAsState()
+    val tlColor by manager.trafficLightColor.collectAsState()
     val camMode by manager.cameraMode.collectAsState()
     val heading by manager.headingDegrees.collectAsState()
     val mapTileMode by manager.mapTileMode.collectAsState()
@@ -106,6 +108,8 @@ fun OsmMapView(
     val destMarkerHolder = remember { arrayOfNulls<Marker>(1) }
     val tappedMarkerHolder = remember { arrayOfNulls<Marker>(1) }
     val convoyMarkersHolder = remember { mutableListOf<Marker>() }
+    val trafficLightMarkersHolder = remember { mutableListOf<Marker>() }
+    val lastSignalKey = remember { arrayOfNulls<Any>(1) }
     val traveledPolyHolder = remember { arrayOfNulls<Polyline>(1) }
     val outerPolyHolder = remember { arrayOfNulls<Polyline>(1) }
     val lastUserPanMsHolder = remember { longArrayOf(0L) }
@@ -253,7 +257,9 @@ fun OsmMapView(
                 position = userGeo
                 if (navArrowBmp != null && navArrowBmp !== lastArrowBmp[0]) {
                     lastArrowBmp[0] = navArrowBmp
-                    icon = BitmapDrawable(context.resources, navArrowBmp)
+                    val targetPx = (64f * context.resources.displayMetrics.density).toInt().coerceAtLeast(110)
+                    val scaled = android.graphics.Bitmap.createScaledBitmap(navArrowBmp!!, targetPx, targetPx, true)
+                    icon = BitmapDrawable(context.resources, scaled)
                 }
             }
 
@@ -362,6 +368,41 @@ fun OsmMapView(
             val targetOrient = if (camMode == NavigationCameraMode.HEADING_UP) -heading.toFloat() else 0f
             if (kotlin.math.abs(mapView.mapOrientation - targetOrient) >= 3.0f) {
                 mapView.mapOrientation = targetOrient
+                needsRedraw = true
+            }
+
+            // 5.4 Sync Traffic Light Markers along route (matches iOS)
+            val sigKey = Pair(trafficSignals, tlColor)
+            if (lastSignalKey[0] != sigKey) {
+                lastSignalKey[0] = sigKey
+                trafficLightMarkersHolder.forEach { mapView.overlays.remove(it) }
+                trafficLightMarkersHolder.clear()
+                if (trafficSignals.isNotEmpty()) {
+                    val dPx = (26f * context.resources.displayMetrics.density).toInt().coerceAtLeast(44)
+                    val tlBmp = android.graphics.Bitmap.createBitmap(dPx, dPx, android.graphics.Bitmap.Config.ARGB_8888)
+                    val cv = android.graphics.Canvas(tlBmp)
+                    val pt = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+                    pt.color = android.graphics.Color.rgb(24, 24, 32)
+                    cv.drawRoundRect(android.graphics.RectF(2f, 2f, dPx - 2f, dPx - 2f), dPx * 0.3f, dPx * 0.3f, pt)
+                    pt.color = when (tlColor) {
+                        0 -> android.graphics.Color.rgb(239, 68, 68)
+                        1 -> android.graphics.Color.rgb(250, 204, 21)
+                        else -> android.graphics.Color.rgb(34, 197, 94)
+                    }
+                    cv.drawCircle(dPx / 2f, dPx / 2f, dPx * 0.32f, pt)
+                    val tlDrawable = BitmapDrawable(context.resources, tlBmp)
+                    trafficSignals.take(16).forEach { sig ->
+                        val disp = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(sig) else sig
+                        val tm = Marker(mapView).apply {
+                            position = GeoPoint(disp.latitude, disp.longitude)
+                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                            icon = tlDrawable
+                            title = "🚦 信号灯路口"
+                        }
+                        mapView.overlays.add(tm)
+                        trafficLightMarkersHolder.add(tm)
+                    }
+                }
                 needsRedraw = true
             }
 

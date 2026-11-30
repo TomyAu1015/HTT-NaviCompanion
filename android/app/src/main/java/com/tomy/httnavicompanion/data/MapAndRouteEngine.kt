@@ -147,57 +147,69 @@ object MapAndRouteEngine {
                 it.category.contains(trimmed, ignoreCase = true)
         }.forEach { addUnique(it) }
 
-        // 2. Amap (高德地图) Domestic Web POI Suggestion API (Fastest in Mainland China, no VPN needed!)
-        try {
-            val encoded = URLEncoder.encode(trimmed, "UTF-8")
-            val amapUrl = "https://ditu.amap.com/service/poiTipslite?&words=$encoded"
-            val conn = (URL(amapUrl).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 3500
-                readTimeout = 3500
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
-                setRequestProperty("Referer", "https://ditu.amap.com/")
+        // 2. Amap (高德地图) Domestic Web POI Suggestion API (带当前定位坐标偏置 + 地铁出入口全系列联想)
+        val gcjUser = CoordinateConverter.wgs84ToGCJ02(userLoc)
+        val queryVariants = ArrayList<String>().apply {
+            add(trimmed)
+            val core = trimmed.replace("地铁站", "").replace("地铁", "").replace("轻轨站", "").trim()
+            if (core.length >= 2 && core != trimmed) {
+                add("$core 地铁")
+                add(core)
             }
-            if (conn.responseCode == 200) {
-                val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
-                val root = JSONObject(body)
-                val dataObj = root.optJSONObject("data")
-                val tipList = dataObj?.optJSONArray("tip_list")
-                if (tipList != null) {
-                    for (i in 0 until tipList.length()) {
-                        val tipWrap = tipList.getJSONObject(i)
-                        val tip = tipWrap.optJSONObject("tip") ?: tipWrap
-                        val name = tip.optString("name", "")
-                        val district = tip.optString("district", "")
-                        val addr = tip.optString("address", "")
-                        val xLon = tip.optString("x", "").toDoubleOrNull()
-                        val yLat = tip.optString("y", "").toDoubleOrNull()
-                        val locStr = tip.optString("location", "")
-                        var gcjLon = xLon
-                        var gcjLat = yLat
-                        if ((gcjLon == null || gcjLat == null) && locStr.contains(",")) {
-                            val parts = locStr.split(",")
-                            gcjLon = parts.getOrNull(0)?.toDoubleOrNull()
-                            gcjLat = parts.getOrNull(1)?.toDoubleOrNull()
-                        }
-                        if (name.isNotBlank() && gcjLat != null && gcjLon != null && gcjLat > 1.0 && gcjLon > 70.0) {
-                            val wgs = CoordinateConverter.gcj02ToWGS84(LatLng(gcjLat, gcjLon))
-                            val fullAddr = listOf(district, addr).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { district }
-                            addUnique(
-                                PlaceSearchItem(
-                                    name = name,
-                                    address = fullAddr.ifBlank { "高德地图实时检索" },
-                                    distanceKm = 0.0,
-                                    coordinate = wgs,
-                                    category = "高德POI"
+        }
+        for (qVar in queryVariants) {
+            try {
+                val encoded = URLEncoder.encode(qVar, "UTF-8")
+                val amapUrl = "https://ditu.amap.com/service/poiTipslite?words=$encoded&x=${gcjUser.longitude}&y=${gcjUser.latitude}&city="
+                val conn = (URL(amapUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 3000
+                    readTimeout = 3000
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
+                    setRequestProperty("Referer", "https://ditu.amap.com/")
+                }
+                if (conn.responseCode == 200) {
+                    val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                    val root = JSONObject(body)
+                    val dataObj = root.optJSONObject("data")
+                    val tipList = dataObj?.optJSONArray("tip_list")
+                    if (tipList != null) {
+                        for (i in 0 until tipList.length()) {
+                            val tipWrap = tipList.getJSONObject(i)
+                            val tip = tipWrap.optJSONObject("tip") ?: tipWrap
+                            val name = tip.optString("name", "")
+                            val district = tip.optString("district", "")
+                            val addr = tip.optString("address", "")
+                            val xLon = tip.optString("x", "").toDoubleOrNull()
+                            val yLat = tip.optString("y", "").toDoubleOrNull()
+                            val locStr = tip.optString("location", "")
+                            var gcjLon = xLon
+                            var gcjLat = yLat
+                            if ((gcjLon == null || gcjLat == null) && locStr.contains(",")) {
+                                val parts = locStr.split(",")
+                                gcjLon = parts.getOrNull(0)?.toDoubleOrNull()
+                                gcjLat = parts.getOrNull(1)?.toDoubleOrNull()
+                            }
+                            if (name.isNotBlank() && gcjLat != null && gcjLon != null && gcjLat > 1.0 && gcjLon > 70.0) {
+                                val wgs = CoordinateConverter.gcj02ToWGS84(LatLng(gcjLat, gcjLon))
+                                val fullAddr = listOf(district, addr).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { district }
+                                addUnique(
+                                    PlaceSearchItem(
+                                        name = name,
+                                        address = fullAddr.ifBlank { "高德地图实时检索" },
+                                        distanceKm = 0.0,
+                                        coordinate = wgs,
+                                        category = "高德POI"
+                                    )
                                 )
-                            )
+                            }
                         }
                     }
                 }
+                conn.disconnect()
+            } catch (e: Exception) {
+                Log.w(TAG, "Amap poiTipslite fallback: ${e.message}")
             }
-            conn.disconnect()
-        } catch (e: Exception) {
-            Log.w(TAG, "Amap poiTipslite fallback: ${e.message}")
+            if (combined.size >= 14) break
         }
 
         // 3. Android Built-in Geocoder (System level geocoding)

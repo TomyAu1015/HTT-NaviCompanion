@@ -484,6 +484,9 @@ class AudioPlayerManager(
     val trafficLightIsHighwayNonStop: StateFlow<Boolean> = _trafficLightIsHighwayNonStop
 
     private var routeTrafficSignals: List<LatLng> = emptyList()
+    private val _routeTrafficSignalPoints = MutableStateFlow<List<LatLng>>(emptyList())
+    val routeTrafficSignalPoints: StateFlow<List<LatLng>> = _routeTrafficSignalPoints
+    private val searchSeq = java.util.concurrent.atomic.AtomicInteger(0)
     private var trafficLightCalibrationOffset: Int = 0
     private val announcedStepThresholds = HashSet<String>()
     @Volatile private var isRecalculatingRoute = false
@@ -1019,7 +1022,9 @@ class AudioPlayerManager(
     }
 
     fun performOnlineSearch(query: String) {
+        val seq = searchSeq.incrementAndGet()
         if (query.isBlank()) {
+            _isSearchingPlaces.value = false
             _onlineSearchResults.value = emptyList()
             return
         }
@@ -1028,6 +1033,7 @@ class AudioPlayerManager(
         Thread {
             val items = MapAndRouteEngine.searchPlacesOnline(context, query, origin)
             mainHandler.post {
+                if (searchSeq.get() != seq) return@post
                 _isSearchingPlaces.value = false
                 _onlineSearchResults.value = items
             }
@@ -1106,6 +1112,7 @@ class AudioPlayerManager(
                         .filter { !it.instruction.contains("高速") && !it.instruction.contains("高架") }
                         .map { it.maneuverLocation }
                 }
+                _routeTrafficSignalPoints.value = routeTrafficSignals
             }
         }.start()
         currentRouteStepIdx = if (r.steps.size > 1 && (r.steps[0].instruction.contains("出发"))) 1 else 0
@@ -1140,7 +1147,16 @@ class AudioPlayerManager(
     fun confirmStartNavigation() {
         _isRoutePreviewing.value = false
         isRecalculatingRoute = false
-        routeTrafficSignals = emptyList()
+        // 保留已获取的红绿灯坐标，绝不清空！若尚未获取完，用转向点兜底
+        if (routeTrafficSignals.isEmpty()) {
+            val r = _candidateRoutes.value.getOrNull(_selectedRouteIndex.value)
+            if (r != null) {
+                routeTrafficSignals = r.steps.drop(1).dropLast(1)
+                    .filter { !it.instruction.contains("高速") && !it.instruction.contains("高架") }
+                    .map { it.maneuverLocation }
+                _routeTrafficSignalPoints.value = routeTrafficSignals
+            }
+        }
         announcedStepThresholds.clear()
         triggerDepartureGreeting()
     }
@@ -1616,9 +1632,13 @@ class AudioPlayerManager(
 
     fun stopDemoSimulation() {
         _isDemoSimulating.value = false
-        _hasActiveNavigation.value = false
         _currentSpeedKmh.value = 0
-        _currentStepInstruction.value = "导航已结束 · 放课后茶会伴侣待机中"
+        if (_destinationCoord.value == null || _destinationName.value == "模拟巡航路线") {
+            _hasActiveNavigation.value = false
+            _activeRoutePoints.value = emptyList()
+            _routeTrafficSignalPoints.value = emptyList()
+            _currentStepInstruction.value = "导航已结束 · 放课后茶会伴侣待机中"
+        }
         stopAudio()
     }
 
@@ -1688,8 +1708,6 @@ class AudioPlayerManager(
         if (!isAppInForeground && !_hasActiveNavigation.value && !_isCruiseModeActive.value) return
         if (clearQueue) voiceQueue.clear()
         val safeId = if (id < 157) (157 + (id % 144)) else id
-        val audioBytes = assetDecryptor.decryptVoiceChunk(safeId) ?: return
-
         val spk = characterForVoiceId(safeId)
         if (spk != CharacterFilter.ALL) {
             _activeAllMemberChar.value = spk
@@ -1698,7 +1716,26 @@ class AudioPlayerManager(
         val quote = customQuote ?: "放课后茶会原版导航语音播报中♪"
         _currentPlayingId.value = safeId
         _currentSpeechBubble.value = "[${spk.displayName(_language.value)}] $quote (#$safeId)"
-        playAudioData(audioBytes)
+
+        // 中文导航转弯/偏航/到达指令优先用已配置的云端 CosyVoice2 / Sherpa 轻音语音清晰读出
+        val isCnNavPrompt = customQuote != null && (
+            customQuote.contains("前方") || customQuote.contains("右转") || customQuote.contains("左转") ||
+            customQuote.contains("调头") || customQuote.contains("偏离") || customQuote.contains("到达") ||
+            customQuote.contains("红绿灯")
+        )
+        val llm = try { HTTNaviApp.instance.localLLMManager } catch (_: Exception) { null }
+        if (isCnNavPrompt && llm != null && (llm.effectiveCloudTtsEndpoint().isNotBlank() || llm.activeVoicePackName.value.isNotBlank())) {
+            val cleanText = customQuote!!.replace(Regex("[📍↪️🎉🔄🚦✨]"), "").trim()
+            llm.speakPartyLine(cleanText)
+            return
+        }
+
+        val audioBytes = assetDecryptor.decryptVoiceChunk(safeId)
+        if (audioBytes != null) {
+            playAudioData(audioBytes)
+        } else if (isCnNavPrompt && llm != null) {
+            llm.speakPartyLine(customQuote!!.replace(Regex("[📍↪️🎉🔄🚦✨]"), "").trim())
+        }
     }
 
     fun playMascotVoice(character: CharacterFilter? = null) {
