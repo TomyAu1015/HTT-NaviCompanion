@@ -878,6 +878,50 @@ class PlaceSearchEngine: NSObject, ObservableObject, MKLocalSearchCompleterDeleg
                 }
             }
         }
+
+        // 小店铺全量补全：并行请求高德全量商户接口 (poiInfo)，专门补全 Apple 地图漏掉的街边小店/琴行/工作室
+        if let enc = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+            let dLat = 0.22, dLon = 0.25
+            let geoobj = "\(center.longitude - dLon)|\(center.latitude - dLat)|\(center.longitude + dLon)|\(center.latitude + dLat)"
+            let encGeo = geoobj.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+            let urlStr = "https://ditu.amap.com/service/poiInfo?query_type=TQUERY&pagesize=20&pagenum=1&qii=true&cluster_state=5&need_utd=true&utd_sceneid=1000&div=PC1000&addr_poi_merge=true&is_classify=true&zoom=14&keywords=\(enc)&geoobj=\(encGeo)"
+            if let url = URL(string: urlStr) {
+                var reqAmap = URLRequest(url: url, timeoutInterval: 3.5)
+                reqAmap.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+                reqAmap.setValue("https://ditu.amap.com/", forHTTPHeaderField: "Referer")
+                URLSession.shared.dataTask(with: reqAmap) { [weak self] data, _, _ in
+                    guard let self = self, let data = data,
+                          let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          let dataObj = root["data"] as? [String: Any],
+                          let poiList = dataObj["poi_list"] as? [[String: Any]] else { return }
+                    var amapItems: [MKMapItem] = []
+                    for poi in poiList {
+                        let name = (poi["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        let lonStr = poi["longitude"] as? String ?? ""
+                        let latStr = poi["latitude"] as? String ?? ""
+                        if !name.isEmpty, let gcjLon = Double(lonStr), let gcjLat = Double(latStr), gcjLat > 1.0, gcjLon > 70.0 {
+                            let coord = CLLocationCoordinate2D(latitude: gcjLat, longitude: gcjLon)
+                            let addr = (poi["address"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                            let city = (poi["cityname"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                            var addrDict: [String: Any] = [:]
+                            if !addr.isEmpty { addrDict["Street"] = addr }
+                            if !city.isEmpty { addrDict["City"] = city }
+                            let pm = MKPlacemark(coordinate: coord, addressDictionary: addrDict.isEmpty ? nil : addrDict)
+                            let mi = MKMapItem(placemark: pm)
+                            mi.name = name
+                            amapItems.append(mi)
+                        }
+                    }
+                    if !amapItems.isEmpty {
+                        DispatchQueue.main.async {
+                            guard self.searchToken == myToken else { return }
+                            self.isSearching = false
+                            mergeAndSort(amapItems)
+                        }
+                    }
+                }.resume()
+            }
+        }
     }
     
     func resolveAndStartNavigation(for completion: MKLocalSearchCompletion, manager: AudioPlayerManager, onComplete: @escaping () -> Void) {
