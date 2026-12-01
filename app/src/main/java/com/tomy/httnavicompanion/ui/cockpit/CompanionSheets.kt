@@ -992,12 +992,19 @@ fun DestinationSearchSheetDialog(onDismiss: () -> Unit) {
 
                 Spacer(Modifier.height(6.dp))
 
+                LaunchedEffect(queryText) {
+                    val q = queryText.trim()
+                    if (q.isNotEmpty()) {
+                        kotlinx.coroutines.delay(280L)
+                        manager.performOnlineSearch(q)
+                    }
+                }
                 OutlinedTextField(
                     value = queryText,
                     onValueChange = {
                         queryText = it
-                        if (it.trim().isNotEmpty()) {
-                            manager.performOnlineSearch(it)
+                        if (it.trim().isEmpty()) {
+                            manager.performOnlineSearch("")
                         }
                     },
                     placeholder = { Text("输入目的地 (如：广州南站、罗湖口岸、万象城、华强北)...", color = Color.Gray, fontSize = 12.sp) },

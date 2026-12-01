@@ -133,7 +133,9 @@ object MapAndRouteEngine {
         val seenNames = HashSet<String>()
 
         fun addUnique(item: PlaceSearchItem) {
-            val key = item.name.lowercase()
+            val latGrid = (item.coordinate.latitude * 2000).toInt()
+            val lonGrid = (item.coordinate.longitude * 2000).toInt()
+            val key = "${item.name.trim().lowercase()}_${latGrid}_${lonGrid}"
             if (seenNames.add(key)) {
                 val distKm = CoordinateConverter.distanceMeters(userLoc, item.coordinate) / 1000.0
                 combined.add(item.copy(distanceKm = distKm))
@@ -147,48 +149,154 @@ object MapAndRouteEngine {
                 it.category.contains(trimmed, ignoreCase = true)
         }.forEach { addUnique(it) }
 
-        // 2. Amap (高德地图) Domestic Web POI Suggestion API (Fastest in Mainland China, no VPN needed!)
+        // 1.5 Official Amap v5 Proxy via HK Kwrt (https://azusa.online/api/poi/search — 稳定高德官方全量商户/小店/地铁口)
+        val gcjUser = CoordinateConverter.wgs84ToGCJ02(userLoc)
         try {
             val encoded = URLEncoder.encode(trimmed, "UTF-8")
-            val amapUrl = "https://ditu.amap.com/service/poiTipslite?&words=$encoded"
-            val conn = (URL(amapUrl).openConnection() as HttpURLConnection).apply {
+            val locParam = if (CoordinateConverter.isInMainlandChina(userLoc.latitude, userLoc.longitude)) "&location=${gcjUser.longitude},${gcjUser.latitude}" else ""
+            val proxyUrl = "https://azusa.online/api/poi/search?keywords=$encoded$locParam"
+            val conn = (URL(proxyUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 2800
+                readTimeout = 2800
+                setRequestProperty("User-Agent", "HTT-NaviCompanion-Android/2.9.8")
+            }
+            if (conn.responseCode == 200) {
+                val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                val root = JSONObject(body)
+                if (root.optString("status") == "1") {
+                    val pois = root.optJSONArray("pois")
+                    if (pois != null) {
+                        for (i in 0 until pois.length()) {
+                            val poi = pois.getJSONObject(i)
+                            val name = poi.optString("name", "").trim()
+                            val locStr = poi.optString("location", "")
+                            val parts = locStr.split(",")
+                            val gcjLon = parts.getOrNull(0)?.toDoubleOrNull()
+                            val gcjLat = parts.getOrNull(1)?.toDoubleOrNull()
+                            val addr = poi.optString("address", "").trim()
+                            val city = poi.optString("cityname", "").trim()
+                            val adname = poi.optString("adname", "").trim()
+                            val fullAddr = listOf(city, adname, addr).filter { it.isNotBlank() }.joinToString(" · ")
+                            if (name.isNotBlank() && gcjLat != null && gcjLon != null && gcjLat > 1.0 && gcjLon > 70.0) {
+                                val wgs = CoordinateConverter.gcj02ToWGS84(LatLng(gcjLat, gcjLon))
+                                addUnique(
+                                    PlaceSearchItem(
+                                        name = name,
+                                        address = fullAddr.ifBlank { "高德官方POI" },
+                                        distanceKm = 0.0,
+                                        coordinate = wgs,
+                                        category = "高德官方"
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            conn.disconnect()
+        } catch (e: Exception) {
+            Log.w(TAG, "Amap proxy poi fallback: ${e.message}")
+        }
+
+        // 2. Amap (高德地图) Domestic Web POI Suggestion API (带当前定位坐标偏置 + 地铁出入口全系列联想)
+        val queryVariants = ArrayList<String>().apply {
+            add(trimmed)
+            val core = trimmed.replace("地铁站", "").replace("地铁", "").replace("轻轨站", "").trim()
+            if (core.length >= 2 && core != trimmed) {
+                add("$core 地铁")
+                add(core)
+            }
+        }
+        for (qVar in queryVariants) {
+            try {
+                val encoded = URLEncoder.encode(qVar, "UTF-8")
+                val amapUrl = "https://ditu.amap.com/service/poiTipslite?words=$encoded&x=${gcjUser.longitude}&y=${gcjUser.latitude}&city="
+                val conn = (URL(amapUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 3000
+                    readTimeout = 3000
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
+                    setRequestProperty("Referer", "https://ditu.amap.com/")
+                }
+                if (conn.responseCode == 200) {
+                    val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                    val root = JSONObject(body)
+                    val dataObj = root.optJSONObject("data")
+                    val tipList = dataObj?.optJSONArray("tip_list")
+                    if (tipList != null) {
+                        for (i in 0 until tipList.length()) {
+                            val tipWrap = tipList.getJSONObject(i)
+                            val tip = tipWrap.optJSONObject("tip") ?: tipWrap
+                            val name = tip.optString("name", "")
+                            val district = tip.optString("district", "")
+                            val addr = tip.optString("address", "")
+                            val xLon = tip.optString("x", "").toDoubleOrNull()
+                            val yLat = tip.optString("y", "").toDoubleOrNull()
+                            val locStr = tip.optString("location", "")
+                            var gcjLon = xLon
+                            var gcjLat = yLat
+                            if ((gcjLon == null || gcjLat == null) && locStr.contains(",")) {
+                                val parts = locStr.split(",")
+                                gcjLon = parts.getOrNull(0)?.toDoubleOrNull()
+                                gcjLat = parts.getOrNull(1)?.toDoubleOrNull()
+                            }
+                            if (name.isNotBlank() && gcjLat != null && gcjLon != null && gcjLat > 1.0 && gcjLon > 70.0) {
+                                val wgs = CoordinateConverter.gcj02ToWGS84(LatLng(gcjLat, gcjLon))
+                                val fullAddr = listOf(district, addr).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { district }
+                                addUnique(
+                                    PlaceSearchItem(
+                                        name = name,
+                                        address = fullAddr.ifBlank { "高德地图实时检索" },
+                                        distanceKm = 0.0,
+                                        coordinate = wgs,
+                                        category = "高德POI"
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+                conn.disconnect()
+            } catch (e: Exception) {
+                Log.w(TAG, "Amap poiTipslite fallback: ${e.message}")
+            }
+            if (combined.size >= 14) break
+        }
+
+        // 2.5 Amap Full POI Search (poiInfo TQUERY — 专门检索街边小店铺、琴行、工作室、小区底商)
+        try {
+            val encoded = URLEncoder.encode(trimmed, "UTF-8")
+            val dLat = 0.22
+            val dLon = 0.25
+            val geoobj = "${gcjUser.longitude - dLon}|${gcjUser.latitude - dLat}|${gcjUser.longitude + dLon}|${gcjUser.latitude + dLat}"
+            val poiUrl = "https://ditu.amap.com/service/poiInfo?query_type=TQUERY&pagesize=20&pagenum=1&qii=true&cluster_state=5&need_utd=true&utd_sceneid=1000&div=PC1000&addr_poi_merge=true&is_classify=true&zoom=14&keywords=$encoded&geoobj=${URLEncoder.encode(geoobj, "UTF-8")}"
+            val conn = (URL(poiUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 3500
                 readTimeout = 3500
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36")
                 setRequestProperty("Referer", "https://ditu.amap.com/")
             }
             if (conn.responseCode == 200) {
                 val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
                 val root = JSONObject(body)
-                val dataObj = root.optJSONObject("data")
-                val tipList = dataObj?.optJSONArray("tip_list")
-                if (tipList != null) {
-                    for (i in 0 until tipList.length()) {
-                        val tipWrap = tipList.getJSONObject(i)
-                        val tip = tipWrap.optJSONObject("tip") ?: tipWrap
-                        val name = tip.optString("name", "")
-                        val district = tip.optString("district", "")
-                        val addr = tip.optString("address", "")
-                        val xLon = tip.optString("x", "").toDoubleOrNull()
-                        val yLat = tip.optString("y", "").toDoubleOrNull()
-                        val locStr = tip.optString("location", "")
-                        var gcjLon = xLon
-                        var gcjLat = yLat
-                        if ((gcjLon == null || gcjLat == null) && locStr.contains(",")) {
-                            val parts = locStr.split(",")
-                            gcjLon = parts.getOrNull(0)?.toDoubleOrNull()
-                            gcjLat = parts.getOrNull(1)?.toDoubleOrNull()
-                        }
+                val poiList = root.optJSONObject("data")?.optJSONArray("poi_list")
+                if (poiList != null) {
+                    for (i in 0 until poiList.length()) {
+                        val poi = poiList.getJSONObject(i)
+                        val name = poi.optString("name", "").trim()
+                        val gcjLon = poi.optString("longitude", "").toDoubleOrNull()
+                        val gcjLat = poi.optString("latitude", "").toDoubleOrNull()
+                        val addr = poi.optString("address", "").trim()
+                        val city = poi.optString("cityname", "").trim()
+                        val disp = listOf(city, addr).filter { it.isNotBlank() }.joinToString(" · ")
                         if (name.isNotBlank() && gcjLat != null && gcjLon != null && gcjLat > 1.0 && gcjLon > 70.0) {
                             val wgs = CoordinateConverter.gcj02ToWGS84(LatLng(gcjLat, gcjLon))
-                            val fullAddr = listOf(district, addr).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { district }
                             addUnique(
                                 PlaceSearchItem(
                                     name = name,
-                                    address = fullAddr.ifBlank { "高德地图实时检索" },
+                                    address = disp.ifBlank { "高德全量商户" },
                                     distanceKm = 0.0,
                                     coordinate = wgs,
-                                    category = "高德POI"
+                                    category = "高德商户"
                                 )
                             )
                         }
@@ -197,11 +305,11 @@ object MapAndRouteEngine {
             }
             conn.disconnect()
         } catch (e: Exception) {
-            Log.w(TAG, "Amap poiTipslite fallback: ${e.message}")
+            Log.w(TAG, "Amap poiInfo fallback: ${e.message}")
         }
 
         // 3. Android Built-in Geocoder (System level geocoding)
-        if (combined.size < 5) {
+        if (combined.count { it.distanceKm <= 50.0 } < 8) {
             try {
                 if (Geocoder.isPresent()) {
                     val geocoder = Geocoder(context, Locale.CHINA)
@@ -306,7 +414,13 @@ object MapAndRouteEngine {
             } catch (_: Exception) {}
         }
 
-        return combined.sortedBy { it.distanceKm }
+        return combined.sortedWith(
+            compareBy<PlaceSearchItem>(
+                { if (it.distanceKm <= 50.0) 0 else 1 },
+                { if (it.name.contains(trimmed, ignoreCase = true)) 0 else 1 },
+                { it.distanceKm }
+            )
+        ).take(30)
     }
 
     fun reverseGeocode(context: Context, coord: LatLng): ReverseGeocodeResult {
@@ -396,6 +510,72 @@ object MapAndRouteEngine {
         )
 
         val routes = ArrayList<ComputedRoute>()
+        if (travelMode == NavigationTravelMode.DRIVING && isChina) {
+            try {
+                val gcjStart = CoordinateConverter.wgs84ToGCJ02(startWgs)
+                val gcjDest = CoordinateConverter.wgs84ToGCJ02(destWgs)
+                val strategy = when {
+                    avoidHighways && avoidTolls -> "1"
+                    avoidTolls -> "1"
+                    else -> "32"
+                }
+                val proxyUrl = "https://azusa.online/api/route/driving?origin=${gcjStart.longitude},${gcjStart.latitude}&destination=${gcjDest.longitude},${gcjDest.latitude}&strategy=$strategy"
+                val conn = (URL(proxyUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 4000
+                    readTimeout = 4000
+                    setRequestProperty("User-Agent", "HTT-NaviCompanion-Android/2.9.8")
+                }
+                if (conn.responseCode == 200) {
+                    val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                    val root = JSONObject(body)
+                    if (root.optString("status") == "1") {
+                        val paths = root.optJSONObject("route")?.optJSONArray("paths")
+                        if (paths != null) {
+                            for (pIdx in 0 until minOf(paths.length(), 3)) {
+                                val path = paths.getJSONObject(pIdx)
+                                val distM = path.optString("distance", "0").toDoubleOrNull() ?: 0.0
+                                val durS = path.optJSONObject("cost")?.optString("duration", "0")?.toDoubleOrNull() ?: 0.0
+                                val lights = path.optJSONObject("cost")?.optString("traffic_lights", "0")?.toIntOrNull() ?: 0
+                                val stepsArr = path.optJSONArray("steps")
+                                val pts = ArrayList<LatLng>()
+                                val steps = ArrayList<RouteStepInfo>()
+                                if (stepsArr != null) {
+                                    for (sIdx in 0 until stepsArr.length()) {
+                                        val st = stepsArr.getJSONObject(sIdx)
+                                        val instr = st.optString("instruction", "沿当前道路行驶")
+                                        val sDist = st.optString("step_distance", "0").toDoubleOrNull() ?: 0.0
+                                        val polyStr = st.optString("polyline", "")
+                                        var firstStepPt: LatLng? = null
+                                        if (polyStr.isNotEmpty()) {
+                                            for (pair in polyStr.split(";")) {
+                                                val xy = pair.split(",")
+                                                val lo = xy.getOrNull(0)?.toDoubleOrNull()
+                                                val la = xy.getOrNull(1)?.toDoubleOrNull()
+                                                if (la != null && lo != null) {
+                                                    val wgs = CoordinateConverter.gcj02ToWGS84(LatLng(la, lo))
+                                                    if (firstStepPt == null) firstStepPt = wgs
+                                                    if (pts.isEmpty() || pts.last() != wgs) pts.add(wgs)
+                                                }
+                                            }
+                                        }
+                                        if (firstStepPt != null) {
+                                            steps.add(RouteStepInfo(instruction = instr, distanceMeters = sDist, maneuverLocation = firstStepPt))
+                                        }
+                                    }
+                                }
+                                if (pts.size >= 2 && durS > 0.0) {
+                                    val label = if (pIdx == 0) "高德实时推荐(红绿灯${lights}个)" else "高德备选${pIdx}(红绿灯${lights}个)"
+                                    routes.add(ComputedRoute(name = label, points = pts, steps = steps, totalDistanceMeters = distM, durationSeconds = durS))
+                                }
+                            }
+                        }
+                    }
+                }
+                conn.disconnect()
+            } catch (e: Exception) {
+                Log.w(TAG, "Amap proxy route fallback: ${e.message}")
+            }
+        }
         for (urlStr in endpoints) {
             if (routes.isNotEmpty()) break
             try {
@@ -414,11 +594,29 @@ object MapAndRouteEngine {
                             val dist = rObj.optDouble("distance", 0.0)
                             val rawDur = rObj.optDouble("duration", 0.0)
                             val distKm = (dist / 1000.0).coerceAtLeast(0.05)
+                            val stepCnt = rObj.optJSONArray("legs")?.optJSONObject(0)?.optJSONArray("steps")?.length() ?: 4
+                            val nowCal = java.util.Calendar.getInstance()
+                            val hr = nowCal.get(java.util.Calendar.HOUR_OF_DAY)
+                            val min = nowCal.get(java.util.Calendar.MINUTE)
+                            val hm = hr * 60 + min
+                            val isPeak = (hm in 420..570) || (hm in 1050..1170) // 7:00-9:30, 17:30-19:30
+                            val isNight = (hr >= 22 || hr < 7)
                             val dur = when (travelMode) {
-                                NavigationTravelMode.DRIVING -> if (rawDur > 0.0) rawDur else (distKm / 42.0) * 3600.0
-                                NavigationTravelMode.EBIKE -> (distKm / 17.0) * 3600.0 + distKm * 12.0
+                                NavigationTravelMode.DRIVING -> {
+                                    val baseSec = if (rawDur > 0.0) rawDur else (distKm / 36.0) * 3600.0
+                                    val lightPenalty = stepCnt * 26.0
+                                    val factor = when {
+                                        isPeak -> 1.58
+                                        isNight -> 1.18
+                                        else -> 1.35
+                                    }
+                                    val est = baseSec * factor + lightPenalty
+                                    val maxUrbanAvgKmh = if (distKm < 25.0) (if (isPeak) 24.0 else if (isNight) 38.0 else 30.0) else (if (isPeak) 36.0 else 48.0)
+                                    maxOf(est, (distKm / maxUrbanAvgKmh) * 3600.0)
+                                }
+                                NavigationTravelMode.EBIKE -> (distKm / 17.0) * 3600.0 + stepCnt * 15.0
                                 NavigationTravelMode.WALKING -> (distKm / 4.8) * 3600.0
-                                NavigationTravelMode.TRANSIT -> (distKm / 26.0) * 3600.0 + 300.0
+                                NavigationTravelMode.TRANSIT -> (distKm / 24.0) * 3600.0 + 420.0
                             }
                             val geom = rObj.getJSONObject("geometry")
                             val coordsArr = geom.getJSONArray("coordinates")
