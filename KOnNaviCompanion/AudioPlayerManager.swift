@@ -879,27 +879,23 @@ class PlaceSearchEngine: NSObject, ObservableObject, MKLocalSearchCompleterDeleg
             }
         }
 
-        // 小店铺全量补全：并行请求高德全量商户接口 (poiInfo)，专门补全 Apple 地图漏掉的街边小店/琴行/工作室
+        // 小店铺全量补全：并行请求官方高德 v5 代理 (https://azusa.online/api/poi/search)，专门补全 Apple 地图漏掉的街边小店/琴行/工作室
         if let enc = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-            let dLat = 0.22, dLon = 0.25
-            let geoobj = "\(center.longitude - dLon)|\(center.latitude - dLat)|\(center.longitude + dLon)|\(center.latitude + dLat)"
-            let encGeo = geoobj.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-            let urlStr = "https://ditu.amap.com/service/poiInfo?query_type=TQUERY&pagesize=20&pagenum=1&qii=true&cluster_state=5&need_utd=true&utd_sceneid=1000&div=PC1000&addr_poi_merge=true&is_classify=true&zoom=14&keywords=\(enc)&geoobj=\(encGeo)"
+            let locStr = "\(center.longitude),\(center.latitude)"
+            let urlStr = "https://azusa.online/api/poi/search?keywords=\(enc)&location=\(locStr)"
             if let url = URL(string: urlStr) {
-                var reqAmap = URLRequest(url: url, timeoutInterval: 3.5)
-                reqAmap.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
-                reqAmap.setValue("https://ditu.amap.com/", forHTTPHeaderField: "Referer")
+                let reqAmap = URLRequest(url: url, timeoutInterval: 3.5)
                 URLSession.shared.dataTask(with: reqAmap) { [weak self] data, _, _ in
                     guard let self = self, let data = data,
                           let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                          let dataObj = root["data"] as? [String: Any],
-                          let poiList = dataObj["poi_list"] as? [[String: Any]] else { return }
+                          (root["status"] as? String) == "1",
+                          let poiList = root["pois"] as? [[String: Any]] else { return }
                     var amapItems: [MKMapItem] = []
                     for poi in poiList {
                         let name = (poi["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                        let lonStr = poi["longitude"] as? String ?? ""
-                        let latStr = poi["latitude"] as? String ?? ""
-                        if !name.isEmpty, let gcjLon = Double(lonStr), let gcjLat = Double(latStr), gcjLat > 1.0, gcjLon > 70.0 {
+                        let locParts = (poi["location"] as? String ?? "").components(separatedBy: ",")
+                        if !name.isEmpty, locParts.count >= 2,
+                           let gcjLon = Double(locParts[0]), let gcjLat = Double(locParts[1]), gcjLat > 1.0, gcjLon > 70.0 {
                             let coord = CLLocationCoordinate2D(latitude: gcjLat, longitude: gcjLon)
                             let addr = (poi["address"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                             let city = (poi["cityname"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1189,6 +1185,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
     @Published var activeRoute: MKRoute? = nil
     @Published var destinationName: String = ""
     @Published var destinationCoord: CLLocationCoordinate2D? = nil
+    @Published var amapLiveDurationSec: TimeInterval = 0.0
     @Published var lastRerouteTime: Date = Date.distantPast
     @Published var lastRoutePerpendicularDistance: Double = 0.0
     @Published var initialRouteOriginCoordinate: CLLocationCoordinate2D? = nil
@@ -8326,6 +8323,27 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
                 }
             }
         } else {
+            self.amapLiveDurationSec = 0.0
+            let strategy = drivingAvoidOptions.contains(.avoidTolls) ? "1" : "32"
+            if let amapRouteUrl = URL(string: "https://azusa.online/api/route/driving?origin=\(userCoordinate.longitude),\(userCoordinate.latitude)&destination=\(destCoord.longitude),\(destCoord.latitude)&strategy=\(strategy)") {
+                URLSession.shared.dataTask(with: URLRequest(url: amapRouteUrl, timeoutInterval: 4.0)) { [weak self] data, _, _ in
+                    guard let self = self, let data = data,
+                          let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          (root["status"] as? String) == "1",
+                          let routeObj = root["route"] as? [String: Any],
+                          let paths = routeObj["paths"] as? [[String: Any]],
+                          let firstPath = paths.first,
+                          let costObj = firstPath["cost"] as? [String: Any],
+                          let durStr = costObj["duration"] as? String,
+                          let durVal = Double(durStr), durVal > 0 else { return }
+                    DispatchQueue.main.async {
+                        self.amapLiveDurationSec = durVal
+                        if let active = self.activeRoute {
+                            self.remainingRouteMinutes = self.estimatedMinutes(for: active)
+                        }
+                    }
+                }.resume()
+            }
             let dir = MKDirections(request: reqAuto)
             self.activeDirectionsRequest = dir
             dir.calculate { [weak self] resp, err in
@@ -8569,10 +8587,22 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             if route.expectedTravelTime > 0 { return route.expectedTravelTime }
             return (distKm / 22.0) * 3600.0 + 360.0
         case .driving:
-            if route.expectedTravelTime > 0 {
-                return route.expectedTravelTime * (isCongested ? 1.12 : 1.0)
+            if self.amapLiveDurationSec > 0 {
+                return self.amapLiveDurationSec
             }
-            return (distKm / 42.0) * 3600.0
+            let stepCnt = Double(max(4, route.steps.count))
+            let cal = Calendar.current
+            let hr = cal.component(.hour, from: Date())
+            let mn = cal.component(.minute, from: Date())
+            let hm = hr * 60 + mn
+            let isPeak = (420...570).contains(hm) || (1050...1170).contains(hm)
+            let isNight = (hr >= 22 || hr < 7)
+            let baseSec = route.expectedTravelTime > 0 ? route.expectedTravelTime : (distKm / 36.0) * 3600.0
+            let lightPenalty = stepCnt * 28.0
+            let factor = isCongested ? 1.65 : (isPeak ? 1.58 : (isNight ? 1.18 : 1.38))
+            let est = baseSec * factor + lightPenalty
+            let maxUrbanAvgKmh = distKm < 25.0 ? (isPeak ? 24.0 : (isNight ? 38.0 : 30.0)) : (isPeak ? 36.0 : 48.0)
+            return max(est, (distKm / maxUrbanAvgKmh) * 3600.0)
         }
     }
 
@@ -9518,7 +9548,15 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             let ratio = max(0.02, min(1.0, totalRemainMeters / route.distance))
             if self.travelMode != .transit {
                 let totalSec = self.realisticTravelSeconds(for: route)
-                self.remainingRouteMinutes = max(1, Int(((totalSec * ratio) / 60.0).rounded()))
+                var estSec = totalSec * ratio
+                if self.travelMode == .driving && self.drivingElapsedSeconds >= 90 && self.tripDistanceKm >= 0.35 {
+                    let avgPaceKmh = max(12.0, min(95.0, self.tripDistanceKm / (Double(self.drivingElapsedSeconds) / 3600.0)))
+                    let remIntersections = Double(max(0, steps.count - self.currentStepIndex - 1))
+                    let paceSec = (self.remainingRouteDistanceKm / avgPaceKmh) * 3600.0 + remIntersections * 22.0
+                    let weight = min(0.70, Double(self.drivingElapsedSeconds) / 300.0 * 0.70)
+                    estSec = estSec * (1.0 - weight) + paceSec * weight
+                }
+                self.remainingRouteMinutes = max(1, Int((estSec / 60.0).rounded()))
             }
             let traveledM = max(0, Int(route.distance - totalRemainMeters))
             self.updateUpcomingServiceAreaAndToll(traveledMeters: traveledM)
