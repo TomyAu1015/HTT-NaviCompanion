@@ -9549,11 +9549,11 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             if self.travelMode != .transit {
                 let totalSec = self.realisticTravelSeconds(for: route)
                 var estSec = totalSec * ratio
-                if self.travelMode == .driving && self.drivingElapsedSeconds >= 90 && self.tripDistanceKm >= 0.35 {
-                    let avgPaceKmh = max(12.0, min(95.0, self.tripDistanceKm / (Double(self.drivingElapsedSeconds) / 3600.0)))
+                if self.travelMode == .driving && self.drivingSeconds >= 90 && self.tripDistanceKm >= 0.35 {
+                    let avgPaceKmh = max(12.0, min(95.0, self.tripDistanceKm / (Double(self.drivingSeconds) / 3600.0)))
                     let remIntersections = Double(max(0, steps.count - self.currentStepIndex - 1))
                     let paceSec = (self.remainingRouteDistanceKm / avgPaceKmh) * 3600.0 + remIntersections * 22.0
-                    let weight = min(0.70, Double(self.drivingElapsedSeconds) / 300.0 * 0.70)
+                    let weight = min(0.70, Double(self.drivingSeconds) / 300.0 * 0.70)
                     estSec = estSec * (1.0 - weight) + paceSec * weight
                 }
                 self.remainingRouteMinutes = max(1, Int((estSec / 60.0).rounded()))
