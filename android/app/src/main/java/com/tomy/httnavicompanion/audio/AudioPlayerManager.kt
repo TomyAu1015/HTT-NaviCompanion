@@ -945,7 +945,17 @@ class AudioPlayerManager(
             }
             _remainingRouteDistanceKm.value = (futureDist / 1000.0).coerceAtLeast(0.01)
             val ratio = if (route.totalDistanceMeters > 1.0) (futureDist / route.totalDistanceMeters).coerceIn(0.02, 1.0) else 1.0
-            _remainingRouteMinutes.value = ((route.durationSeconds * ratio) / 60.0).toInt().coerceAtLeast(1)
+            var estSec = route.durationSeconds * ratio
+            val elapsedSec = _drivingSeconds.value
+            val traveledKm = _tripDistanceKm.value
+            if (_travelMode.value == NavigationTravelMode.DRIVING && elapsedSec >= 90 && traveledKm >= 0.35) {
+                val avgPaceKmh = (traveledKm / (elapsedSec / 3600.0)).coerceIn(12.0, 95.0)
+                val remIntersections = (steps.size - currentRouteStepIdx - 1).coerceAtLeast(0)
+                val paceSec = (_remainingRouteDistanceKm.value / avgPaceKmh) * 3600.0 + remIntersections * 22.0
+                val weight = ((elapsedSec / 300.0) * 0.70).coerceAtMost(0.70)
+                estSec = estSec * (1.0 - weight) + paceSec * weight
+            }
+            _remainingRouteMinutes.value = (estSec / 60.0).toInt().coerceAtLeast(1)
 
             // Turn-by-Turn Junction Voice Announcements (500m / 300m / 100m / 35m + Arrival!)
             val thresholds = listOf(

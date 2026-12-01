@@ -118,6 +118,7 @@ fun OsmMapView(
     val walkPoly2Holder = remember { arrayOfNulls<Polyline>(1) }
     val lastAnimatedCoord = remember { arrayOfNulls<LatLng>(1) }
     val lastArrowBmp = remember { arrayOfNulls<Bitmap>(1) }
+    val userZoomOverride = remember { arrayOfNulls<Double>(1) }
     val lastCameraAnimMs = remember { longArrayOf(0L) }
     val lastRouteKey = remember { arrayOfNulls<Any>(1) }
     val lastGraySplitCoord = remember { arrayOfNulls<LatLng>(1) }
@@ -162,6 +163,7 @@ fun OsmMapView(
                         MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                             v.parent?.requestDisallowInterceptTouchEvent(false)
                             manager.setTouchingMap(false)
+                            userZoomOverride[0] = this@apply.zoomLevelDouble
                         }
                     }
                     false
@@ -250,11 +252,12 @@ fun OsmMapView(
                 mapView.setTileSource(desiredSource)
             }
 
-            // 2. Update User Marker & Arrow (only allocate BitmapDrawable when bitmap actually changes)
+            // 2. Update User Marker & Arrow (保持地图正北文字不倒立，旋转车标指向行驶方向)
             val dispUser = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(userCoord) else userCoord
             val userGeo = GeoPoint(dispUser.latitude, dispUser.longitude)
             userMarkerHolder[0]?.apply {
                 position = userGeo
+                rotation = -heading.toFloat()
                 if (navArrowBmp != null && navArrowBmp !== lastArrowBmp[0]) {
                     lastArrowBmp[0] = navArrowBmp
                     val targetPx = (64f * context.resources.displayMetrics.density).toInt().coerceAtLeast(110)
@@ -360,14 +363,13 @@ fun OsmMapView(
                 if (moved && (prev == null || nowMs - lastCameraAnimMs[0] >= 550L)) {
                     lastAnimatedCoord[0] = dispUser
                     lastCameraAnimMs[0] = nowMs
-                    val targetZoom = if (manager.hasActiveNavigation.value) manager.recommendedZoomLevel() else null
+                    val targetZoom = userZoomOverride[0]
                     mapView.controller.animateTo(userGeo, targetZoom, 480L)
                     needsRedraw = true
                 }
             }
-            val targetOrient = if (camMode == NavigationCameraMode.HEADING_UP) -heading.toFloat() else 0f
-            if (kotlin.math.abs(mapView.mapOrientation - targetOrient) >= 3.0f) {
-                mapView.mapOrientation = targetOrient
+            if (kotlin.math.abs(mapView.mapOrientation) >= 0.5f) {
+                mapView.mapOrientation = 0f
                 needsRedraw = true
             }
 
@@ -443,9 +445,10 @@ fun OsmMapView(
         }
     }
 
-    // Respond to recenter trigger (按高德逻辑动态缩放，不再锁死过大视角)
+    // Respond to recenter trigger (回中时重置手动缩放并恢复推荐视角)
     LaunchedEffect(recenterTrigger) {
         if (recenterTrigger > 0) {
+            userZoomOverride[0] = null
             val dispUser = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(userCoord) else userCoord
             lastAnimatedCoord[0] = dispUser
             val targetZ = if (manager.hasActiveNavigation.value) manager.recommendedZoomLevel() else 16.2
@@ -453,13 +456,18 @@ fun OsmMapView(
         }
     }
 
-    // Respond to zoom trigger
+    // Respond to zoom trigger (+/- 按钮直接生效且不被跟车动画覆盖)
     LaunchedEffect(zoomTrigger) {
-        if (zoomTrigger > 0) {
-            mapViewHolder[0]?.controller?.zoomIn()
+        val mv = mapViewHolder[0]
+        if (zoomTrigger > 0 && mv != null) {
+            val nextZ = (mv.zoomLevelDouble + 1.0).coerceIn(4.0, 19.5)
+            userZoomOverride[0] = nextZ
+            mv.controller.setZoom(nextZ)
             manager.triggerZoom(0)
-        } else if (zoomTrigger < 0) {
-            mapViewHolder[0]?.controller?.zoomOut()
+        } else if (zoomTrigger < 0 && mv != null) {
+            val nextZ = (mv.zoomLevelDouble - 1.0).coerceIn(4.0, 19.5)
+            userZoomOverride[0] = nextZ
+            mv.controller.setZoom(nextZ)
             manager.triggerZoom(0)
         }
     }
