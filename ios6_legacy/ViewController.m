@@ -1,5 +1,6 @@
 #import "ViewController.h"
 #import <AudioToolbox/AudioToolbox.h>
+#import <objc/message.h>
 
 @interface ViewController ()
 @property (nonatomic, retain) UIWebView *webView;
@@ -12,11 +13,18 @@
 @property (nonatomic, copy) NSString *musicDatPath;
 @property (nonatomic, retain) NSDictionary *voiceManifest;
 @property (nonatomic, retain) NSTimer *musicTimer;
+// Dynamic MultipeerConnectivity (iOS 7-9 only; nil & disabled automatically on iOS 6)
+@property (nonatomic, assign) BOOL p2pSupported;
+@property (nonatomic, retain) id mcPeerID;
+@property (nonatomic, retain) id mcSession;
+@property (nonatomic, retain) id mcAdvertiser;
+@property (nonatomic, retain) id mcBrowser;
 @end
 
 @implementation ViewController
 
 - (void)dealloc {
+    [self stopP2P];
     [_musicTimer invalidate];
     [_musicTimer release];
     _webView.delegate = nil;
@@ -37,15 +45,15 @@
     [super viewDidLoad];
     self.view.backgroundColor = [UIColor colorWithRed:0.12 green:0.10 blue:0.09 alpha:1.0];
 
-    // Configure audio session for background/lock-screen music playback (iOS 6+)
+    // Auto-detect iOS 7-9 MultipeerConnectivity support (iOS 6 automatically sets NO)
+    float sysVer = [[[UIDevice currentDevice] systemVersion] floatValue];
+    self.p2pSupported = (sysVer >= 7.0f && NSClassFromString(@"MCSession") != nil && NSClassFromString(@"MCPeerID") != nil);
+
     AVAudioSession *session = [AVAudioSession sharedInstance];
     [session setCategory:AVAudioSessionCategoryPlayback error:nil];
     [session setActive:YES error:nil];
 
-    CGFloat topPad = 0.0;
-    if ([[[UIDevice currentDevice] systemVersion] floatValue] >= 7.0) {
-        topPad = 20.0;
-    }
+    CGFloat topPad = (sysVer >= 7.0f) ? 20.0f : 0.0f;
     CGRect frame = self.view.bounds;
     frame.origin.y = topPad;
     frame.size.height -= topPad;
@@ -82,6 +90,112 @@
         });
     }
 }
+
+#pragma mark - Dynamic MultipeerConnectivity P2P (iOS 7-9 Only)
+- (void)stopP2P {
+    if (self.mcAdvertiser) {
+        [self.mcAdvertiser performSelector:@selector(stopAdvertisingPeer)];
+        self.mcAdvertiser = nil;
+    }
+    if (self.mcBrowser) {
+        [self.mcBrowser performSelector:@selector(stopBrowsingForPeers)];
+        self.mcBrowser = nil;
+    }
+    if (self.mcSession) {
+        [self.mcSession performSelector:@selector(disconnect)];
+        self.mcSession = nil;
+    }
+    self.mcPeerID = nil;
+}
+
+- (void)startP2PWithMode:(NSString *)mode service:(NSString *)serviceType nick:(NSString *)nick room:(NSString *)roomCode {
+    if (!self.p2pSupported) {
+        [self evalJS:@"if(window.onP2PStatus){window.onP2PStatus('当前为 iOS 6 系统，已自动隐藏近场 P2P，请使用公网联机');}"];
+        return;
+    }
+    [self stopP2P];
+    Class peerCls = NSClassFromString(@"MCPeerID");
+    Class sessCls = NSClassFromString(@"MCSession");
+    Class advCls = NSClassFromString(@"MCNearbyServiceAdvertiser");
+    Class brwCls = NSClassFromString(@"MCNearbyServiceBrowser");
+    if (!peerCls || !sessCls || !advCls || !brwCls) return;
+
+    NSString *dispName = (nick && nick.length > 0) ? nick : [[UIDevice currentDevice] name];
+    self.mcPeerID = [[peerCls alloc] performSelector:@selector(initWithDisplayName:) withObject:dispName];
+    [self.mcPeerID autorelease];
+
+    // MCSession(peer:securityIdentity:encryptionPreference:) -> encryptionPreference = 0 (MCEncryptionOptional)
+    id sess = ((id (*)(id, SEL, id, id, NSInteger))objc_msgSend)([sessCls alloc], @selector(initWithPeer:securityIdentity:encryptionPreference:), self.mcPeerID, nil, 0);
+    self.mcSession = [sess autorelease];
+    [self.mcSession performSelector:@selector(setDelegate:) withObject:self];
+
+    NSString *svc = (serviceType && serviceType.length > 0) ? serviceType : @"kon-ddz";
+    if ([mode isEqualToString:@"host"]) {
+        NSDictionary *info = [NSDictionary dictionaryWithObjectsAndKeys:(roomCode ? roomCode : @"1001"), @"code", dispName, @"host", nil];
+        id adv = ((id (*)(id, SEL, id, id, id))objc_msgSend)([advCls alloc], @selector(initWithPeer:discoveryInfo:serviceType:), self.mcPeerID, info, svc);
+        self.mcAdvertiser = [adv autorelease];
+        [self.mcAdvertiser performSelector:@selector(setDelegate:) withObject:self];
+        [self.mcAdvertiser performSelector:@selector(startAdvertisingPeer)];
+        [self evalJS:[NSString stringWithFormat:@"if(window.onP2PStatus){window.onP2PStatus('📡 已开启 iOS7-9 近场 P2P 建房 (%@) 等待附近设备加入...');}", svc]];
+    } else {
+        id brw = ((id (*)(id, SEL, id, id))objc_msgSend)([brwCls alloc], @selector(initWithPeer:serviceType:), self.mcPeerID, svc);
+        self.mcBrowser = [brw autorelease];
+        [self.mcBrowser performSelector:@selector(setDelegate:) withObject:self];
+        [self.mcBrowser performSelector:@selector(startBrowsingForPeers)];
+        [self evalJS:[NSString stringWithFormat:@"if(window.onP2PStatus){window.onP2PStatus('🔍 正在搜索附近 %@ P2P 房间...');}", svc]];
+    }
+}
+
+- (void)sendP2PText:(NSString *)jsonText {
+    if (!self.p2pSupported || !self.mcSession || !jsonText) return;
+    NSArray *peers = [self.mcSession performSelector:@selector(connectedPeers)];
+    if (!peers || peers.count == 0) return;
+    NSData *data = [jsonText dataUsingEncoding:NSUTF8StringEncoding];
+    NSError *err = nil;
+    // sendData:toPeers:withMode:error: (mode 0 = MCSessionSendDataReliable)
+    ((BOOL (*)(id, SEL, id, id, NSInteger, NSError **))objc_msgSend)(self.mcSession, @selector(sendData:toPeers:withMode:error:), data, peers, 0, &err);
+}
+
+// MCNearbyServiceAdvertiserDelegate
+- (void)advertiser:(id)advertiser didReceiveInvitationFromPeer:(id)peerID withContext:(NSData *)context invitationHandler:(void (^)(BOOL, id))invitationHandler {
+    if (invitationHandler && self.mcSession) {
+        invitationHandler(YES, self.mcSession);
+    }
+}
+
+// MCNearbyServiceBrowserDelegate
+- (void)browser:(id)browser foundPeer:(id)peerID withDiscoveryInfo:(NSDictionary *)info {
+    if (self.mcBrowser && self.mcSession && peerID) {
+        ((void (*)(id, SEL, id, id, id, NSTimeInterval))objc_msgSend)(self.mcBrowser, @selector(invitePeer:toSession:withContext:timeout:), peerID, self.mcSession, nil, 15.0);
+        NSString *pName = [peerID performSelector:@selector(displayName)];
+        [self evalJS:[NSString stringWithFormat:@"if(window.onP2PStatus){window.onP2PStatus('🤝 发现附近主机「%@」，正在连接...');}", pName ? pName : @"设备"]];
+    }
+}
+
+- (void)browser:(id)browser lostPeer:(id)peerID {}
+
+// MCSessionDelegate
+- (void)session:(id)session peer:(id)peerID didChangeState:(NSInteger)state {
+    NSString *pName = [peerID performSelector:@selector(displayName)];
+    if (state == 2) { // MCSessionStateConnected
+        [self evalJS:[NSString stringWithFormat:@"if(window.onP2PStatus){window.onP2PStatus('✅ P2P 已连上「%@」！可直接收发牌局指令');}", pName ? pName : @"设备"]];
+    } else if (state == 0) {
+        [self evalJS:@"if(window.onP2PStatus){window.onP2PStatus('⚠️ P2P 连接已断开');}"];
+    }
+}
+
+- (void)session:(id)session didReceiveData:(NSData *)data fromPeer:(id)peerID {
+    if (!data) return;
+    NSString *txt = [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease];
+    if (!txt) return;
+    NSData *jArr = [NSJSONSerialization dataWithJSONObject:[NSArray arrayWithObject:txt] options:0 error:nil];
+    NSString *jStr = jArr ? [[[NSString alloc] initWithData:jArr encoding:NSUTF8StringEncoding] autorelease] : @"[""]";
+    [self evalJS:[NSString stringWithFormat:@"if(window.onP2PMessage){window.onP2PMessage((%@)[0]);}", jStr]];
+}
+
+- (void)session:(id)session didReceiveStream:(NSInputStream *)stream withName:(NSString *)streamName fromPeer:(id)peerID {}
+- (void)session:(id)session didStartReceivingResourceWithName:(NSString *)resourceName fromPeer:(id)peerID withProgress:(NSProgress *)progress {}
+- (void)session:(id)session didFinishReceivingResourceWithName:(NSString *)resourceName fromPeer:(id)peerID atURL:(NSURL *)localURL withError:(NSError *)error {}
 
 #pragma mark - Music Container (music_assets.dat)
 - (void)loadMusicContainerIndex {
@@ -124,7 +238,14 @@
     NSString *apiKey = [ud stringForKey:@"htt_ai_key"] ? [ud stringForKey:@"htt_ai_key"] : @"";
     NSString *provider = [ud stringForKey:@"htt_ai_provider"] ? [ud stringForKey:@"htt_ai_provider"] : @"siliconflow";
     NSString *model = [ud stringForKey:@"htt_ai_model"] ? [ud stringForKey:@"htt_ai_model"] : @"deepseek-ai/DeepSeek-V3";
-    NSDictionary *cfg = [NSDictionary dictionaryWithObjectsAndKeys:apiKey, @"key", provider, @"provider", model, @"model", nil];
+    NSString *sysVer = [[UIDevice currentDevice] systemVersion];
+    NSDictionary *cfg = [NSDictionary dictionaryWithObjectsAndKeys:
+                         apiKey, @"key",
+                         provider, @"provider",
+                         model, @"model",
+                         [NSNumber numberWithBool:self.p2pSupported], @"p2pSupported",
+                         (sysVer ? sysVer : @"6.0"), @"iosVersion",
+                         nil];
     NSData *cData = [NSJSONSerialization dataWithJSONObject:cfg options:0 error:nil];
     NSString *cStr = cData ? [[[NSString alloc] initWithData:cData encoding:NSUTF8StringEncoding] autorelease] : @"{}";
 
@@ -209,7 +330,7 @@
     }
 }
 
-#pragma mark - Voices (Bundled Mascot & Tip MP3s)
+#pragma mark - Voices
 - (void)loadVoiceManifest {
     NSString *mPath = [[NSBundle mainBundle] pathForResource:@"manifest" ofType:@"json" inDirectory:@"voices"];
     if (!mPath) return;
@@ -229,8 +350,7 @@
         NSUInteger idx = sCharIdx++;
         while (idx >= files.count) idx -= files.count;
         sCharIdx = idx + 1;
-        NSString *fname = [files objectAtIndex:idx];
-        [self playBundledVoiceFile:fname];
+        [self playBundledVoiceFile:[files objectAtIndex:idx]];
     } else {
         AudioServicesPlaySystemSound(1104);
     }
@@ -243,8 +363,7 @@
         NSUInteger idx = sTipIdx++;
         while (idx >= files.count) idx -= files.count;
         sTipIdx = idx + 1;
-        NSString *fname = [files objectAtIndex:idx];
-        [self playBundledVoiceFile:fname];
+        [self playBundledVoiceFile:[files objectAtIndex:idx]];
     } else {
         AudioServicesPlaySystemSound(1104);
     }
@@ -267,7 +386,7 @@
     }
 }
 
-#pragma mark - Cloud Tea-Party AI (NSURLConnection HTTPS Bridge)
+#pragma mark - Cloud Tea-Party AI
 - (void)handleCloudAIChat:(NSDictionary *)params {
     NSString *prompt = [params objectForKey:@"prompt"] ? [params objectForKey:@"prompt"] : @"";
     NSString *persona = [params objectForKey:@"persona"] ? [params objectForKey:@"persona"] : @"平泽唯";
@@ -393,6 +512,20 @@
             [self playMusicAtIndex:idx];
         } else if ([host isEqualToString:@"togglemusic"]) {
             [self toggleMusicPause];
+        } else if ([host isEqualToString:@"p2pstart"]) {
+            NSString *rawJson = [query stringByReplacingOccurrencesOfString:@"payload=" withString:@""];
+            rawJson = [rawJson stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
+            NSData *jd = [rawJson dataUsingEncoding:NSUTF8StringEncoding];
+            NSDictionary *p = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:nil] : nil;
+            if ([p isKindOfClass:[NSDictionary class]]) {
+                [self startP2PWithMode:[p objectForKey:@"mode"] service:[p objectForKey:@"service"] nick:[p objectForKey:@"nick"] room:[p objectForKey:@"room"]];
+            }
+        } else if ([host isEqualToString:@"p2pstop"]) {
+            [self stopP2P];
+        } else if ([host isEqualToString:@"p2psend"]) {
+            NSString *rawJson = [query stringByReplacingOccurrencesOfString:@"payload=" withString:@""];
+            rawJson = [rawJson stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
+            [self sendP2PText:rawJson];
         } else if ([host isEqualToString:@"aichat"]) {
             NSString *rawJson = [query stringByReplacingOccurrencesOfString:@"payload=" withString:@""];
             rawJson = [rawJson stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
@@ -401,34 +534,10 @@
             if ([params isKindOfClass:[NSDictionary class]]) {
                 [self handleCloudAIChat:params];
             }
-        } else if ([host isEqualToString:@"speak"]) {
-            NSString *text = [query stringByReplacingOccurrencesOfString:@"text=" withString:@""];
-            text = [text stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
-            [self speakText:text];
         }
         return NO;
     }
     return YES;
-}
-
-- (void)speakText:(NSString *)text {
-    if (!text || text.length == 0) return;
-    Class synthCls = NSClassFromString(@"AVSpeechSynthesizer");
-    Class uttCls = NSClassFromString(@"AVSpeechUtterance");
-    Class voiceCls = NSClassFromString(@"AVSpeechSynthesisVoice");
-    if (synthCls && uttCls && voiceCls) {
-        if (!self.speechSynthesizer) {
-            self.speechSynthesizer = [[[synthCls alloc] init] autorelease];
-        }
-        id utt = [uttCls performSelector:@selector(speechUtteranceWithString:) withObject:text];
-        id voice = [voiceCls performSelector:@selector(voiceWithLanguage:) withObject:@"zh-CN"];
-        if (voice && [utt respondsToSelector:@selector(setVoice:)]) {
-            [utt performSelector:@selector(setVoice:) withObject:voice];
-        }
-        [self.speechSynthesizer performSelector:@selector(speakUtterance:) withObject:utt];
-    } else {
-        AudioServicesPlaySystemSound(1104);
-    }
 }
 
 @end

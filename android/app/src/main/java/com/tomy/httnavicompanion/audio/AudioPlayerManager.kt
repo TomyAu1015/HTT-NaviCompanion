@@ -491,7 +491,7 @@ class AudioPlayerManager(
     private val announcedStepThresholds = HashSet<String>()
     @Volatile private var isRecalculatingRoute = false
 
-    private val _upcomingCameraDistance = MutableStateFlow(350)
+    private val _upcomingCameraDistance = MutableStateFlow(0)
     val upcomingCameraDistance: StateFlow<Int> = _upcomingCameraDistance
 
     private val _upcomingServiceAreaDist = MutableStateFlow(2400)
@@ -826,6 +826,12 @@ class AudioPlayerManager(
             lastRealLoc = newCoord
             lastRealLocTimeMs = nowMs
             _userCoordinate.value = newCoord
+            if (_hasActiveNavigation.value && _travelMode.value.supportsSpeedLimit) {
+                val stepRem = _distanceToNextStepMeters.value.toInt()
+                _upcomingCameraDistance.value = if (stepRem in 30..1000) stepRem else 0
+            } else {
+                _upcomingCameraDistance.value = 0
+            }
 
             // Stationary anti-jitter + responsive EMA aligned 1:1 with iOS
             val rawKmh: Double? = when {

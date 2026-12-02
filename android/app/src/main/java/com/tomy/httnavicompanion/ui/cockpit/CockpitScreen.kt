@@ -2192,7 +2192,7 @@ fun EnlargedNavigationHUDView(
                         }
                         Column {
                             Text("测速电子眼", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            Text("距离 ${camDist}m", color = Color(0xFFFF8A80), fontSize = 9.sp)
+                            Text(if (camDist > 0) "距离 ${camDist}m" else "实际路网限速", color = Color(0xFFFF8A80), fontSize = 9.sp)
                         }
                     }
 

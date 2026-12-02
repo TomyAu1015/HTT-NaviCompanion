@@ -1,7 +1,35 @@
 import json
 import struct
+import zipfile
 from pathlib import Path
 
+# 1. Extract K-ON Poker / Mahjong / Rummikub card sprites from doudizhu_cards.zip
+cards_dir = Path("ios6_legacy/Resources/www/cards")
+cards_dir.mkdir(parents=True, exist_ok=True)
+suit_map = {"♠": "spade", "♥": "heart", "♣": "club", "♦": "diamond"}
+
+zip_cands = [
+    Path("android/app/src/main/assets/doudizhu_cards.zip"),
+    Path("KOnNaviCompanion/doudizhu_cards.zip"),
+]
+for zc in zip_cands:
+    if zc.exists():
+        count = 0
+        with zipfile.ZipFile(zc, "r") as zf:
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                fname = Path(info.filename).name
+                for sym, asc in suit_map.items():
+                    if fname.startswith(sym):
+                        fname = asc + fname[len(sym):]
+                        break
+                (cards_dir / fname).write_bytes(zf.read(info.filename))
+                count += 1
+        print(f"Extracted {count} K-ON card/mahjong/rummikub images from {zc}")
+        break
+
+# 2. Extract mascot & tip voices
 try:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 except ImportError:

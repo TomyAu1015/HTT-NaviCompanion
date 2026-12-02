@@ -963,16 +963,18 @@ private fun KOnFoodBoxTab(manager: AudioPlayerManager, onDismiss: () -> Unit) {
     val context = LocalContext.current
     var selectedCuisine by remember { mutableStateOf("全部") }
     var isSearching by remember { mutableStateOf(false) }
+    var searchSeq by remember { mutableIntStateOf(0) }
     var drawn by remember { mutableStateOf<KOnFoodPlace?>(null) }
+    val candidatesList = remember { mutableStateListOf<KOnFoodPlace>() }
     val recentNames = remember { mutableStateListOf<String>() }
     var statusText by remember { mutableStateOf("基于真实地图 POI 搜索附近 2.5km 好店，绝不连续重复") }
     val userCoord by manager.userCoordinate.collectAsState()
 
-    fun drawFood() {
-        if (isSearching) return
+    fun drawFood(cuisineOverride: String? = null) {
         KOnCreativeSpeechHelper.stop(context)
+        val mySeq = ++searchSeq
         isSearching = true
-        val cuisine = selectedCuisine
+        val cuisine = cuisineOverride ?: selectedCuisine
         statusText = "正在搜寻附近 2.5km 内的「$cuisine」美食..."
         thread(isDaemon = true) {
             val found = mutableListOf<KOnFoodPlace>()
@@ -980,9 +982,10 @@ private fun KOnFoodBoxTab(manager: AudioPlayerManager, onDismiss: () -> Unit) {
             val lon = userCoord.longitude
             // 0. Primary: Self-hosted Amap POI Proxy (works reliably in Mainland China & HK)
             try {
-                val amapKw = if (cuisine == "全部") "美食 餐厅" else cuisine
+                val amapKw = if (cuisine == "全部") "餐厅" else cuisine
+                val gcjUser = CoordinateConverter.wgs84ToGCJ02(LatLng(lat, lon))
                 val encKw = URLEncoder.encode(amapKw, "UTF-8")
-                val amapUrl = "https://azusa.online/api/poi/search?keywords=$encKw&location=$lon,$lat"
+                val amapUrl = "https://azusa.online/api/poi/search?keywords=$encKw&location=${gcjUser.longitude},${gcjUser.latitude}"
                 val conn = (URL(amapUrl).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 5500; readTimeout = 5500
                 }
@@ -995,15 +998,46 @@ private fun KOnFoodBoxTab(manager: AudioPlayerManager, onDismiss: () -> Unit) {
                             val name = poi.optString("name").trim()
                             val parts = poi.optString("location").split(",")
                             if (name.isNotEmpty() && parts.size == 2) {
-                                val lo = parts[0].toDoubleOrNull() ?: continue
-                                val la = parts[1].toDoubleOrNull() ?: continue
-                                val dist = poi.optString("distance").toIntOrNull() ?: konHaversineMeters(lat, lon, la, lo).toInt()
-                                found.add(KOnFoodPlace(name, cuisine, la, lo, dist))
+                                val gcjLo = parts[0].toDoubleOrNull() ?: continue
+                                val gcjLa = parts[1].toDoubleOrNull() ?: continue
+                                val wgs = CoordinateConverter.gcj02ToWGS84(LatLng(gcjLa, gcjLo))
+                                val dist = poi.optString("distance").toIntOrNull() ?: konHaversineMeters(lat, lon, wgs.latitude, wgs.longitude).toInt()
+                                found.add(KOnFoodPlace(name, cuisine, wgs.latitude, wgs.longitude, dist))
                             }
                         }
                     }
                 }
             } catch (_: Exception) {}
+
+            // 0.5 Retry with generic "餐厅" if specific cuisine returned 0
+            if (found.isEmpty() && cuisine != "全部") {
+                try {
+                    val gcjUser = CoordinateConverter.wgs84ToGCJ02(LatLng(lat, lon))
+                    val encFb = URLEncoder.encode("餐厅", "UTF-8")
+                    val fbUrl = "https://azusa.online/api/poi/search?keywords=$encFb&location=${gcjUser.longitude},${gcjUser.latitude}"
+                    val conn = (URL(fbUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 5000; readTimeout = 5000
+                    }
+                    val root = JSONObject(conn.inputStream.bufferedReader().readText())
+                    if (root.optString("status") == "1") {
+                        val pois = root.optJSONArray("pois")
+                        if (pois != null) {
+                            for (i in 0 until pois.length()) {
+                                val poi = pois.getJSONObject(i)
+                                val name = poi.optString("name").trim()
+                                val parts = poi.optString("location").split(",")
+                                if (name.isNotEmpty() && parts.size == 2) {
+                                    val gcjLo = parts[0].toDoubleOrNull() ?: continue
+                                    val gcjLa = parts[1].toDoubleOrNull() ?: continue
+                                    val wgs = CoordinateConverter.gcj02ToWGS84(LatLng(gcjLa, gcjLo))
+                                    val dist = poi.optString("distance").toIntOrNull() ?: konHaversineMeters(lat, lon, wgs.latitude, wgs.longitude).toInt()
+                                    found.add(KOnFoodPlace(name, "餐厅推荐", wgs.latitude, wgs.longitude, dist))
+                                }
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
 
             // 1. Overpass real nearby POI
             if (found.size < 3) {
@@ -1059,7 +1093,10 @@ private fun KOnFoodBoxTab(manager: AudioPlayerManager, onDismiss: () -> Unit) {
             val pool = unique
 
             Handler(Looper.getMainLooper()).post {
+                if (mySeq != searchSeq) return@post
                 isSearching = false
+                candidatesList.clear()
+                candidatesList.addAll(pool.sortedBy { it.distMeters }.take(8))
                 if (pool.isEmpty()) {
                     statusText = "⚠️ 附近暂无「$cuisine」搜索结果，请换个分类或切换「全部」重试"
                     return@post
@@ -1085,7 +1122,7 @@ private fun KOnFoodBoxTab(manager: AudioPlayerManager, onDismiss: () -> Unit) {
             listOf("全部", "火锅", "拉面", "奶茶", "咖啡", "烧烤", "甜品").forEach { c ->
                 val sel = selectedCuisine == c
                 Box(modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(if (sel) Color(0xFFFAD048) else Color.White.copy(alpha = 0.1f))
-                    .clickable { selectedCuisine = c }.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    .clickable { selectedCuisine = c; drawFood(c) }.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     Text(c, color = if (sel) Color.Black else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
@@ -1099,6 +1136,26 @@ private fun KOnFoodBoxTab(manager: AudioPlayerManager, onDismiss: () -> Unit) {
                 Text("距离约 ${p.distMeters} 米 · 分类：${p.cuisine}", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
                 Button(onClick = { manager.startRouteToPlace(p.name, LatLng(p.lat, p.lon)); onDismiss() }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)), modifier = Modifier.fillMaxWidth()) {
                     Text("🧭 立即一键导航前往", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        if (candidatesList.isNotEmpty()) {
+            Text("📍 附近真店候选（点选可直接切换）", color = Color(0xFFFAD048), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            candidatesList.forEach { item ->
+                val isSel = drawn?.name == item.name
+                Row(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                        .background(if (isSel) Color(0xFFFAD048).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f))
+                        .clickable {
+                            drawn = item
+                            statusText = "✅ 已选定：「${item.name}」（约 ${item.distMeters}m）"
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(item.name, color = Color.White, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                    Text("${item.distMeters}m", color = Color(0xFFFAD048), fontSize = 11.sp)
                 }
             }
         }
