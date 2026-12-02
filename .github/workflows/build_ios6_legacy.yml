@@ -32,19 +32,9 @@ jobs:
         run: |
           cd ios6_legacy
           mkdir -p build_out/Payload/HTTLegacy.app
-          COMMON_FLAGS="-arch armv7 -isysroot $SDK_PATH -miphoneos-version-min=6.0 -fno-objc-arc -Wno-deprecated-declarations -O2 -framework UIKit -framework Foundation -framework CoreLocation -framework QuartzCore -framework AudioToolbox -weak_framework AVFoundation"
+          xcrun -sdk iphoneos clang             -arch armv7             -isysroot "$SDK_PATH"             -miphoneos-version-min=6.0             -fno-objc-arc             -Wno-deprecated-declarations             -O2             -Wl,-ld_classic             -Wl,-U,_objc_msgSend_stret             -framework UIKit             -framework Foundation             -framework CoreLocation             -framework QuartzCore             -framework AudioToolbox             -weak_framework AVFoundation             main.m AppDelegate.m ViewController.m             -o build_out/Payload/HTTLegacy.app/HTTLegacy
 
-          if xcrun -sdk iphoneos clang $COMMON_FLAGS main.m AppDelegate.m ViewController.m -o build_out/Payload/HTTLegacy.app/HTTLegacy; then
-            echo "Compiled with default Apple ld"
-          elif xcrun -sdk iphoneos clang $COMMON_FLAGS -Wl,-ld_classic main.m AppDelegate.m ViewController.m -o build_out/Payload/HTTLegacy.app/HTTLegacy; then
-            echo "Compiled with -ld_classic"
-          else
-            echo "Trying LLVM lld fallback..."
-            brew install lld || true
-            LLD_BIN=$(which ld64.lld || find /opt/homebrew -name ld64.lld | head -n1)
-            xcrun -sdk iphoneos clang $COMMON_FLAGS -fuse-ld="$LLD_BIN" main.m AppDelegate.m ViewController.m -o build_out/Payload/HTTLegacy.app/HTTLegacy
-          fi
-
+          file build_out/Payload/HTTLegacy.app/HTTLegacy
           cp -r Resources/* build_out/Payload/HTTLegacy.app/
           ldid -S build_out/Payload/HTTLegacy.app/HTTLegacy || codesign -f -s - build_out/Payload/HTTLegacy.app || true
           cd build_out
