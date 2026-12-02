@@ -3,91 +3,116 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>放课后茶会 · 怀旧版</title>
+<title>放课后茶会 · 怀旧完全版</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   body { margin: 0; padding: 0; background: #1e1815; color: #f6efe6; font-family: -apple-system, Helvetica Neue, Arial, sans-serif; font-size: 14px; }
-  .header { background: #2c211b; border-bottom: 2px solid #e6b84c; padding: 10px 12px; display: table; width: 100%; }
-  .header-title { display: table-cell; font-weight: bold; font-size: 16px; color: #fad048; vertical-align: middle; }
+  .header { background: #2c211b; border-bottom: 2px solid #e6b84c; padding: 8px 12px; display: table; width: 100%; }
+  .header-title { display: table-cell; font-weight: bold; font-size: 15px; color: #fad048; vertical-align: middle; }
   .header-badge { display: table-cell; text-align: right; font-size: 11px; color: #d5c4b2; vertical-align: middle; }
   .tabs { display: table; width: 100%; background: #241b17; border-bottom: 1px solid #4a382e; }
-  .tab-btn { display: table-cell; width: 33.33%; text-align: center; padding: 10px 4px; font-weight: bold; color: #b8a391; border-bottom: 3px solid transparent; cursor: pointer; }
+  .tab-btn { display: table-cell; width: 25%; text-align: center; padding: 9px 2px; font-size: 12px; font-weight: bold; color: #b8a391; border-bottom: 3px solid transparent; cursor: pointer; }
   .tab-btn.active { color: #fad048; border-bottom-color: #fad048; background: #2e231e; }
-  .page { display: none; padding: 12px; }
+  .page { display: none; padding: 10px; }
   .page.active { display: block; }
-  .card { background: #2b211c; border: 1px solid #4d3a30; border-radius: 10px; padding: 12px; margin-bottom: 12px; }
-  .speed-box { text-align: center; background: #1a1411; border: 2px solid #e6b84c; border-radius: 12px; padding: 14px; margin-bottom: 12px; }
-  .speed-num { font-size: 54px; font-weight: bold; color: #67e88d; line-height: 1.05; }
-  .speed-unit { font-size: 14px; color: #fad048; margin-top: 2px; }
-  .speed-meta { font-size: 11px; color: #b8a391; margin-top: 6px; }
-  .stage { position: relative; height: 175px; background: #221b18; border: 2px solid #e6b84c; border-radius: 12px; overflow: hidden; text-align: center; }
-  .pet-img { image-rendering: pixelated; height: 132px; margin-top: 20px; }
-  .tea-img { image-rendering: pixelated; width: 288px; height: 160px; margin-top: 8px; }
+  .card { background: #2b211c; border: 1px solid #4d3a30; border-radius: 10px; padding: 10px; margin-bottom: 10px; }
+  .speed-box { text-align: center; background: #1a1411; border: 2px solid #e6b84c; border-radius: 12px; padding: 12px; margin-bottom: 10px; }
+  .speed-num { font-size: 48px; font-weight: bold; color: #67e88d; line-height: 1.05; }
+  .speed-unit { font-size: 13px; color: #fad048; margin-top: 2px; }
+  .speed-meta { font-size: 11px; color: #b8a391; margin-top: 4px; }
+  .stage { position: relative; height: 170px; background: #221b18; border: 2px solid #e6b84c; border-radius: 12px; overflow: hidden; text-align: center; }
+  .pet-img { image-rendering: pixelated; height: 132px; margin-top: 18px; }
+  .tea-img { image-rendering: pixelated; width: 288px; height: 160px; margin-top: 5px; }
   .bubble { background: rgba(0,0,0,0.65); border: 1px solid #fad048; border-radius: 8px; padding: 6px 10px; font-size: 12px; margin-top: 8px; color: #fff6dc; }
   .btn-row { margin-top: 8px; text-align: center; }
-  .btn { display: inline-block; padding: 7px 12px; margin: 3px; border-radius: 8px; background: #46352c; color: #fff; border: 1px solid #755b4c; font-size: 12px; font-weight: bold; }
+  .btn { display: inline-block; padding: 6px 10px; margin: 3px 2px; border-radius: 8px; background: #46352c; color: #fff; border: 1px solid #755b4c; font-size: 12px; font-weight: bold; }
   .btn-gold { background: #d99b26; color: #1b120c; border-color: #fad048; }
   .btn-green { background: #2b7a4b; color: #fff; border-color: #4dc47d; }
   .btn-red { background: #a83232; color: #fff; border-color: #e06060; }
-  input, select { background: #1a1411; color: #fff; border: 1px solid #6b5245; border-radius: 6px; padding: 7px 8px; font-size: 13px; }
+  input, select, textarea { background: #1a1411; color: #fff; border: 1px solid #6b5245; border-radius: 6px; padding: 6px 8px; font-size: 13px; }
   .hand-cards { margin-top: 8px; line-height: 2.2; }
   .pcard { display: inline-block; padding: 4px 7px; margin: 2px; background: #fff; color: #111; border-radius: 5px; font-weight: bold; border: 2px solid #999; font-size: 13px; }
   .pcard.red { color: #c92424; }
   .pcard.sel { background: #ffe89e; border-color: #e07b00; position: relative; top: -5px; }
   .log-box { background: #16110e; border: 1px solid #3c2d25; border-radius: 8px; padding: 8px; height: 110px; overflow-y: auto; font-size: 12px; color: #d8c8b8; margin-top: 8px; }
+  .song-item { padding: 8px; border-bottom: 1px solid #3c2d25; font-size: 13px; }
+  .song-item.playing { background: #3b2d23; color: #fad048; font-weight: bold; }
 </style>
 </head>
 <body>
 <div class="header">
-  <div class="header-title">🍰 放课后茶会 · 怀旧版</div>
-  <div class="header-badge" id="gpsBadge">iOS 6–9 精简联机端</div>
+  <div class="header-title">🍰 放课后茶会 · 怀旧端</div>
+  <div class="header-badge" id="gpsBadge">iOS 6–9 联机语音版</div>
 </div>
 
 <div class="tabs">
-  <div class="tab-btn active" onclick="switchTab(0)">🚗 车速与桌宠</div>
-  <div class="tab-btn" onclick="switchTab(1)">🃏 放课后棋牌室</div>
-  <div class="tab-btn" onclick="switchTab(2)">🎉 派对聚会</div>
+  <div class="tab-btn active" onclick="switchTab(0)">🚗 车速桌宠</div>
+  <div class="tab-btn" onclick="switchTab(1)">🎵 轻音曲库</div>
+  <div class="tab-btn" onclick="switchTab(2)">🃏 棋牌联机</div>
+  <div class="tab-btn" onclick="switchTab(3)">✨ 茶会AI</div>
 </div>
 
-<!-- TAB 0: 主页车速 + 2D桌宠 -->
+<!-- TAB 0: 车速 + 桌宠真声 -->
 <div class="page active" id="tab0">
   <div class="speed-box">
     <div class="speed-num" id="speedVal">0</div>
     <div class="speed-unit">km/h 实时车速</div>
-    <div class="speed-meta" id="gpsMeta">等待 GPS 信号... (已移除地图导航以节省内存)</div>
+    <div class="speed-meta" id="gpsMeta">等待 GPS 信号... (已移除地图与本地模型)</div>
   </div>
 
   <div class="card">
-    <div style="font-weight:bold; color:#fad048; margin-bottom:6px;">🎀 轻音部 2D 桌面宠物</div>
+    <div style="font-weight:bold; color:#fad048; margin-bottom:6px;">🎀 轻音部桌宠（点按播放原版角色语音）</div>
     <div class="stage" id="petStage" onclick="tapPet()">
       <img id="petImg" class="pet-img" src="sprites/yui.png" alt="pet">
     </div>
-    <div class="bubble" id="petBubble">平泽唯：今天也要元气满满地出发哦～</div>
+    <div class="bubble" id="petBubble">平泽唯：点我一下就能听到部员原声语音哦～</div>
     <div class="btn-row">
-      <span class="btn btn-gold" onclick="setChar('tea')">☕ 5人下午茶</span>
+      <span class="btn btn-gold" onclick="setChar('tea')">☕ 下午茶</span>
       <span class="btn" onclick="setChar('yui')">唯</span>
       <span class="btn" onclick="setChar('mio')">澪</span>
       <span class="btn" onclick="setChar('ritsu')">律</span>
       <span class="btn" onclick="setChar('mugi')">紬</span>
       <span class="btn" onclick="setChar('azusa')">梓</span>
+      <span class="btn btn-green" onclick="playTipVoice()">🔔 提示音</span>
     </div>
   </div>
 </div>
 
-<!-- TAB 1: 放课后棋牌室 -->
+<!-- TAB 1: 轻音音乐馆 -->
 <div class="page" id="tab1">
   <div class="card">
-    <div style="font-weight:bold; color:#fad048; margin-bottom:8px;">🃏 轻音斗地主（跨端实时联机）</div>
+    <div style="font-weight:bold; color:#fad048;">🎵 放课后轻音曲库（支持锁屏后台）</div>
+    <div id="nowPlaying" style="margin-top:6px; color:#67e88d; font-weight:bold;">未播放</div>
+    <div id="musicTime" style="font-size:12px; color:#b8a391; margin-top:2px;">00:00 / 00:00</div>
+    <div class="btn-row" style="text-align:left;">
+      <span class="btn" onclick="prevSong()">⏮ 上一首</span>
+      <span class="btn btn-gold" id="playPauseBtn" onclick="togglePlay()">⏯ 播放/暂停</span>
+      <span class="btn" onclick="nextSong()">⏭ 下一首</span>
+    </div>
+  </div>
+  <div class="card" style="padding:0;">
+    <div id="songListBox" style="max-height:280px; overflow-y:auto;">正在读取曲库...</div>
+  </div>
+</div>
+
+<!-- TAB 2: 放课后棋牌室 -->
+<div class="page" id="tab2">
+  <div class="card">
+    <div style="font-weight:bold; color:#fad048; margin-bottom:4px;">🃏 轻音斗地主（与现代 iOS / Android 跨端互通）</div>
+    <div style="font-size:11px; color:#b8a391; margin-bottom:6px;">公网默认 wss://azusa.online/ddz；同一热点局域网也可填房主 ws://IP:端口</div>
     <div style="margin-bottom:6px;">
-      昵称：<input type="text" id="ddzNick" value="怀旧部员" style="width:110px;">
-      房号：<input type="text" id="ddzRoom" placeholder="留空创建" style="width:88px;">
+      服务器：<input type="text" id="ddzUrl" value="wss://azusa.online/ddz" style="width:72%;">
+    </div>
+    <div style="margin-bottom:6px;">
+      昵称：<input type="text" id="ddzNick" value="怀旧部员" style="width:105px;">
+      房号：<input type="text" id="ddzRoom" placeholder="留空创建" style="width:85px;">
     </div>
     <div class="btn-row" style="text-align:left;">
       <span class="btn btn-gold" onclick="ddzConnect('create')">🏠 创建房间</span>
       <span class="btn btn-green" onclick="ddzConnect('join')">🚪 加入房间</span>
       <span class="btn btn-red" onclick="ddzDisconnect()">断开</span>
     </div>
-    <div id="ddzStatus" style="margin-top:8px; color:#fad048; font-size:12px;">未连接服务器 (wss://azusa.online/ddz)</div>
+    <div id="ddzStatus" style="margin-top:6px; color:#fad048; font-size:12px;">未连接</div>
     <div id="ddzControls" style="margin-top:8px; display:none;">
       <span class="btn btn-gold" onclick="ddzSend({type:'call_landlord',call:true})">叫地主</span>
       <span class="btn" onclick="ddzSend({type:'call_landlord',call:false})">不叫</span>
@@ -99,39 +124,61 @@
   </div>
 
   <div class="card">
-    <div style="font-weight:bold; color:#fad048; margin-bottom:6px;">🎲 棋牌室小工具 · 骰子 & 计分板</div>
-    <div style="font-size:12px; color:#d5c4b2; margin-bottom:6px;">适配红中麻将 / 拉密牌 / 五人飞行棋线下面基记分</div>
-    <span class="btn btn-gold" onclick="rollDice()">🎲 掷两颗骰子</span>
-    <span id="diceRes" style="margin-left:10px; font-weight:bold; color:#67e88d;">等待投掷</span>
+    <div style="font-weight:bold; color:#fad048; margin-bottom:6px;">🎲 聚会工具：骰子 / 数字炸弹 / 谁是卧底</div>
+    <div style="margin-bottom:6px;">
+      <span class="btn btn-gold" onclick="rollDice()">🎲 掷骰子</span>
+      <span id="diceRes" style="margin-left:8px; color:#67e88d; font-weight:bold;">等待</span>
+    </div>
+    <div style="border-top:1px solid #4d3a30; padding-top:8px;">
+      <span id="bombRange" style="font-weight:bold; color:#67e88d;">数字炸弹：1 ~ 100</span>
+      <div style="margin-top:4px;">
+        <input type="number" id="bombInput" style="width:75px;">
+        <span class="btn btn-gold" onclick="guessBomb()">猜数</span>
+        <span class="btn" onclick="resetBomb()">重置</span>
+      </div>
+      <div id="bombMsg" style="font-size:12px; color:#ffe89e; margin-top:4px;">踩中炸弹受惩罚！</div>
+    </div>
+    <div style="border-top:1px solid #4d3a30; padding-top:8px; margin-top:8px;">
+      <select id="ucCount"><option value="4">4人卧底</option><option value="5">5人卧底</option><option value="6">6人卧底</option><option value="7">7人(2卧底)</option></select>
+      <span class="btn btn-green" onclick="startUndercover()">发词</span>
+      <span class="btn btn-gold" onclick="nextUcPlayer()">下一位</span>
+      <div id="ucBox" style="margin-top:6px; font-size:13px; color:#fad048;">点击「发词」开始谁是卧底</div>
+    </div>
   </div>
 </div>
 
-<!-- TAB 2: 派对聚会 -->
-<div class="page" id="tab2">
+<!-- TAB 3: 茶会 AI 云端 -->
+<div class="page" id="tab3">
   <div class="card">
-    <div style="font-weight:bold; color:#fad048; margin-bottom:6px;">💣 数字炸弹（聚会必玩）</div>
-    <div id="bombRange" style="font-size:18px; font-weight:bold; color:#67e88d; margin:6px 0;">范围：1 ~ 100</div>
-    <div>
-      猜数字：<input type="number" id="bombInput" style="width:90px;">
-      <span class="btn btn-gold" onclick="guessBomb()">确认猜数</span>
-      <span class="btn" onclick="resetBomb()">重新开局</span>
+    <div style="font-weight:bold; color:#fad048; margin-bottom:6px;">☁️ 放课后茶会 · 云端 AI 对话</div>
+    <div style="margin-bottom:6px;">
+      角色：<select id="aiPersona"><option value="平泽唯">平泽唯</option><option value="秋山澪">秋山澪</option><option value="田井中律">田井中律</option><option value="琴吹紬">琴吹紬</option><option value="中野梓">中野梓</option></select>
+      接口：<select id="aiProvider"><option value="siliconflow">硅基流动</option><option value="deepseek">DeepSeek</option><option value="openai">OpenAI</option></select>
     </div>
-    <div id="bombMsg" style="margin-top:8px; color:#ffe89e;">输入 1~100 之间的数字，谁踩中炸弹谁受惩罚！</div>
-  </div>
-
-  <div class="card">
-    <div style="font-weight:bold; color:#fad048; margin-bottom:6px;">🕵️ 谁是卧底 · 快速发词</div>
-    <div>
-      人数：<select id="ucCount"><option value="4">4人(1卧底)</option><option value="5">5人(1卧底)</option><option value="6">6人(1卧底)</option><option value="7">7人(2卧底)</option></select>
-      <span class="btn btn-green" onclick="startUndercover()">生成词牌</span>
-      <span class="btn btn-gold" onclick="nextUcPlayer()">下一位看词</span>
+    <div style="margin-bottom:6px;">
+      模型：<input type="text" id="aiModel" value="deepseek-ai/DeepSeek-V3" style="width:78%;">
     </div>
-    <div id="ucBox" style="margin-top:10px; padding:10px; background:#1a1411; border-radius:8px; text-align:center; font-size:15px; color:#fad048;">点击「生成词牌」开始发牌</div>
+    <div style="margin-bottom:6px;">
+      Key：<input type="password" id="aiKey" placeholder="输入 API Key（自动保存）" style="width:78%;">
+    </div>
+    <div class="log-box" id="aiLog" style="height:175px;">轻音部云端聊天室已就绪～输入问题并发送吧！</div>
+    <div style="margin-top:8px;">
+      <input type="text" id="aiInput" placeholder="跟部员聊点什么..." style="width:74%;">
+      <span class="btn btn-gold" onclick="sendCloudAI()">发送</span>
+    </div>
   </div>
 </div>
 
 <script>
-// 纯 ES5 兼容脚本 (iOS 6-9 UIWebView)
+// 纯 ES5 兼容代码 (iOS 6-9 UIWebView)
+function callNative(url) {
+  var ifr = document.createElement('iframe');
+  ifr.style.display = 'none';
+  ifr.src = url;
+  document.body.appendChild(ifr);
+  setTimeout(function() { if (ifr.parentNode) ifr.parentNode.removeChild(ifr); }, 200);
+}
+
 function switchTab(idx) {
   var btns = document.getElementsByClassName('tab-btn');
   var pages = document.getElementsByClassName('page');
@@ -141,23 +188,105 @@ function switchTab(idx) {
   }
 }
 
-function nativeBeep() {
-  window.location.href = 'httlegacy://beep';
-}
-
-function nativeSpeak(txt) {
-  window.location.href = 'httlegacy://speak?text=' + encodeURIComponent(txt);
-}
+function nativeBeep() { callNative('httlegacy://beep'); }
+function playTipVoice() { callNative('httlegacy://tipvoice'); }
 
 window.onNativeLocation = function(lat, lon, speedKmh, course, acc) {
-  var spd = Math.round(speedKmh);
-  document.getElementById('speedVal').innerHTML = spd;
-  document.getElementById('gpsMeta').innerHTML = '纬度 ' + lat.toFixed(4) + ' · 经度 ' + lon.toFixed(4) + ' · 精度 ±' + Math.round(acc) + 'm';
+  document.getElementById('speedVal').innerHTML = Math.round(speedKmh);
+  document.getElementById('gpsMeta').innerHTML = '纬度 ' + lat.toFixed(4) + ' · 经度 ' + lon.toFixed(4) + ' · ±' + Math.round(acc) + 'm';
   document.getElementById('gpsBadge').innerHTML = 'GPS 正常';
 };
 
-// 桌宠逻辑
+// 初始化：曲库列表 & AI 配置
+var songs = [];
+var currentSongIdx = -1;
+
+window.onNativeInit = function(songTitles, aiCfg) {
+  songs = songTitles || [];
+  renderSongs();
+  if (aiCfg) {
+    if (aiCfg.key) document.getElementById('aiKey').value = aiCfg.key;
+    if (aiCfg.provider) document.getElementById('aiProvider').value = aiCfg.provider;
+    if (aiCfg.model) document.getElementById('aiModel').value = aiCfg.model;
+  }
+};
+
+function renderSongs() {
+  var box = document.getElementById('songListBox');
+  if (!songs || songs.length === 0) {
+    box.innerHTML = '<div class="song-item">未检测到内置 music_assets.dat 曲库</div>';
+    return;
+  }
+  var html = '';
+  for (var i = 0; i < songs.length; i++) {
+    var title = songs[i].replace(/\.mp3$|\.m4a$/i, '');
+    var cls = 'song-item' + (i === currentSongIdx ? ' playing' : '');
+    html += '<div class="' + cls + '" onclick="playSong(' + i + ')">' + (i + 1) + '. ' + title + '</div>';
+  }
+  box.innerHTML = html;
+}
+
+function playSong(idx) {
+  currentSongIdx = idx;
+  renderSongs();
+  callNative('httlegacy://playmusic?idx=' + idx);
+}
+
+function togglePlay() {
+  if (currentSongIdx < 0 && songs.length > 0) {
+    playSong(0);
+  } else {
+    callNative('httlegacy://togglemusic');
+  }
+}
+
+function prevSong() {
+  if (songs.length === 0) return;
+  var n = (currentSongIdx - 1 + songs.length) % songs.length;
+  playSong(n);
+}
+
+function nextSong() {
+  if (songs.length === 0) return;
+  var n = (currentSongIdx + 1) % songs.length;
+  playSong(n);
+}
+
+function fmtTime(sec) {
+  sec = Math.floor(sec || 0);
+  var m = Math.floor(sec / 60);
+  var s = sec % 60;
+  return (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
+}
+
+window.onMusicState = function(idx, playing, cur, dur, errMsg) {
+  if (errMsg) {
+    document.getElementById('nowPlaying').innerHTML = '⚠️ ' + errMsg;
+    return;
+  }
+  currentSongIdx = idx;
+  renderSongs();
+  var title = (songs[idx] || '').replace(/\.mp3$|\.m4a$/i, '');
+  document.getElementById('nowPlaying').innerHTML = (playing ? '▶ ' : '⏸ ') + title;
+  document.getElementById('musicTime').innerHTML = fmtTime(cur) + ' / ' + fmtTime(dur);
+};
+
+window.onMusicPaused = function(paused) {
+  var el = document.getElementById('nowPlaying');
+  el.innerHTML = (paused ? '⏸ ' : '▶ ') + el.innerHTML.replace(/^[▶⏸] /, '');
+};
+
+window.onMusicProgress = function(cur, dur) {
+  document.getElementById('musicTime').innerHTML = fmtTime(cur) + ' / ' + fmtTime(dur);
+};
+
+window.onMusicEnded = function() {
+  nextSong();
+};
+
+// 桌宠逻辑 + 原版语音触发
 var currentChar = 'yui';
+var charIdMap = { yui: 1, mio: 2, ritsu: 3, mugi: 4, azusa: 5 };
 var petLines = {
   yui: ['平泽唯：今天也要元气满满地出发哦～', '平泽唯：好想吃小紬带的草莓蛋糕呀！'],
   mio: ['秋山澪：安全驾驶第一，不要超速啊！', '秋山澪：贝斯练习也要认真哦。'],
@@ -182,38 +311,55 @@ function setChar(c) {
 
 function tapPet() {
   var arr = petLines[currentChar] || petLines.yui;
-  var line = arr[Math.floor(Math.random() * arr.length)];
-  document.getElementById('petBubble').innerHTML = line;
-  nativeSpeak(line);
+  document.getElementById('petBubble').innerHTML = arr[Math.floor(Math.random() * arr.length)];
+  var cid = charIdMap[currentChar] || (Math.floor(Math.random() * 5) + 1);
+  callNative('httlegacy://charvoice?id=' + cid);
 }
 
-// 斗地主 WebSocket (wss://azusa.online/ddz)
-var ddzWs = null;
-var ddzHandCards = [];
-var ddzSelected = {};
+// 云端茶会 AI
+function sendCloudAI() {
+  var txt = document.getElementById('aiInput').value;
+  if (!txt) return;
+  var persona = document.getElementById('aiPersona').value;
+  var provider = document.getElementById('aiProvider').value;
+  var model = document.getElementById('aiModel').value;
+  var key = document.getElementById('aiKey').value;
+  var log = document.getElementById('aiLog');
+  log.innerHTML = '<div><b>我：</b>' + txt + '</div>' + log.innerHTML;
+  document.getElementById('aiInput').value = '';
+  var payload = JSON.stringify({ prompt: txt, persona: persona, provider: provider, model: model, key: key });
+  callNative('httlegacy://aichat?payload=' + encodeURIComponent(payload));
+}
 
+window.onCloudAIReply = function(ok, text) {
+  var log = document.getElementById('aiLog');
+  var persona = document.getElementById('aiPersona').value;
+  log.innerHTML = '<div><b style="color:#fad048;">' + (ok ? persona : '系统') + '：</b>' + text + '</div>' + log.innerHTML;
+  if (ok) {
+    var cid = { '平泽唯': 1, '秋山澪': 2, '田井中律': 3, '琴吹紬': 4, '中野梓': 5 }[persona] || 1;
+    callNative('httlegacy://charvoice?id=' + cid);
+  }
+};
+
+// 斗地主联机
+var ddzWs = null, ddzHandCards = [], ddzSelected = {};
 function ddzLog(msg) {
   var box = document.getElementById('ddzLog');
   box.innerHTML = msg + '<br>' + box.innerHTML;
 }
-
 function ddzSend(obj) {
-  if (ddzWs && ddzWs.readyState === 1) {
-    ddzWs.send(JSON.stringify(obj));
-  } else {
-    ddzLog('⚠️ 尚未连接服务器');
-  }
+  if (ddzWs && ddzWs.readyState === 1) ddzWs.send(JSON.stringify(obj));
+  else ddzLog('⚠️ 尚未连接服务器');
 }
-
 function ddzConnect(mode) {
   ddzDisconnect();
+  var url = document.getElementById('ddzUrl').value || 'wss://azusa.online/ddz';
   var nick = document.getElementById('ddzNick').value || '怀旧部员';
   var room = document.getElementById('ddzRoom').value.replace(/\s+/g, '');
-  document.getElementById('ddzStatus').innerHTML = '正在连接 wss://azusa.online/ddz ...';
+  document.getElementById('ddzStatus').innerHTML = '正在连接 ' + url + ' ...';
   try {
-    ddzWs = new WebSocket('wss://azusa.online/ddz');
+    ddzWs = new WebSocket(url);
     ddzWs.onopen = function() {
-      document.getElementById('ddzStatus').innerHTML = '已连接，正在进入房间...';
       document.getElementById('ddzControls').style.display = 'block';
       if (mode === 'create' || !room) {
         ddzSend({ type: 'create_room', nickname: nick, character: 'yui', bet: 5, rounds: 3, timeout: 25 });
@@ -228,138 +374,66 @@ function ddzConnect(mode) {
           document.getElementById('ddzRoom').value = msg.room_id;
           document.getElementById('ddzStatus').innerHTML = '房间号：' + msg.room_id + ' (' + (msg.phase || '等待中') + ')';
         }
-        if (msg.hand) {
-          ddzHandCards = msg.hand;
-          ddzSelected = {};
-          renderDdzHand();
-        }
-        if (msg.message || msg.notice) {
-          ddzLog(msg.message || msg.notice);
-        } else if (msg.type) {
-          ddzLog('收到消息: ' + msg.type);
-        }
-      } catch (e) {
-        ddzLog('消息解析异常');
-      }
+        if (msg.hand) { ddzHandCards = msg.hand; ddzSelected = {}; renderDdzHand(); }
+        if (msg.message || msg.notice) ddzLog(msg.message || msg.notice);
+      } catch (e) {}
     };
-    ddzWs.onerror = function() {
-      document.getElementById('ddzStatus').innerHTML = '连接失败，请检查网络或 SSL 证书';
-    };
-    ddzWs.onclose = function() {
-      document.getElementById('ddzStatus').innerHTML = '连接已断开';
-    };
-  } catch (e) {
-    document.getElementById('ddzStatus').innerHTML = '当前系统 WebSocket 初始化失败';
-  }
+    ddzWs.onerror = function() { document.getElementById('ddzStatus').innerHTML = '连接失败'; };
+    ddzWs.onclose = function() { document.getElementById('ddzStatus').innerHTML = '已断开'; };
+  } catch (e) { document.getElementById('ddzStatus').innerHTML = 'WebSocket 初始化失败'; }
 }
-
-function ddzDisconnect() {
-  if (ddzWs) {
-    try { ddzWs.close(); } catch (e) {}
-    ddzWs = null;
-  }
-}
-
+function ddzDisconnect() { if (ddzWs) { try { ddzWs.close(); } catch (e) {} ddzWs = null; } }
 function renderDdzHand() {
   var html = '';
   for (var i = 0; i < ddzHandCards.length; i++) {
     var c = ddzHandCards[i];
     var label = (typeof c === 'string') ? c : (c.rank || c.label || JSON.stringify(c));
     var isRed = label.indexOf('♥') >= 0 || label.indexOf('♦') >= 0 || label.indexOf('大王') >= 0;
-    var cls = 'pcard' + (isRed ? ' red' : '') + (ddzSelected[i] ? ' sel' : '');
-    html += '<span class="' + cls + '" onclick="toggleCard(' + i + ')">' + label + '</span>';
+    html += '<span class="pcard' + (isRed ? ' red' : '') + (ddzSelected[i] ? ' sel' : '') + '" onclick="toggleCard(' + i + ')">' + label + '</span>';
   }
   document.getElementById('ddzHand').innerHTML = html;
 }
-
-function toggleCard(idx) {
-  ddzSelected[idx] = !ddzSelected[idx];
-  renderDdzHand();
-  nativeBeep();
-}
-
+function toggleCard(idx) { ddzSelected[idx] = !ddzSelected[idx]; renderDdzHand(); nativeBeep(); }
 function ddzPlaySelected() {
   var cards = [];
-  for (var i = 0; i < ddzHandCards.length; i++) {
-    if (ddzSelected[i]) cards.push(ddzHandCards[i]);
-  }
-  if (cards.length === 0) {
-    ddzLog('请先点击要出的牌');
-    return;
-  }
+  for (var i = 0; i < ddzHandCards.length; i++) { if (ddzSelected[i]) cards.push(ddzHandCards[i]); }
+  if (cards.length === 0) return;
   ddzSend({ type: 'play_cards', cards: cards });
 }
 
+// 聚会游戏
 function rollDice() {
-  var d1 = Math.floor(Math.random() * 6) + 1;
-  var d2 = Math.floor(Math.random() * 6) + 1;
+  var d1 = Math.floor(Math.random() * 6) + 1, d2 = Math.floor(Math.random() * 6) + 1;
   document.getElementById('diceRes').innerHTML = '🎲 ' + d1 + ' + ' + d2 + ' = ' + (d1 + d2);
   nativeBeep();
 }
-
-// 数字炸弹
 var bombMin = 1, bombMax = 100, bombTarget = Math.floor(Math.random() * 98) + 2;
-function resetBomb() {
-  bombMin = 1; bombMax = 100;
-  bombTarget = Math.floor(Math.random() * 98) + 2;
-  document.getElementById('bombRange').innerHTML = '范围：1 ~ 100';
-  document.getElementById('bombMsg').innerHTML = '新一局开始！请输入 1~100 之间的数字';
-}
+function resetBomb() { bombMin = 1; bombMax = 100; bombTarget = Math.floor(Math.random() * 98) + 2; document.getElementById('bombRange').innerHTML = '数字炸弹：1 ~ 100'; }
 function guessBomb() {
   var val = parseInt(document.getElementById('bombInput').value, 10);
-  if (isNaN(val) || val < bombMin || val > bombMax) {
-    document.getElementById('bombMsg').innerHTML = '⚠️ 请输入 ' + bombMin + ' ~ ' + bombMax + ' 之间的有效数字！';
-    return;
-  }
-  if (val === bombTarget) {
-    document.getElementById('bombMsg').innerHTML = '💥 轰！！踩中炸弹 ' + bombTarget + '！请接受惩罚～';
-    nativeSpeak('轰！踩中炸弹啦！');
-  } else {
-    if (val < bombTarget) bombMin = val + 1;
-    else bombMax = val - 1;
-    document.getElementById('bombRange').innerHTML = '范围：' + bombMin + ' ~ ' + bombMax;
-    document.getElementById('bombMsg').innerHTML = '安全！下一位请猜 ' + bombMin + ' ~ ' + bombMax;
-    nativeBeep();
-  }
+  if (isNaN(val) || val < bombMin || val > bombMax) return;
+  if (val === bombTarget) { document.getElementById('bombMsg').innerHTML = '💥 踩中炸弹 ' + bombTarget + '！'; playTipVoice(); }
+  else { if (val < bombTarget) bombMin = val + 1; else bombMax = val - 1; document.getElementById('bombRange').innerHTML = '数字炸弹：' + bombMin + ' ~ ' + bombMax; nativeBeep(); }
   document.getElementById('bombInput').value = '';
 }
-
-// 谁是卧底
-var ucPairs = [
-  ['抹茶蛋糕', '草莓蛋糕'], ['电吉他', '贝斯'], ['红茶', '咖啡'], ['轻音部', '合唱团'], ['伦敦', '巴黎']
-];
+var ucPairs = [['抹茶蛋糕','草莓蛋糕'],['电吉他','贝斯'],['红茶','咖啡'],['轻音部','合唱团'],['伦敦','巴黎']];
 var ucRoles = [], ucIdx = -1, ucRevealed = false;
 function startUndercover() {
-  var total = parseInt(document.getElementById('ucCount').value, 10);
-  var pair = ucPairs[Math.floor(Math.random() * ucPairs.length)];
-  var spyCount = total >= 7 ? 2 : 1;
-  ucRoles = [];
-  for (var i = 0; i < total; i++) {
-    ucRoles.push(i < spyCount ? pair[1] : pair[0]);
-  }
-  for (var j = ucRoles.length - 1; j > 0; j--) {
-    var k = Math.floor(Math.random() * (j + 1));
-    var tmp = ucRoles[j]; ucRoles[j] = ucRoles[k]; ucRoles[k] = tmp;
-  }
+  var total = parseInt(document.getElementById('ucCount').value, 10), pair = ucPairs[Math.floor(Math.random() * ucPairs.length)], spy = total >= 7 ? 2 : 1;
+  ucRoles = []; for (var i = 0; i < total; i++) ucRoles.push(i < spy ? pair[1] : pair[0]);
+  for (var j = ucRoles.length - 1; j > 0; j--) { var k = Math.floor(Math.random() * (j + 1)); var t = ucRoles[j]; ucRoles[j] = ucRoles[k]; ucRoles[k] = t; }
   ucIdx = 0; ucRevealed = false;
-  document.getElementById('ucBox').innerHTML = '第 1 位玩家请点击「查看/隐藏词牌」：<br><span class="btn btn-gold" onclick="toggleUcCard()" style="margin-top:6px;">👁️ 查看词牌</span>';
+  document.getElementById('ucBox').innerHTML = '第 1 位：<span class="btn btn-gold" onclick="toggleUcCard()">查看词牌</span>';
 }
 function toggleUcCard() {
   if (ucIdx < 0 || ucIdx >= ucRoles.length) return;
   ucRevealed = !ucRevealed;
-  if (ucRevealed) {
-    document.getElementById('ucBox').innerHTML = '第 ' + (ucIdx + 1) + ' 位词语：<b>' + ucRoles[ucIdx] + '</b><br><span class="btn" onclick="toggleUcCard()" style="margin-top:6px;">🙈 隐藏后传给下一位</span>';
-  } else {
-    document.getElementById('ucBox').innerHTML = '已隐藏！请点击「下一位看词」';
-  }
+  document.getElementById('ucBox').innerHTML = ucRevealed ? ('第 ' + (ucIdx + 1) + ' 位：<b>' + ucRoles[ucIdx] + '</b> <span class="btn" onclick="toggleUcCard()">隐藏</span>') : '已隐藏，点「下一位」';
 }
 function nextUcPlayer() {
-  if (ucIdx + 1 >= ucRoles.length) {
-    document.getElementById('ucBox').innerHTML = '全部发牌完毕！请开始轮流描述并投票找出卧底！';
-    return;
-  }
+  if (ucIdx + 1 >= ucRoles.length) { document.getElementById('ucBox').innerHTML = '发牌完毕，开始描述！'; return; }
   ucIdx++; ucRevealed = false;
-  document.getElementById('ucBox').innerHTML = '第 ' + (ucIdx + 1) + ' 位玩家请点击：<br><span class="btn btn-gold" onclick="toggleUcCard()" style="margin-top:6px;">👁️ 查看词牌</span>';
+  document.getElementById('ucBox').innerHTML = '第 ' + (ucIdx + 1) + ' 位：<span class="btn btn-gold" onclick="toggleUcCard()">查看词牌</span>';
 }
 </script>
 </body>
