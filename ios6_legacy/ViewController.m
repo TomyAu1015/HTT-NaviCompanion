@@ -308,7 +308,7 @@
         if (connErr || !data) {
             NSString *errMsg = connErr ? connErr.localizedDescription : @"网络请求超时";
             NSData *eData = [NSJSONSerialization dataWithJSONObject:[NSArray arrayWithObject:errMsg] options:0 error:nil];
-            NSString *eArr = eData ? [[[NSString alloc] initWithData:eData encoding:NSUTF8StringEncoding] autorelease] : @"["请求失败"]";
+            NSString *eArr = eData ? [[[NSString alloc] initWithData:eData encoding:NSUTF8StringEncoding] autorelease] : @"[\"请求失败\"]";
             [self evalJS:[NSString stringWithFormat:@"if(window.onCloudAIReply){window.onCloudAIReply(false, (%@)[0]);}", eArr]];
             return;
         }
@@ -323,12 +323,12 @@
             NSDictionary *errObj = [resObj objectForKey:@"error"];
             NSString *eMsg = [errObj objectForKey:@"message"] ? [errObj objectForKey:@"message"] : @"云端接口返回异常，请核对 Key 或模型名";
             NSData *eData = [NSJSONSerialization dataWithJSONObject:[NSArray arrayWithObject:eMsg] options:0 error:nil];
-            NSString *eArr = eData ? [[[NSString alloc] initWithData:eData encoding:NSUTF8StringEncoding] autorelease] : @"["返回异常"]";
+            NSString *eArr = eData ? [[[NSString alloc] initWithData:eData encoding:NSUTF8StringEncoding] autorelease] : @"[\"返回异常\"]";
             [self evalJS:[NSString stringWithFormat:@"if(window.onCloudAIReply){window.onCloudAIReply(false, (%@)[0]);}", eArr]];
             return;
         }
         NSData *rData = [NSJSONSerialization dataWithJSONObject:[NSArray arrayWithObject:reply] options:0 error:nil];
-        NSString *rArr = rData ? [[[NSString alloc] initWithData:rData encoding:NSUTF8StringEncoding] autorelease] : @"[""]";
+        NSString *rArr = rData ? [[[NSString alloc] initWithData:rData encoding:NSUTF8StringEncoding] autorelease] : @"[\"\"]";
         [self evalJS:[NSString stringWithFormat:@"if(window.onCloudAIReply){window.onCloudAIReply(true, (%@)[0]);}", rArr]];
     }];
 }
