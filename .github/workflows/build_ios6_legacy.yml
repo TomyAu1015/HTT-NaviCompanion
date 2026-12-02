@@ -1,0 +1,48 @@
+name: Build iOS 6-9 Jailbreak Legacy IPA (armv7)
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'ios6_legacy/**'
+      - '.github/workflows/build_ios6_legacy.yml'
+  workflow_dispatch:
+
+jobs:
+  build-ios6:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Download Legacy iOS SDK (armv7) & ldid
+        run: |
+          brew install ldid || true
+          git clone --depth 1 https://github.com/theos/sdks.git /tmp/theos-sdks
+          if [ -d "/tmp/theos-sdks/iPhoneOS10.3.sdk" ]; then
+            echo "SDK_PATH=/tmp/theos-sdks/iPhoneOS10.3.sdk" >> $GITHUB_ENV
+          elif [ -d "/tmp/theos-sdks/iPhoneOS9.3.sdk" ]; then
+            echo "SDK_PATH=/tmp/theos-sdks/iPhoneOS9.3.sdk" >> $GITHUB_ENV
+          else
+            echo "Available SDKs:" && ls -la /tmp/theos-sdks
+            exit 1
+          fi
+
+      - name: Compile armv7 Binary & Package IPA
+        run: |
+          cd ios6_legacy
+          mkdir -p build_out/Payload/HTTLegacy.app
+          xcrun -sdk iphoneos clang             -arch armv7             -isysroot "$SDK_PATH"             -miphoneos-version-min=6.0             -fobjc-arc             -Wno-deprecated-declarations             -O2             -framework UIKit             -framework Foundation             -framework CoreLocation             -framework QuartzCore             -framework AudioToolbox             -weak_framework AVFoundation             main.m AppDelegate.m ViewController.m             -o build_out/Payload/HTTLegacy.app/HTTLegacy
+
+          cp -r Resources/* build_out/Payload/HTTLegacy.app/
+          ldid -S build_out/Payload/HTTLegacy.app/HTTLegacy || codesign -f -s - build_out/Payload/HTTLegacy.app || true
+          cd build_out
+          zip -r ../HTT-NaviCompanion-iOS6-9-armv7.ipa Payload
+          ls -lh ../HTT-NaviCompanion-iOS6-9-armv7.ipa
+
+      - name: Upload iOS 6-9 IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HTT-NaviCompanion-iOS6-9-armv7-IPA
+          path: ios6_legacy/HTT-NaviCompanion-iOS6-9-armv7.ipa
+          retention-days: 30
