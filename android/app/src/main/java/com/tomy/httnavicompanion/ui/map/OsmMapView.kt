@@ -94,7 +94,7 @@ fun OsmMapView(
         when (mapTileMode) {
             MapTileSourceMode.AMAP_CHINA -> true
             MapTileSourceMode.OSM_GLOBAL, MapTileSourceMode.CARTODB_DARK -> false
-            MapTileSourceMode.AUTO -> CoordinateConverter.isInMainlandChina(userCoord.latitude, userCoord.longitude)
+            MapTileSourceMode.AUTO -> (userCoord.latitude in 18.0..54.0 && userCoord.longitude in 73.0..135.5)
         }
     }
 

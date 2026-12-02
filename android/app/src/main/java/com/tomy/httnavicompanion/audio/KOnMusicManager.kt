@@ -55,7 +55,20 @@ class KOnMusicManager(private val context: Context) {
     private val xorKey = "K-On!AfterSchoolTeaTimeNavi2026".toByteArray(Charsets.UTF_8)
 
     private var mediaPlayer: MediaPlayer? = null
+    private var currentTempFile: File? = null
+    @Volatile private var playSeq: Long = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    private fun skipFullyExactly(stream: java.io.InputStream, bytesToSkip: Long) {
+        var remaining = bytesToSkip
+        val skipBuf = ByteArray(8192)
+        while (remaining > 0) {
+            val chunk = minOf(remaining, skipBuf.size.toLong()).toInt()
+            val n = stream.read(skipBuf, 0, chunk)
+            if (n <= 0) break
+            remaining -= n.toLong()
+        }
+    }
     private var containerPayloadOffset: Long = 0L
     private var containerAssetPath: String? = null
     private var containerLocalFile: File? = null
@@ -384,6 +397,7 @@ class KOnMusicManager(private val context: Context) {
     }
 
     fun playSong(song: KOnSongItem) {
+        val mySeq = ++playSeq
         _currentTrack.value = song
         _currentTimeSec.value = 0
         _durationSec.value = song.approxDurationSeconds
@@ -392,7 +406,11 @@ class KOnMusicManager(private val context: Context) {
         val localPath = song.localFilePath
         if (localPath != null && File(localPath).exists()) {
             try {
+                try { mediaPlayer?.stop() } catch (_: Exception) {}
                 mediaPlayer?.release()
+                mediaPlayer = null
+                currentTempFile?.delete()
+                currentTempFile = null
                 mediaPlayer = MediaPlayer().apply {
                     setDataSource(localPath)
                     setAudioAttributes(
@@ -403,7 +421,14 @@ class KOnMusicManager(private val context: Context) {
                     )
                     val vol = if (isDucked) 0.18f else baseVolume
                     setVolume(vol, vol)
-                    setOnCompletionListener { onTrackEnded() }
+                    setOnErrorListener { _, what, extra ->
+                        Log.e(TAG, "Local MediaPlayer error what=$what extra=$extra")
+                        _isPlaying.value = false
+                        true
+                    }
+                    setOnCompletionListener {
+                        if (mySeq == playSeq) onTrackEnded()
+                    }
                     prepare()
                     start()
                 }
@@ -433,6 +458,7 @@ class KOnMusicManager(private val context: Context) {
 
         Thread {
             try {
+                if (mySeq != playSeq) return@Thread
                 val inputStream = if (cFile != null && cFile.exists()) {
                     FileInputStream(cFile)
                 } else if (cPath != null) {
@@ -441,12 +467,9 @@ class KOnMusicManager(private val context: Context) {
                     throw IllegalStateException("Encrypted audio container unavailable")
                 }
                 inputStream.use { stream ->
-                    var toSkip = containerPayloadOffset + song.encryptedOffset.toLong()
-                    while (toSkip > 0) {
-                        val s = stream.skip(toSkip)
-                        if (s <= 0) break
-                        toSkip -= s
-                    }
+                    skipFullyExactly(stream, containerPayloadOffset + song.encryptedOffset.toLong())
+                    if (mySeq != playSeq) return@Thread
+
                     val buf = ByteArray(song.encryptedLength)
                     var readTotal = 0
                     while (readTotal < buf.size) {
@@ -454,16 +477,30 @@ class KOnMusicManager(private val context: Context) {
                         if (r == -1) break
                         readTotal += r
                     }
-                    for (i in buf.indices) {
+                    if (readTotal <= 0) {
+                        throw IllegalStateException("Empty audio payload read for ${song.title}")
+                    }
+                    for (i in 0 until readTotal) {
                         buf[i] = (buf[i].toInt() xor xorKey[i % xorKey.size].toInt()).toByte()
                     }
+                    if (mySeq != playSeq) return@Thread
+
                     val ext = song.rawFilename.substringAfterLast(".", "mp3")
                     val tempFile = File.createTempFile("kon_music_", ".$ext", context.cacheDir)
-                    FileOutputStream(tempFile).use { it.write(buf) }
+                    FileOutputStream(tempFile).use { it.write(buf, 0, readTotal) }
 
                     mainHandler.post {
+                        if (mySeq != playSeq) {
+                            tempFile.delete()
+                            return@post
+                        }
                         try {
+                            try { mediaPlayer?.stop() } catch (_: Exception) {}
                             mediaPlayer?.release()
+                            mediaPlayer = null
+                            currentTempFile?.delete()
+                            currentTempFile = tempFile
+
                             mediaPlayer = MediaPlayer().apply {
                                 setDataSource(tempFile.absolutePath)
                                 setAudioAttributes(
@@ -474,9 +511,18 @@ class KOnMusicManager(private val context: Context) {
                                 )
                                 val vol = if (isDucked) 0.18f else baseVolume
                                 setVolume(vol, vol)
+                                setOnErrorListener { _, what, extra ->
+                                    Log.e(TAG, "MediaPlayer error what=$what extra=$extra for ${song.title}")
+                                    _isPlaying.value = false
+                                    _libraryStatusMessage.value = "⚠️ 音频解码失败: ${song.title}"
+                                    true
+                                }
                                 setOnCompletionListener {
-                                    tempFile.delete()
-                                    onTrackEnded()
+                                    if (mySeq == playSeq) {
+                                        tempFile.delete()
+                                        if (currentTempFile == tempFile) currentTempFile = null
+                                        onTrackEnded()
+                                    }
                                 }
                                 prepare()
                                 start()
@@ -487,12 +533,21 @@ class KOnMusicManager(private val context: Context) {
                             _libraryStatusMessage.value = "正在播放: ${song.title}"
                         } catch (e: Exception) {
                             Log.e(TAG, "Playback error", e)
+                            tempFile.delete()
+                            if (currentTempFile == tempFile) currentTempFile = null
                             _isPlaying.value = false
+                            _libraryStatusMessage.value = "⚠️ 播放失败: ${song.title}"
                         }
                     }
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Decrypt music error", e)
+                mainHandler.post {
+                    if (mySeq == playSeq) {
+                        _isPlaying.value = false
+                        _libraryStatusMessage.value = "⚠️ 音频读取失败: ${song.title}"
+                    }
+                }
             }
         }.start()
     }

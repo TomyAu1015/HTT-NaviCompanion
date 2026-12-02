@@ -978,7 +978,35 @@ private fun KOnFoodBoxTab(manager: AudioPlayerManager, onDismiss: () -> Unit) {
             val found = mutableListOf<KOnFoodPlace>()
             val lat = userCoord.latitude
             val lon = userCoord.longitude
+            // 0. Primary: Self-hosted Amap POI Proxy (works reliably in Mainland China & HK)
+            try {
+                val amapKw = if (cuisine == "全部") "美食 餐厅" else cuisine
+                val encKw = URLEncoder.encode(amapKw, "UTF-8")
+                val amapUrl = "https://azusa.online/api/poi/search?keywords=$encKw&location=$lon,$lat"
+                val conn = (URL(amapUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5500; readTimeout = 5500
+                }
+                val root = JSONObject(conn.inputStream.bufferedReader().readText())
+                if (root.optString("status") == "1") {
+                    val pois = root.optJSONArray("pois")
+                    if (pois != null) {
+                        for (i in 0 until pois.length()) {
+                            val poi = pois.getJSONObject(i)
+                            val name = poi.optString("name").trim()
+                            val parts = poi.optString("location").split(",")
+                            if (name.isNotEmpty() && parts.size == 2) {
+                                val lo = parts[0].toDoubleOrNull() ?: continue
+                                val la = parts[1].toDoubleOrNull() ?: continue
+                                val dist = poi.optString("distance").toIntOrNull() ?: konHaversineMeters(lat, lon, la, lo).toInt()
+                                found.add(KOnFoodPlace(name, cuisine, la, lo, dist))
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+
             // 1. Overpass real nearby POI
+            if (found.size < 3) {
             try {
                 val qAmenity = if (cuisine in listOf("奶茶", "咖啡", "甜品")) "cafe|ice_cream|fast_food" else "restaurant|fast_food|cafe"
                 val q = "[out:json][timeout:6];(node(around:2500,$lat,$lon)[\"amenity\"~\"$qAmenity\"][\"name\"];way(around:2500,$lat,$lon)[\"amenity\"~\"$qAmenity\"][\"name\"];);out center 25;"
@@ -1025,9 +1053,10 @@ private fun KOnFoodBoxTab(manager: AudioPlayerManager, onDismiss: () -> Unit) {
                 } catch (_: Exception) {}
             }
 
+            }
+
             val unique = found.distinctBy { it.name }
-            val byKw = if (cuisine == "全部") unique else unique.filter { it.name.contains(cuisine) }
-            val pool = if (byKw.isEmpty()) unique else byKw
+            val pool = unique
 
             Handler(Looper.getMainLooper()).post {
                 isSearching = false

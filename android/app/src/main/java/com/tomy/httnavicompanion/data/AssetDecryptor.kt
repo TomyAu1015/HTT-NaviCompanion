@@ -368,7 +368,7 @@ class AssetDecryptor(private val context: Context) {
         if (includedCharIds.contains(3)) {
             getSpriteBitmap("ritsu00")?.let { ritsu ->
                 val rx = (t % 2) * 80
-                canvas.drawBitmap(ritsu, Rect(rx, 128, rx + 80, 256), Rect(50, 20, 50 + 80, 20 + 128), paint)
+                canvas.drawBitmap(ritsu, Rect(rx, 128, rx + 80, 256), Rect(60, 20, 60 + 80, 20 + 128), paint)
             }
         }
         if (includedCharIds.contains(1)) {
@@ -380,7 +380,7 @@ class AssetDecryptor(private val context: Context) {
         if (includedCharIds.contains(4)) {
             getSpriteBitmap("tsumugi00")?.let { mugi ->
                 val mx = t * 64
-                canvas.drawBitmap(mugi, Rect(mx, 128, mx + 64, 256), Rect(182, 20, 182 + 64, 20 + 128), paint)
+                canvas.drawBitmap(mugi, Rect(mx, 128, mx + 64, 256), Rect(177, 20, 177 + 64, 20 + 128), paint)
             }
         }
         if (includedCharIds.contains(5)) {

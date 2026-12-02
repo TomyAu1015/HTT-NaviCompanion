@@ -9,7 +9,13 @@ import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.content.pm.PackageManager
+import android.os.Handler
 import android.os.Looper
+import androidx.core.content.ContextCompat
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
@@ -27,6 +33,8 @@ class MainActivity : ComponentActivity() {
     private var locationCallback: LocationCallback? = null
     private var systemLocationManager: LocationManager? = null
     private var systemLocationListener: LocationListener? = null
+    @Volatile private var hasReceivedRealLocation = false
+    @Volatile private var locationUpdatesStarted = false
 
     private val requestLocationPermission = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -55,6 +63,10 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        if (hasLocationPermission()) {
+            startRealLocationUpdates()
+        }
+
         window.decorView.post {
             try {
                 val perms = mutableListOf(
@@ -76,8 +88,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun hasLocationPermission(): Boolean {
+        val fine = ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        return fine || coarse
+    }
+
     @SuppressLint("MissingPermission")
     private fun startRealLocationUpdates() {
+        if (!hasLocationPermission() || locationUpdatesStarted) return
+        locationUpdatesStarted = true
+
         // 1. Try Google Play Services FusedLocationProviderClient
         try {
             val client = fusedLocationClient
@@ -111,12 +132,13 @@ class MainActivity : ComponentActivity() {
             Log.w("MainActivity", "GMS location failed, falling back to system LocationManager", t)
         }
 
-        // 2. Also register native Android LocationManager (works on MuMu & non-GMS Chinese ROMs)
+        // 2. Also register native Android LocationManager (works on HarmonyOS, MuMu & non-GMS Chinese ROMs)
         try {
             val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
             systemLocationManager = lm
             val listener = object : LocationListener {
                 override fun onLocationChanged(loc: Location) {
+                    hasReceivedRealLocation = true
                     val spd = if (loc.hasSpeed()) loc.speed else -1f
                     HTTNaviApp.instance.audioPlayerManager.updateRealLocation(
                         loc.latitude, loc.longitude, spd, loc.bearing, if (loc.hasAccuracy()) loc.accuracy else 25f
@@ -128,26 +150,65 @@ class MainActivity : ComponentActivity() {
                 override fun onProviderDisabled(provider: String) {}
             }
             systemLocationListener = listener
-            for (prov in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
-                if (lm.isProviderEnabled(prov)) {
+            var bestCached: Location? = null
+            for (prov in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)) {
+                try {
                     lm.getLastKnownLocation(prov)?.let { loc ->
-                        if (kotlin.math.abs(System.currentTimeMillis() - loc.time) < 45000L) {
-                            val spd = if (loc.hasSpeed()) loc.speed else -1f
-                            HTTNaviApp.instance.audioPlayerManager.updateRealLocation(
-                                loc.latitude, loc.longitude, spd, loc.bearing, if (loc.hasAccuracy()) loc.accuracy else 25f
-                            )
+                        if (kotlin.math.abs(System.currentTimeMillis() - loc.time) < 86400_000L) {
+                            if (bestCached == null || loc.time > bestCached!!.time) {
+                                bestCached = loc
+                            }
                         }
                     }
-                    lm.requestLocationUpdates(prov, 1000L, 0.5f, listener, Looper.getMainLooper())
-                }
+                    if (lm.isProviderEnabled(prov)) {
+                        lm.requestLocationUpdates(prov, 1000L, 0.5f, listener, Looper.getMainLooper())
+                    }
+                } catch (_: Throwable) {}
+            }
+            bestCached?.let { loc ->
+                hasReceivedRealLocation = true
+                val spd = if (loc.hasSpeed()) loc.speed else -1f
+                HTTNaviApp.instance.audioPlayerManager.updateRealLocation(
+                    loc.latitude, loc.longitude, spd, loc.bearing, if (loc.hasAccuracy()) loc.accuracy else 35f
+                )
             }
         } catch (t: Throwable) {
             Log.w("MainActivity", "System LocationManager error", t)
         }
+
+        // 3. Indoor / HarmonyOS IP geolocation fallback if no GPS/Network fix within 3.5s
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (!hasReceivedRealLocation) {
+                Thread {
+                    val urls = listOf("https://ipapi.co/json/", "http://ip-api.com/json/?lang=zh-CN")
+                    for (u in urls) {
+                        if (hasReceivedRealLocation) break
+                        try {
+                            val conn = (URL(u).openConnection() as HttpURLConnection).apply {
+                                connectTimeout = 4000; readTimeout = 4000
+                            }
+                            val obj = JSONObject(conn.inputStream.bufferedReader().readText())
+                            val la = obj.optDouble("latitude", obj.optDouble("lat", Double.NaN))
+                            val lo = obj.optDouble("longitude", obj.optDouble("lon", Double.NaN))
+                            if (!la.isNaN() && !lo.isNaN() && !hasReceivedRealLocation) {
+                                hasReceivedRealLocation = true
+                                Handler(Looper.getMainLooper()).post {
+                                    HTTNaviApp.instance.audioPlayerManager.updateRealLocation(la, lo, -1f, 0f, 500f)
+                                }
+                                break
+                            }
+                        } catch (_: Throwable) {}
+                    }
+                }.start()
+            }
+        }, 3500L)
     }
 
     override fun onStart() {
         super.onStart()
+        if (hasLocationPermission()) {
+            startRealLocationUpdates()
+        }
         try { HTTNaviApp.instance.audioPlayerManager.onAppForegroundChanged(true) } catch (_: Throwable) {}
     }
 

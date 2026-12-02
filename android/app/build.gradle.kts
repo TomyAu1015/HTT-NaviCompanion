@@ -122,6 +122,10 @@ android {
         buildConfig = true
     }
 
+    androidResources {
+        noCompress += listOf("dat", "zip", "onnx")
+    }
+
     packaging {
         jniLibs {
             useLegacyPackaging = true
