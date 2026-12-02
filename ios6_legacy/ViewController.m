@@ -153,8 +153,11 @@
     uint8_t *bytes = (uint8_t *)[decData mutableBytes];
     const char *keyStr = "K-On!AfterSchoolTeaTimeNavi2026";
     NSUInteger keyLen = strlen(keyStr);
+    NSUInteger kIdx = 0;
     for (NSUInteger i = 0; i < decData.length; i++) {
-        bytes[i] ^= (uint8_t)keyStr[i % keyLen];
+        bytes[i] ^= (uint8_t)keyStr[kIdx];
+        kIdx++;
+        if (kIdx >= keyLen) kIdx = 0;
     }
 
     NSString *ext = [fname pathExtension];
@@ -222,7 +225,11 @@
     NSString *key = [NSString stringWithFormat:@"char_%ld", (long)charId];
     NSArray *files = [self.voiceManifest objectForKey:key];
     if (files && files.count > 0) {
-        NSString *fname = [files objectAtIndex:(arc4random() % files.count)];
+        static NSUInteger sCharIdx = 0;
+        NSUInteger idx = sCharIdx++;
+        while (idx >= files.count) idx -= files.count;
+        sCharIdx = idx + 1;
+        NSString *fname = [files objectAtIndex:idx];
         [self playBundledVoiceFile:fname];
     } else {
         AudioServicesPlaySystemSound(1104);
@@ -232,7 +239,11 @@
 - (void)playTipVoice {
     NSArray *files = [self.voiceManifest objectForKey:@"tips"];
     if (files && files.count > 0) {
-        NSString *fname = [files objectAtIndex:(arc4random() % files.count)];
+        static NSUInteger sTipIdx = 0;
+        NSUInteger idx = sTipIdx++;
+        while (idx >= files.count) idx -= files.count;
+        sTipIdx = idx + 1;
+        NSString *fname = [files objectAtIndex:idx];
         [self playBundledVoiceFile:fname];
     } else {
         AudioServicesPlaySystemSound(1104);
