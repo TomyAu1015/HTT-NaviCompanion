@@ -1058,7 +1058,34 @@ private struct KOnFoodBlindBoxSubView: View {
 
         DispatchQueue.global(qos: .userInitiated).async {
             var found: [KOnFoodPlace] = []
-            // 1. Primary: Overpass real nearby amenity=restaurant/cafe/fast_food
+            // 0. Primary: Self-hosted Amap POI Proxy (works reliably in Mainland China & HK)
+            let amapKw = cuisine == "全部" ? "美食 餐厅" : cuisine
+            if let encKw = amapKw.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+               let amapUrl = URL(string: "https://azusa.online/api/poi/search?keywords=\(encKw)&location=\(lon),\(lat)") {
+                var req = URLRequest(url: amapUrl, timeoutInterval: 5.5)
+                let sem = DispatchSemaphore(value: 0)
+                URLSession.shared.dataTask(with: req) { data, _, _ in
+                    if let d = data, let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                       (obj["status"] as? String) == "1",
+                       let pois = obj["pois"] as? [[String: Any]] {
+                        for poi in pois {
+                            let name = (poi["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                            let locStr = poi["location"] as? String ?? ""
+                            let parts = locStr.split(separator: ",")
+                            if !name.isEmpty, parts.count == 2,
+                               let lo = Double(parts[0]), let la = Double(parts[1]) {
+                                let dist = Int(poi["distance"] as? String ?? "") ?? Int(konHaversineMeters(lat, lon, la, lo))
+                                found.append(KOnFoodPlace(name: name, cuisine: cuisine, lat: la, lon: lo, distMeters: dist))
+                            }
+                        }
+                    }
+                    sem.signal()
+                }.resume()
+                _ = sem.wait(timeout: .now() + 6.0)
+            }
+
+            // 1. Fallback: Overpass real nearby amenity=restaurant/cafe/fast_food
+            if found.count < 3 {
             let qAmenity = (cuisine == "奶茶" || cuisine == "咖啡" || cuisine == "甜品") ? "cafe|ice_cream|fast_food" : "restaurant|fast_food|cafe"
             let overpassQuery = "[out:json][timeout:6];(node(around:2500,\(lat),\(lon))[\"amenity\"~\"\(qAmenity)\"][\"name\"];way(around:2500,\(lat),\(lon))[\"amenity\"~\"\(qAmenity)\"][\"name\"];);out center 25;"
             if let opUrl = URL(string: "https://overpass-api.de/api/interpreter") {
@@ -1112,11 +1139,12 @@ private struct KOnFoodBlindBoxSubView: View {
                 }
             }
 
+            }
+
             // Deduplicate and filter by cuisine if possible
             var seen = Set<String>()
             let unique = found.filter { seen.insert($0.name).inserted }
-            let filteredByKeyword = cuisine == "全部" ? unique : unique.filter { $0.name.contains(cuisine) }
-            let pool = filteredByKeyword.isEmpty ? unique : filteredByKeyword
+            let pool = unique
 
             DispatchQueue.main.async {
                 isSearching = false

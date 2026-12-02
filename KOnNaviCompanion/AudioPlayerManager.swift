@@ -7604,7 +7604,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
                     }
                     if let ritsu = loadedSheets["ritsu00"],
                        let ritsu_crop = ritsu.cropping(to: CGRect(x: (tick % 2) * 80, y: 128, width: 80, height: 128)) {
-                        UIImage(cgImage: ritsu_crop).draw(in: CGRect(x: 50, y: 20, width: 80, height: 128))
+                        UIImage(cgImage: ritsu_crop).draw(in: CGRect(x: 60, y: 20, width: 80, height: 128))
                     }
                     if let yui = loadedSheets["yui00"],
                        let yui_crop = yui.cropping(to: CGRect(x: (tick % 4) * 64, y: 128, width: 64, height: 128)) {
@@ -7612,7 +7612,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
                     }
                     if let mugi = loadedSheets["tsumugi00"],
                        let mugi_crop = mugi.cropping(to: CGRect(x: (tick % 4) * 64, y: 128, width: 64, height: 128)) {
-                        UIImage(cgImage: mugi_crop).draw(in: CGRect(x: 182, y: 20, width: 64, height: 128))
+                        UIImage(cgImage: mugi_crop).draw(in: CGRect(x: 177, y: 20, width: 64, height: 128))
                     }
                     if let azusa = loadedSheets["azusa00"],
                        let azusa_crop = azusa.cropping(to: CGRect(x: 0, y: 0, width: 64, height: 128)) {
@@ -7981,7 +7981,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             }
             if includedCharIds.contains(3), let ritsu = spriteSheets["ritsu00"],
                let ritsu_crop = ritsu.cropping(to: CGRect(x: (t % 2) * 80, y: 128, width: 80, height: 128)) {
-                UIImage(cgImage: ritsu_crop).draw(in: CGRect(x: 50, y: 20, width: 80, height: 128))
+                UIImage(cgImage: ritsu_crop).draw(in: CGRect(x: 60, y: 20, width: 80, height: 128))
             }
             if includedCharIds.contains(1), let yui = spriteSheets["yui00"],
                let yui_crop = yui.cropping(to: CGRect(x: t * 64, y: 128, width: 64, height: 128)) {
@@ -7989,7 +7989,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             }
             if includedCharIds.contains(4), let mugi = spriteSheets["tsumugi00"],
                let mugi_crop = mugi.cropping(to: CGRect(x: t * 64, y: 128, width: 64, height: 128)) {
-                UIImage(cgImage: mugi_crop).draw(in: CGRect(x: 182, y: 20, width: 64, height: 128))
+                UIImage(cgImage: mugi_crop).draw(in: CGRect(x: 177, y: 20, width: 64, height: 128))
             }
             if includedCharIds.contains(5), let azusa = spriteSheets["azusa00"],
                let azusa_crop = azusa.cropping(to: CGRect(x: 0, y: 0, width: 64, height: 128)) {
