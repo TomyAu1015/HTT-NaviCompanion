@@ -3,6 +3,7 @@ import UIKit
 import Combine
 import AVFoundation
 import CoreLocation
+import MapKit
 import Network
 import AudioToolbox
 

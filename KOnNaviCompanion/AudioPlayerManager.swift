@@ -10066,7 +10066,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             voiceQueue.removeAll()
         } else if let ap = audioPlayer, ap.isPlaying {
             if voiceQueue.count < 2 {
-                voiceQueue.append((safeId, customQuote))
+                voiceQueue.append((id: safeId, quote: customQuote ?? defaultQuoteForVoiceId(safeId)))
             }
             return
         }
