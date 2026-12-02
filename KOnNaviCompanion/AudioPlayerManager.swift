@@ -1309,6 +1309,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
     @Published var routeHazards: [RoadHazardAnnotation] = []
     @Published var upcomingCameraDistance: Int = 0
     @Published var upcomingCameraLimit: Int = 0
+    private var lastSpeedLimitVoiceTime: Date = .distantPast
     @Published var upcomingTollDistance: Int = 0
     @Published var upcomingServiceAreaName: String = ""
     @Published var upcomingServiceAreaDist: Int = 0
@@ -8839,10 +8840,13 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             upcomingCameraLimit = detectedLimit
             if detectedLimit > 0 {
                 speedLimitKmh = Double(detectedLimit)
-                let base = activeBaseId()
-                let offset = (selectedCharacter == .all) ? 143 : 47
-                let msg = "📸 測速電子眼・制限速度変更：この道路は \(detectedLimit) km/h 制限だよ！注意してね！"
-                playVoice(id: base + offset, customQuote: msg, clearQueue: false)
+                if Date().timeIntervalSince(lastSpeedLimitVoiceTime) > 25.0 {
+                    lastSpeedLimitVoiceTime = Date()
+                    let base = activeBaseId()
+                    let offset = (selectedCharacter == .all) ? 143 : 47
+                    let msg = "📸 測速電子眼・制限速度変更：この道路は \(detectedLimit) km/h 制限だよ！注意してね！"
+                    playVoice(id: base + offset, customQuote: msg, clearQueue: false)
+                }
             } else {
                 isOverspeeding = false
             }
@@ -9978,6 +9982,27 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             
             let rawMapCoord = CoordinateConverter.wgs84ToGCJ02(loc.coordinate)
             self.updateSnappedRouteCoordinate(for: rawMapCoord, course: loc.course)
+            if self.hasActiveNavigation && self.travelMode.supportsSpeedLimit {
+                let curCLLoc = CLLocation(latitude: rawMapCoord.latitude, longitude: rawMapCoord.longitude)
+                var nearestCamDist: Double = 99999.0
+                var nearestCamLimit: Int = 0
+                for hz in self.routeHazards where hz.kind == .speedCamera {
+                    let d = curCLLoc.distance(from: CLLocation(latitude: hz.coordinate.latitude, longitude: hz.coordinate.longitude))
+                    if d >= 15.0 && d <= 1200.0 && d < nearestCamDist {
+                        nearestCamDist = d
+                        if hz.speedLimitValue > 0 { nearestCamLimit = hz.speedLimitValue }
+                    }
+                }
+                if nearestCamDist < 99999.0 {
+                    self.upcomingCameraDistance = Int(nearestCamDist)
+                    if nearestCamLimit > 0 {
+                        self.upcomingCameraLimit = nearestCamLimit
+                        self.speedLimitKmh = Double(nearestCamLimit)
+                    }
+                } else {
+                    self.upcomingCameraDistance = 0
+                }
+            }
             if let snapped = self.snappedRouteCoordinate {
                 self.userCoordinate = snapped
                 if let snapH = self.snappedRouteHeading, self.currentSpeedKmh > 2.0 {
@@ -10035,9 +10060,16 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         if UIApplication.shared.applicationState != .active && !hasActiveNavigation && !isCruiseModeActive {
             return
         }
-        if clearQueue { voiceQueue.removeAll() }
         let safeId = (id < 157) ? (157 + (id % 144)) : id
         guard safeId >= 1 && safeId <= navIndexTable.count else { return }
+        if clearQueue {
+            voiceQueue.removeAll()
+        } else if let ap = audioPlayer, ap.isPlaying {
+            if voiceQueue.count < 2 {
+                voiceQueue.append((safeId, customQuote))
+            }
+            return
+        }
         guard let handle = navFileHandle else { return }
         
         let entry = navIndexTable[safeId - 1]

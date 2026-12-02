@@ -1043,15 +1043,18 @@ private struct KOnFoodBlindBoxSubView: View {
     private let httGold = Color(red: 0.98, green: 0.80, blue: 0.28)
     @State private var selectedCuisine: String = "全部"
     @State private var isSearching: Bool = false
+    @State private var searchToken: Int = 0
     @State private var drawn: KOnFoodPlace? = nil
+    @State private var candidatesList: [KOnFoodPlace] = []
     @State private var recentNames: Set<String> = []
-    @State private var statusText: String = "基于真实地图 POI 搜索附近 2.5km 好店，绝不连续重复"
+    @State private var statusText: String = "基于高德与地图 POI 搜索附近真实好店，可随机抽也可直接点选"
 
     private func drawFood() {
-        guard !isSearching else { return }
         KOnCreativeSpeechHelper.shared.stop()
+        searchToken += 1
+        let myToken = searchToken
         isSearching = true
-        statusText = "正在搜寻附近 2.5km 内的「\(selectedCuisine)」美食..."
+        statusText = "正在搜寻附近 3km 内的「\(selectedCuisine)」美食..."
         let lat = manager.userCoordinate.latitude
         let lon = manager.userCoordinate.longitude
         let cuisine = selectedCuisine
@@ -1059,7 +1062,7 @@ private struct KOnFoodBlindBoxSubView: View {
         DispatchQueue.global(qos: .userInitiated).async {
             var found: [KOnFoodPlace] = []
             // 0. Primary: Self-hosted Amap POI Proxy (works reliably in Mainland China & HK)
-            let amapKw = cuisine == "全部" ? "美食 餐厅" : cuisine
+            let amapKw = cuisine == "全部" ? "餐厅" : cuisine
             if let encKw = amapKw.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
                let amapUrl = URL(string: "https://azusa.online/api/poi/search?keywords=\(encKw)&location=\(lon),\(lat)") {
                 var req = URLRequest(url: amapUrl, timeoutInterval: 5.5)
@@ -1082,6 +1085,57 @@ private struct KOnFoodBlindBoxSubView: View {
                     sem.signal()
                 }.resume()
                 _ = sem.wait(timeout: .now() + 6.0)
+            }
+
+            // 0.5 Retry with generic "餐厅" if specific cuisine returned 0 from Amap proxy
+            if found.isEmpty && cuisine != "全部" {
+                if let encFb = "餐厅".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                   let fbUrl = URL(string: "https://azusa.online/api/poi/search?keywords=\(encFb)&location=\(lon),\(lat)") {
+                    let req = URLRequest(url: fbUrl, timeoutInterval: 5.0)
+                    let sem = DispatchSemaphore(value: 0)
+                    URLSession.shared.dataTask(with: req) { data, _, _ in
+                        if let d = data, let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                           (obj["status"] as? String) == "1",
+                           let pois = obj["pois"] as? [[String: Any]] {
+                            for poi in pois {
+                                let name = (poi["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                                let parts = (poi["location"] as? String ?? "").split(separator: ",")
+                                if !name.isEmpty, parts.count == 2,
+                                   let lo = Double(parts[0]), let la = Double(parts[1]) {
+                                    let dist = Int(poi["distance"] as? String ?? "") ?? Int(konHaversineMeters(lat, lon, la, lo))
+                                    found.append(KOnFoodPlace(name: name, cuisine: "餐厅推荐", lat: la, lon: lo, distMeters: dist))
+                                }
+                            }
+                        }
+                        sem.signal()
+                    }.resume()
+                    _ = sem.wait(timeout: .now() + 5.5)
+                }
+            }
+
+            // 0.8 Native Apple MapKit MKLocalSearch (fast & reliable inside Mainland China & HK)
+            if found.count < 5 {
+                let mkReq = MKLocalSearch.Request()
+                mkReq.naturalLanguageQuery = (cuisine == "全部") ? "餐厅" : cuisine
+                mkReq.region = MKCoordinateRegion(
+                    center: CLLocationCoordinate2D(latitude: lat, longitude: lon),
+                    latitudinalMeters: 3500, longitudinalMeters: 3500
+                )
+                let sem = DispatchSemaphore(value: 0)
+                MKLocalSearch(request: mkReq).start { resp, _ in
+                    if let items = resp?.mapItems {
+                        for item in items {
+                            let name = (item.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                            let c = item.placemark.coordinate
+                            if !name.isEmpty {
+                                let dist = Int(konHaversineMeters(lat, lon, c.latitude, c.longitude))
+                                found.append(KOnFoodPlace(name: name, cuisine: cuisine, lat: c.latitude, lon: c.longitude, distMeters: dist))
+                            }
+                        }
+                    }
+                    sem.signal()
+                }
+                _ = sem.wait(timeout: .now() + 4.5)
             }
 
             // 1. Fallback: Overpass real nearby amenity=restaurant/cafe/fast_food
@@ -1147,7 +1201,9 @@ private struct KOnFoodBlindBoxSubView: View {
             let pool = unique
 
             DispatchQueue.main.async {
+                guard myToken == searchToken else { return }
                 isSearching = false
+                candidatesList = Array(pool.sorted { $0.distMeters < $1.distMeters }.prefix(8))
                 if pool.isEmpty {
                     statusText = "⚠️ 附近暂无「\(cuisine)」搜索结果，请换个分类或切换「全部」重试"
                     return
@@ -1160,7 +1216,7 @@ private struct KOnFoodBlindBoxSubView: View {
                 if let p = candidates.randomElement() {
                     recentNames.insert(p.name)
                     drawn = p
-                    statusText = "🎉 轻音部帮你抽中：「\(p.name)」（约 \(p.distMeters)m）"
+                    statusText = "🎉 共找到 \(pool.count) 家店，已抽中：「\(p.name)」（约 \(p.distMeters)m）"
                     KOnCreativeSpeechHelper.shared.speak("今天吃什么盲盒抽中啦！小唯推荐去 \(p.name)，距离大约 \(p.distMeters) 米！")
                 }
             }
@@ -1175,11 +1231,15 @@ private struct KOnFoodBlindBoxSubView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(["全部", "火锅", "拉面", "奶茶", "咖啡", "烧烤", "甜品"], id: \.self) { c in
-                            Button(c) { selectedCuisine = c }
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundColor(selectedCuisine == c ? .black : .white)
-                                .padding(.horizontal, 12).padding(.vertical, 6)
-                                .background(selectedCuisine == c ? httGold : Color.white.opacity(0.1)).cornerRadius(14)
+                            Button(action: { selectedCuisine = c; drawFood() }) {
+                                Text(c)
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundColor(selectedCuisine == c ? .black : .white)
+                                    .padding(.horizontal, 12).padding(.vertical, 6)
+                                    .background(selectedCuisine == c ? httGold : Color.white.opacity(0.12))
+                                    .cornerRadius(14)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -1203,6 +1263,26 @@ private struct KOnFoodBlindBoxSubView: View {
                     }
                     .padding(14).background(Color(red: 0.16, green: 0.09, blue: 0.26)).cornerRadius(14)
                     .overlay(RoundedRectangle(cornerRadius: 14).stroke(httGold, lineWidth: 1.5))
+                }
+
+                if !candidatesList.isEmpty {
+                    Text("📍 附近真店候选（点选可直接切换）").font(.system(size: 12, weight: .bold)).foregroundColor(httGold)
+                    ForEach(candidatesList, id: \.name) { item in
+                        Button(action: {
+                            drawn = item
+                            statusText = "✅ 已选定：「\(item.name)」（约 \(item.distMeters)m）"
+                        }) {
+                            HStack {
+                                Text(item.name).font(.system(size: 13, weight: .semibold)).foregroundColor(.white).lineLimit(1)
+                                Spacer()
+                                Text("\(item.distMeters)m").font(.system(size: 11)).foregroundColor(httGold)
+                            }
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .background(drawn?.name == item.name ? httGold.opacity(0.22) : Color.white.opacity(0.08))
+                            .cornerRadius(10)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }.padding(14)
         }
