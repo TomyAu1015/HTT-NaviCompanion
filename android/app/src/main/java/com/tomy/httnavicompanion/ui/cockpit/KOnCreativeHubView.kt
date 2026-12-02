@@ -1,5 +1,7 @@
 package com.tomy.httnavicompanion.ui.cockpit
 
+import com.tomy.httnavicompanion.data.CoordinateConverter
+
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap

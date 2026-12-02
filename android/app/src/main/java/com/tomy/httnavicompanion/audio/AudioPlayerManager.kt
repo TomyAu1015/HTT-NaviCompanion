@@ -826,7 +826,7 @@ class AudioPlayerManager(
             lastRealLoc = newCoord
             lastRealLocTimeMs = nowMs
             _userCoordinate.value = newCoord
-            if (_hasActiveNavigation.value && _travelMode.value.supportsSpeedLimit) {
+            if (_hasActiveNavigation.value && (_travelMode.value == NavigationTravelMode.DRIVING || _travelMode.value == NavigationTravelMode.EBIKE)) {
                 val stepRem = _distanceToNextStepMeters.value.toInt()
                 _upcomingCameraDistance.value = if (stepRem in 30..1000) stepRem else 0
             } else {
