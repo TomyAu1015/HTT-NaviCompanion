@@ -2,12 +2,21 @@
 #import <AudioToolbox/AudioToolbox.h>
 
 @interface ViewController ()
-@property (nonatomic, strong) UIWebView *webView;
-@property (nonatomic, strong) CLLocationManager *locationManager;
-@property (nonatomic, strong) id speechSynthesizer;
+@property (nonatomic, retain) UIWebView *webView;
+@property (nonatomic, retain) CLLocationManager *locationManager;
+@property (nonatomic, retain) id speechSynthesizer;
 @end
 
 @implementation ViewController
+
+- (void)dealloc {
+    _webView.delegate = nil;
+    [_webView release];
+    _locationManager.delegate = nil;
+    [_locationManager release];
+    [_speechSynthesizer release];
+    [super dealloc];
+}
 
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -21,7 +30,7 @@
     frame.origin.y = topPad;
     frame.size.height -= topPad;
 
-    self.webView = [[UIWebView alloc] initWithFrame:frame];
+    self.webView = [[[UIWebView alloc] initWithFrame:frame] autorelease];
     self.webView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.webView.delegate = self;
     self.webView.backgroundColor = self.view.backgroundColor;
@@ -41,7 +50,7 @@
 }
 
 - (void)setupLocation {
-    self.locationManager = [[CLLocationManager alloc] init];
+    self.locationManager = [[[CLLocationManager alloc] init] autorelease];
     self.locationManager.delegate = self;
     self.locationManager.desiredAccuracy = kCLLocationAccuracyBestForNavigation;
     if ([self.locationManager respondsToSelector:@selector(requestWhenInUseAuthorization)]) {
@@ -72,7 +81,7 @@
         if ([[url host] isEqualToString:@"beep"]) {
             AudioServicesPlaySystemSound(1104);
         } else if ([[url host] isEqualToString:@"speak"]) {
-            NSString *query = url.query ?: @"";
+            NSString *query = url.query ? url.query : @"";
             NSString *text = [query stringByReplacingOccurrencesOfString:@"text=" withString:@""];
             text = [text stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
             [self speakText:text];
@@ -89,7 +98,7 @@
     Class voiceCls = NSClassFromString(@"AVSpeechSynthesisVoice");
     if (synthCls && uttCls && voiceCls) {
         if (!self.speechSynthesizer) {
-            self.speechSynthesizer = [[synthCls alloc] init];
+            self.speechSynthesizer = [[[synthCls alloc] init] autorelease];
         }
         id utt = [uttCls performSelector:@selector(speechUtteranceWithString:) withObject:text];
         id voice = [voiceCls performSelector:@selector(voiceWithLanguage:) withObject:@"zh-CN"];

@@ -3,9 +3,14 @@
 
 @implementation AppDelegate
 
+- (void)dealloc {
+    [_window release];
+    [super dealloc];
+}
+
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
-    self.window = [[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
-    ViewController *vc = [[ViewController alloc] init];
+    self.window = [[[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]] autorelease];
+    ViewController *vc = [[[ViewController alloc] init] autorelease];
     self.window.rootViewController = vc;
     [self.window makeKeyAndVisible];
     return YES;
