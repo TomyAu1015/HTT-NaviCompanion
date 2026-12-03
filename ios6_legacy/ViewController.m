@@ -19,6 +19,7 @@
 @property (nonatomic, retain) NSDictionary *voiceManifest;
 @property (nonatomic, retain) NSTimer *musicTimer;
 @property (nonatomic, assign) NSInteger currentSongIndex;
+@property (nonatomic, assign) BOOL forceLandscape;
 
 // iOS 7-9 MultipeerConnectivity (dynamically loaded at runtime; disabled on iOS 6)
 @property (nonatomic, assign) BOOL p2pSupported;
@@ -155,6 +156,33 @@
         self.voicePlayer.volume = 0.85;
         [self.voicePlayer prepareToPlay];
         [self.voicePlayer play];
+    }
+}
+
+
+#pragma mark - Orientation Control (Force Landscape in Card Room Game Table)
+
+- (BOOL)shouldAutorotate {
+    return YES;
+}
+
+- (NSUInteger)supportedInterfaceOrientations {
+    return self.forceLandscape ? UIInterfaceOrientationMaskLandscape : UIInterfaceOrientationMaskPortrait;
+}
+
+- (BOOL)shouldAutorotateToInterfaceOrientation:(UIInterfaceOrientation)toInterfaceOrientation {
+    if (self.forceLandscape) {
+        return UIInterfaceOrientationIsLandscape(toInterfaceOrientation);
+    }
+    return (toInterfaceOrientation == UIInterfaceOrientationPortrait);
+}
+
+- (void)setForcedLandscape:(BOOL)landscape {
+    self.forceLandscape = landscape;
+    int orient = landscape ? UIInterfaceOrientationLandscapeRight : UIInterfaceOrientationPortrait;
+    [[UIDevice currentDevice] setValue:[NSNumber numberWithInt:orient] forKey:@"orientation"];
+    if ([UIViewController respondsToSelector:@selector(attemptRotationToDeviceOrientation)]) {
+        [UIViewController attemptRotationToDeviceOrientation];
     }
 }
 
@@ -679,7 +707,8 @@
 }
 
 - (void)playCharVoice:(NSInteger)charId {
-    NSString *key = [NSString stringWithFormat:@"char_%ld", (long)charId];
+    NSInteger safeId = (charId >= 1 && charId <= 5) ? charId : 1;
+    NSString *key = [NSString stringWithFormat:@"char_%ld", (long)safeId];
     NSArray *files = [self.voiceManifest objectForKey:key];
     if (files && files.count > 0) {
         static NSUInteger sCharIdx = 0;
@@ -959,7 +988,10 @@
     if ([[url scheme] isEqualToString:@"httlegacy"]) {
         NSString *host = [url host];
         NSString *query = url.query ? url.query : @"";
-        if ([host isEqualToString:@"beep"]) {
+        if ([host isEqualToString:@"orientation"]) {
+            BOOL land = ([query rangeOfString:@"landscape"].location != NSNotFound);
+            [self setForcedLandscape:land];
+        } else if ([host isEqualToString:@"beep"]) {
             [self playTapSound];
         } else if ([host isEqualToString:@"charvoice"]) {
             NSInteger cid = [[query stringByReplacingOccurrencesOfString:@"id=" withString:@""] integerValue];
