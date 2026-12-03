@@ -862,7 +862,7 @@ class AudioPlayerManager(
             val kmh = kotlin.math.round(smoothedSpeedKmh).toInt().coerceAtLeast(0)
             _currentSpeedKmh.value = kmh
             if (kmh > _maxSpeedKmh.value) _maxSpeedKmh.value = kmh
-            if (bearingDeg > 0f && kmh >= 3) _headingDegrees.value = bearingDeg.toDouble()
+            if (bearingDeg in 0f..360f && kmh >= 3) { _headingDegrees.value = bearingDeg.toDouble() }
             _isGPSSignalPoor.value = false
             updateAndroidNavigationProgress(newCoord)
         }
@@ -1520,6 +1520,17 @@ class AudioPlayerManager(
         } else {
             NavigationCameraMode.HEADING_UP
         }
+        val camH = if (_cameraMode.value == NavigationCameraMode.HEADING_UP) _headingDegrees.value else 0.0
+        _currentNavArrowBitmap.value = assetDecryptor.getRM500NavigationArrowFrame(
+            selectedChar = _selectedCharacter.value,
+            activeAllChar = _activeAllMemberChar.value,
+            outfit = _arrowOutfit.value,
+            travelMode = _travelMode.value,
+            walkStep = walkStepFrame,
+            headingDeg = _headingDegrees.value,
+            cameraHeadingDeg = camH,
+            isMoving = (_currentSpeedKmh.value > 2 || _isDemoSimulating.value)
+        )
     }
 
     fun cycleNextArrowOutfit() {
@@ -1724,8 +1735,16 @@ class AudioPlayerManager(
 
     fun playVoice(id: Int, customQuote: String? = null, clearQueue: Boolean = true) {
         if (!isAppInForeground && !_hasActiveNavigation.value && !_isCruiseModeActive.value) return
-        if (clearQueue) voiceQueue.clear()
         val safeId = if (id < 157) (157 + (id % 144)) else id
+        val quoteText = customQuote ?: "放课后茶会原版导航语音播报中♪"
+        if (clearQueue) {
+            voiceQueue.clear()
+        } else if (try { mediaPlayer?.isPlaying == true } catch (_: Exception) { false }) {
+            if (voiceQueue.size < 2) {
+                voiceQueue.add(Pair(safeId, quoteText))
+            }
+            return
+        }
         val spk = characterForVoiceId(safeId)
         if (spk != CharacterFilter.ALL) {
             _activeAllMemberChar.value = spk
@@ -1801,6 +1820,7 @@ class AudioPlayerManager(
                 requestAudioFocus()
                 HTTNaviApp.instance.musicManager.duckForVoice(true)
 
+                context.cacheDir.listFiles { _, name -> name.startsWith("htt_voice_") }?.forEach { if (System.currentTimeMillis() - it.lastModified() > 30000L) it.delete() }
                 val tempFile = File.createTempFile("htt_voice_", ".mp3", context.cacheDir)
                 FileOutputStream(tempFile).use { it.write(audioBytes) }
 

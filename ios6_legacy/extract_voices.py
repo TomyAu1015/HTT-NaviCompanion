@@ -29,11 +29,11 @@ for zc in zip_cands:
         print(f"Extracted {count} K-ON card/mahjong/rummikub images from {zc}")
         break
 
-# 2. Extract mascot & tip voices
+# 2. Extract mascot sprites, sprite sheets & voices from mascot_assets.dat + voice_assets.dat
 try:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 except ImportError:
-    print("cryptography not installed, skipping voice extraction")
+    print("cryptography not installed, skipping mascot/voice extraction")
     raise SystemExit(0)
 
 mask = [30, 254, 163, 97, 161, 146, 92, 85, 118, 17, 194, 164, 24, 126, 224, 82,
@@ -42,15 +42,42 @@ obf = [182, 120, 3, 228, 16, 50, 190, 145, 187, 31, 61, 122, 103, 177, 109, 114,
        203, 96, 0, 135, 106, 228, 210, 185, 45, 154, 176, 247, 221, 142, 192, 194]
 aes = AESGCM(bytes([(a ^ b) & 0xFF for a, b in zip(mask, obf)]))
 
+sdir = Path("ios6_legacy/Resources/www/sprites")
+sdir.mkdir(parents=True, exist_ok=True)
 vdir = Path("ios6_legacy/Resources/voices")
 vdir.mkdir(parents=True, exist_ok=True)
 manifest = {"tips": []}
+
+wanted_sprites = {
+    "desk00", "desk01", "ase00",
+    "yui00", "yui01", "mio00", "mio01",
+    "ritsu00", "ritsu01", "tsumugi00", "tsumugi01",
+    "azusa00", "azusa01",
+    "rm_teacup", "rm_stg_yui_1", "rm_stg_mio_1", "rm_stg_ritsu_1",
+    "rm_stg_mugi_1", "rm_stg_azusa_1", "rm_stg_ton_1",
+}
 
 msc = Path("KOnNaviCompanion/mascot_assets.dat")
 if msc.exists():
     data = msc.read_bytes()
     sc, vc = struct.unpack("<II", data[8:16])
     pstart = 16 + sc * 40 + vc * 12
+
+    # Extract key sprite sheets for 1:1 WebView canvas animation
+    spos = 16
+    scount = 0
+    for _ in range(sc):
+        raw_name = data[spos:spos + 32].split(b"\x00", 1)[0].decode("utf-8", errors="ignore")
+        off, length = struct.unpack("<II", data[spos + 32:spos + 40])
+        spos += 40
+        if raw_name in wanted_sprites or raw_name.startswith("rm_stg_"):
+            blob = data[pstart + off : pstart + off + length]
+            plain = aes.decrypt(blob[:12], blob[12:], None)
+            (sdir / f"{raw_name}.png").write_bytes(plain)
+            scount += 1
+    print(f"Extracted {scount} mascot sprite sheets to {sdir}")
+
+    # Extract mascot voices
     pos = 16 + sc * 40
     for i in range(vc):
         cid, off, length = struct.unpack("<III", data[pos:pos + 12])

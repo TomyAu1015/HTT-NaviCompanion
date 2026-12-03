@@ -41,7 +41,7 @@ private object AmapTileSource : OnlineTileSourceBase(
         val z = MapTileIndex.getZoom(pMapTileIndex)
         val x = MapTileIndex.getX(pMapTileIndex)
         val y = MapTileIndex.getY(pMapTileIndex)
-        return "$baseUrl?lang=zh_cn&size=1&scale=1&style=8&x=$x&y=$y&z=$z"
+        return "$baseUrl?lang=zh_cn&size=1&scale=2&style=8&x=$x&y=$y&z=$z"
     }
 }
 
@@ -58,7 +58,7 @@ private object GoogleMapsTileSource : OnlineTileSourceBase(
         val z = MapTileIndex.getZoom(pMapTileIndex)
         val x = MapTileIndex.getX(pMapTileIndex)
         val y = MapTileIndex.getY(pMapTileIndex)
-        return "$baseUrl&x=$x&y=$y&z=$z"
+        return "$baseUrl&scale=2&x=$x&y=$y&z=$z"
     }
 }
 
@@ -135,6 +135,8 @@ fun OsmMapView(
             MapView(ctx).apply {
                 setMultiTouchControls(true)
                 setBuiltInZoomControls(false)
+                isTilesScaledToDpi = true
+                tilesScaleFactor = 1.25f
                 controller.setZoom(16.0)
                 val initPt = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(userCoord) else userCoord
                 controller.setCenter(GeoPoint(initPt.latitude, initPt.longitude))
@@ -257,7 +259,7 @@ fun OsmMapView(
             val userGeo = GeoPoint(dispUser.latitude, dispUser.longitude)
             userMarkerHolder[0]?.apply {
                 position = userGeo
-                rotation = -heading.toFloat()
+                rotation = 0f
                 if (navArrowBmp != null && navArrowBmp !== lastArrowBmp[0]) {
                     lastArrowBmp[0] = navArrowBmp
                     val targetPx = (64f * context.resources.displayMetrics.density).toInt().coerceAtLeast(110)
@@ -368,8 +370,12 @@ fun OsmMapView(
                     needsRedraw = true
                 }
             }
-            if (kotlin.math.abs(mapView.mapOrientation) >= 0.5f) {
-                mapView.mapOrientation = 0f
+            val targetOrient = if (camMode == NavigationCameraMode.HEADING_UP) -heading.toFloat() else 0f
+            var diffOrient = (targetOrient - mapView.mapOrientation) % 360f
+            if (diffOrient > 180f) diffOrient -= 360f
+            if (diffOrient < -180f) diffOrient += 360f
+            if (kotlin.math.abs(diffOrient) >= 1.5f) {
+                mapView.mapOrientation = targetOrient
                 needsRedraw = true
             }
 
@@ -409,9 +415,11 @@ fun OsmMapView(
             }
 
             // 5.5 Sync Convoy Teammate Markers
-            val convoyTick = KOnConvoyManager.members.size + (if (KOnConvoyManager.isConnected) 1 else 0)
-            convoyMarkersHolder.forEach { mapView.overlays.remove(it) }
-            convoyMarkersHolder.clear()
+            if (KOnConvoyManager.isConnected || convoyMarkersHolder.isNotEmpty()) {
+                convoyMarkersHolder.forEach { mapView.overlays.remove(it) }
+                convoyMarkersHolder.clear()
+                needsRedraw = true
+            }
             if (KOnConvoyManager.isConnected) {
                 KOnConvoyManager.members.values.forEach { m ->
                     val raw = LatLng(m.lat, m.lon)
