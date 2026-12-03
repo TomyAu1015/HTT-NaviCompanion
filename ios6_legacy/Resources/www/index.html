@@ -514,6 +514,14 @@ body {
 .tea-layer {
   position: absolute;
   left: 0; top: 0; width: 100%; height: 100%;
+  background-repeat: no-repeat;
+  background-size: 400% 100%;
+  background-position: 0 0;
+  pointer-events: none;
+}
+.tea-layer-desk {
+  position: absolute;
+  left: 0; top: 0; width: 100%; height: 100%;
   pointer-events: none;
 }
 .pet-unit {
@@ -683,14 +691,14 @@ body {
     <div id="petStage">
       <div class="stage-floor"></div>
       <div id="teaTableWrap">
-        <img class="tea-layer" src="sprites/frames/tea_bg.png">
-        <img class="tea-layer" id="tseat_mio" src="sprites/frames/tea_seat_mio.png">
-        <img class="tea-layer" id="tseat_ritsu" src="sprites/frames/tea_seat_ritsu.png">
-        <img class="tea-layer" id="tseat_yui" src="sprites/frames/tea_seat_yui.png">
-        <img class="tea-layer" id="tseat_mugi" src="sprites/frames/tea_seat_mugi.png">
-        <img class="tea-layer" id="tseat_azusa" src="sprites/frames/tea_seat_azusa.png">
-        <img class="tea-layer" src="sprites/desk01.png">
-        <img class="tea-layer" id="tseat_yui_arms" src="sprites/frames/tea_yui_arms.png">
+        <div class="tea-layer" id="tseat_bg" style="background-image:url(sprites/frames/tea_bg_anim.png);"></div>
+        <div class="tea-layer" id="tseat_mio" style="background-image:url(sprites/frames/tea_seat_mio_anim.png);"></div>
+        <div class="tea-layer" id="tseat_ritsu" style="background-image:url(sprites/frames/tea_seat_ritsu_anim.png);"></div>
+        <div class="tea-layer" id="tseat_yui" style="background-image:url(sprites/frames/tea_seat_yui_anim.png);"></div>
+        <div class="tea-layer" id="tseat_mugi" style="background-image:url(sprites/frames/tea_seat_mugi_anim.png);"></div>
+        <div class="tea-layer" id="tseat_azusa" style="background-image:url(sprites/frames/tea_seat_azusa_anim.png);"></div>
+        <img class="tea-layer-desk" src="sprites/desk01.png">
+        <div class="tea-layer" id="tseat_yui_arms" style="background-image:url(sprites/frames/tea_yui_arms_anim.png);"></div>
       </div>
       <div class="pet-unit" id="pet_yui" style="display:none;"><div class="pet-sprite" id="pimg_yui"></div><div class="pet-tag" data-i18n="ch_yui">平泽唯</div></div>
       <div class="pet-unit" id="pet_mio" style="display:none;"><div class="pet-sprite" id="pimg_mio"></div><div class="pet-tag" data-i18n="ch_mio">秋山澪</div></div>
@@ -1276,17 +1284,16 @@ function playTap() {
   callNative('beep');
 }
 
-// ==================== 3. 零闪烁 CSS Spritesheet 桌面宠物 + 下午茶独立拎起 + 可调巡航 ====================
+// ==================== 3. 1:1 现代版桌宠引擎 (招牌动作行号 + 4帧动态下午茶 + 单人茶桌 + 自由2D拖拽) ====================
 var CHAR_ORDER = ['yui', 'mio', 'ritsu', 'mugi', 'azusa'];
 var CHARS = {
-  yui:   { id: 1, sheet: 'yui01',     cols: 6, rowsTot: 7, cw: 96,  ch: 96, nameKey: 'ch_yui',   cv: '平泽唯 · 主音吉他 (CV: 丰崎爱生)',   counts: { idle:4, walkL:4, walkR:4, grab:4, special:4 } },
-  mio:   { id: 2, sheet: 'mio01',     cols: 6, rowsTot: 6, cw: 96,  ch: 96, nameKey: 'ch_mio',   cv: '秋山澪 · 贝斯手 (CV: 日笠阳子)',     counts: { idle:4, walkL:4, walkR:4, grab:4, special:1 } },
-  ritsu: { id: 3, sheet: 'ritsu01',   cols: 6, rowsTot: 6, cw: 96,  ch: 96, nameKey: 'ch_ritsu', cv: '田井中律 · 鼓手部长 (CV: 佐藤聪美)', counts: { idle:4, walkL:4, walkR:4, grab:4, special:4 } },
-  mugi:  { id: 4, sheet: 'tsumugi01', cols: 6, rowsTot: 6, cw: 112, ch: 96, nameKey: 'ch_mugi',  cv: '琴吹紬 · 键盘手 (CV: 寿美菜子)',     counts: { idle:4, walkL:4, walkR:4, grab:2, special:4 } },
-  azusa: { id: 5, sheet: 'azusa01',   cols: 6, rowsTot: 6, cw: 112, ch: 96, nameKey: 'ch_azusa', cv: '中野梓 · 节奏吉他 (CV: 竹达彩奈)',   counts: { idle:4, walkL:4, walkR:4, grab:4, special:2 } }
+  yui:   { id: 1, sheet: 'yui01',     cols: 6, rowsTot: 7, cw: 96,  ch: 96, nameKey: 'ch_yui',   cv: '平泽唯 · 主音吉他 (CV: 丰崎爱生)',   rows: { idle:0, walkL:1, walkR:2, grab:4, special:6 }, counts: { idle:6, walkL:6, walkR:6, grab:4, special:6 } },
+  mio:   { id: 2, sheet: 'mio01',     cols: 6, rowsTot: 6, cw: 96,  ch: 96, nameKey: 'ch_mio',   cv: '秋山澪 · 贝斯手 (CV: 日笠阳子)',     rows: { idle:0, walkL:1, walkR:2, grab:4, special:3 }, counts: { idle:6, walkL:6, walkR:6, grab:1, special:2 } },
+  ritsu: { id: 3, sheet: 'ritsu01',   cols: 6, rowsTot: 6, cw: 96,  ch: 96, nameKey: 'ch_ritsu', cv: '田井中律 · 鼓手部长 (CV: 佐藤聪美)', rows: { idle:0, walkL:1, walkR:2, grab:4, special:5 }, counts: { idle:6, walkL:6, walkR:6, grab:4, special:4 } },
+  mugi:  { id: 4, sheet: 'tsumugi01', cols: 6, rowsTot: 6, cw: 112, ch: 96, nameKey: 'ch_mugi',  cv: '琴吹紬 · 键盘手 (CV: 寿美菜子)',     rows: { idle:0, walkL:1, walkR:2, grab:4, special:5 }, counts: { idle:6, walkL:6, walkR:6, grab:4, special:6 } },
+  azusa: { id: 5, sheet: 'azusa01',   cols: 6, rowsTot: 6, cw: 112, ch: 96, nameKey: 'ch_azusa', cv: '中野梓 · 节奏吉他 (CV: 竹达彩奈)',   rows: { idle:0, walkL:1, walkR:2, grab:4, special:5 }, counts: { idle:6, walkL:6, walkR:6, grab:2, special:3 } }
 };
 
-// Preload single sprite sheet per character (decoded once -> ZERO flicker!)
 (function preloadSheets() {
   for (var i = 0; i < CHAR_ORDER.length; i++) {
     var ck = CHAR_ORDER[i];
@@ -1300,7 +1307,7 @@ var CHARS = {
 var curChar = 'all';
 var curPose = 'tea';
 var animTick = 0;
-var unseatedTea = {}; // In Tea Mode, lifted/dropped girls stay out while others stay seated!
+var unseatedTea = {};
 var SEAT_ORDER = ['mio', 'ritsu', 'yui', 'mugi', 'azusa'];
 var SEAT_X_RATIOS = [0.15, 0.32, 0.50, 0.68, 0.85];
 
@@ -1315,12 +1322,8 @@ var dragState = { active: false, key: null, curX: 0, curY: 0 };
 
 function applySpriteFrame(spEl, ck, poseDraw, targetH) {
   var cfg = CHARS[ck];
-  var rowIdx = 0;
-  if (poseDraw === 'walkL') rowIdx = 1;
-  else if (poseDraw === 'walkR') rowIdx = 2;
-  else if (poseDraw === 'grab') rowIdx = 3;
-  else if (poseDraw === 'special') rowIdx = 4;
-
+  var rowIdx = cfg.rows[poseDraw];
+  if (rowIdx === undefined) rowIdx = 0;
   var fCnt = cfg.counts[poseDraw] || 1;
   var colIdx = animTick % fCnt;
   var cellW = Math.round(targetH * (cfg.cw / cfg.ch));
@@ -1338,21 +1341,34 @@ function renderStageCanvas() {
   var sw = Math.max(280, rect.width || 320);
   var sh = Math.max(120, rect.height || 168);
 
-  var isTeaMode = (curChar === 'all' && curPose === 'tea');
+  var isTeaMode = (curPose === 'tea');
   var teaWrap = document.getElementById('teaTableWrap');
   if (teaWrap) teaWrap.style.display = isTeaMode ? 'block' : 'none';
 
-  // Update each seated layer in Tea Mode (lifted or unseated girl hides, other 4 STAY seated!)
+  // Animate 4-frame Tea Table & update seated visibility (works for BOTH 5-member AND solo!)
   if (isTeaMode) {
+    var tw = teaWrap ? (teaWrap.offsetWidth || 226) : 226;
+    var tFrame = Math.floor(animTick / 2) % 4;
+    var bgPos = (-tFrame * tw) + 'px 0px';
+    var bgEl = document.getElementById('tseat_bg');
+    if (bgEl) bgEl.style.backgroundPosition = bgPos;
+
     for (var s = 0; s < SEAT_ORDER.length; s++) {
       var sck = SEAT_ORDER[s];
       var isLifted = (dragState.active && dragState.key === sck);
-      var hidden = isLifted || !!unseatedTea[sck];
+      var soloExcluded = (curChar !== 'all' && curChar !== sck);
+      var hidden = soloExcluded || isLifted || !!unseatedTea[sck];
       var seatEl = document.getElementById('tseat_' + sck);
-      if (seatEl) seatEl.style.display = hidden ? 'none' : 'block';
+      if (seatEl) {
+        seatEl.style.display = hidden ? 'none' : 'block';
+        seatEl.style.backgroundPosition = bgPos;
+      }
       if (sck === 'yui') {
         var arms = document.getElementById('tseat_yui_arms');
-        if (arms) arms.style.display = hidden ? 'none' : 'block';
+        if (arms) {
+          arms.style.display = hidden ? 'none' : 'block';
+          arms.style.backgroundPosition = bgPos;
+        }
       }
     }
   }
@@ -1369,7 +1385,7 @@ function renderStageCanvas() {
     var isGrab = (dragState.active && dragState.key === ck);
     var visible = false;
     if (isTeaMode) {
-      visible = isGrab || !!unseatedTea[ck];
+      visible = (curChar === 'all' || curChar === ck) && (isGrab || !!unseatedTea[ck]);
     } else {
       visible = (curChar === 'all' || curChar === ck);
     }
@@ -1388,7 +1404,7 @@ function renderStageCanvas() {
     var cy = isGrab ? (dragState.curY + targetH * 0.42) : (p.y * sh);
     if (cx < uw * 0.45) cx = uw * 0.45;
     if (cx > sw - uw * 0.45) cx = sw - uw * 0.45;
-    if (cy < targetH + 4) cy = targetH + 4;
+    if (cy < targetH + 14) cy = targetH + 14;
     if (cy > sh - 2) cy = sh - 2;
 
     var tx = Math.round(cx - uw / 2);
@@ -1422,7 +1438,7 @@ function stepPetAnimation() {
 }
 setInterval(stepPetAnimation, 180);
 
-// 60FPS Drag & Lift (Supports lifting 1 girl from Tea Table while other 4 stay seated!)
+// 60FPS Free 2D Drag & Drop (stays at exact dropped X & Y anywhere inside stage!)
 (function bindStageTouch() {
   var stage = document.getElementById('petStage');
   function getPt(e) {
@@ -1455,7 +1471,7 @@ setInterval(stepPetAnimation, 180);
   function onStart(e) {
     var pt = getPt(e);
     var ck = hitTest(pt);
-    if (curChar === 'all' && curPose === 'tea') {
+    if (curPose === 'tea') {
       unseatedTea[ck] = true;
     }
     dragState.active = true;
@@ -1480,8 +1496,10 @@ setInterval(stepPetAnimation, 180);
     if (!dragState.active) return;
     var pt = getPt(e);
     var ck = dragState.key;
-    petPos[ck].x = Math.max(0.14, Math.min(0.86, dragState.curX / pt.w));
-    petPos[ck].y = 0.91;
+    var isSolo = (curChar !== 'all');
+    var targetH = isSolo ? (pt.h < 150 ? 64 : 74) : (pt.h < 150 ? 48 : 54);
+    petPos[ck].x = Math.max(0.12, Math.min(0.88, dragState.curX / pt.w));
+    petPos[ck].y = Math.max(0.42, Math.min(0.95, (dragState.curY + targetH * 0.42) / pt.h));
     dragState.active = false;
     dragState.key = null;
     updatePoseBadge();
@@ -1514,6 +1532,7 @@ function setPose(p) {
 
 function selectChar(ck) {
   curChar = ck;
+  unseatedTea = {};
   var allKeys = ['all','yui','mio','ritsu','mugi','azusa'];
   for (var i = 0; i < allKeys.length; i++) {
     document.getElementById('cp_' + allKeys[i]).className = 'char-pill' + (allKeys[i] === ck ? ' active' : '');
@@ -1521,14 +1540,6 @@ function selectChar(ck) {
   if (ck !== 'all') {
     petPos[ck].x = 0.50;
     petPos[ck].y = 0.91;
-    if (curPose === 'tea') {
-      curPose = 'idle';
-      var ids = ['idle', 'walk', 'special', 'tea'];
-      for (var j = 0; j < ids.length; j++) {
-        document.getElementById('pose_' + ids[j]).className = 'pose-pill' + (ids[j] === 'idle' ? ' active' : '');
-      }
-      updatePoseBadge();
-    }
     playVoiceForKey(ck);
     setQuote(CHARS[ck].cv, CUR_LANG === 'en' ? 'Ready to hang out!' : '准备就绪！一起放学后茶会吧~');
   } else {
