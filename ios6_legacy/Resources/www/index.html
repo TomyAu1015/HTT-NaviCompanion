@@ -2026,6 +2026,7 @@ function ddzAIRound() {
   ddzRender();
 }
 
+function tileFallback(img) { if (img && img.parentNode) img.parentNode.innerHTML = img.getAttribute('data-fb') || ''; }
 // --- 广东红中麻将 ---
 var mjHand = [], mjDeck = [], mjDiscards = [];
 function mjStart() {
@@ -2053,7 +2054,7 @@ function mjRender() {
       var code = (su === '万') ? 'W' : (su === '条' ? 'T' : 'D');
       mImg = 'cards/mj_' + code + '_' + num + '_0.jpg';
     }
-    html += '<span class="mj-tile' + (t === '红中' ? ' hz' : '') + '" onclick="playTap();mjDiscardTile(' + i + ')"><img src="' + mImg + '" onerror="this.style.display='none';this.parentNode.innerHTML='' + t + ''"></span>';
+    html += '<span class="mj-tile' + (t === '红中' ? ' hz' : '') + '" onclick="playTap();mjDiscardTile(' + i + ')"><img src="' + mImg + '" data-fb="' + t + '" onerror="tileFallback(this)"></span>';
   }
   document.getElementById('mjHand').innerHTML = html;
   document.getElementById('mjDiscard').innerHTML = '牌河：' + (mjDiscards.slice(-10).join(' ') || '空');
@@ -2104,7 +2105,7 @@ function rmkRender() {
   for (var i = 0; i < rmkHand.length; i++) {
     var t = rmkHand[i], sel = (rmkSel.indexOf(i) >= 0);
     var rImg = 'cards/rmk_' + (rColMap[t.c] || 1) + '_' + t.n + '.png';
-    html += '<span class="rmk-tile rmk-' + t.c + (sel ? ' sel' : '') + '" onclick="playTap();rmkToggle(' + i + ')"><img src="' + rImg + '" onerror="this.style.display='none';this.parentNode.innerHTML='' + t.n + ''"></span>';
+    html += '<span class="rmk-tile rmk-' + t.c + (sel ? ' sel' : '') + '" onclick="playTap();rmkToggle(' + i + ')"><img src="' + rImg + '" data-fb="' + t.n + '" onerror="tileFallback(this)"></span>';
   }
   document.getElementById('rmkHand').innerHTML = html;
   var pHtml = '';
