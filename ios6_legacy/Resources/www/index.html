@@ -507,9 +507,11 @@ body {
 #teaTableWrap {
   position: absolute;
   left: 50%; bottom: 6px;
-  width: 240px; height: 133px;
-  margin-left: -120px;
+  width: 216px; height: 120px;
+  margin-left: -108px;
   pointer-events: none;
+  -webkit-transform: translateZ(0);
+  -webkit-backface-visibility: hidden;
 }
 .tea-layer {
   position: absolute;
@@ -518,6 +520,8 @@ body {
   background-size: 400% 100%;
   background-position: 0 0;
   pointer-events: none;
+  -webkit-transform: translateZ(0);
+  -webkit-backface-visibility: hidden;
 }
 .tea-layer-desk {
   position: absolute;
@@ -535,10 +539,12 @@ body {
 }
 .pet-unit.solo { width: 76px; }
 .pet-sprite {
-  width: 56px; height: 56px;
+  width: 72px; height: 72px;
   margin: 0 auto;
   background-repeat: no-repeat;
   image-rendering: pixelated;
+  -webkit-transform: translateZ(0);
+  -webkit-backface-visibility: hidden;
 }
 .pet-unit.solo .pet-sprite {
   width: 76px; height: 76px;
@@ -596,7 +602,7 @@ body {
   .pose-pill { padding: 2px 6px; font-size: 10px; }
   .pose-status { padding: 2px 5px; font-size: 9px; }
   #petStage { height: 134px; }
-  #teaTableWrap { width: 204px; height: 113px; margin-left: -102px; bottom: 4px; }
+  #teaTableWrap { width: 192px; height: 107px; margin-left: -96px; bottom: 4px; }
   .quote-card { padding: 4px 8px; margin-bottom: 4px; border-radius: 10px; }
   .quote-who { font-size: 10px; }
   .quote-text { font-size: 11px; line-height: 1.25; }
@@ -614,7 +620,7 @@ body {
 }
 @media (min-height: 501px) and (max-height: 580px) {
   #petStage { height: 168px; }
-  #teaTableWrap { width: 226px; height: 125px; margin-left: -113px; }
+  #teaTableWrap { width: 208px; height: 116px; margin-left: -104px; }
 }
 /* Forced Landscape Card Table (iPhone 4S 480x320 & iPhone 5/5s/SE 568x320) */
 .modal-mask.cr-landscape { padding: 4px; }
@@ -1295,6 +1301,20 @@ var CHARS = {
 };
 
 (function preloadSheets() {
+  var teaAssets = [
+    'sprites/desk01.png',
+    'sprites/frames/tea_bg_anim.png',
+    'sprites/frames/tea_seat_mio_anim.png',
+    'sprites/frames/tea_seat_ritsu_anim.png',
+    'sprites/frames/tea_seat_yui_anim.png',
+    'sprites/frames/tea_seat_mugi_anim.png',
+    'sprites/frames/tea_seat_azusa_anim.png',
+    'sprites/frames/tea_yui_arms_anim.png'
+  ];
+  for (var t = 0; t < teaAssets.length; t++) {
+    var tim = new Image();
+    tim.src = teaAssets[t];
+  }
   for (var i = 0; i < CHAR_ORDER.length; i++) {
     var ck = CHAR_ORDER[i];
     var im = new Image();
@@ -1328,12 +1348,22 @@ function applySpriteFrame(spEl, ck, poseDraw, targetH) {
   var colIdx = animTick % fCnt;
   var cellW = Math.round(targetH * (cfg.cw / cfg.ch));
   var cellH = targetH;
-  spEl.style.width = cellW + 'px';
-  spEl.style.height = cellH + 'px';
-  spEl.style.backgroundSize = (cellW * cfg.cols) + 'px ' + (cellH * cfg.rowsTot) + 'px';
-  spEl.style.backgroundPosition = (-colIdx * cellW) + 'px ' + (-rowIdx * cellH) + 'px';
+
+  var sizeKey = cellW + 'x' + cellH;
+  if (spEl.getAttribute('data-sz') !== sizeKey) {
+    spEl.setAttribute('data-sz', sizeKey);
+    spEl.style.width = cellW + 'px';
+    spEl.style.height = cellH + 'px';
+    spEl.style.backgroundSize = (cellW * cfg.cols) + 'px ' + (cellH * cfg.rowsTot) + 'px';
+  }
+  var posKey = colIdx + ',' + rowIdx + ',' + cellW + ',' + cellH;
+  if (spEl.getAttribute('data-pos') !== posKey) {
+    spEl.setAttribute('data-pos', posKey);
+    spEl.style.backgroundPosition = (-colIdx * cellW) + 'px ' + (-rowIdx * cellH) + 'px';
+  }
 }
 
+var _lastTeaPos = '';
 function renderStageCanvas() {
   var stage = document.getElementById('petStage');
   if (!stage) return;
@@ -1343,38 +1373,46 @@ function renderStageCanvas() {
 
   var isTeaMode = (curPose === 'tea');
   var teaWrap = document.getElementById('teaTableWrap');
-  if (teaWrap) teaWrap.style.display = isTeaMode ? 'block' : 'none';
+  if (teaWrap) {
+    var wantDisp = isTeaMode ? 'block' : 'none';
+    if (teaWrap.style.display !== wantDisp) teaWrap.style.display = wantDisp;
+  }
 
-  // Animate 4-frame Tea Table & update seated visibility (works for BOTH 5-member AND solo!)
   if (isTeaMode) {
-    var tw = teaWrap ? (teaWrap.offsetWidth || 226) : 226;
+    var tw = teaWrap ? (teaWrap.offsetWidth || 208) : 208;
     var tFrame = Math.floor(animTick / 2) % 4;
     var bgPos = (-tFrame * tw) + 'px 0px';
-    var bgEl = document.getElementById('tseat_bg');
-    if (bgEl) bgEl.style.backgroundPosition = bgPos;
+    var posChanged = (_lastTeaPos !== bgPos);
+    if (posChanged) {
+      _lastTeaPos = bgPos;
+      var bgEl = document.getElementById('tseat_bg');
+      if (bgEl) bgEl.style.backgroundPosition = bgPos;
+    }
 
     for (var s = 0; s < SEAT_ORDER.length; s++) {
       var sck = SEAT_ORDER[s];
       var isLifted = (dragState.active && dragState.key === sck);
       var soloExcluded = (curChar !== 'all' && curChar !== sck);
       var hidden = soloExcluded || isLifted || !!unseatedTea[sck];
+      var wantSeatDisp = hidden ? 'none' : 'block';
       var seatEl = document.getElementById('tseat_' + sck);
       if (seatEl) {
-        seatEl.style.display = hidden ? 'none' : 'block';
-        seatEl.style.backgroundPosition = bgPos;
+        if (seatEl.style.display !== wantSeatDisp) seatEl.style.display = wantSeatDisp;
+        if (!hidden && posChanged) seatEl.style.backgroundPosition = bgPos;
       }
       if (sck === 'yui') {
         var arms = document.getElementById('tseat_yui_arms');
         if (arms) {
-          arms.style.display = hidden ? 'none' : 'block';
-          arms.style.backgroundPosition = bgPos;
+          if (arms.style.display !== wantSeatDisp) arms.style.display = wantSeatDisp;
+          if (!hidden && posChanged) arms.style.backgroundPosition = bgPos;
         }
       }
     }
   }
 
   var isSolo = (curChar !== 'all');
-  var targetH = isSolo ? (sh < 150 ? 64 : 74) : (sh < 150 ? 48 : 54);
+  // Match seated body proportions 1:1 (68px on iPhone 4S, 74px on iPhone 5/5s/SE+)
+  var targetH = (sh < 150) ? (isSolo ? 70 : 66) : (isSolo ? 78 : 72);
 
   for (var i = 0; i < CHAR_ORDER.length; i++) {
     var ck = CHAR_ORDER[i];
@@ -1383,36 +1421,40 @@ function renderStageCanvas() {
     if (!unit || !spEl) continue;
 
     var isGrab = (dragState.active && dragState.key === ck);
-    var visible = false;
-    if (isTeaMode) {
-      visible = (curChar === 'all' || curChar === ck) && (isGrab || !!unseatedTea[ck]);
-    } else {
-      visible = (curChar === 'all' || curChar === ck);
-    }
+    var visible = isTeaMode
+      ? ((curChar === 'all' || curChar === ck) && (isGrab || !!unseatedTea[ck]))
+      : (curChar === 'all' || curChar === ck);
 
-    if (!visible) {
-      unit.style.display = 'none';
-      continue;
+    var wantUDisp = visible ? 'block' : 'none';
+    if (unit.style.display !== wantUDisp) unit.style.display = wantUDisp;
+    if (!visible) continue;
+
+    var wantCls = isSolo ? 'pet-unit solo' : 'pet-unit';
+    if (unit.className !== wantCls) unit.className = wantCls;
+    var uw = isSolo ? 78 : 70;
+    if (unit.getAttribute('data-uw') !== ('' + uw)) {
+      unit.setAttribute('data-uw', '' + uw);
+      unit.style.width = uw + 'px';
     }
-    unit.style.display = 'block';
-    unit.className = isSolo ? 'pet-unit solo' : 'pet-unit';
-    var uw = isSolo ? 76 : 58;
-    unit.style.width = uw + 'px';
 
     var p = petPos[ck];
     var cx = isGrab ? dragState.curX : (p.x * sw);
     var cy = isGrab ? (dragState.curY + targetH * 0.42) : (p.y * sh);
-    if (cx < uw * 0.45) cx = uw * 0.45;
-    if (cx > sw - uw * 0.45) cx = sw - uw * 0.45;
-    if (cy < targetH + 14) cy = targetH + 14;
+    if (cx < uw * 0.42) cx = uw * 0.42;
+    if (cx > sw - uw * 0.42) cx = sw - uw * 0.42;
+    if (cy < targetH + 10) cy = targetH + 10;
     if (cy > sh - 2) cy = sh - 2;
 
     var tx = Math.round(cx - uw / 2);
     var ty = Math.round(cy - targetH - 12);
     var tf = 'translate3d(' + tx + 'px,' + ty + 'px,0)';
-    unit.style.webkitTransform = tf;
-    unit.style.transform = tf;
-    unit.style.zIndex = isGrab ? '20' : ('' + (8 + i));
+    if (unit.getAttribute('data-tf') !== tf) {
+      unit.setAttribute('data-tf', tf);
+      unit.style.webkitTransform = tf;
+      unit.style.transform = tf;
+    }
+    var zi = isGrab ? '20' : ('' + (8 + i));
+    if (unit.style.zIndex !== zi) unit.style.zIndex = zi;
 
     var poseDraw = 'idle';
     if (isGrab) poseDraw = 'grab';
@@ -1497,7 +1539,7 @@ setInterval(stepPetAnimation, 180);
     var pt = getPt(e);
     var ck = dragState.key;
     var isSolo = (curChar !== 'all');
-    var targetH = isSolo ? (pt.h < 150 ? 64 : 74) : (pt.h < 150 ? 48 : 54);
+    var targetH = (pt.h < 150) ? (isSolo ? 70 : 66) : (isSolo ? 78 : 72);
     petPos[ck].x = Math.max(0.12, Math.min(0.88, dragState.curX / pt.w));
     petPos[ck].y = Math.max(0.42, Math.min(0.95, (dragState.curY + targetH * 0.42) / pt.h));
     dragState.active = false;
