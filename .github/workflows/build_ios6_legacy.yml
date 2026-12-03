@@ -15,6 +15,16 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      - name: Prepare Music, Voices & K-ON Card/Mahjong/Rummikub Assets
+        run: |
+          if [ -f "download_drive_music.py" ]; then
+            python3 download_drive_music.py || true
+          fi
+          python3 -m pip install --quiet --break-system-packages cryptography || python3 -m pip install --quiet cryptography || pip3 install --quiet cryptography || true
+          python3 ios6_legacy/extract_voices.py
+          ls -la ios6_legacy/Resources/voices | head -n 10 || true
+          ls -la ios6_legacy/Resources/www/sprites | head -n 20 || true
+
       - name: Download Legacy iOS SDK (armv7) & ldid
         run: |
           brew install ldid || true
@@ -24,7 +34,6 @@ jobs:
           elif [ -d "/tmp/theos-sdks/iPhoneOS9.3.sdk" ]; then
             echo "SDK_PATH=/tmp/theos-sdks/iPhoneOS9.3.sdk" >> $GITHUB_ENV
           else
-            echo "Available SDKs:" && ls -la /tmp/theos-sdks
             exit 1
           fi
 
@@ -32,10 +41,30 @@ jobs:
         run: |
           cd ios6_legacy
           mkdir -p build_out/Payload/HTTLegacy.app
-          xcrun -sdk iphoneos clang             -arch armv7             -isysroot "$SDK_PATH"             -miphoneos-version-min=6.0             -fno-objc-arc             -Wno-deprecated-declarations             -O2             -Wl,-ld_classic             -Wl,-U,_objc_msgSend_stret             -framework UIKit             -framework Foundation             -framework CoreLocation             -framework QuartzCore             -framework AudioToolbox             -weak_framework AVFoundation             main.m AppDelegate.m ViewController.m             -o build_out/Payload/HTTLegacy.app/HTTLegacy
+          xcrun -sdk iphoneos clang \
+            -arch armv7 \
+            -isysroot "$SDK_PATH" \
+            -miphoneos-version-min=6.0 \
+            -fno-objc-arc \
+            -Wno-deprecated-declarations \
+            -O2 \
+            -Wl,-ld_classic \
+            -Wl,-U,_objc_msgSend_stret \
+            -framework UIKit \
+            -framework Foundation \
+            -framework CoreLocation \
+            -framework AVFoundation \
+            -framework QuartzCore \
+            -framework AudioToolbox \
+            -framework MediaPlayer \
+            -weak_framework MultipeerConnectivity \
+            main.m AppDelegate.m ViewController.m \
+            -o build_out/Payload/HTTLegacy.app/HTTLegacy
 
-          file build_out/Payload/HTTLegacy.app/HTTLegacy
           cp -r Resources/* build_out/Payload/HTTLegacy.app/
+          if [ -f "../KOnNaviCompanion/music_assets.dat" ]; then
+            cp ../KOnNaviCompanion/music_assets.dat build_out/Payload/HTTLegacy.app/
+          fi
           ldid -S build_out/Payload/HTTLegacy.app/HTTLegacy || codesign -f -s - build_out/Payload/HTTLegacy.app || true
           cd build_out
           zip -r ../HTT-NaviCompanion-iOS6-9-armv7.ipa Payload
