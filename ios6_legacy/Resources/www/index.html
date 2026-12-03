@@ -490,6 +490,74 @@ body {
 @media (min-height: 501px) and (max-height: 580px) {
   #stageCanvas { height: 184px; }
 }
+
+/* Zero-Flicker GPU DOM Pet Stage (CoreAnimation translate3d) */
+#petStage {
+  position: relative;
+  width: 100%;
+  height: 192px;
+  overflow: hidden;
+  touch-action: none;
+}
+.stage-floor {
+  position: absolute;
+  left: 0; right: 0; bottom: 0; height: 26px;
+  background: rgba(0,0,0,0.32);
+}
+#teaPartyImg {
+  position: absolute;
+  left: 50%; bottom: 10px;
+  width: 248px; max-width: 88%; height: auto;
+  -webkit-transform: translate3d(-50%, 0, 0);
+  transform: translate3d(-50%, 0, 0);
+  pointer-events: none;
+}
+.pet-unit {
+  position: absolute;
+  left: 0; top: 0;
+  width: 96px;
+  text-align: center;
+  pointer-events: none;
+  -webkit-backface-visibility: hidden;
+  will-change: transform;
+}
+.pet-unit.solo { width: 118px; }
+.pet-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 0 auto;
+  pointer-events: none;
+}
+.pet-tag {
+  display: inline-block;
+  margin-top: -6px;
+  padding: 1px 6px;
+  border-radius: 7px;
+  font-size: 9px;
+  font-weight: bold;
+  color: #fff;
+  background: rgba(168,36,54,0.92);
+  border: 1px solid rgba(255,190,198,0.65);
+  white-space: nowrap;
+}
+@media (max-height: 500px) { #petStage { height: 158px; } }
+@media (min-height: 501px) and (max-height: 580px) { #petStage { height: 184px; } }
+
+/* Forced Landscape Card Table (iPhone 4S 480x320 & iPhone 5/5s/SE 568x320) */
+.modal-mask.cr-landscape { padding: 4px; }
+.modal-mask.cr-landscape .modal-box { max-width: 100%; padding: 6px 8px; border-radius: 10px; }
+.modal-mask.cr-landscape .modal-hdr { padding-bottom: 4px; margin-bottom: 4px; }
+.modal-mask.cr-landscape .cr-tabs { margin-bottom: 4px; }
+.modal-mask.cr-landscape .hand-area { padding: 4px 3px; margin-top: 4px; white-space: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.modal-mask.cr-landscape .p-card { width: 42px; height: 60px; margin: 1px -7px 1px 0; }
+.modal-mask.cr-landscape .p-card:last-child { margin-right: 2px; }
+.modal-mask.cr-landscape .mj-tile { width: 32px; height: 46px; margin: 1px; }
+.modal-mask.cr-landscape .rmk-tile { width: 32px; height: 44px; margin: 1px; padding: 0; overflow: hidden; }
+.rmk-tile img { width: 100%; height: 100%; display: block; }
+.played-mini { display: inline-block; width: 28px; height: 40px; margin: 0 1px; border-radius: 4px; vertical-align: middle; overflow: hidden; background: #fff; }
+.played-mini img { width: 100%; height: 100%; display: block; }
+
 </style>
 </head>
 <body>
@@ -548,7 +616,15 @@ body {
       <span class="pose-pill active" id="pose_tea" onclick="playTap();setPose('tea')" data-i18n="pose_tea">喝下午茶</span>
       <span class="pose-status" id="poseStatusBadge" data-i18n="pose_tea">喝下午茶</span>
     </div>
-    <canvas id="stageCanvas" width="320" height="192"></canvas>
+    <div id="petStage">
+      <div class="stage-floor"></div>
+      <img id="teaPartyImg" src="sprites/tea_party.png" alt="HTT Tea Party">
+      <div class="pet-unit" id="pet_yui" style="display:none;"><img class="pet-img" id="pimg_yui" src="sprites/frames/yui_idle_0.png"><div class="pet-tag" data-i18n="ch_yui">平泽唯</div></div>
+      <div class="pet-unit" id="pet_mio" style="display:none;"><img class="pet-img" id="pimg_mio" src="sprites/frames/mio_idle_0.png"><div class="pet-tag" data-i18n="ch_mio">秋山澪</div></div>
+      <div class="pet-unit" id="pet_ritsu" style="display:none;"><img class="pet-img" id="pimg_ritsu" src="sprites/frames/ritsu_idle_0.png"><div class="pet-tag" data-i18n="ch_ritsu">田井中律</div></div>
+      <div class="pet-unit" id="pet_mugi" style="display:none;"><img class="pet-img" id="pimg_mugi" src="sprites/frames/mugi_idle_0.png"><div class="pet-tag" data-i18n="ch_mugi">琴吹紬</div></div>
+      <div class="pet-unit" id="pet_azusa" style="display:none;"><img class="pet-img" id="pimg_azusa" src="sprites/frames/azusa_idle_0.png"><div class="pet-tag" data-i18n="ch_azusa">中野梓</div></div>
+    </div>
   </div>
 
   <!-- 台词白底横幅 -->
@@ -1106,123 +1182,99 @@ function playTap() {
   callNative('beep');
 }
 
-// ==================== 3. 桌面宠物引擎 (验证过的非空帧矩阵 + 60FPS 零延迟拖拽) ====================
+// ==================== 3. 零闪烁 GPU DOM 桌面宠物引擎 + 1:1 真实轻音角色语音 ====================
 var CHAR_ORDER = ['yui', 'mio', 'ritsu', 'mugi', 'azusa'];
 var CHARS = {
-  yui:   { id: 0, sheet: 'yui01',     fallback: 'yui',   cw: 96,  ch: 96,  nameKey: 'ch_yui',   rows: { idle:[0,1,2,3,4,5], walkL:[0,1,2,3,4,5], walkR:[0,1,2,3,4,5], grab:[0,1,2,3,4,5], special:[0,1,2,3] } },
-  mio:   { id: 1, sheet: 'mio01',     fallback: 'mio',   cw: 96,  ch: 96,  nameKey: 'ch_mio',   rows: { idle:[0,1,2,3,4,5], walkL:[0,1,2,3,4,5], walkR:[0,1,2,3,4,5], grab:[0,1,2,3,4,5], special:[0] } },
-  ritsu: { id: 2, sheet: 'ritsu01',   fallback: 'ritsu', cw: 96,  ch: 96,  nameKey: 'ch_ritsu', rows: { idle:[0,1,2,3,4,5], walkL:[0,1,2,3,4,5], walkR:[0,1,2,3,4,5], grab:[0,1,2,3,4,5], special:[0,1,2,3] } },
-  mugi:  { id: 3, sheet: 'tsumugi01', fallback: 'mugi',  cw: 112, ch: 96,  nameKey: 'ch_mugi',  rows: { idle:[0,1,2,3,4,5], walkL:[0,1,2,3,4,5], walkR:[0,1,2,3,4,5], grab:[0,1],         special:[0,1,2,3] } },
-  azusa: { id: 4, sheet: 'azusa01',   fallback: 'azusa', cw: 112, ch: 96,  nameKey: 'ch_azusa', rows: { idle:[0,1,2,3,4,5], walkL:[0,1,2,3,4,5], walkR:[0,1,2,3,4,5], grab:[0,1,2,3,4,5], special:[0,1] } }
+  yui:   { id: 1, nameKey: 'ch_yui',   cv: '平泽唯 · 主音吉他 (CV: 丰崎爱生)', counts: { idle:4, walkL:4, walkR:4, grab:4, special:4 } },
+  mio:   { id: 2, nameKey: 'ch_mio',   cv: '秋山澪 · 贝斯手 (CV: 日笠阳子)',   counts: { idle:4, walkL:4, walkR:4, grab:4, special:1 } },
+  ritsu: { id: 3, nameKey: 'ch_ritsu', cv: '田井中律 · 鼓手部长 (CV: 佐藤聪美)', counts: { idle:4, walkL:4, walkR:4, grab:4, special:4 } },
+  mugi:  { id: 4, nameKey: 'ch_mugi',  cv: '琴吹紬 · 键盘手 (CV: 寿美菜子)',   counts: { idle:4, walkL:4, walkR:4, grab:2, special:4 } },
+  azusa: { id: 5, nameKey: 'ch_azusa', cv: '中野梓 · 节奏吉他 (CV: 竹达彩奈)', counts: { idle:4, walkL:4, walkR:4, grab:4, special:2 } }
 };
 
-var imgCache = {};
-var preloadNames = ['desk00','desk01','tea_party','yui','mio','ritsu','mugi','azusa','yui01','mio01','ritsu01','tsumugi01','azusa01'];
-for (var pi = 0; pi < preloadNames.length; pi++) {
-  (function(nm) {
-    var im = new Image();
-    im.onload = function() { imgCache[nm] = im; renderStageCanvas(); };
-    im.src = 'sprites/' + nm + '.png';
-  })(preloadNames[pi]);
-}
+// Preload all 93 tiny frame PNGs into browser cache for instant zero-flicker swaps
+(function preloadFrames() {
+  var poses = ['idle', 'walkL', 'walkR', 'grab', 'special'];
+  for (var i = 0; i < CHAR_ORDER.length; i++) {
+    var ck = CHAR_ORDER[i];
+    for (var p = 0; p < poses.length; p++) {
+      var cnt = CHARS[ck].counts[poses[p]] || 1;
+      for (var f = 0; f < cnt; f++) {
+        var im = new Image();
+        im.src = 'sprites/frames/' + ck + '_' + poses[p] + '_' + f + '.png';
+      }
+    }
+  }
+})();
 
 var curChar = 'all';
 var curPose = 'tea';
 var animTick = 0;
 var petPos = {
-  yui:   { x: 0.16, y: 0.78, dir: 1 },
-  mio:   { x: 0.33, y: 0.78, dir: 1 },
-  ritsu: { x: 0.50, y: 0.78, dir: -1 },
-  mugi:  { x: 0.67, y: 0.78, dir: -1 },
-  azusa: { x: 0.84, y: 0.78, dir: -1 }
+  yui:   { x: 0.14, y: 0.90, dir: 1 },
+  mio:   { x: 0.32, y: 0.90, dir: 1 },
+  ritsu: { x: 0.50, y: 0.90, dir: -1 },
+  mugi:  { x: 0.68, y: 0.90, dir: -1 },
+  azusa: { x: 0.86, y: 0.90, dir: -1 }
 };
 var dragState = { active: false, key: null, curX: 0, curY: 0 };
 
-function drawMemberSprite(ctx, charKey, pose, cx, cy, drawH) {
-  var cfg = CHARS[charKey];
-  if (!cfg) return;
-  var sheet = imgCache[cfg.sheet];
-  if (sheet && sheet.width > 0) {
-    var rowIdx = 0;
-    var frames = cfg.rows.idle;
-    if (pose === 'walkL') { rowIdx = 1; frames = cfg.rows.walkL; }
-    else if (pose === 'walkR') { rowIdx = 2; frames = cfg.rows.walkR; }
-    else if (pose === 'grab') { rowIdx = 3; frames = cfg.rows.grab; }
-    else if (pose === 'special') { rowIdx = 4; frames = cfg.rows.special; }
-    var col = frames[animTick % frames.length];
-    var drawW = drawH * (cfg.cw / cfg.ch);
-    ctx.drawImage(sheet, col * cfg.cw, rowIdx * cfg.ch, cfg.cw, cfg.ch, cx - drawW / 2, cy - drawH, drawW, drawH);
-  } else {
-    var fb = imgCache[cfg.fallback];
-    if (fb && fb.width > 0) {
-      var fw = drawH * (fb.width / fb.height);
-      ctx.drawImage(fb, cx - fw / 2, cy - drawH, fw, drawH);
-    }
-  }
-}
-
 function renderStageCanvas() {
-  var canvas = document.getElementById('stageCanvas');
-  if (!canvas) return;
-  var rect = canvas.getBoundingClientRect();
-  var cw = Math.max(280, Math.floor(rect.width || 320));
-  var ch = Math.max(150, Math.floor(rect.height || 192));
-  if (canvas.width !== cw || canvas.height !== ch) {
-    canvas.width = cw;
-    canvas.height = ch;
-  }
-  var ctx = canvas.getContext('2d');
-  ctx.clearRect(0, 0, cw, ch);
+  var stage = document.getElementById('petStage');
+  if (!stage) return;
+  var rect = stage.getBoundingClientRect();
+  var sw = Math.max(280, rect.width || 320);
+  var sh = Math.max(150, rect.height || 192);
 
-  // Floor line
-  ctx.fillStyle = 'rgba(0,0,0,0.28)';
-  ctx.fillRect(0, ch - 24, cw, 24);
+  var teaImg = document.getElementById('teaPartyImg');
+  var showTeaGroup = (curChar === 'all' && curPose === 'tea' && !dragState.active);
+  if (teaImg) teaImg.style.display = showTeaGroup ? 'block' : 'none';
 
-  // Tea party group mode (when all + tea + not dragging)
-  if (curChar === 'all' && curPose === 'tea' && !dragState.active) {
-    var desk = imgCache['desk00'];
-    if (desk && desk.width >= 1152) {
-      var fIdx = animTick % 4;
-      var dw = Math.min(cw * 0.88, 250);
-      var dh = dw * (160 / 288);
-      ctx.drawImage(desk, fIdx * 288, 0, 288, 160, (cw - dw) / 2, ch - dh - 14, dw, dh);
-      return;
-    } else if (imgCache['tea_party']) {
-      var tp = imgCache['tea_party'];
-      var tw = Math.min(cw * 0.86, 240);
-      var th = tw * (tp.height / tp.width);
-      ctx.drawImage(tp, (cw - tw) / 2, ch - th - 14, tw, th);
-      return;
+  for (var i = 0; i < CHAR_ORDER.length; i++) {
+    var ck = CHAR_ORDER[i];
+    var unit = document.getElementById('pet_' + ck);
+    var imgEl = document.getElementById('pimg_' + ck);
+    if (!unit || !imgEl) continue;
+
+    var visible = (!showTeaGroup) && (curChar === 'all' || curChar === ck);
+    if (!visible) {
+      unit.style.display = 'none';
+      continue;
     }
-  }
+    unit.style.display = 'block';
+    var isSolo = (curChar !== 'all');
+    unit.className = isSolo ? 'pet-unit solo' : 'pet-unit';
+    var uw = isSolo ? 118 : 88;
+    var uh = isSolo ? 114 : 88;
 
-  var list = (curChar === 'all') ? CHAR_ORDER : [curChar];
-  var baseH = (curChar === 'all') ? Math.min(82, ch * 0.48) : Math.min(116, ch * 0.66);
-
-  for (var i = 0; i < list.length; i++) {
-    var ck = list[i];
     var p = petPos[ck];
     var isGrab = (dragState.active && dragState.key === ck);
-    var px = isGrab ? dragState.curX : (curChar === 'all' ? p.x * cw : (p.x * cw));
-    var py = isGrab ? dragState.curY + baseH * 0.45 : (p.y * ch);
-    if (px < 30) px = 30;
-    if (px > cw - 30) px = cw - 30;
-    if (py < baseH + 8) py = baseH + 8;
-    if (py > ch - 6) py = ch - 6;
+    var cx = isGrab ? dragState.curX : (p.x * sw);
+    var cy = isGrab ? (dragState.curY + uh * 0.35) : (p.y * sh);
+    if (cx < uw * 0.42) cx = uw * 0.42;
+    if (cx > sw - uw * 0.42) cx = sw - uw * 0.42;
+    if (cy < uh * 0.65) cy = uh * 0.65;
+    if (cy > sh - 2) cy = sh - 2;
 
-    // Ground shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.35)';
-    ctx.beginPath();
-    ctx.arc(px, ch - 14, isGrab ? 12 : 18, 0, Math.PI * 2, false);
-    ctx.fill();
+    var tx = Math.round(cx - uw / 2);
+    var ty = Math.round(cy - uh);
+    var tf = 'translate3d(' + tx + 'px,' + ty + 'px,0)';
+    unit.style.webkitTransform = tf;
+    unit.style.transform = tf;
+    unit.style.zIndex = isGrab ? '20' : ('' + (5 + i));
 
     var poseDraw = 'idle';
     if (isGrab) poseDraw = 'grab';
     else if (curPose === 'walk') poseDraw = (p.dir < 0 ? 'walkL' : 'walkR');
-    else if (curPose === 'special') poseDraw = 'special';
-    else if (curPose === 'tea') poseDraw = 'special';
+    else if (curPose === 'special' || curPose === 'tea') poseDraw = 'special';
 
-    drawMemberSprite(ctx, ck, poseDraw, px, py, baseH);
+    var fCnt = CHARS[ck].counts[poseDraw] || 1;
+    var fIdx = animTick % fCnt;
+    var nextSrc = 'sprites/frames/' + ck + '_' + poseDraw + '_' + fIdx + '.png';
+    if (imgEl.getAttribute('data-src') !== nextSrc) {
+      imgEl.setAttribute('data-src', nextSrc);
+      imgEl.src = nextSrc;
+    }
   }
 }
 
@@ -1232,39 +1284,45 @@ function stepPetAnimation() {
     var list = (curChar === 'all') ? CHAR_ORDER : [curChar];
     for (var i = 0; i < list.length; i++) {
       var p = petPos[list[i]];
-      p.x += p.dir * 0.014;
-      if (p.x < 0.12) { p.x = 0.12; p.dir = 1; }
-      if (p.x > 0.88) { p.x = 0.88; p.dir = -1; }
+      p.x += p.dir * 0.015;
+      if (p.x < 0.14) { p.x = 0.14; p.dir = 1; }
+      if (p.x > 0.86) { p.x = 0.86; p.dir = -1; }
     }
   }
   renderStageCanvas();
 }
-setInterval(stepPetAnimation, 160);
+setInterval(stepPetAnimation, 180);
 
-// 60FPS Zero-Lag Touch & Mouse Dragging
+// 60FPS Zero-Lag Drag & Lift on GPU DOM Stage
 (function bindStageTouch() {
-  var canvas = document.getElementById('stageCanvas');
+  var stage = document.getElementById('petStage');
   function getPt(e) {
-    var r = canvas.getBoundingClientRect();
+    var r = stage.getBoundingClientRect();
     var t = (e.touches && e.touches.length > 0) ? e.touches[0] : (e.changedTouches && e.changedTouches.length > 0 ? e.changedTouches[0] : e);
     return { x: t.clientX - r.left, y: t.clientY - r.top, w: r.width || 320, h: r.height || 192 };
   }
   function hitTest(pt) {
-    var list = (curChar === 'all') ? CHAR_ORDER : [curChar];
+    if (curChar !== 'all') return curChar;
     var best = null, bestD = 9999;
-    for (var i = 0; i < list.length; i++) {
-      var ck = list[i];
+    for (var i = 0; i < CHAR_ORDER.length; i++) {
+      var ck = CHAR_ORDER[i];
       var cx = petPos[ck].x * pt.w;
-      var cy = petPos[ck].y * pt.h - 42;
+      var cy = petPos[ck].y * pt.h - 44;
       var d = Math.sqrt((pt.x - cx) * (pt.x - cx) + (pt.y - cy) * (pt.y - cy));
-      if (d < bestD && d < 64) { bestD = d; best = ck; }
+      if (d < bestD) { bestD = d; best = ck; }
     }
-    return best || (curChar === 'all' ? 'yui' : curChar);
+    return best || 'yui';
   }
   function onStart(e) {
     var pt = getPt(e);
     var ck = hitTest(pt);
-    if (curPose === 'tea' && curChar === 'all') curPose = 'idle';
+    if (curPose === 'tea' && curChar === 'all') {
+      curPose = 'idle';
+      var ids = ['idle', 'walk', 'special', 'tea'];
+      for (var i = 0; i < ids.length; i++) {
+        document.getElementById('pose_' + ids[i]).className = 'pose-pill' + (ids[i] === 'idle' ? ' active' : '');
+      }
+    }
     dragState.active = true;
     dragState.key = ck;
     dragState.curX = pt.x;
@@ -1272,8 +1330,8 @@ setInterval(stepPetAnimation, 160);
     if (e.preventDefault) e.preventDefault();
     document.getElementById('poseStatusBadge').innerHTML = tr('pose_grab');
     playVoiceForKey(ck);
-    setQuote(tr(CHARS[ck].nameKey), CUR_LANG === 'en' ? 'Whoa! Put me down~!' : '呀啊！快把我放下来啦~！');
-    renderStageCanvas(); // Immediate synchronous draw!
+    setQuote(CHARS[ck].cv, CUR_LANG === 'en' ? 'Whoa! Put me down~!' : '呀啊！快把我放下来啦~！');
+    renderStageCanvas();
   }
   function onMove(e) {
     if (!dragState.active) return;
@@ -1281,23 +1339,23 @@ setInterval(stepPetAnimation, 160);
     var pt = getPt(e);
     dragState.curX = pt.x;
     dragState.curY = pt.y;
-    renderStageCanvas(); // Immediate 60FPS tracking!
+    renderStageCanvas();
   }
   function onEnd(e) {
     if (!dragState.active) return;
     var pt = getPt(e);
     var ck = dragState.key;
-    petPos[ck].x = Math.max(0.12, Math.min(0.88, dragState.curX / pt.w));
-    petPos[ck].y = 0.84;
+    petPos[ck].x = Math.max(0.14, Math.min(0.86, dragState.curX / pt.w));
+    petPos[ck].y = 0.90;
     dragState.active = false;
     dragState.key = null;
     updatePoseBadge();
     renderStageCanvas();
   }
-  canvas.addEventListener('touchstart', onStart, false);
-  canvas.addEventListener('touchmove', onMove, false);
-  canvas.addEventListener('touchend', onEnd, false);
-  canvas.addEventListener('mousedown', onStart, false);
+  stage.addEventListener('touchstart', onStart, false);
+  stage.addEventListener('touchmove', onMove, false);
+  stage.addEventListener('touchend', onEnd, false);
+  stage.addEventListener('mousedown', onStart, false);
   window.addEventListener('mousemove', onMove, false);
   window.addEventListener('mouseup', onEnd, false);
 })();
@@ -1314,6 +1372,7 @@ function setPose(p) {
     document.getElementById('pose_' + ids[i]).className = 'pose-pill' + (ids[i] === p ? ' active' : '');
   }
   updatePoseBadge();
+  playVoiceForKey(curChar === 'all' ? CHAR_ORDER[Math.floor(Math.random() * 5)] : curChar);
   renderStageCanvas();
 }
 
@@ -1325,20 +1384,28 @@ function selectChar(ck) {
   }
   if (ck !== 'all') {
     petPos[ck].x = 0.50;
-    petPos[ck].y = 0.84;
-    if (curPose === 'tea') setPose('idle');
+    petPos[ck].y = 0.90;
+    if (curPose === 'tea') {
+      curPose = 'idle';
+      var ids = ['idle', 'walk', 'special', 'tea'];
+      for (var j = 0; j < ids.length; j++) {
+        document.getElementById('pose_' + ids[j]).className = 'pose-pill' + (ids[j] === 'idle' ? ' active' : '');
+      }
+      updatePoseBadge();
+    }
     playVoiceForKey(ck);
-    setQuote(tr(CHARS[ck].nameKey), CUR_LANG === 'en' ? 'Ready to hang out!' : '准备就绪！一起放学后茶会吧~');
+    setQuote(CHARS[ck].cv, CUR_LANG === 'en' ? 'Ready to hang out!' : '准备就绪！一起放学后茶会吧~');
   } else {
     resetPositions();
+    playVoiceForKey(CHAR_ORDER[Math.floor(Math.random() * 5)]);
     setQuote(tr('ch_all'), CUR_LANG === 'en' ? 'HTT All 5 Members on stage!' : '放课后茶会全员集结！');
   }
   renderStageCanvas();
 }
 
 function resetPositions() {
-  petPos.yui.x = 0.16; petPos.mio.x = 0.33; petPos.ritsu.x = 0.50; petPos.mugi.x = 0.67; petPos.azusa.x = 0.84;
-  for (var i = 0; i < CHAR_ORDER.length; i++) petPos[CHAR_ORDER[i]].y = 0.84;
+  petPos.yui.x = 0.14; petPos.mio.x = 0.32; petPos.ritsu.x = 0.50; petPos.mugi.x = 0.68; petPos.azusa.x = 0.86;
+  for (var i = 0; i < CHAR_ORDER.length; i++) petPos[CHAR_ORDER[i]].y = 0.90;
   renderStageCanvas();
 }
 
@@ -1348,7 +1415,7 @@ function setQuote(who, text) {
 }
 
 function playVoiceForKey(ck) {
-  var cid = (ck && CHARS[ck]) ? CHARS[ck].id : Math.floor(Math.random() * 5);
+  var cid = (ck && CHARS[ck]) ? CHARS[ck].id : (1 + Math.floor(Math.random() * 5));
   callNative('charvoice?id=' + cid);
 }
 
@@ -1602,7 +1669,8 @@ function openCardRoom() {
 }
 function closeCardRoom() {
   stopCRNet();
-  closeModal('modalCardRoom');
+  callNative('orientation?mode=portrait');
+  document.getElementById('modalCardRoom').className = 'modal-mask';
 }
 function switchCRGame(idx) {
   crGame = idx;
@@ -1781,6 +1849,8 @@ function updateTableMeta() {
 }
 
 function startSelectedCardGame() {
+  callNative('orientation?mode=landscape');
+  document.getElementById('modalCardRoom').className = 'modal-mask open cr-landscape';
   document.getElementById('crLobbyView').style.display = 'none';
   document.getElementById('crTableView').style.display = 'block';
   document.getElementById('gameDDZ').style.display = (crGame === 0) ? 'block' : 'none';
@@ -1792,6 +1862,8 @@ function startSelectedCardGame() {
   else rmkStart();
 }
 function backToCRLobby() {
+  callNative('orientation?mode=portrait');
+  document.getElementById('modalCardRoom').className = 'modal-mask open';
   if (crTurnTimer) { clearInterval(crTurnTimer); crTurnTimer = null; }
   document.getElementById('crTableView').style.display = 'none';
   document.getElementById('crLobbyView').style.display = 'block';
@@ -1816,11 +1888,11 @@ function ddzBuildDeck() {
   var d = [];
   for (var r = 0; r < ranks.length; r++) {
     for (var s = 0; s < 4; s++) {
-      d.push({ r: r + 3, label: ranks[r], suit: suits[s], img: 'cards/' + SUIT_FILE[suits[s]] + '_' + ranks[r] + '.png', red: (s === 1 || s === 3) });
+      d.push({ r: r + 3, label: ranks[r], suit: suits[s], img: 'cards/' + SUIT_FILE[suits[s]] + '_' + (r + 3) + '.jpg', red: (s === 1 || s === 3) });
     }
   }
-  d.push({ r: 16, label: '小王', suit: '', img: 'cards/joker_small.png', red: false });
-  d.push({ r: 17, label: '大王', suit: '', img: 'cards/joker_big.png', red: true });
+  d.push({ r: 16, label: '小王', suit: '', img: 'cards/joker_16.jpg', red: false });
+  d.push({ r: 17, label: '大王', suit: '', img: 'cards/joker_17.jpg', red: true });
   for (var i = d.length - 1; i > 0; i--) {
     var j = Math.floor(Math.random() * (i + 1));
     var t = d[i]; d[i] = d[j]; d[j] = t;
@@ -1903,8 +1975,9 @@ function ddzPlaySelected() {
   ddzSel = [];
   ddzLastHand = cls;
   var txt = '';
-  for (var k = 0; k < chosen.length; k++) txt += chosen[k].suit + chosen[k].label + ' ';
+  for (var k = 0; k < chosen.length; k++) txt += '<span class="played-mini"><img src="' + chosen[k].img + '"></span>';
   document.getElementById('ddzLast').innerHTML = '你出了：' + txt;
+  playVoiceForKey(CHAR_ORDER[crCharIdx]);
   if (ddzHand.length === 0) {
     document.getElementById('ddzStatus').innerHTML = '恭喜获胜！本局底分 +' + crOpts.base;
     callNative('tipvoice');
@@ -1974,7 +2047,13 @@ function mjRender() {
   var html = '';
   for (var i = 0; i < mjHand.length; i++) {
     var t = mjHand[i];
-    html += '<span class="mj-tile' + (t === '红中' ? ' hz' : '') + '" onclick="playTap();mjDiscardTile(' + i + ')">' + t + '</span>';
+    var mImg = 'cards/mj_Z_0_0.jpg';
+    if (t !== '红中') {
+      var num = t.charAt(0), su = t.charAt(1);
+      var code = (su === '万') ? 'W' : (su === '条' ? 'T' : 'D');
+      mImg = 'cards/mj_' + code + '_' + num + '_0.jpg';
+    }
+    html += '<span class="mj-tile' + (t === '红中' ? ' hz' : '') + '" onclick="playTap();mjDiscardTile(' + i + ')"><img src="' + mImg + '" onerror="this.style.display='none';this.parentNode.innerHTML='' + t + ''"></span>';
   }
   document.getElementById('mjHand').innerHTML = html;
   document.getElementById('mjDiscard').innerHTML = '牌河：' + (mjDiscards.slice(-10).join(' ') || '空');
@@ -2021,9 +2100,11 @@ function rmkStart() {
 function rmkRender() {
   renderOpponents([14, 14, 14], ['AI-1', 'AI-2', 'AI-3']);
   var html = '';
+  var rColMap = { r: 1, b: 2, y: 3, k: 4 };
   for (var i = 0; i < rmkHand.length; i++) {
     var t = rmkHand[i], sel = (rmkSel.indexOf(i) >= 0);
-    html += '<span class="rmk-tile rmk-' + t.c + (sel ? ' sel' : '') + '" onclick="playTap();rmkToggle(' + i + ')">' + t.n + '</span>';
+    var rImg = 'cards/rmk_' + (rColMap[t.c] || 1) + '_' + t.n + '.png';
+    html += '<span class="rmk-tile rmk-' + t.c + (sel ? ' sel' : '') + '" onclick="playTap();rmkToggle(' + i + ')"><img src="' + rImg + '" onerror="this.style.display='none';this.parentNode.innerHTML='' + t.n + ''"></span>';
   }
   document.getElementById('rmkHand').innerHTML = html;
   var pHtml = '';
@@ -2082,7 +2163,7 @@ function rollFoodBox(cat) {
   var pool = (cat === 'all') ? FOODS.jp.concat(FOODS.cn).concat(FOODS.tea) : (FOODS[cat] || FOODS.jp);
   var pick = pool[Math.floor(Math.random() * pool.length)];
   document.getElementById('foodResult').innerHTML = '放课后茶会推荐：<b>' + pick + '</b>';
-  callNative('charvoice?id=' + Math.floor(Math.random() * 5));
+  callNative('charvoice?id=' + (1 + Math.floor(Math.random() * 5)));
 }
 var TRIVIAS = [
   'Q：平泽唯的吉他名叫什么？<br><b>A：吉太（Gibson Les Paul Standard Heritage Cherry Sunburst）</b>',
