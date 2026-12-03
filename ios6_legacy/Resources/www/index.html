@@ -491,49 +491,55 @@ body {
   #stageCanvas { height: 184px; }
 }
 
-/* Zero-Flicker GPU DOM Pet Stage (CoreAnimation translate3d) */
+/* Zero-Flicker CSS Spritesheet Pet Stage (1:1 Modern iOS Size & Zero Scroll on iPhone 4S) */
 #petStage {
   position: relative;
   width: 100%;
-  height: 192px;
+  height: 184px;
   overflow: hidden;
   touch-action: none;
 }
 .stage-floor {
   position: absolute;
-  left: 0; right: 0; bottom: 0; height: 26px;
+  left: 0; right: 0; bottom: 0; height: 22px;
   background: rgba(0,0,0,0.32);
 }
-#teaPartyImg {
+#teaTableWrap {
   position: absolute;
-  left: 50%; bottom: 10px;
-  width: 248px; max-width: 88%; height: auto;
-  -webkit-transform: translate3d(-50%, 0, 0);
-  transform: translate3d(-50%, 0, 0);
+  left: 50%; bottom: 6px;
+  width: 240px; height: 133px;
+  margin-left: -120px;
+  pointer-events: none;
+}
+.tea-layer {
+  position: absolute;
+  left: 0; top: 0; width: 100%; height: 100%;
   pointer-events: none;
 }
 .pet-unit {
   position: absolute;
   left: 0; top: 0;
-  width: 96px;
+  width: 56px;
   text-align: center;
   pointer-events: none;
   -webkit-backface-visibility: hidden;
   will-change: transform;
 }
-.pet-unit.solo { width: 118px; }
-.pet-img {
-  display: block;
-  width: 100%;
-  height: auto;
+.pet-unit.solo { width: 76px; }
+.pet-sprite {
+  width: 56px; height: 56px;
   margin: 0 auto;
-  pointer-events: none;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+}
+.pet-unit.solo .pet-sprite {
+  width: 76px; height: 76px;
 }
 .pet-tag {
   display: inline-block;
-  margin-top: -6px;
-  padding: 1px 6px;
-  border-radius: 7px;
+  margin-top: -4px;
+  padding: 1px 5px;
+  border-radius: 6px;
   font-size: 9px;
   font-weight: bold;
   color: #fff;
@@ -541,9 +547,67 @@ body {
   border: 1px solid rgba(255,190,198,0.65);
   white-space: nowrap;
 }
-@media (max-height: 500px) { #petStage { height: 158px; } }
-@media (min-height: 501px) and (max-height: 580px) { #petStage { height: 184px; } }
+.cruise-iv-pill {
+  display: inline-block;
+  float: right;
+  padding: 2px 7px;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: bold;
+  background: rgba(0,0,0,0.42);
+  color: #ffe49c;
+  border: 1px solid rgba(255,228,156,0.45);
+}
+.iv-opt {
+  display: block;
+  padding: 9px 12px;
+  margin-bottom: 5px;
+  border-radius: 9px;
+  background: rgba(255,255,255,0.08);
+  color: #fff;
+  font-size: 13px;
+  font-weight: bold;
+}
+.iv-opt.active {
+  background: #c48027;
+  color: #1c1204;
+}
 
+/* iPhone 4S (320x480 -> ~460px viewport): Fit 100% on 1 screen with ZERO scrolling */
+@media (max-height: 500px) {
+  .page { padding: 4px 6px 4px 6px; }
+  .top-scroll { margin-bottom: 4px; padding-bottom: 2px; }
+  .top-pill { padding: 4px 7px; font-size: 10px; }
+  .card { padding: 5px 8px; margin-bottom: 4px; border-radius: 11px; }
+  .speed-val { font-size: 28px; }
+  .gps-badge { margin-top: 2px; font-size: 9px; padding: 1px 6px; }
+  .meta-col { font-size: 10px; line-height: 1.4; }
+  .weather-strip { margin-top: 4px; padding-top: 4px; font-size: 10px; }
+  .stage-card { margin-bottom: 4px; border-radius: 11px; }
+  .pose-bar { padding: 4px 5px 1px 5px; }
+  .pose-pill { padding: 2px 6px; font-size: 10px; }
+  .pose-status { padding: 2px 5px; font-size: 9px; }
+  #petStage { height: 134px; }
+  #teaTableWrap { width: 204px; height: 113px; margin-left: -102px; bottom: 4px; }
+  .quote-card { padding: 4px 8px; margin-bottom: 4px; border-radius: 10px; }
+  .quote-who { font-size: 10px; }
+  .quote-text { font-size: 11px; line-height: 1.25; }
+  .char-scroll { margin-bottom: 4px; }
+  .char-pill { padding: 4px 8px; font-size: 10px; }
+  .tri-table { margin-bottom: 4px; }
+  .tri-btn { padding: 5px 2px; border-radius: 10px; }
+  .tri-btn .ico-lg { width: 14px; height: 14px; }
+  .tri-title { font-size: 11px; margin-top: 1px; }
+  .tri-sub { font-size: 9px; }
+  .bottom-table { margin-bottom: 4px; }
+  .cruise-box { padding: 5px 8px; border-radius: 10px; }
+  .bonus-box { padding: 5px 3px; border-radius: 10px; font-size: 10px; }
+  .footer-bar { padding: 4px 8px; font-size: 10px; border-radius: 10px; }
+}
+@media (min-height: 501px) and (max-height: 580px) {
+  #petStage { height: 168px; }
+  #teaTableWrap { width: 226px; height: 125px; margin-left: -113px; }
+}
 /* Forced Landscape Card Table (iPhone 4S 480x320 & iPhone 5/5s/SE 568x320) */
 .modal-mask.cr-landscape { padding: 4px; }
 .modal-mask.cr-landscape .modal-box { max-width: 100%; padding: 6px 8px; border-radius: 10px; }
@@ -618,12 +682,21 @@ body {
     </div>
     <div id="petStage">
       <div class="stage-floor"></div>
-      <img id="teaPartyImg" src="sprites/tea_party.png" alt="HTT Tea Party">
-      <div class="pet-unit" id="pet_yui" style="display:none;"><img class="pet-img" id="pimg_yui" src="sprites/frames/yui_idle_0.png"><div class="pet-tag" data-i18n="ch_yui">平泽唯</div></div>
-      <div class="pet-unit" id="pet_mio" style="display:none;"><img class="pet-img" id="pimg_mio" src="sprites/frames/mio_idle_0.png"><div class="pet-tag" data-i18n="ch_mio">秋山澪</div></div>
-      <div class="pet-unit" id="pet_ritsu" style="display:none;"><img class="pet-img" id="pimg_ritsu" src="sprites/frames/ritsu_idle_0.png"><div class="pet-tag" data-i18n="ch_ritsu">田井中律</div></div>
-      <div class="pet-unit" id="pet_mugi" style="display:none;"><img class="pet-img" id="pimg_mugi" src="sprites/frames/mugi_idle_0.png"><div class="pet-tag" data-i18n="ch_mugi">琴吹紬</div></div>
-      <div class="pet-unit" id="pet_azusa" style="display:none;"><img class="pet-img" id="pimg_azusa" src="sprites/frames/azusa_idle_0.png"><div class="pet-tag" data-i18n="ch_azusa">中野梓</div></div>
+      <div id="teaTableWrap">
+        <img class="tea-layer" src="sprites/frames/tea_bg.png">
+        <img class="tea-layer" id="tseat_mio" src="sprites/frames/tea_seat_mio.png">
+        <img class="tea-layer" id="tseat_ritsu" src="sprites/frames/tea_seat_ritsu.png">
+        <img class="tea-layer" id="tseat_yui" src="sprites/frames/tea_seat_yui.png">
+        <img class="tea-layer" id="tseat_mugi" src="sprites/frames/tea_seat_mugi.png">
+        <img class="tea-layer" id="tseat_azusa" src="sprites/frames/tea_seat_azusa.png">
+        <img class="tea-layer" src="sprites/desk01.png">
+        <img class="tea-layer" id="tseat_yui_arms" src="sprites/frames/tea_yui_arms.png">
+      </div>
+      <div class="pet-unit" id="pet_yui" style="display:none;"><div class="pet-sprite" id="pimg_yui"></div><div class="pet-tag" data-i18n="ch_yui">平泽唯</div></div>
+      <div class="pet-unit" id="pet_mio" style="display:none;"><div class="pet-sprite" id="pimg_mio"></div><div class="pet-tag" data-i18n="ch_mio">秋山澪</div></div>
+      <div class="pet-unit" id="pet_ritsu" style="display:none;"><div class="pet-sprite" id="pimg_ritsu"></div><div class="pet-tag" data-i18n="ch_ritsu">田井中律</div></div>
+      <div class="pet-unit" id="pet_mugi" style="display:none;"><div class="pet-sprite" id="pimg_mugi"></div><div class="pet-tag" data-i18n="ch_mugi">琴吹紬</div></div>
+      <div class="pet-unit" id="pet_azusa" style="display:none;"><div class="pet-sprite" id="pimg_azusa"></div><div class="pet-tag" data-i18n="ch_azusa">中野梓</div></div>
     </div>
   </div>
 
@@ -674,6 +747,7 @@ body {
     <tr>
       <td class="cruise-box" id="cruiseBox" onclick="playTap();toggleCruise()">
         <div style="font-size:12px;font-weight:bold;color:#ffe49c;">
+          <span class="cruise-iv-pill" id="cruiseIvPill" onclick="playTap();openCruiseInterval(event)">10m ▾</span>
           <svg class="ico" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg><span id="cruiseTitle" data-i18n="cruise_off">开启巡航陪伴</span>
         </div>
         <div style="font-size:10px;color:#d6cbb5;margin-top:2px;" data-i18n="cruise_sub">后台保活 · 定时轻音语音播报</div>
@@ -1013,6 +1087,25 @@ body {
   </div>
 </div>
 
+
+<!-- ==================== 巡航播报间隔选择弹窗 ==================== -->
+<div class="modal-mask" id="modalCruiseIv">
+  <div class="modal-box" style="max-width:300px;margin-top:40px;">
+    <div class="modal-hdr">
+      <div class="modal-title" data-i18n="iv_title">选择巡航语音播报间隔</div>
+      <div class="modal-right"><span class="close-btn" onclick="playTap();closeModal('modalCruiseIv')" data-i18n="btn_close">关闭</span></div>
+    </div>
+    <div id="cruiseIvList">
+      <span class="iv-opt" id="iv_1" onclick="playTap();setCruiseInterval(1)">1 分钟</span>
+      <span class="iv-opt" id="iv_3" onclick="playTap();setCruiseInterval(3)">3 分钟</span>
+      <span class="iv-opt" id="iv_5" onclick="playTap();setCruiseInterval(5)">5 分钟</span>
+      <span class="iv-opt active" id="iv_10" onclick="playTap();setCruiseInterval(10)">10 分钟</span>
+      <span class="iv-opt" id="iv_15" onclick="playTap();setCruiseInterval(15)">15 分钟</span>
+      <span class="iv-opt" id="iv_30" onclick="playTap();setCruiseInterval(30)">30 分钟</span>
+    </div>
+  </div>
+</div>
+
 <!-- ==================== 关于与反馈弹窗 ==================== -->
 <div class="modal-mask" id="modalAbout">
   <div class="modal-box">
@@ -1156,6 +1249,7 @@ function cycleLang() {
   else CUR_LANG = 'zhHans';
   try { localStorage.setItem('htt_lang', CUR_LANG); } catch (e) {}
   applyLang();
+updateCruiseIvUI();
 }
 
 // ==================== 2. 可靠原生桥接队列 (修复并发丢包无声) ====================
@@ -1182,99 +1276,134 @@ function playTap() {
   callNative('beep');
 }
 
-// ==================== 3. 零闪烁 GPU DOM 桌面宠物引擎 + 1:1 真实轻音角色语音 ====================
+// ==================== 3. 零闪烁 CSS Spritesheet 桌面宠物 + 下午茶独立拎起 + 可调巡航 ====================
 var CHAR_ORDER = ['yui', 'mio', 'ritsu', 'mugi', 'azusa'];
 var CHARS = {
-  yui:   { id: 1, nameKey: 'ch_yui',   cv: '平泽唯 · 主音吉他 (CV: 丰崎爱生)', counts: { idle:4, walkL:4, walkR:4, grab:4, special:4 } },
-  mio:   { id: 2, nameKey: 'ch_mio',   cv: '秋山澪 · 贝斯手 (CV: 日笠阳子)',   counts: { idle:4, walkL:4, walkR:4, grab:4, special:1 } },
-  ritsu: { id: 3, nameKey: 'ch_ritsu', cv: '田井中律 · 鼓手部长 (CV: 佐藤聪美)', counts: { idle:4, walkL:4, walkR:4, grab:4, special:4 } },
-  mugi:  { id: 4, nameKey: 'ch_mugi',  cv: '琴吹紬 · 键盘手 (CV: 寿美菜子)',   counts: { idle:4, walkL:4, walkR:4, grab:2, special:4 } },
-  azusa: { id: 5, nameKey: 'ch_azusa', cv: '中野梓 · 节奏吉他 (CV: 竹达彩奈)', counts: { idle:4, walkL:4, walkR:4, grab:4, special:2 } }
+  yui:   { id: 1, sheet: 'yui01',     cols: 6, rowsTot: 7, cw: 96,  ch: 96, nameKey: 'ch_yui',   cv: '平泽唯 · 主音吉他 (CV: 丰崎爱生)',   counts: { idle:4, walkL:4, walkR:4, grab:4, special:4 } },
+  mio:   { id: 2, sheet: 'mio01',     cols: 6, rowsTot: 6, cw: 96,  ch: 96, nameKey: 'ch_mio',   cv: '秋山澪 · 贝斯手 (CV: 日笠阳子)',     counts: { idle:4, walkL:4, walkR:4, grab:4, special:1 } },
+  ritsu: { id: 3, sheet: 'ritsu01',   cols: 6, rowsTot: 6, cw: 96,  ch: 96, nameKey: 'ch_ritsu', cv: '田井中律 · 鼓手部长 (CV: 佐藤聪美)', counts: { idle:4, walkL:4, walkR:4, grab:4, special:4 } },
+  mugi:  { id: 4, sheet: 'tsumugi01', cols: 6, rowsTot: 6, cw: 112, ch: 96, nameKey: 'ch_mugi',  cv: '琴吹紬 · 键盘手 (CV: 寿美菜子)',     counts: { idle:4, walkL:4, walkR:4, grab:2, special:4 } },
+  azusa: { id: 5, sheet: 'azusa01',   cols: 6, rowsTot: 6, cw: 112, ch: 96, nameKey: 'ch_azusa', cv: '中野梓 · 节奏吉他 (CV: 竹达彩奈)',   counts: { idle:4, walkL:4, walkR:4, grab:4, special:2 } }
 };
 
-// Preload all 93 tiny frame PNGs into browser cache for instant zero-flicker swaps
-(function preloadFrames() {
-  var poses = ['idle', 'walkL', 'walkR', 'grab', 'special'];
+// Preload single sprite sheet per character (decoded once -> ZERO flicker!)
+(function preloadSheets() {
   for (var i = 0; i < CHAR_ORDER.length; i++) {
     var ck = CHAR_ORDER[i];
-    for (var p = 0; p < poses.length; p++) {
-      var cnt = CHARS[ck].counts[poses[p]] || 1;
-      for (var f = 0; f < cnt; f++) {
-        var im = new Image();
-        im.src = 'sprites/frames/' + ck + '_' + poses[p] + '_' + f + '.png';
-      }
-    }
+    var im = new Image();
+    im.src = 'sprites/' + CHARS[ck].sheet + '.png';
+    var sp = document.getElementById('pimg_' + ck);
+    if (sp) sp.style.backgroundImage = 'url(sprites/' + CHARS[ck].sheet + '.png)';
   }
 })();
 
 var curChar = 'all';
 var curPose = 'tea';
 var animTick = 0;
+var unseatedTea = {}; // In Tea Mode, lifted/dropped girls stay out while others stay seated!
+var SEAT_ORDER = ['mio', 'ritsu', 'yui', 'mugi', 'azusa'];
+var SEAT_X_RATIOS = [0.15, 0.32, 0.50, 0.68, 0.85];
+
 var petPos = {
-  yui:   { x: 0.14, y: 0.90, dir: 1 },
-  mio:   { x: 0.32, y: 0.90, dir: 1 },
-  ritsu: { x: 0.50, y: 0.90, dir: -1 },
-  mugi:  { x: 0.68, y: 0.90, dir: -1 },
-  azusa: { x: 0.86, y: 0.90, dir: -1 }
+  yui:   { x: 0.14, y: 0.91, dir: 1 },
+  mio:   { x: 0.32, y: 0.91, dir: 1 },
+  ritsu: { x: 0.50, y: 0.91, dir: -1 },
+  mugi:  { x: 0.68, y: 0.91, dir: -1 },
+  azusa: { x: 0.86, y: 0.91, dir: -1 }
 };
 var dragState = { active: false, key: null, curX: 0, curY: 0 };
+
+function applySpriteFrame(spEl, ck, poseDraw, targetH) {
+  var cfg = CHARS[ck];
+  var rowIdx = 0;
+  if (poseDraw === 'walkL') rowIdx = 1;
+  else if (poseDraw === 'walkR') rowIdx = 2;
+  else if (poseDraw === 'grab') rowIdx = 3;
+  else if (poseDraw === 'special') rowIdx = 4;
+
+  var fCnt = cfg.counts[poseDraw] || 1;
+  var colIdx = animTick % fCnt;
+  var cellW = Math.round(targetH * (cfg.cw / cfg.ch));
+  var cellH = targetH;
+  spEl.style.width = cellW + 'px';
+  spEl.style.height = cellH + 'px';
+  spEl.style.backgroundSize = (cellW * cfg.cols) + 'px ' + (cellH * cfg.rowsTot) + 'px';
+  spEl.style.backgroundPosition = (-colIdx * cellW) + 'px ' + (-rowIdx * cellH) + 'px';
+}
 
 function renderStageCanvas() {
   var stage = document.getElementById('petStage');
   if (!stage) return;
   var rect = stage.getBoundingClientRect();
   var sw = Math.max(280, rect.width || 320);
-  var sh = Math.max(150, rect.height || 192);
+  var sh = Math.max(120, rect.height || 168);
 
-  var teaImg = document.getElementById('teaPartyImg');
-  var showTeaGroup = (curChar === 'all' && curPose === 'tea' && !dragState.active);
-  if (teaImg) teaImg.style.display = showTeaGroup ? 'block' : 'none';
+  var isTeaMode = (curChar === 'all' && curPose === 'tea');
+  var teaWrap = document.getElementById('teaTableWrap');
+  if (teaWrap) teaWrap.style.display = isTeaMode ? 'block' : 'none';
+
+  // Update each seated layer in Tea Mode (lifted or unseated girl hides, other 4 STAY seated!)
+  if (isTeaMode) {
+    for (var s = 0; s < SEAT_ORDER.length; s++) {
+      var sck = SEAT_ORDER[s];
+      var isLifted = (dragState.active && dragState.key === sck);
+      var hidden = isLifted || !!unseatedTea[sck];
+      var seatEl = document.getElementById('tseat_' + sck);
+      if (seatEl) seatEl.style.display = hidden ? 'none' : 'block';
+      if (sck === 'yui') {
+        var arms = document.getElementById('tseat_yui_arms');
+        if (arms) arms.style.display = hidden ? 'none' : 'block';
+      }
+    }
+  }
+
+  var isSolo = (curChar !== 'all');
+  var targetH = isSolo ? (sh < 150 ? 64 : 74) : (sh < 150 ? 48 : 54);
 
   for (var i = 0; i < CHAR_ORDER.length; i++) {
     var ck = CHAR_ORDER[i];
     var unit = document.getElementById('pet_' + ck);
-    var imgEl = document.getElementById('pimg_' + ck);
-    if (!unit || !imgEl) continue;
+    var spEl = document.getElementById('pimg_' + ck);
+    if (!unit || !spEl) continue;
 
-    var visible = (!showTeaGroup) && (curChar === 'all' || curChar === ck);
+    var isGrab = (dragState.active && dragState.key === ck);
+    var visible = false;
+    if (isTeaMode) {
+      visible = isGrab || !!unseatedTea[ck];
+    } else {
+      visible = (curChar === 'all' || curChar === ck);
+    }
+
     if (!visible) {
       unit.style.display = 'none';
       continue;
     }
     unit.style.display = 'block';
-    var isSolo = (curChar !== 'all');
     unit.className = isSolo ? 'pet-unit solo' : 'pet-unit';
-    var uw = isSolo ? 118 : 88;
-    var uh = isSolo ? 114 : 88;
+    var uw = isSolo ? 76 : 58;
+    unit.style.width = uw + 'px';
 
     var p = petPos[ck];
-    var isGrab = (dragState.active && dragState.key === ck);
     var cx = isGrab ? dragState.curX : (p.x * sw);
-    var cy = isGrab ? (dragState.curY + uh * 0.35) : (p.y * sh);
-    if (cx < uw * 0.42) cx = uw * 0.42;
-    if (cx > sw - uw * 0.42) cx = sw - uw * 0.42;
-    if (cy < uh * 0.65) cy = uh * 0.65;
+    var cy = isGrab ? (dragState.curY + targetH * 0.42) : (p.y * sh);
+    if (cx < uw * 0.45) cx = uw * 0.45;
+    if (cx > sw - uw * 0.45) cx = sw - uw * 0.45;
+    if (cy < targetH + 4) cy = targetH + 4;
     if (cy > sh - 2) cy = sh - 2;
 
     var tx = Math.round(cx - uw / 2);
-    var ty = Math.round(cy - uh);
+    var ty = Math.round(cy - targetH - 12);
     var tf = 'translate3d(' + tx + 'px,' + ty + 'px,0)';
     unit.style.webkitTransform = tf;
     unit.style.transform = tf;
-    unit.style.zIndex = isGrab ? '20' : ('' + (5 + i));
+    unit.style.zIndex = isGrab ? '20' : ('' + (8 + i));
 
     var poseDraw = 'idle';
     if (isGrab) poseDraw = 'grab';
     else if (curPose === 'walk') poseDraw = (p.dir < 0 ? 'walkL' : 'walkR');
-    else if (curPose === 'special' || curPose === 'tea') poseDraw = 'special';
+    else if (curPose === 'special') poseDraw = 'special';
 
-    var fCnt = CHARS[ck].counts[poseDraw] || 1;
-    var fIdx = animTick % fCnt;
-    var nextSrc = 'sprites/frames/' + ck + '_' + poseDraw + '_' + fIdx + '.png';
-    if (imgEl.getAttribute('data-src') !== nextSrc) {
-      imgEl.setAttribute('data-src', nextSrc);
-      imgEl.src = nextSrc;
-    }
+    applySpriteFrame(spEl, ck, poseDraw, targetH);
   }
 }
 
@@ -1293,35 +1422,41 @@ function stepPetAnimation() {
 }
 setInterval(stepPetAnimation, 180);
 
-// 60FPS Zero-Lag Drag & Lift on GPU DOM Stage
+// 60FPS Drag & Lift (Supports lifting 1 girl from Tea Table while other 4 stay seated!)
 (function bindStageTouch() {
   var stage = document.getElementById('petStage');
   function getPt(e) {
     var r = stage.getBoundingClientRect();
     var t = (e.touches && e.touches.length > 0) ? e.touches[0] : (e.changedTouches && e.changedTouches.length > 0 ? e.changedTouches[0] : e);
-    return { x: t.clientX - r.left, y: t.clientY - r.top, w: r.width || 320, h: r.height || 192 };
+    return { x: t.clientX - r.left, y: t.clientY - r.top, w: r.width || 320, h: r.height || 168 };
   }
   function hitTest(pt) {
     if (curChar !== 'all') return curChar;
     var best = null, bestD = 9999;
+    if (curPose === 'tea') {
+      for (var s = 0; s < SEAT_ORDER.length; s++) {
+        var sck = SEAT_ORDER[s];
+        var cx = unseatedTea[sck] ? (petPos[sck].x * pt.w) : (SEAT_X_RATIOS[s] * pt.w);
+        var cy = unseatedTea[sck] ? (petPos[sck].y * pt.h - 24) : (pt.h * 0.56);
+        var d = Math.sqrt((pt.x - cx) * (pt.x - cx) + (pt.y - cy) * (pt.y - cy));
+        if (d < bestD) { bestD = d; best = sck; }
+      }
+      return best || 'yui';
+    }
     for (var i = 0; i < CHAR_ORDER.length; i++) {
       var ck = CHAR_ORDER[i];
-      var cx = petPos[ck].x * pt.w;
-      var cy = petPos[ck].y * pt.h - 44;
-      var d = Math.sqrt((pt.x - cx) * (pt.x - cx) + (pt.y - cy) * (pt.y - cy));
-      if (d < bestD) { bestD = d; best = ck; }
+      var cx2 = petPos[ck].x * pt.w;
+      var cy2 = petPos[ck].y * pt.h - 28;
+      var d2 = Math.sqrt((pt.x - cx2) * (pt.x - cx2) + (pt.y - cy2) * (pt.y - cy2));
+      if (d2 < bestD) { bestD = d2; best = ck; }
     }
     return best || 'yui';
   }
   function onStart(e) {
     var pt = getPt(e);
     var ck = hitTest(pt);
-    if (curPose === 'tea' && curChar === 'all') {
-      curPose = 'idle';
-      var ids = ['idle', 'walk', 'special', 'tea'];
-      for (var i = 0; i < ids.length; i++) {
-        document.getElementById('pose_' + ids[i]).className = 'pose-pill' + (ids[i] === 'idle' ? ' active' : '');
-      }
+    if (curChar === 'all' && curPose === 'tea') {
+      unseatedTea[ck] = true;
     }
     dragState.active = true;
     dragState.key = ck;
@@ -1346,7 +1481,7 @@ setInterval(stepPetAnimation, 180);
     var pt = getPt(e);
     var ck = dragState.key;
     petPos[ck].x = Math.max(0.14, Math.min(0.86, dragState.curX / pt.w));
-    petPos[ck].y = 0.90;
+    petPos[ck].y = 0.91;
     dragState.active = false;
     dragState.key = null;
     updatePoseBadge();
@@ -1367,6 +1502,7 @@ function updatePoseBadge() {
 
 function setPose(p) {
   curPose = p;
+  if (p === 'tea') unseatedTea = {};
   var ids = ['idle', 'walk', 'special', 'tea'];
   for (var i = 0; i < ids.length; i++) {
     document.getElementById('pose_' + ids[i]).className = 'pose-pill' + (ids[i] === p ? ' active' : '');
@@ -1384,7 +1520,7 @@ function selectChar(ck) {
   }
   if (ck !== 'all') {
     petPos[ck].x = 0.50;
-    petPos[ck].y = 0.90;
+    petPos[ck].y = 0.91;
     if (curPose === 'tea') {
       curPose = 'idle';
       var ids = ['idle', 'walk', 'special', 'tea'];
@@ -1404,8 +1540,9 @@ function selectChar(ck) {
 }
 
 function resetPositions() {
+  unseatedTea = {};
   petPos.yui.x = 0.14; petPos.mio.x = 0.32; petPos.ritsu.x = 0.50; petPos.mugi.x = 0.68; petPos.azusa.x = 0.86;
-  for (var i = 0; i < CHAR_ORDER.length; i++) petPos[CHAR_ORDER[i]].y = 0.90;
+  for (var i = 0; i < CHAR_ORDER.length; i++) petPos[CHAR_ORDER[i]].y = 0.91;
   renderStageCanvas();
 }
 
@@ -1431,6 +1568,7 @@ function actionBanter() {
 }
 function actionTeaTime() {
   playVoiceForKey('mugi');
+  unseatedTea = {};
   setPose('tea');
   setQuote(tr('act_tea'), CUR_LANG === 'en' ? 'Mugi: Fresh black tea and cake are ready~' : '紬：刚泡好的红茶和松软蛋糕端上来啦~');
 }
@@ -1439,7 +1577,38 @@ function playBonusVoice() {
   setQuote(tr('btn_bonus'), CUR_LANG === 'en' ? 'Playing special HTT bonus voice!' : '正在播放放课后茶会特典语音~');
 }
 
+// Adjustable Cruise Interval (1m / 3m / 5m / 10m / 15m / 30m)
 var cruiseTimer = null;
+var cruiseMinutes = 10;
+try {
+  var savedIv = parseInt(localStorage.getItem('htt_cruise_min'), 10);
+  if (savedIv >= 1 && savedIv <= 30) cruiseMinutes = savedIv;
+} catch (e) {}
+
+function updateCruiseIvUI() {
+  var pill = document.getElementById('cruiseIvPill');
+  if (pill) pill.innerHTML = cruiseMinutes + 'm ▾';
+  var vals = [1, 3, 5, 10, 15, 30];
+  for (var i = 0; i < vals.length; i++) {
+    var el = document.getElementById('iv_' + vals[i]);
+    if (el) el.className = 'iv-opt' + (vals[i] === cruiseMinutes ? ' active' : '');
+  }
+}
+function openCruiseInterval(e) {
+  if (e && e.stopPropagation) e.stopPropagation();
+  updateCruiseIvUI();
+  openModal('modalCruiseIv');
+}
+function setCruiseInterval(m) {
+  cruiseMinutes = m;
+  try { localStorage.setItem('htt_cruise_min', '' + m); } catch (e) {}
+  updateCruiseIvUI();
+  if (cruiseTimer) {
+    clearInterval(cruiseTimer);
+    cruiseTimer = setInterval(function() { callNative('tipvoice'); }, cruiseMinutes * 60000);
+  }
+  closeModal('modalCruiseIv');
+}
 function toggleCruise() {
   var box = document.getElementById('cruiseBox');
   if (cruiseTimer) {
@@ -1450,7 +1619,7 @@ function toggleCruise() {
     box.className = 'cruise-box on';
     document.getElementById('cruiseTitle').innerHTML = tr('cruise_on');
     callNative('tipvoice');
-    cruiseTimer = setInterval(function() { callNative('tipvoice'); }, 300000);
+    cruiseTimer = setInterval(function() { callNative('tipvoice'); }, cruiseMinutes * 60000);
   }
 }
 
@@ -2204,6 +2373,7 @@ window.onNativeInit = function(songArr, cfg) {
 
 // Boot
 applyLang();
+updateCruiseIvUI();
 nextTrivia();
 renderStageCanvas();
 window.addEventListener('resize', renderStageCanvas, false);
