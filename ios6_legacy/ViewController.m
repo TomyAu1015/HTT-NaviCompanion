@@ -1,24 +1,32 @@
 #import "ViewController.h"
 #import <AudioToolbox/AudioToolbox.h>
+#import <objc/runtime.h>
 #import <objc/message.h>
+#import <math.h>
 
 @interface ViewController ()
 @property (nonatomic, retain) UIWebView *webView;
-@property (nonatomic, retain) CLLocationManager *locationManager;
-@property (nonatomic, retain) id speechSynthesizer;
+@property (nonatomic, retain) CLLocationManager *locManager;
 @property (nonatomic, retain) AVAudioPlayer *musicPlayer;
 @property (nonatomic, retain) AVAudioPlayer *voicePlayer;
-@property (nonatomic, retain) NSArray *musicList;
-@property (nonatomic, assign) NSUInteger musicPayloadOffset;
+@property (nonatomic, retain) AVAudioPlayer *sfxPlayer;
+@property (nonatomic, retain) NSData *tapWavData;
+@property (nonatomic, retain) NSData *chimeWavData;
+@property (nonatomic, retain) NSMutableArray *musicList;
 @property (nonatomic, copy) NSString *musicDatPath;
+@property (nonatomic, assign) unsigned long long musicPayloadOffset;
 @property (nonatomic, retain) NSDictionary *voiceManifest;
 @property (nonatomic, retain) NSTimer *musicTimer;
-// Dynamic MultipeerConnectivity (iOS 7-9 only; nil & disabled automatically on iOS 6)
+@property (nonatomic, assign) NSInteger currentSongIndex;
+
+// iOS 7-9 MultipeerConnectivity (dynamically loaded at runtime; disabled on iOS 6)
 @property (nonatomic, assign) BOOL p2pSupported;
 @property (nonatomic, retain) id mcPeerID;
 @property (nonatomic, retain) id mcSession;
 @property (nonatomic, retain) id mcAdvertiser;
 @property (nonatomic, retain) id mcBrowser;
+@property (nonatomic, copy) NSString *p2pRoomCode;
+@property (nonatomic, copy) NSString *p2pServiceType;
 @end
 
 @implementation ViewController
@@ -27,61 +35,175 @@
     [self stopP2P];
     [_musicTimer invalidate];
     [_musicTimer release];
-    _webView.delegate = nil;
+    [_webView setDelegate:nil];
     [_webView release];
-    _locationManager.delegate = nil;
-    [_locationManager release];
-    [_speechSynthesizer release];
-    _musicPlayer.delegate = nil;
+    [_locManager setDelegate:nil];
+    [_locManager release];
+    [_musicPlayer setDelegate:nil];
     [_musicPlayer release];
     [_voicePlayer release];
+    [_sfxPlayer release];
+    [_tapWavData release];
+    [_chimeWavData release];
     [_musicList release];
     [_musicDatPath release];
     [_voiceManifest release];
+    [_p2pRoomCode release];
+    [_p2pServiceType release];
     [super dealloc];
 }
 
+#pragma mark - Audio Session & Synthesized Tap SFX (Works Even With Mute Switch On)
+
+- (void)activateAudioSession {
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    NSError *err = nil;
+    if ([session respondsToSelector:@selector(setCategory:withOptions:error:)]) {
+        [session setCategory:AVAudioSessionCategoryPlayback
+                 withOptions:AVAudioSessionCategoryOptionMixWithOthers
+                       error:&err];
+    } else {
+        [session setCategory:AVAudioSessionCategoryPlayback error:&err];
+    }
+    [session setActive:YES error:nil];
+}
+
+- (NSData *)buildWavDataWithFreq1:(double)f1 freq2:(double)f2 durationSec:(double)dur {
+    int sampleRate = 22050;
+    int numSamples = (int)(sampleRate * dur);
+    if (numSamples < 256) numSamples = 256;
+    int dataSize = numSamples * 2;
+    int fileSize = 36 + dataSize;
+    NSMutableData *wav = [NSMutableData dataWithCapacity:(44 + dataSize)];
+
+    uint8_t hdr[44];
+    memcpy(hdr, "RIFF", 4);
+    hdr[4] = (uint8_t)(fileSize & 0xFF);
+    hdr[5] = (uint8_t)((fileSize >> 8) & 0xFF);
+    hdr[6] = (uint8_t)((fileSize >> 16) & 0xFF);
+    hdr[7] = (uint8_t)((fileSize >> 24) & 0xFF);
+    memcpy(hdr + 8, "WAVEfmt ", 8);
+    hdr[16] = 16; hdr[17] = 0; hdr[18] = 0; hdr[19] = 0;
+    hdr[20] = 1;  hdr[21] = 0; // PCM
+    hdr[22] = 1;  hdr[23] = 0; // Mono
+    hdr[24] = (uint8_t)(sampleRate & 0xFF);
+    hdr[25] = (uint8_t)((sampleRate >> 8) & 0xFF);
+    hdr[26] = (uint8_t)((sampleRate >> 16) & 0xFF);
+    hdr[27] = (uint8_t)((sampleRate >> 24) & 0xFF);
+    int byteRate = sampleRate * 2;
+    hdr[28] = (uint8_t)(byteRate & 0xFF);
+    hdr[29] = (uint8_t)((byteRate >> 8) & 0xFF);
+    hdr[30] = (uint8_t)((byteRate >> 16) & 0xFF);
+    hdr[31] = (uint8_t)((byteRate >> 24) & 0xFF);
+    hdr[32] = 2; hdr[33] = 0;  // BlockAlign
+    hdr[34] = 16; hdr[35] = 0; // BitsPerSample
+    memcpy(hdr + 36, "data", 4);
+    hdr[40] = (uint8_t)(dataSize & 0xFF);
+    hdr[41] = (uint8_t)((dataSize >> 8) & 0xFF);
+    hdr[42] = (uint8_t)((dataSize >> 16) & 0xFF);
+    hdr[43] = (uint8_t)((dataSize >> 24) & 0xFF);
+    [wav appendBytes:hdr length:44];
+
+    int half = numSamples / 2;
+    for (int i = 0; i < numSamples; i++) {
+        double t = (double)i / (double)sampleRate;
+        double progress = (double)i / (double)numSamples;
+        double freq = (i < half) ? f1 : f2;
+        double env = exp(-progress * 5.2);
+        if (i < 40) env *= ((double)i / 40.0);
+        double sampleVal = sin(6.2831853 * freq * t) * env * 13000.0;
+        int16_t s = (int16_t)sampleVal;
+        uint8_t b[2];
+        b[0] = (uint8_t)(s & 0xFF);
+        b[1] = (uint8_t)((s >> 8) & 0xFF);
+        [wav appendBytes:b length:2];
+    }
+    return wav;
+}
+
+- (void)playTapSound {
+    if (!self.tapWavData) {
+        self.tapWavData = [self buildWavDataWithFreq1:880.0 freq2:1174.66 durationSec:0.045];
+    }
+    if (!self.tapWavData) return;
+    if (self.sfxPlayer) {
+        [self.sfxPlayer stop];
+        self.sfxPlayer = nil;
+    }
+    NSError *err = nil;
+    self.sfxPlayer = [[[AVAudioPlayer alloc] initWithData:self.tapWavData error:&err] autorelease];
+    if (self.sfxPlayer && !err) {
+        self.sfxPlayer.volume = 0.72;
+        [self.sfxPlayer prepareToPlay];
+        [self.sfxPlayer play];
+    }
+}
+
+- (void)playChimeFallback {
+    if (!self.chimeWavData) {
+        self.chimeWavData = [self buildWavDataWithFreq1:659.25 freq2:987.77 durationSec:0.16];
+    }
+    if (!self.chimeWavData) return;
+    if (self.voicePlayer) {
+        [self.voicePlayer stop];
+        self.voicePlayer = nil;
+    }
+    NSError *err = nil;
+    self.voicePlayer = [[[AVAudioPlayer alloc] initWithData:self.chimeWavData error:&err] autorelease];
+    if (self.voicePlayer && !err) {
+        self.voicePlayer.volume = 0.85;
+        [self.voicePlayer prepareToPlay];
+        [self.voicePlayer play];
+    }
+}
+
+#pragma mark - Lifecycle
+
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = [UIColor colorWithRed:0.12 green:0.10 blue:0.09 alpha:1.0];
+    self.view.backgroundColor = [UIColor colorWithRed:0.08 green:0.07 blue:0.06 alpha:1.0];
+    self.currentSongIndex = -1;
+    self.p2pSupported = (NSClassFromString(@"MCSession") != nil &&
+                         NSClassFromString(@"MCNearbyServiceAdvertiser") != nil &&
+                         NSClassFromString(@"MCNearbyServiceBrowser") != nil);
 
-    // Auto-detect iOS 7-9 MultipeerConnectivity support (iOS 6 automatically sets NO)
-    float sysVer = [[[UIDevice currentDevice] systemVersion] floatValue];
-    self.p2pSupported = (sysVer >= 7.0f && NSClassFromString(@"MCSession") != nil && NSClassFromString(@"MCPeerID") != nil);
+    [self activateAudioSession];
+    self.tapWavData = [self buildWavDataWithFreq1:880.0 freq2:1174.66 durationSec:0.045];
+    self.chimeWavData = [self buildWavDataWithFreq1:659.25 freq2:987.77 durationSec:0.16];
 
-    AVAudioSession *session = [AVAudioSession sharedInstance];
-    [session setCategory:AVAudioSessionCategoryPlayback error:nil];
-    [session setActive:YES error:nil];
-
-    CGFloat topPad = (sysVer >= 7.0f) ? 20.0f : 0.0f;
-    CGRect frame = self.view.bounds;
-    frame.origin.y = topPad;
-    frame.size.height -= topPad;
-
-    self.webView = [[[UIWebView alloc] initWithFrame:frame] autorelease];
+    CGRect bounds = self.view.bounds;
+    CGFloat topInset = 0.0;
+    if ([[[UIDevice currentDevice] systemVersion] floatValue] >= 7.0) {
+        topInset = 20.0;
+    }
+    self.webView = [[[UIWebView alloc] initWithFrame:CGRectMake(0, topInset, bounds.size.width, bounds.size.height - topInset)] autorelease];
     self.webView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.webView.delegate = self;
     self.webView.backgroundColor = self.view.backgroundColor;
     self.webView.opaque = NO;
-    if ([self.webView respondsToSelector:@selector(scrollView)]) {
-        self.webView.scrollView.bounces = NO;
-    }
+    self.webView.scrollView.bounces = NO;
+    self.webView.scalesPageToFit = NO;
     [self.view addSubview:self.webView];
 
-    [self loadMusicContainerIndex];
+    [self reloadMusicLibrary];
     [self loadVoiceManifest];
+    [self setupLocation];
 
-    NSString *htmlPath = [[NSBundle mainBundle] pathForResource:@"index" ofType:@"html" inDirectory:@"www"];
-    if (htmlPath) {
-        NSURL *url = [NSURL fileURLWithPath:htmlPath];
+    NSString *indexPath = [[NSBundle mainBundle] pathForResource:@"index" ofType:@"html" inDirectory:@"www"];
+    if (indexPath) {
+        NSURL *url = [NSURL fileURLWithPath:indexPath];
         [self.webView loadRequest:[NSURLRequest requestWithURL:url]];
     }
 
-    [self setupLocation];
-    self.musicTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self selector:@selector(tickMusicProgress) userInfo:nil repeats:YES];
+    self.musicTimer = [NSTimer scheduledTimerWithTimeInterval:0.5
+                                                       target:self
+                                                     selector:@selector(tickMusicProgress)
+                                                     userInfo:nil
+                                                      repeats:YES];
 }
 
 - (void)evalJS:(NSString *)js {
+    if (!js) return;
     if ([NSThread isMainThread]) {
         [self.webView stringByEvaluatingJavaScriptFromString:js];
     } else {
@@ -91,18 +213,35 @@
     }
 }
 
-#pragma mark - Dynamic MultipeerConnectivity P2P (iOS 7-9 Only)
+- (NSString *)escapeJSString:(NSString *)str {
+    if (!str) return @"";
+    NSString *s = [str stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"];
+    s = [s stringByReplacingOccurrencesOfString:@"'" withString:@"\\'"];
+    s = [s stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""];
+    s = [s stringByReplacingOccurrencesOfString:@"\n" withString:@"\\n"];
+    s = [s stringByReplacingOccurrencesOfString:@"\r" withString:@""];
+    return s;
+}
+
+#pragma mark - iOS 7-9 P2P MultipeerConnectivity (Auto-Disabled on iOS 6)
+
 - (void)stopP2P {
     if (self.mcAdvertiser) {
-        [self.mcAdvertiser performSelector:@selector(stopAdvertisingPeer)];
+        if ([self.mcAdvertiser respondsToSelector:@selector(stopAdvertisingPeer)]) {
+            [self.mcAdvertiser performSelector:@selector(stopAdvertisingPeer)];
+        }
         self.mcAdvertiser = nil;
     }
     if (self.mcBrowser) {
-        [self.mcBrowser performSelector:@selector(stopBrowsingForPeers)];
+        if ([self.mcBrowser respondsToSelector:@selector(stopBrowsingForPeers)]) {
+            [self.mcBrowser performSelector:@selector(stopBrowsingForPeers)];
+        }
         self.mcBrowser = nil;
     }
     if (self.mcSession) {
-        [self.mcSession performSelector:@selector(disconnect)];
+        if ([self.mcSession respondsToSelector:@selector(disconnect)]) {
+            [self.mcSession performSelector:@selector(disconnect)];
+        }
         self.mcSession = nil;
     }
     self.mcPeerID = nil;
@@ -110,141 +249,205 @@
 
 - (void)startP2PWithMode:(NSString *)mode service:(NSString *)serviceType nick:(NSString *)nick room:(NSString *)roomCode {
     if (!self.p2pSupported) {
-        [self evalJS:@"if(window.onP2PStatus){window.onP2PStatus('当前为 iOS 6 系统，已自动隐藏近场 P2P，请使用公网联机');}"];
+        [self evalJS:@"if(window.onP2PEvent){window.onP2PEvent('error','当前为 iOS 6 系统，原生不支持 P2P，请使用在线服务器联机或 AI 对局');}"];
         return;
     }
     [self stopP2P];
-    Class peerCls = NSClassFromString(@"MCPeerID");
-    Class sessCls = NSClassFromString(@"MCSession");
-    Class advCls = NSClassFromString(@"MCNearbyServiceAdvertiser");
-    Class brwCls = NSClassFromString(@"MCNearbyServiceBrowser");
-    if (!peerCls || !sessCls || !advCls || !brwCls) return;
+    self.p2pRoomCode = roomCode ? roomCode : @"";
+    self.p2pServiceType = serviceType ? serviceType : @"htt-ddz-v1";
 
-    NSString *dispName = (nick && nick.length > 0) ? nick : [[UIDevice currentDevice] name];
-    self.mcPeerID = [[peerCls alloc] performSelector:@selector(initWithDisplayName:) withObject:dispName];
-    [self.mcPeerID autorelease];
+    Class clsPeer = NSClassFromString(@"MCPeerID");
+    Class clsSession = NSClassFromString(@"MCSession");
+    Class clsAdv = NSClassFromString(@"MCNearbyServiceAdvertiser");
+    Class clsBrowser = NSClassFromString(@"MCNearbyServiceBrowser");
 
-    // MCSession(peer:securityIdentity:encryptionPreference:) -> encryptionPreference = 0 (MCEncryptionOptional)
-    id sess = ((id (*)(id, SEL, id, id, NSInteger))objc_msgSend)([sessCls alloc], @selector(initWithPeer:securityIdentity:encryptionPreference:), self.mcPeerID, nil, 0);
-    self.mcSession = [sess autorelease];
+    NSString *safeName = (nick && nick.length > 0) ? nick : @"HTT-Legacy";
+    if (safeName.length > 24) safeName = [safeName substringToIndex:24];
+    self.mcPeerID = [[[clsPeer alloc] performSelector:@selector(initWithDisplayName:) withObject:safeName] autorelease];
+    self.mcSession = [[[clsSession alloc] performSelector:@selector(initWithPeer:) withObject:self.mcPeerID] autorelease];
     [self.mcSession performSelector:@selector(setDelegate:) withObject:self];
 
-    NSString *svc = (serviceType && serviceType.length > 0) ? serviceType : @"kon-ddz";
     if ([mode isEqualToString:@"host"]) {
-        NSDictionary *info = [NSDictionary dictionaryWithObjectsAndKeys:(roomCode ? roomCode : @"1001"), @"code", dispName, @"host", nil];
-        id adv = ((id (*)(id, SEL, id, id, id))objc_msgSend)([advCls alloc], @selector(initWithPeer:discoveryInfo:serviceType:), self.mcPeerID, info, svc);
-        self.mcAdvertiser = [adv autorelease];
+        NSDictionary *info = [NSDictionary dictionaryWithObjectsAndKeys:
+                              self.p2pRoomCode, @"room",
+                              safeName, @"host",
+                              nil];
+        id adv = [clsAdv alloc];
+        SEL selInit = @selector(initWithPeer:discoveryInfo:serviceType:);
+        id (*msgSendInit)(id, SEL, id, id, id) = (id (*)(id, SEL, id, id, id))objc_msgSend;
+        self.mcAdvertiser = [msgSendInit(adv, selInit, self.mcPeerID, info, self.p2pServiceType) autorelease];
         [self.mcAdvertiser performSelector:@selector(setDelegate:) withObject:self];
         [self.mcAdvertiser performSelector:@selector(startAdvertisingPeer)];
-        [self evalJS:[NSString stringWithFormat:@"if(window.onP2PStatus){window.onP2PStatus('📡 已开启 iOS7-9 近场 P2P 建房 (%@) 等待附近设备加入...');}", svc]];
+        [self evalJS:[NSString stringWithFormat:@"if(window.onP2PEvent){window.onP2PEvent('hosting','%@');}", [self escapeJSString:self.p2pRoomCode]]];
     } else {
-        id brw = ((id (*)(id, SEL, id, id))objc_msgSend)([brwCls alloc], @selector(initWithPeer:serviceType:), self.mcPeerID, svc);
-        self.mcBrowser = [brw autorelease];
+        id br = [clsBrowser alloc];
+        SEL selInit = @selector(initWithPeer:serviceType:);
+        id (*msgSendInit)(id, SEL, id, id) = (id (*)(id, SEL, id, id))objc_msgSend;
+        self.mcBrowser = [msgSendInit(br, selInit, self.mcPeerID, self.p2pServiceType) autorelease];
         [self.mcBrowser performSelector:@selector(setDelegate:) withObject:self];
         [self.mcBrowser performSelector:@selector(startBrowsingForPeers)];
-        [self evalJS:[NSString stringWithFormat:@"if(window.onP2PStatus){window.onP2PStatus('🔍 正在搜索附近 %@ P2P 房间...');}", svc]];
+        [self evalJS:[NSString stringWithFormat:@"if(window.onP2PEvent){window.onP2PEvent('browsing','%@');}", [self escapeJSString:self.p2pRoomCode]]];
     }
 }
 
 - (void)sendP2PText:(NSString *)jsonText {
-    if (!self.p2pSupported || !self.mcSession || !jsonText) return;
+    if (!self.mcSession || !jsonText) return;
     NSArray *peers = [self.mcSession performSelector:@selector(connectedPeers)];
     if (!peers || peers.count == 0) return;
     NSData *data = [jsonText dataUsingEncoding:NSUTF8StringEncoding];
     NSError *err = nil;
-    // sendData:toPeers:withMode:error: (mode 0 = MCSessionSendDataReliable)
-    ((BOOL (*)(id, SEL, id, id, NSInteger, NSError **))objc_msgSend)(self.mcSession, @selector(sendData:toPeers:withMode:error:), data, peers, 0, &err);
+    SEL selSend = @selector(sendData:toPeers:withMode:error:);
+    BOOL (*msgSendData)(id, SEL, id, id, NSInteger, NSError **) = (BOOL (*)(id, SEL, id, id, NSInteger, NSError **))objc_msgSend;
+    msgSendData(self.mcSession, selSend, data, peers, 0, &err);
 }
 
-// MCNearbyServiceAdvertiserDelegate
 - (void)advertiser:(id)advertiser didReceiveInvitationFromPeer:(id)peerID withContext:(NSData *)context invitationHandler:(void (^)(BOOL, id))invitationHandler {
     if (invitationHandler && self.mcSession) {
         invitationHandler(YES, self.mcSession);
     }
 }
 
-// MCNearbyServiceBrowserDelegate
 - (void)browser:(id)browser foundPeer:(id)peerID withDiscoveryInfo:(NSDictionary *)info {
-    if (self.mcBrowser && self.mcSession && peerID) {
-        ((void (*)(id, SEL, id, id, id, NSTimeInterval))objc_msgSend)(self.mcBrowser, @selector(invitePeer:toSession:withContext:timeout:), peerID, self.mcSession, nil, 15.0);
-        NSString *pName = [peerID performSelector:@selector(displayName)];
-        [self evalJS:[NSString stringWithFormat:@"if(window.onP2PStatus){window.onP2PStatus('🤝 发现附近主机「%@」，正在连接...');}", pName ? pName : @"设备"]];
+    NSString *foundRoom = [info objectForKey:@"room"];
+    if (self.p2pRoomCode.length == 0 || !foundRoom || [foundRoom isEqualToString:self.p2pRoomCode]) {
+        SEL selInvite = @selector(invitePeer:toSession:withContext:timeout:);
+        void (*msgSendInv)(id, SEL, id, id, id, NSTimeInterval) = (void (*)(id, SEL, id, id, id, NSTimeInterval))objc_msgSend;
+        msgSendInv(browser, selInvite, peerID, self.mcSession, nil, 15.0);
     }
 }
 
 - (void)browser:(id)browser lostPeer:(id)peerID {}
 
-// MCSessionDelegate
 - (void)session:(id)session peer:(id)peerID didChangeState:(NSInteger)state {
-    NSString *pName = [peerID performSelector:@selector(displayName)];
-    if (state == 2) { // MCSessionStateConnected
-        [self evalJS:[NSString stringWithFormat:@"if(window.onP2PStatus){window.onP2PStatus('✅ P2P 已连上「%@」！可直接收发牌局指令');}", pName ? pName : @"设备"]];
-    } else if (state == 0) {
-        [self evalJS:@"if(window.onP2PStatus){window.onP2PStatus('⚠️ P2P 连接已断开');}"];
-    }
+    NSString *pname = [peerID respondsToSelector:@selector(displayName)] ? [peerID performSelector:@selector(displayName)] : @"Peer";
+    NSString *stStr = (state == 2) ? @"connected" : ((state == 0) ? @"disconnected" : @"connecting");
+    NSString *js = [NSString stringWithFormat:@"if(window.onP2PEvent){window.onP2PEvent('%@','%@');}", stStr, [self escapeJSString:pname]];
+    [self evalJS:js];
 }
 
 - (void)session:(id)session didReceiveData:(NSData *)data fromPeer:(id)peerID {
     if (!data) return;
     NSString *txt = [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease];
     if (!txt) return;
-    NSData *jArr = [NSJSONSerialization dataWithJSONObject:[NSArray arrayWithObject:txt] options:0 error:nil];
-    NSString *jStr = jArr ? [[[NSString alloc] initWithData:jArr encoding:NSUTF8StringEncoding] autorelease] : @"[""]";
-    [self evalJS:[NSString stringWithFormat:@"if(window.onP2PMessage){window.onP2PMessage((%@)[0]);}", jStr]];
+    NSString *js = [NSString stringWithFormat:@"if(window.onP2PMessage){window.onP2PMessage('%@');}", [self escapeJSString:txt]];
+    [self evalJS:js];
 }
 
 - (void)session:(id)session didReceiveStream:(NSInputStream *)stream withName:(NSString *)streamName fromPeer:(id)peerID {}
 - (void)session:(id)session didStartReceivingResourceWithName:(NSString *)resourceName fromPeer:(id)peerID withProgress:(NSProgress *)progress {}
 - (void)session:(id)session didFinishReceivingResourceWithName:(NSString *)resourceName fromPeer:(id)peerID atURL:(NSURL *)localURL withError:(NSError *)error {}
 
-#pragma mark - Music Container (music_assets.dat)
-- (void)loadMusicContainerIndex {
+#pragma mark - Unified Music Library (Bundled music_assets.dat + Imported Documents/Music + iPod Library)
+
+- (NSString *)importedMusicDir {
+    NSArray *paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    NSString *docs = (paths && paths.count > 0) ? [paths objectAtIndex:0] : NSTemporaryDirectory();
+    NSString *musicDir = [docs stringByAppendingPathComponent:@"Music"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:musicDir withIntermediateDirectories:YES attributes:nil error:nil];
+    return musicDir;
+}
+
+- (void)reloadMusicLibrary {
+    NSMutableArray *combined = [NSMutableArray array];
+
+    // 1. Scan Documents/Music/ and Documents/ root for user-imported audio files
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray *paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    NSString *docs = (paths && paths.count > 0) ? [paths objectAtIndex:0] : nil;
+    NSString *musicDir = [self importedMusicDir];
+    NSSet *audioExts = [NSSet setWithObjects:@"mp3", @"m4a", @"wav", @"aac", @"caf", @"aiff", @"aif", nil];
+
+    NSArray *scanDirs = docs ? [NSArray arrayWithObjects:musicDir, docs, nil] : [NSArray arrayWithObject:musicDir];
+    for (NSString *dir in scanDirs) {
+        NSArray *files = [fm contentsOfDirectoryAtPath:dir error:nil];
+        if (!files) continue;
+        NSArray *sorted = [files sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
+        for (NSString *fn in sorted) {
+            NSString *ext = [[fn pathExtension] lowercaseString];
+            if ([audioExts containsObject:ext]) {
+                NSString *fullPath = [dir stringByAppendingPathComponent:fn];
+                NSDictionary *item = [NSDictionary dictionaryWithObjectsAndKeys:
+                                      fn, @"filename",
+                                      @"file", @"source",
+                                      fullPath, @"path",
+                                      nil];
+                [combined addObject:item];
+            }
+        }
+    }
+
+    // 2. Scan bundled music_assets.dat
     NSString *path = [[NSBundle mainBundle] pathForResource:@"music_assets" ofType:@"dat"];
-    if (!path) return;
-    NSFileHandle *fh = [NSFileHandle fileHandleForReadingAtPath:path];
-    if (!fh) return;
-    NSData *hdrData = [fh readDataOfLength:16384];
-    [fh closeFile];
-    if (!hdrData || hdrData.length < 32) return;
-
-    NSString *prefix = @"KON_ENC_MUSIC_V1\n";
-    NSData *prefixData = [prefix dataUsingEncoding:NSUTF8StringEncoding];
-    if (hdrData.length < prefixData.length || ![[hdrData subdataWithRange:NSMakeRange(0, prefixData.length)] isEqualToData:prefixData]) {
-        return;
+    if (path) {
+        NSFileHandle *fh = [NSFileHandle fileHandleForReadingAtPath:path];
+        if (fh) {
+            NSData *hdrData = [fh readDataOfLength:16384];
+            [fh closeFile];
+            NSString *prefix = @"KON_ENC_MUSIC_V1\n";
+            NSData *prefixData = [prefix dataUsingEncoding:NSUTF8StringEncoding];
+            if (hdrData && hdrData.length > prefixData.length &&
+                [[hdrData subdataWithRange:NSMakeRange(0, prefixData.length)] isEqualToData:prefixData]) {
+                NSData *markerData = [@"\nHEADER_END\n" dataUsingEncoding:NSUTF8StringEncoding];
+                NSRange markerRange = [hdrData rangeOfData:markerData options:0 range:NSMakeRange(prefixData.length, hdrData.length - prefixData.length)];
+                if (markerRange.location != NSNotFound) {
+                    NSData *jsonData = [hdrData subdataWithRange:NSMakeRange(prefixData.length, markerRange.location - prefixData.length)];
+                    id parsed = [NSJSONSerialization JSONObjectWithData:jsonData options:0 error:nil];
+                    if ([parsed isKindOfClass:[NSArray class]]) {
+                        self.musicPayloadOffset = markerRange.location + markerRange.length;
+                        self.musicDatPath = path;
+                        for (NSDictionary *entry in (NSArray *)parsed) {
+                            NSMutableDictionary *m = [NSMutableDictionary dictionaryWithDictionary:entry];
+                            [m setObject:@"bundle" forKey:@"source"];
+                            [combined addObject:m];
+                        }
+                    }
+                }
+            }
+        }
     }
-    NSData *markerData = [@"\nHEADER_END\n" dataUsingEncoding:NSUTF8StringEncoding];
-    NSRange markerRange = [hdrData rangeOfData:markerData options:0 range:NSMakeRange(prefixData.length, hdrData.length - prefixData.length)];
-    if (markerRange.location == NSNotFound) return;
 
-    NSData *jsonData = [hdrData subdataWithRange:NSMakeRange(prefixData.length, markerRange.location - prefixData.length)];
-    id parsed = [NSJSONSerialization JSONObjectWithData:jsonData options:0 error:nil];
-    if ([parsed isKindOfClass:[NSArray class]]) {
-        self.musicList = (NSArray *)parsed;
-        self.musicPayloadOffset = markerRange.location + markerRange.length;
-        self.musicDatPath = path;
+    self.musicList = combined;
+}
+
+- (NSString *)buildMusicListJSON {
+    NSMutableArray *arr = [NSMutableArray array];
+    for (NSDictionary *item in self.musicList) {
+        NSString *fn = [item objectForKey:@"filename"];
+        NSString *src = [item objectForKey:@"source"];
+        if (fn) {
+            [arr addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                            fn, @"name",
+                            (src ? src : @"bundle"), @"source",
+                            nil]];
+        }
     }
+    NSData *jData = [NSJSONSerialization dataWithJSONObject:arr options:0 error:nil];
+    return jData ? [[[NSString alloc] initWithData:jData encoding:NSUTF8StringEncoding] autorelease] : @"[]";
 }
 
 - (void)pushInitStateToWeb {
-    NSMutableArray *titles = [NSMutableArray array];
-    for (NSDictionary *item in self.musicList) {
-        NSString *fname = [item objectForKey:@"filename"];
-        if (fname) [titles addObject:fname];
-    }
-    NSData *jData = [NSJSONSerialization dataWithJSONObject:titles options:0 error:nil];
-    NSString *jStr = jData ? [[[NSString alloc] initWithData:jData encoding:NSUTF8StringEncoding] autorelease] : @"[]";
-
+    NSString *jStr = [self buildMusicListJSON];
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     NSString *apiKey = [ud stringForKey:@"htt_ai_key"] ? [ud stringForKey:@"htt_ai_key"] : @"";
     NSString *provider = [ud stringForKey:@"htt_ai_provider"] ? [ud stringForKey:@"htt_ai_provider"] : @"siliconflow";
     NSString *model = [ud stringForKey:@"htt_ai_model"] ? [ud stringForKey:@"htt_ai_model"] : @"deepseek-ai/DeepSeek-V3";
+    NSString *qqUid = [ud stringForKey:@"htt_qq_uid"] ? [ud stringForKey:@"htt_qq_uid"] : @"";
+    NSString *qqToken = [ud stringForKey:@"htt_qq_token"] ? [ud stringForKey:@"htt_qq_token"] : @"";
+    NSInteger qqCoins = [ud integerForKey:@"htt_qq_coins"];
+    NSInteger qqAnte = [ud integerForKey:@"htt_qq_ante"];
+    if (qqAnte <= 0) qqAnte = 10;
     NSString *sysVer = [[UIDevice currentDevice] systemVersion];
+
     NSDictionary *cfg = [NSDictionary dictionaryWithObjectsAndKeys:
                          apiKey, @"key",
                          provider, @"provider",
                          model, @"model",
                          [NSNumber numberWithBool:self.p2pSupported], @"p2pSupported",
                          (sysVer ? sysVer : @"6.0"), @"iosVersion",
+                         qqUid, @"qqUid",
+                         qqToken, @"qqToken",
+                         [NSNumber numberWithInteger:qqCoins], @"qqCoins",
+                         [NSNumber numberWithInteger:qqAnte], @"qqAnte",
                          nil];
     NSData *cData = [NSJSONSerialization dataWithJSONObject:cfg options:0 error:nil];
     NSString *cStr = cData ? [[[NSString alloc] initWithData:cData encoding:NSUTF8StringEncoding] autorelease] : @"{}";
@@ -254,37 +457,48 @@
 }
 
 - (void)playMusicAtIndex:(NSInteger)idx {
-    if (!self.musicList || idx < 0 || idx >= (NSInteger)self.musicList.count || !self.musicDatPath) {
-        [self evalJS:@"if(window.onMusicState){window.onMusicState(-1, false, 0, 0, '曲库未加载');}"];
+    if (!self.musicList || idx < 0 || idx >= (NSInteger)self.musicList.count) {
+        [self evalJS:@"if(window.onMusicState){window.onMusicState(-1, false, 0, 0, '曲库为空，请导入歌曲');}"];
         return;
     }
+    [self activateAudioSession];
     NSDictionary *item = [self.musicList objectAtIndex:idx];
-    unsigned long long off = [[item objectForKey:@"offset"] unsignedLongLongValue];
-    NSUInteger len = [[item objectForKey:@"length"] unsignedIntegerValue];
+    NSString *source = [item objectForKey:@"source"];
     NSString *fname = [item objectForKey:@"filename"];
+    NSString *playPath = nil;
 
-    NSFileHandle *fh = [NSFileHandle fileHandleForReadingAtPath:self.musicDatPath];
-    if (!fh) return;
-    [fh seekToFileOffset:(self.musicPayloadOffset + off)];
-    NSData *encData = [fh readDataOfLength:len];
-    [fh closeFile];
-    if (!encData || encData.length == 0) return;
+    if ([source isEqualToString:@"file"]) {
+        playPath = [item objectForKey:@"path"];
+    } else if (self.musicDatPath) {
+        unsigned long long off = [[item objectForKey:@"offset"] unsignedLongLongValue];
+        NSUInteger len = [[item objectForKey:@"length"] unsignedIntegerValue];
+        NSFileHandle *fh = [NSFileHandle fileHandleForReadingAtPath:self.musicDatPath];
+        if (!fh) return;
+        [fh seekToFileOffset:(self.musicPayloadOffset + off)];
+        NSData *encData = [fh readDataOfLength:len];
+        [fh closeFile];
+        if (!encData || encData.length == 0) return;
 
-    NSMutableData *decData = [NSMutableData dataWithData:encData];
-    uint8_t *bytes = (uint8_t *)[decData mutableBytes];
-    const char *keyStr = "K-On!AfterSchoolTeaTimeNavi2026";
-    NSUInteger keyLen = strlen(keyStr);
-    NSUInteger kIdx = 0;
-    for (NSUInteger i = 0; i < decData.length; i++) {
-        bytes[i] ^= (uint8_t)keyStr[kIdx];
-        kIdx++;
-        if (kIdx >= keyLen) kIdx = 0;
+        NSMutableData *decData = [NSMutableData dataWithData:encData];
+        uint8_t *bytes = (uint8_t *)[decData mutableBytes];
+        const char *keyStr = "K-On!AfterSchoolTeaTimeNavi2026";
+        NSUInteger keyLen = strlen(keyStr);
+        NSUInteger kIdx = 0;
+        for (NSUInteger i = 0; i < decData.length; i++) {
+            bytes[i] ^= (uint8_t)keyStr[kIdx];
+            kIdx++;
+            if (kIdx >= keyLen) kIdx = 0;
+        }
+        NSString *ext = [fname pathExtension];
+        if (!ext || ext.length == 0) ext = @"mp3";
+        playPath = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"kon_play.%@", ext]];
+        [decData writeToFile:playPath atomically:YES];
     }
 
-    NSString *ext = [fname pathExtension];
-    if (!ext || ext.length == 0) ext = @"mp3";
-    NSString *tmpPath = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"kon_play.%@", ext]];
-    [decData writeToFile:tmpPath atomically:YES];
+    if (!playPath || ![[NSFileManager defaultManager] fileExistsAtPath:playPath]) {
+        [self evalJS:@"if(window.onMusicState){window.onMusicState(-1, false, 0, 0, '音频文件读取失败');}"];
+        return;
+    }
 
     if (self.musicPlayer) {
         self.musicPlayer.delegate = nil;
@@ -292,16 +506,17 @@
         self.musicPlayer = nil;
     }
     NSError *err = nil;
-    self.musicPlayer = [[[AVAudioPlayer alloc] initWithContentsOfURL:[NSURL fileURLWithPath:tmpPath] error:&err] autorelease];
+    self.musicPlayer = [[[AVAudioPlayer alloc] initWithContentsOfURL:[NSURL fileURLWithPath:playPath] error:&err] autorelease];
     if (self.musicPlayer && !err) {
+        self.currentSongIndex = idx;
         self.musicPlayer.delegate = self;
         [self.musicPlayer prepareToPlay];
         [self.musicPlayer play];
-        NSString *js = [NSString stringWithFormat:@"if(window.onMusicState){window.onMusicState(%ld, true, 0, %.0f, '');}",
-                        (long)idx, self.musicPlayer.duration];
+        NSString *js = [NSString stringWithFormat:@"if(window.onMusicState){window.onMusicState(%ld, true, 0, %.1f, '%@');}",
+                        (long)idx, self.musicPlayer.duration, [self escapeJSString:fname]];
         [self evalJS:js];
     } else {
-        [self evalJS:@"if(window.onMusicState){window.onMusicState(-1, false, 0, 0, '音频解码失败');}"];
+        [self evalJS:@"if(window.onMusicState){window.onMusicState(-1, false, 0, 0, '该音频格式暂不支持播放');}"];
     }
 }
 
@@ -309,16 +524,26 @@
     if (!self.musicPlayer) return;
     if (self.musicPlayer.isPlaying) {
         [self.musicPlayer pause];
-        [self evalJS:@"if(window.onMusicPaused){window.onMusicPaused(true);}"];
+        [self evalJS:[NSString stringWithFormat:@"if(window.onMusicState){window.onMusicState(%ld, false, %.1f, %.1f, null);}",
+                      (long)self.currentSongIndex, self.musicPlayer.currentTime, self.musicPlayer.duration]];
     } else {
+        [self activateAudioSession];
         [self.musicPlayer play];
-        [self evalJS:@"if(window.onMusicPaused){window.onMusicPaused(false);}"];
+        [self evalJS:[NSString stringWithFormat:@"if(window.onMusicState){window.onMusicState(%ld, true, %.1f, %.1f, null);}",
+                      (long)self.currentSongIndex, self.musicPlayer.currentTime, self.musicPlayer.duration]];
     }
+}
+
+- (void)seekMusicToRatio:(double)ratio {
+    if (!self.musicPlayer || self.musicPlayer.duration <= 0) return;
+    if (ratio < 0.0) ratio = 0.0;
+    if (ratio > 0.99) ratio = 0.99;
+    self.musicPlayer.currentTime = self.musicPlayer.duration * ratio;
 }
 
 - (void)tickMusicProgress {
     if (self.musicPlayer && self.musicPlayer.isPlaying) {
-        NSString *js = [NSString stringWithFormat:@"if(window.onMusicProgress){window.onMusicProgress(%.0f, %.0f);}",
+        NSString *js = [NSString stringWithFormat:@"if(window.onMusicTick){window.onMusicTick(%.1f, %.1f);}",
                         self.musicPlayer.currentTime, self.musicPlayer.duration];
         [self evalJS:js];
     }
@@ -330,10 +555,102 @@
     }
 }
 
+- (void)importMusicFromURL:(NSString *)urlStr name:(NSString *)customName {
+    NSString *trimmed = [urlStr stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSURL *url = [NSURL URLWithString:trimmed];
+    if (!url || (![trimmed hasPrefix:@"http://"] && ![trimmed hasPrefix:@"https://"])) {
+        [self evalJS:@"if(window.onMusicImportResult){window.onMusicImportResult(false,'请输入有效的 http:// 或 https:// 音频链接');}"];
+        return;
+    }
+    NSURLRequest *req = [NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:30.0];
+    [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
+        if (err || !data || data.length < 1024) {
+            [self evalJS:@"if(window.onMusicImportResult){window.onMusicImportResult(false,'下载失败，请检查链接或网络');}"];
+            return;
+        }
+        NSString *fname = (customName && customName.length > 0) ? customName : [url lastPathComponent];
+        if (!fname || fname.length == 0 || [fname isEqualToString:@"/"]) fname = @"imported_song.mp3";
+        NSString *ext = [[fname pathExtension] lowercaseString];
+        if (!ext || ext.length == 0) fname = [fname stringByAppendingString:@".mp3"];
+        fname = [fname stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
+        NSString *dest = [[self importedMusicDir] stringByAppendingPathComponent:fname];
+        BOOL ok = [data writeToFile:dest atomically:YES];
+        if (ok) {
+            [self reloadMusicLibrary];
+            NSString *jStr = [self buildMusicListJSON];
+            [self evalJS:[NSString stringWithFormat:@"if(window.onMusicListUpdated){window.onMusicListUpdated(%@);}", jStr]];
+            [self evalJS:[NSString stringWithFormat:@"if(window.onMusicImportResult){window.onMusicImportResult(true,'已导入：%@');}", [self escapeJSString:fname]]];
+        } else {
+            [self evalJS:@"if(window.onMusicImportResult){window.onMusicImportResult(false,'写入本地曲库失败');}"];
+        }
+    }];
+}
+
+- (void)deleteImportedMusicAtIndex:(NSInteger)idx {
+    if (!self.musicList || idx < 0 || idx >= (NSInteger)self.musicList.count) return;
+    NSDictionary *item = [self.musicList objectAtIndex:idx];
+    if (![[item objectForKey:@"source"] isEqualToString:@"file"]) return;
+    NSString *path = [item objectForKey:@"path"];
+    if (path) {
+        [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+    }
+    [self reloadMusicLibrary];
+    NSString *jStr = [self buildMusicListJSON];
+    [self evalJS:[NSString stringWithFormat:@"if(window.onMusicListUpdated){window.onMusicListUpdated(%@);}", jStr]];
+}
+
+- (void)openIpodMusicPicker {
+    MPMediaPickerController *picker = [[[MPMediaPickerController alloc] initWithMediaTypes:MPMediaTypeMusic] autorelease];
+    picker.delegate = self;
+    picker.allowsPickingMultipleItems = YES;
+    picker.prompt = @"选择要导入放课后点唱机的歌曲";
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)mediaPickerDidCancel:(MPMediaPickerController *)mediaPicker {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)mediaPicker:(MPMediaPickerController *)mediaPicker didPickMediaItems:(MPMediaItemCollection *)mediaItemCollection {
+    [self dismissViewControllerAnimated:YES completion:nil];
+    NSArray *items = mediaItemCollection.items;
+    if (!items || items.count == 0) return;
+
+    [self evalJS:@"if(window.onMusicImportResult){window.onMusicImportResult(true,'正在从系统音乐库导出歌曲，请稍候...');}"];
+    NSString *musicDir = [self importedMusicDir];
+    for (MPMediaItem *mItem in items) {
+        NSURL *assetURL = [mItem valueForProperty:MPMediaItemPropertyAssetURL];
+        NSString *title = [mItem valueForProperty:MPMediaItemPropertyTitle];
+        if (!assetURL) continue;
+        if (!title || title.length == 0) title = @"iPod_Track";
+        title = [[title stringByReplacingOccurrencesOfString:@"/" withString:@"_"] stringByReplacingOccurrencesOfString:@":" withString:@"_"];
+        NSString *destPath = [musicDir stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.m4a", title]];
+        [[NSFileManager defaultManager] removeItemAtPath:destPath error:nil];
+
+        AVURLAsset *songAsset = [AVURLAsset URLAssetWithURL:assetURL options:nil];
+        AVAssetExportSession *exporter = [[[AVAssetExportSession alloc] initWithAsset:songAsset presetName:AVAssetExportPresetAppleM4A] autorelease];
+        if (!exporter) continue;
+        exporter.outputURL = [NSURL fileURLWithPath:destPath];
+        exporter.outputFileType = AVFileTypeAppleM4A;
+        [exporter exportAsynchronouslyWithCompletionHandler:^{
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self reloadMusicLibrary];
+                NSString *jStr = [self buildMusicListJSON];
+                [self evalJS:[NSString stringWithFormat:@"if(window.onMusicListUpdated){window.onMusicListUpdated(%@);}", jStr]];
+                [self evalJS:[NSString stringWithFormat:@"if(window.onMusicImportResult){window.onMusicImportResult(true,'已从系统音乐库导入：%@.m4a');}", [self escapeJSString:title]]];
+            });
+        }];
+    }
+}
+
 #pragma mark - Voices
+
 - (void)loadVoiceManifest {
     NSString *mPath = [[NSBundle mainBundle] pathForResource:@"manifest" ofType:@"json" inDirectory:@"voices"];
-    if (!mPath) return;
+    if (!mPath) {
+        mPath = [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"voices/manifest.json"];
+    }
+    if (!mPath || ![[NSFileManager defaultManager] fileExistsAtPath:mPath]) return;
     NSData *d = [NSData dataWithContentsOfFile:mPath];
     if (!d) return;
     id obj = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
@@ -352,7 +669,7 @@
         sCharIdx = idx + 1;
         [self playBundledVoiceFile:[files objectAtIndex:idx]];
     } else {
-        AudioServicesPlaySystemSound(1104);
+        [self playChimeFallback];
     }
 }
 
@@ -365,28 +682,150 @@
         sTipIdx = idx + 1;
         [self playBundledVoiceFile:[files objectAtIndex:idx]];
     } else {
-        AudioServicesPlaySystemSound(1104);
+        [self playChimeFallback];
     }
 }
 
 - (void)playBundledVoiceFile:(NSString *)fname {
+    [self activateAudioSession];
     NSString *baseName = [fname stringByDeletingPathExtension];
     NSString *ext = [fname pathExtension];
     NSString *path = [[NSBundle mainBundle] pathForResource:baseName ofType:ext inDirectory:@"voices"];
-    if (!path) return;
+    if (!path) {
+        path = [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:[NSString stringWithFormat:@"voices/%@", fname]];
+    }
+    if (!path || ![[NSFileManager defaultManager] fileExistsAtPath:path]) {
+        [self playChimeFallback];
+        return;
+    }
     if (self.voicePlayer) {
         [self.voicePlayer stop];
         self.voicePlayer = nil;
     }
-    self.voicePlayer = [[[AVAudioPlayer alloc] initWithContentsOfURL:[NSURL fileURLWithPath:path] error:nil] autorelease];
-    if (self.voicePlayer) {
+    NSError *err = nil;
+    self.voicePlayer = [[[AVAudioPlayer alloc] initWithContentsOfURL:[NSURL fileURLWithPath:path] error:&err] autorelease];
+    if (self.voicePlayer && !err) {
         self.voicePlayer.volume = 1.0;
         [self.voicePlayer prepareToPlay];
         [self.voicePlayer play];
+    } else {
+        [self playChimeFallback];
     }
 }
 
+#pragma mark - QQ Coin Binding (Parity with Modern iOS https://azusa.online/club/*)
+
+- (void)qqRequestBindCode:(NSString *)qq {
+    NSString *clean = [qq stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (clean.length < 5) {
+        [self evalJS:@"if(window.onQQBindEvent){window.onQQBindEvent('code',false,'请输入正确的 QQ 号',0,'');}"];
+        return;
+    }
+    NSURL *url = [NSURL URLWithString:@"https://azusa.online/club/bind_code"];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:15.0];
+    [req setHTTPMethod:@"POST"];
+    [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    NSData *body = [NSJSONSerialization dataWithJSONObject:[NSDictionary dictionaryWithObject:clean forKey:@"qq"] options:0 error:nil];
+    [req setHTTPBody:body];
+    [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
+        if (err || !data) {
+            [self evalJS:@"if(window.onQQBindEvent){window.onQQBindEvent('code',false,'网络请求失败，请稍后重试',0,'');}"];
+            return;
+        }
+        NSDictionary *obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        BOOL ok = ([obj isKindOfClass:[NSDictionary class]] && [[obj objectForKey:@"ok"] boolValue]);
+        NSString *msg = ok ? @"验证码已通过群机器人私聊发送，请查收并填写" :
+            ([obj objectForKey:@"error"] ? [obj objectForKey:@"error"] : @"发送失败，请先在群内发言或开启临时会话");
+        [self evalJS:[NSString stringWithFormat:@"if(window.onQQBindEvent){window.onQQBindEvent('code',%@,'%@',0,'');}",
+                      ok ? @"true" : @"false", [self escapeJSString:msg]]];
+    }];
+}
+
+- (void)qqVerifyBindCode:(NSString *)qq code:(NSString *)code {
+    NSString *cleanQq = [qq stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSString *cleanCode = [code stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (cleanQq.length < 5 || cleanCode.length < 4) {
+        [self evalJS:@"if(window.onQQBindEvent){window.onQQBindEvent('verify',false,'请输入 QQ 号和验证码',0,'');}"];
+        return;
+    }
+    NSURL *url = [NSURL URLWithString:@"https://azusa.online/club/bind_verify"];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:15.0];
+    [req setHTTPMethod:@"POST"];
+    [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    NSDictionary *payload = [NSDictionary dictionaryWithObjectsAndKeys:cleanQq, @"qq", cleanCode, @"code", nil];
+    [req setHTTPBody:[NSJSONSerialization dataWithJSONObject:payload options:0 error:nil]];
+    [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
+        if (err || !data) {
+            [self evalJS:@"if(window.onQQBindEvent){window.onQQBindEvent('verify',false,'网络请求失败，请稍后重试',0,'');}"];
+            return;
+        }
+        NSDictionary *obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        BOOL ok = ([obj isKindOfClass:[NSDictionary class]] && [[obj objectForKey:@"ok"] boolValue] && [[obj objectForKey:@"token"] isKindOfClass:[NSString class]]);
+        if (ok) {
+            NSString *tok = [obj objectForKey:@"token"];
+            NSInteger coins = [[obj objectForKey:@"coins"] integerValue];
+            NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+            [ud setObject:cleanQq forKey:@"htt_qq_uid"];
+            [ud setObject:tok forKey:@"htt_qq_token"];
+            [ud setInteger:coins forKey:@"htt_qq_coins"];
+            [ud synchronize];
+            NSString *msg = [NSString stringWithFormat:@"绑定成功！当前 QQ 群金币：%ld", (long)coins];
+            [self evalJS:[NSString stringWithFormat:@"if(window.onQQBindEvent){window.onQQBindEvent('verify',true,'%@',%ld,'%@','%@');}",
+                          [self escapeJSString:msg], (long)coins, [self escapeJSString:cleanQq], [self escapeJSString:tok]]];
+        } else {
+            NSString *msg = ([obj isKindOfClass:[NSDictionary class]] && [obj objectForKey:@"error"]) ? [obj objectForKey:@"error"] : @"验证码错误或已过期";
+            [self evalJS:[NSString stringWithFormat:@"if(window.onQQBindEvent){window.onQQBindEvent('verify',false,'%@',0,'');}", [self escapeJSString:msg]]];
+        }
+    }];
+}
+
+- (void)qqRefreshCoins {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    NSString *tok = [ud stringForKey:@"htt_qq_token"];
+    NSString *uid = [ud stringForKey:@"htt_qq_uid"] ? [ud stringForKey:@"htt_qq_uid"] : @"";
+    if (!tok || tok.length == 0) {
+        [self evalJS:@"if(window.onQQBindEvent){window.onQQBindEvent('refresh',false,'尚未绑定 QQ 账号',0,'');}"];
+        return;
+    }
+    NSString *encTok = (NSString *)CFURLCreateStringByAddingPercentEscapes(NULL, (CFStringRef)tok, NULL, (CFStringRef)@"!*'();:@&=+$,/?%#[]", kCFStringEncodingUTF8);
+    [encTok autorelease];
+    long long ts = (long long)([[NSDate date] timeIntervalSince1970] * 1000.0);
+    NSString *urlStr = [NSString stringWithFormat:@"https://azusa.online/club/coins?token=%@&_t=%lld", encTok, ts];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlStr]
+                                                       cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                   timeoutInterval:10.0];
+    [req setValue:@"no-cache" forHTTPHeaderField:@"Cache-Control"];
+    [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
+        if (err || !data) {
+            [self evalJS:@"if(window.onQQBindEvent){window.onQQBindEvent('refresh',false,'刷新失败，请检查网络',0,'');}"];
+            return;
+        }
+        NSDictionary *obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        if ([obj isKindOfClass:[NSDictionary class]] && [[obj objectForKey:@"ok"] boolValue]) {
+            NSInteger coins = [[obj objectForKey:@"coins"] integerValue];
+            [ud setInteger:coins forKey:@"htt_qq_coins"];
+            [ud synchronize];
+            NSString *msg = [NSString stringWithFormat:@"已同步最新 QQ 群金币：%ld", (long)coins];
+            [self evalJS:[NSString stringWithFormat:@"if(window.onQQBindEvent){window.onQQBindEvent('refresh',true,'%@',%ld,'%@','%@');}",
+                          [self escapeJSString:msg], (long)coins, [self escapeJSString:uid], [self escapeJSString:tok]]];
+        } else {
+            NSString *msg = ([obj isKindOfClass:[NSDictionary class]] && [obj objectForKey:@"error"]) ? [obj objectForKey:@"error"] : @"刷新失败，请重新绑定";
+            [self evalJS:[NSString stringWithFormat:@"if(window.onQQBindEvent){window.onQQBindEvent('refresh',false,'%@',0,'');}", [self escapeJSString:msg]]];
+        }
+    }];
+}
+
+- (void)qqUnbind {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    [ud removeObjectForKey:@"htt_qq_uid"];
+    [ud removeObjectForKey:@"htt_qq_token"];
+    [ud setInteger:0 forKey:@"htt_qq_coins"];
+    [ud synchronize];
+    [self evalJS:@"if(window.onQQBindEvent){window.onQQBindEvent('unbind',true,'已解除 QQ 群金币绑定',0,'','');}"];
+}
+
 #pragma mark - Cloud Tea-Party AI
+
 - (void)handleCloudAIChat:(NSDictionary *)params {
     NSString *prompt = [params objectForKey:@"prompt"] ? [params objectForKey:@"prompt"] : @"";
     NSString *persona = [params objectForKey:@"persona"] ? [params objectForKey:@"persona"] : @"平泽唯";
@@ -414,7 +853,7 @@
         if (model.length == 0 || [model rangeOfString:@"/"].location != NSNotFound) model = @"gpt-4o-mini";
     }
 
-    NSString *sysPrompt = [NSString stringWithFormat:@"你是《轻音少女》放课后茶会成员「%@」。请用温柔可爱、简短自然的中文口吻和车友/部员聊天（每次回复不超过80字）。", persona];
+    NSString *sysPrompt = [NSString stringWithFormat:@"你是《轻音少女》放课后茶会成员「%@」。请用温柔可爱、简短自然的口吻和部员聊天（每次回复不超过80字）。", persona];
     NSDictionary *bodyObj = [NSDictionary dictionaryWithObjectsAndKeys:
         model, @"model",
         [NSArray arrayWithObjects:
@@ -428,71 +867,72 @@
 
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:endpoint]
                                                        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
-                                                   timeoutInterval:20.0];
+                                                   timeoutInterval:25.0];
     [req setHTTPMethod:@"POST"];
     [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     [req setValue:[NSString stringWithFormat:@"Bearer %@", apiKey] forHTTPHeaderField:@"Authorization"];
     [req setHTTPBody:bodyData];
 
-    [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *connErr) {
-        if (connErr || !data) {
-            NSString *errMsg = connErr ? connErr.localizedDescription : @"网络请求超时";
-            NSData *eData = [NSJSONSerialization dataWithJSONObject:[NSArray arrayWithObject:errMsg] options:0 error:nil];
-            NSString *eArr = eData ? [[[NSString alloc] initWithData:eData encoding:NSUTF8StringEncoding] autorelease] : @"[\"请求失败\"]";
-            [self evalJS:[NSString stringWithFormat:@"if(window.onCloudAIReply){window.onCloudAIReply(false, (%@)[0]);}", eArr]];
+    [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
+        if (err || !data) {
+            [self evalJS:@"if(window.onCloudAIReply){window.onCloudAIReply(false, '云端请求失败，请检查网络或 API Key');}"];
             return;
         }
-        NSDictionary *resObj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-        NSArray *choices = [resObj objectForKey:@"choices"];
-        NSString *reply = nil;
+        NSDictionary *obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        NSArray *choices = [obj isKindOfClass:[NSDictionary class]] ? [obj objectForKey:@"choices"] : nil;
         if ([choices isKindOfClass:[NSArray class]] && choices.count > 0) {
             NSDictionary *msg = [[choices objectAtIndex:0] objectForKey:@"message"];
-            reply = [msg objectForKey:@"content"];
+            NSString *content = [msg objectForKey:@"content"];
+            if (content) {
+                [self evalJS:[NSString stringWithFormat:@"if(window.onCloudAIReply){window.onCloudAIReply(true, '%@');}", [self escapeJSString:content]]];
+                return;
+            }
         }
-        if (!reply) {
-            NSDictionary *errObj = [resObj objectForKey:@"error"];
-            NSString *eMsg = [errObj objectForKey:@"message"] ? [errObj objectForKey:@"message"] : @"云端接口返回异常，请核对 Key 或模型名";
-            NSData *eData = [NSJSONSerialization dataWithJSONObject:[NSArray arrayWithObject:eMsg] options:0 error:nil];
-            NSString *eArr = eData ? [[[NSString alloc] initWithData:eData encoding:NSUTF8StringEncoding] autorelease] : @"[\"返回异常\"]";
-            [self evalJS:[NSString stringWithFormat:@"if(window.onCloudAIReply){window.onCloudAIReply(false, (%@)[0]);}", eArr]];
-            return;
-        }
-        NSData *rData = [NSJSONSerialization dataWithJSONObject:[NSArray arrayWithObject:reply] options:0 error:nil];
-        NSString *rArr = rData ? [[[NSString alloc] initWithData:rData encoding:NSUTF8StringEncoding] autorelease] : @"[\"\"]";
-        [self evalJS:[NSString stringWithFormat:@"if(window.onCloudAIReply){window.onCloudAIReply(true, (%@)[0]);}", rArr]];
+        [self evalJS:@"if(window.onCloudAIReply){window.onCloudAIReply(false, 'API 返回格式异常，请核对模型名称与额度');}"];
     }];
 }
 
-#pragma mark - Location
+#pragma mark - Location (GPS Speedometer)
+
 - (void)setupLocation {
-    self.locationManager = [[[CLLocationManager alloc] init] autorelease];
-    self.locationManager.delegate = self;
-    self.locationManager.desiredAccuracy = kCLLocationAccuracyBestForNavigation;
-    if ([self.locationManager respondsToSelector:@selector(requestWhenInUseAuthorization)]) {
-        [self.locationManager performSelector:@selector(requestWhenInUseAuthorization)];
+    self.locManager = [[[CLLocationManager alloc] init] autorelease];
+    self.locManager.delegate = self;
+    self.locManager.desiredAccuracy = kCLLocationAccuracyBestForNavigation;
+    if ([self.locManager respondsToSelector:@selector(requestWhenInUseAuthorization)]) {
+        [self.locManager performSelector:@selector(requestWhenInUseAuthorization)];
     }
-    [self.locationManager startUpdatingLocation];
+    [self.locManager startUpdatingLocation];
 }
 
 - (void)locationManager:(CLLocationManager *)manager didUpdateLocations:(NSArray *)locations {
     CLLocation *loc = [locations lastObject];
     if (!loc) return;
-    double speedKmh = loc.speed >= 0 ? (loc.speed * 3.6) : 0.0;
-    double course = loc.course >= 0 ? loc.course : 0.0;
-    NSString *js = [NSString stringWithFormat:@"if(window.onNativeLocation){window.onNativeLocation(%.6f, %.6f, %.1f, %.1f, %.1f);}",
-                    loc.coordinate.latitude, loc.coordinate.longitude, speedKmh, course, loc.horizontalAccuracy];
+    double speedKmh = (loc.speed >= 0) ? (loc.speed * 3.6) : 0.0;
+    double course = loc.course;
+    NSString *js = [NSString stringWithFormat:@"if(window.onNativeGPS){window.onNativeGPS(%.1f, %.1f);}", speedKmh, course];
     [self evalJS:js];
 }
 
 - (void)locationManager:(CLLocationManager *)manager didUpdateToLocation:(CLLocation *)newLocation fromLocation:(CLLocation *)oldLocation {
-    if (newLocation) {
-        [self locationManager:manager didUpdateLocations:[NSArray arrayWithObject:newLocation]];
-    }
+    if (!newLocation) return;
+    double speedKmh = (newLocation.speed >= 0) ? (newLocation.speed * 3.6) : 0.0;
+    double course = newLocation.course;
+    NSString *js = [NSString stringWithFormat:@"if(window.onNativeGPS){window.onNativeGPS(%.1f, %.1f);}", speedKmh, course];
+    [self evalJS:js];
 }
 
-#pragma mark - WebView Bridge
+#pragma mark - UIWebViewDelegate Bridge
+
 - (void)webViewDidFinishLoad:(UIWebView *)webView {
     [self pushInitStateToWeb];
+}
+
+- (NSDictionary *)parseJSONPayloadFromQuery:(NSString *)query {
+    NSString *rawJson = [query stringByReplacingOccurrencesOfString:@"payload=" withString:@""];
+    rawJson = [rawJson stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
+    NSData *jd = [rawJson dataUsingEncoding:NSUTF8StringEncoding];
+    id obj = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:nil] : nil;
+    return [obj isKindOfClass:[NSDictionary class]] ? (NSDictionary *)obj : nil;
 }
 
 - (BOOL)webView:(UIWebView *)webView shouldStartLoadWithRequest:(NSURLRequest *)request navigationType:(UIWebViewNavigationType)navigationType {
@@ -501,7 +941,7 @@
         NSString *host = [url host];
         NSString *query = url.query ? url.query : @"";
         if ([host isEqualToString:@"beep"]) {
-            AudioServicesPlaySystemSound(1104);
+            [self playTapSound];
         } else if ([host isEqualToString:@"charvoice"]) {
             NSInteger cid = [[query stringByReplacingOccurrencesOfString:@"id=" withString:@""] integerValue];
             [self playCharVoice:cid];
@@ -512,12 +952,40 @@
             [self playMusicAtIndex:idx];
         } else if ([host isEqualToString:@"togglemusic"]) {
             [self toggleMusicPause];
+        } else if ([host isEqualToString:@"seekmusic"]) {
+            double r = [[query stringByReplacingOccurrencesOfString:@"r=" withString:@""] doubleValue];
+            [self seekMusicToRatio:r];
+        } else if ([host isEqualToString:@"refreshmusic"]) {
+            [self reloadMusicLibrary];
+            NSString *jStr = [self buildMusicListJSON];
+            [self evalJS:[NSString stringWithFormat:@"if(window.onMusicListUpdated){window.onMusicListUpdated(%@);}", jStr]];
+        } else if ([host isEqualToString:@"importmusicurl"]) {
+            NSDictionary *p = [self parseJSONPayloadFromQuery:query];
+            if (p) [self importMusicFromURL:[p objectForKey:@"url"] name:[p objectForKey:@"name"]];
+        } else if ([host isEqualToString:@"pickipodmusic"]) {
+            [self openIpodMusicPicker];
+        } else if ([host isEqualToString:@"deletemusic"]) {
+            NSInteger idx = [[query stringByReplacingOccurrencesOfString:@"idx=" withString:@""] integerValue];
+            [self deleteImportedMusicAtIndex:idx];
+        } else if ([host isEqualToString:@"qqbindcode"]) {
+            NSDictionary *p = [self parseJSONPayloadFromQuery:query];
+            if (p) [self qqRequestBindCode:[p objectForKey:@"qq"]];
+        } else if ([host isEqualToString:@"qqbindverify"]) {
+            NSDictionary *p = [self parseJSONPayloadFromQuery:query];
+            if (p) [self qqVerifyBindCode:[p objectForKey:@"qq"] code:[p objectForKey:@"code"]];
+        } else if ([host isEqualToString:@"qqcoinsrefresh"]) {
+            [self qqRefreshCoins];
+        } else if ([host isEqualToString:@"qqunbind"]) {
+            [self qqUnbind];
+        } else if ([host isEqualToString:@"qqsaveante"]) {
+            NSInteger ante = [[query stringByReplacingOccurrencesOfString:@"ante=" withString:@""] integerValue];
+            if (ante >= 5) {
+                [[NSUserDefaults standardUserDefaults] setInteger:ante forKey:@"htt_qq_ante"];
+                [[NSUserDefaults standardUserDefaults] synchronize];
+            }
         } else if ([host isEqualToString:@"p2pstart"]) {
-            NSString *rawJson = [query stringByReplacingOccurrencesOfString:@"payload=" withString:@""];
-            rawJson = [rawJson stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
-            NSData *jd = [rawJson dataUsingEncoding:NSUTF8StringEncoding];
-            NSDictionary *p = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:nil] : nil;
-            if ([p isKindOfClass:[NSDictionary class]]) {
+            NSDictionary *p = [self parseJSONPayloadFromQuery:query];
+            if (p) {
                 [self startP2PWithMode:[p objectForKey:@"mode"] service:[p objectForKey:@"service"] nick:[p objectForKey:@"nick"] room:[p objectForKey:@"room"]];
             }
         } else if ([host isEqualToString:@"p2pstop"]) {
@@ -527,13 +995,8 @@
             rawJson = [rawJson stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
             [self sendP2PText:rawJson];
         } else if ([host isEqualToString:@"aichat"]) {
-            NSString *rawJson = [query stringByReplacingOccurrencesOfString:@"payload=" withString:@""];
-            rawJson = [rawJson stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
-            NSData *jd = [rawJson dataUsingEncoding:NSUTF8StringEncoding];
-            NSDictionary *params = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:nil] : nil;
-            if ([params isKindOfClass:[NSDictionary class]]) {
-                [self handleCloudAIChat:params];
-            }
+            NSDictionary *params = [self parseJSONPayloadFromQuery:query];
+            if (params) [self handleCloudAIChat:params];
         }
         return NO;
     }

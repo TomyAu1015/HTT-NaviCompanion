@@ -1,1779 +1,1885 @@
 <!DOCTYPE html>
-<html lang="zh-Hant">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>放課後茶會 · K-ON! Companion</title>
+<title>放课后茶会 · HTT Legacy</title>
 <style>
-  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; }
-  input, select, textarea { -webkit-user-select: text; user-select: text; }
-  html, body {
-    margin: 0; padding: 0;
-    background-color: #181410;
-    color: #f7f0e6;
-    font-family: -apple-system, "PingFang TC", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
-    font-size: 13px;
-    overflow-x: hidden;
-  }
-  .star-bg {
-    min-height: 100vh;
-    padding: 8px 10px 18px 10px;
-    background-color: #17130f;
-    background-image: -webkit-radial-gradient(circle at 20% 15%, rgba(212,175,55,0.10) 0%, transparent 45%),
-                      -webkit-radial-gradient(circle at 80% 75%, rgba(212,175,55,0.08) 0%, transparent 48%);
-  }
+* { box-sizing: border-box; -webkit-tap-highlight-color: rgba(0,0,0,0); -webkit-user-select: none; }
+input, textarea, select { -webkit-user-select: text; }
+html, body {
+  margin: 0; padding: 0; width: 100%; height: 100%;
+  background: #14110e;
+  color: #f7f3eb;
+  font-family: -apple-system, "Helvetica Neue", "PingFang SC", "STHeiti", sans-serif;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+body {
+  background-color: #14110e;
+  background-image:
+    radial-gradient(rgba(218,170,62,0.12) 2px, transparent 2px),
+    radial-gradient(rgba(218,170,62,0.07) 2px, transparent 2px);
+  background-size: 36px 36px;
+  background-position: 0 0, 18px 18px;
+}
+.ico {
+  display: inline-block;
+  width: 14px; height: 14px;
+  vertical-align: -2px;
+  margin-right: 4px;
+  fill: currentColor;
+  flex-shrink: 0;
+}
+.ico-lg { width: 18px; height: 18px; vertical-align: -3px; margin-right: 0; }
+.ico-sm { width: 12px; height: 12px; vertical-align: -2px; margin-right: 3px; }
+.ico-only { margin-right: 0; }
 
-  /* 顶部横向功能胶囊栏 */
-  .top-scroll {
-    white-space: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    padding-bottom: 8px;
-  }
-  .top-scroll::-webkit-scrollbar { display: none; }
-  .top-pill {
-    display: inline-block;
-    padding: 6px 11px;
-    margin-right: 6px;
-    border-radius: 16px;
-    font-size: 12px;
-    font-weight: bold;
-    color: #fff;
-    border: 1px solid #d4af37;
-    background: #231c15;
-    vertical-align: middle;
-  }
-  .pill-stage { background: -webkit-linear-gradient(left, #b3282d, #c97b28); border-color: #f6cd61; }
-  .pill-music { background: #1d1814; border-color: #d4af37; color: #fad048; }
-  .pill-ai    { background: -webkit-linear-gradient(left, #5b2e91, #9b3d96); border-color: #d99bff; }
-  .pill-card  { background: -webkit-linear-gradient(left, #6b241d, #9b4d1d); border-color: #f0b955; }
-  .pill-party { background: -webkit-linear-gradient(left, #9c2763, #d1495b); border-color: #ff9ec4; }
+.page {
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 6px 8px 14px 8px;
+}
 
-  /* HUD 实时车速卡片 */
-  .hud-card {
-    background: -webkit-linear-gradient(top, #1f1a15, #15110d);
-    border: 1.5px solid #9e7b2f;
-    border-radius: 14px;
-    padding: 10px 12px 8px 12px;
-    margin-bottom: 9px;
-  }
-  .hud-top { display: table; width: 100%; }
-  .hud-left { display: table-cell; width: 48%; vertical-align: middle; }
-  .hud-right { display: table-cell; width: 52%; vertical-align: middle; text-align: right; font-size: 11px; color: #cbbba6; line-height: 1.65; }
-  .speed-row { line-height: 1.0; }
-  .speed-num { font-size: 40px; font-weight: 800; color: #54e882; letter-spacing: -1px; }
-  .speed-unit { font-size: 13px; font-weight: bold; color: #d8ccb8; margin-left: 3px; }
-  .gps-pill {
-    display: inline-block;
-    margin-top: 4px;
-    padding: 2px 8px;
-    border-radius: 10px;
-    background: #174026;
-    border: 1px solid #39b564;
-    color: #7df5a2;
-    font-size: 10px;
-    font-weight: bold;
-  }
-  .hud-val { color: #f6efe6; font-weight: bold; }
-  .weather-bar {
-    margin-top: 8px;
-    padding-top: 7px;
-    border-top: 1px solid rgba(212,175,55,0.22);
-    display: table;
-    width: 100%;
-    font-size: 11px;
-    color: #f4d88c;
-  }
-  .weather-text { display: table-cell; vertical-align: middle; }
-  .weather-refresh { display: table-cell; width: 22px; text-align: right; vertical-align: middle; color: #fad048; font-size: 14px; font-weight: bold; }
+/* Top pill bar */
+.top-scroll {
+  overflow-x: auto;
+  white-space: nowrap;
+  padding-bottom: 4px;
+  margin-bottom: 6px;
+  -webkit-overflow-scrolling: touch;
+}
+.top-scroll::-webkit-scrollbar { display: none; }
+.top-pill {
+  display: inline-block;
+  padding: 6px 10px;
+  margin-right: 5px;
+  border-radius: 16px;
+  font-size: 12px;
+  font-weight: bold;
+  color: #fff;
+  border: 1px solid rgba(255,255,255,0.22);
+  background: rgba(42,36,30,0.9);
+  vertical-align: middle;
+}
+.top-pill:active { opacity: 0.78; }
+.pill-music { background: #3b3024; border-color: #d9a74a; color: #ffe5a3; }
+.pill-ai    { background: #5a388c; border-color: #b48bf5; }
+.pill-card  { background: #1d5a3b; border-color: #62c98d; }
+.pill-party { background: #8f2d56; border-color: #f08cb5; }
+.pill-lang  { background: #26384d; border-color: #6ca6e8; color: #d4e8ff; }
 
-  /* 放课后茶会舞台区 */
-  .stage-box {
-    position: relative;
-    background: #1d150b;
-    background-image: -webkit-linear-gradient(135deg, rgba(212,175,55,0.08) 25%, transparent 25%, transparent 50%, rgba(212,175,55,0.08) 50%, rgba(212,175,55,0.08) 75%, transparent 75%);
-    background-size: 46px 46px;
-    border: 1.5px solid #9e7b2f;
-    border-radius: 16px;
-    padding: 8px;
-    margin-bottom: 8px;
-    overflow: hidden;
-  }
-  .pose-bar { display: table; width: 100%; margin-bottom: 4px; position: relative; z-index: 3; }
-  .pose-pills { display: table-cell; vertical-align: middle; }
-  .pose-pill {
-    display: inline-block;
-    padding: 3px 8px;
-    margin-right: 4px;
-    border-radius: 8px;
-    background: rgba(35,28,22,0.88);
-    border: 1px solid rgba(255,255,255,0.16);
-    color: #d8ccb8;
-    font-size: 11px;
-    font-weight: bold;
-  }
-  .pose-pill.active { background: #e8b535; color: #1a120a; border-color: #ffe388; }
-  .pose-badge-cell { display: table-cell; text-align: right; vertical-align: middle; }
-  .pose-badge {
-    display: inline-block;
-    padding: 3px 9px;
-    border-radius: 10px;
-    background: #c72c3b;
-    color: #fff;
-    font-size: 11px;
-    font-weight: bold;
-  }
-  .stage-canvas-wrap {
-    position: relative;
-    width: 100%;
-    height: 174px;
-    text-align: center;
-  }
-  #stageCanvas {
-    width: 100%;
-    height: 174px;
-    display: block;
-    touch-action: none;
-  }
+/* Speedometer & Weather Card */
+.card {
+  background: rgba(24,20,17,0.92);
+  border: 1px solid rgba(218,170,62,0.38);
+  border-radius: 14px;
+  padding: 9px 11px;
+  margin-bottom: 7px;
+}
+.speed-table { width: 100%; border-collapse: collapse; }
+.speed-val {
+  font-size: 40px; font-weight: 800; line-height: 1;
+  color: #4ce388; font-family: "Helvetica Neue", Arial, sans-serif;
+}
+.speed-unit { font-size: 13px; color: #b9b0a0; margin-left: 3px; }
+.gps-badge {
+  display: inline-block; margin-top: 4px;
+  padding: 2px 7px; border-radius: 9px;
+  font-size: 10px; font-weight: bold;
+  background: rgba(46,160,90,0.22);
+  border: 1px solid rgba(76,227,136,0.45);
+  color: #6df2a3;
+}
+.meta-col { text-align: right; font-size: 11px; color: #d8cfc0; line-height: 1.65; }
+.meta-col b { color: #fff; font-weight: 700; }
+.weather-strip {
+  margin-top: 7px; padding-top: 6px;
+  border-top: 1px solid rgba(255,255,255,0.1);
+  font-size: 11px; color: #f6d57a;
+  display: table; width: 100%;
+}
+.weather-text { display: table-cell; vertical-align: middle; }
+.weather-btn {
+  display: table-cell; width: 26px; text-align: right; vertical-align: middle;
+  color: #f6d57a;
+}
 
-  /* 台词白底横幅 */
-  .quote-card {
-    background: #fbf7ef;
-    border: 1.5px solid #e6c675;
-    border-radius: 12px;
-    padding: 8px 11px;
-    margin-bottom: 8px;
-    color: #241911;
-  }
-  .quote-head { display: table; width: 100%; margin-bottom: 3px; }
-  .quote-who { display: table-cell; font-size: 11px; font-weight: bold; color: #9c4a3c; vertical-align: middle; }
-  .quote-reset-cell { display: table-cell; text-align: right; vertical-align: middle; }
-  .quote-reset {
-    display: inline-block;
-    padding: 2px 8px;
-    border-radius: 6px;
-    background: #f5d8dc;
-    color: #a62b3c;
-    font-size: 10px;
-    font-weight: bold;
-  }
-  .quote-body { font-size: 13.5px; font-weight: 800; color: #1b130d; line-height: 1.35; }
+/* Desktop Pet Stage */
+.stage-card {
+  position: relative;
+  background: #2b1212;
+  background-image:
+    radial-gradient(rgba(218,170,62,0.14) 2px, transparent 2px),
+    linear-gradient(155deg, #3c1419 0%, #24120e 65%, #382814 100%);
+  background-size: 32px 32px, 100% 100%;
+  border: 1.5px solid rgba(218,170,62,0.55);
+  border-radius: 14px;
+  overflow: hidden;
+  margin-bottom: 7px;
+}
+.pose-bar {
+  position: relative; z-index: 3;
+  padding: 6px 6px 2px 6px;
+  white-space: nowrap;
+  overflow-x: auto;
+}
+.pose-bar::-webkit-scrollbar { display: none; }
+.pose-pill {
+  display: inline-block;
+  padding: 3px 8px;
+  margin-right: 4px;
+  border-radius: 11px;
+  font-size: 11px;
+  font-weight: bold;
+  color: #e6dcc8;
+  background: rgba(18,12,10,0.68);
+  border: 1px solid rgba(255,255,255,0.18);
+  vertical-align: middle;
+}
+.pose-pill.active {
+  background: #e2a732;
+  color: #1f1406;
+  border-color: #ffe394;
+}
+.pose-status {
+  float: right;
+  padding: 3px 7px;
+  border-radius: 10px;
+  font-size: 10px;
+  font-weight: bold;
+  background: #b5303f;
+  color: #fff;
+}
+#stageCanvas {
+  display: block;
+  width: 100%;
+  height: 192px;
+  touch-action: none;
+}
 
-  /* 五人角色胶囊栏 */
-  .char-scroll {
-    white-space: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    margin-bottom: 8px;
-  }
-  .char-scroll::-webkit-scrollbar { display: none; }
-  .char-pill {
-    display: inline-block;
-    padding: 6px 11px;
-    margin-right: 6px;
-    border-radius: 16px;
-    background: #231c15;
-    border: 1px solid #594633;
-    color: #e2d5c4;
-    font-size: 12px;
-    font-weight: bold;
-  }
-  .char-pill.active {
-    background: #b82935;
-    border-color: #ff7e88;
-    color: #fff;
-  }
+/* Quote Banner */
+.quote-card {
+  background: #fdf9f0;
+  color: #2b1d14;
+  border-radius: 12px;
+  padding: 7px 10px;
+  margin-bottom: 7px;
+  border: 1px solid #e6d4b3;
+}
+.quote-top { display: table; width: 100%; margin-bottom: 2px; }
+.quote-who {
+  display: table-cell; font-size: 11px; font-weight: bold; color: #b5303f;
+  vertical-align: middle;
+}
+.quote-reset-cell { display: table-cell; text-align: right; vertical-align: middle; }
+.reset-btn {
+  display: inline-block;
+  padding: 2px 8px; border-radius: 8px;
+  font-size: 10px; font-weight: bold;
+  background: #f5d8dc; color: #9c2434;
+  border: 1px solid #e5a8b0;
+}
+.quote-text { font-size: 12px; font-weight: 600; color: #2b1d14; line-height: 1.35; }
 
-  /* 三大动作按钮 */
-  .action-grid { display: table; width: 100%; table-layout: fixed; margin-bottom: 8px; }
-  .action-cell { display: table-cell; padding: 0 3px; vertical-align: top; }
-  .action-cell:first-child { padding-left: 0; }
-  .action-cell:last-child { padding-right: 0; }
-  .act-btn {
-    border-radius: 12px;
-    padding: 10px 6px;
-    text-align: center;
-    color: #fff;
-    border: 1px solid rgba(255,255,255,0.22);
-  }
-  .act-red    { background: -webkit-linear-gradient(top, #d93644, #a81c28); }
-  .act-purple { background: -webkit-linear-gradient(top, #8e3bd1, #611ea3); }
-  .act-gold   { background: -webkit-linear-gradient(top, #ea9d27, #bd7211); }
-  .act-icon { font-size: 16px; line-height: 1.1; }
-  .act-title { font-size: 13px; font-weight: 800; margin-top: 2px; }
-  .act-sub { font-size: 10px; opacity: 0.88; margin-top: 1px; }
+/* Character Switcher */
+.char-scroll {
+  overflow-x: auto; white-space: nowrap;
+  margin-bottom: 7px; padding-bottom: 2px;
+}
+.char-scroll::-webkit-scrollbar { display: none; }
+.char-pill {
+  display: inline-block;
+  padding: 5px 9px; margin-right: 5px;
+  border-radius: 14px; font-size: 11px; font-weight: bold;
+  background: rgba(48,40,30,0.88);
+  color: #e8dec8;
+  border: 1px solid rgba(255,255,255,0.16);
+}
+.char-pill.active {
+  background: #b82e40; color: #fff; border-color: #ff99a6;
+}
 
-  /* 巡航陪伴卡片 (去掉地图导航，保留巡航定时播报) */
-  .cruise-card {
-    background: -webkit-linear-gradient(left, #473619, #312512);
-    border: 1.5px solid #c99a38;
-    border-radius: 12px;
-    padding: 9px 11px;
-    margin-bottom: 8px;
-    display: table;
-    width: 100%;
-  }
-  .cruise-card.running {
-    background: -webkit-linear-gradient(left, #1a472c, #11301e);
-    border-color: #4bd47e;
-  }
-  .cruise-left { display: table-cell; vertical-align: middle; }
-  .cruise-title { font-size: 13px; font-weight: 800; color: #ffe7a3; }
-  .cruise-sub { font-size: 10px; color: #d6c5a3; margin-top: 1px; }
-  .cruise-right { display: table-cell; width: 72px; text-align: right; vertical-align: middle; }
-  .cruise-sel {
-    background: #231b0e;
-    color: #fad048;
-    border: 1px solid #a8822d;
-    border-radius: 8px;
-    padding: 4px 6px;
-    font-size: 11px;
-    font-weight: bold;
-  }
+/* 3 Main Action Buttons */
+.tri-table { width: 100%; border-collapse: separate; border-spacing: 5px 0; margin: 0 -5px 7px -5px; table-layout: fixed; }
+.tri-btn {
+  text-align: center;
+  padding: 9px 4px;
+  border-radius: 12px;
+  color: #fff;
+  border: 1px solid rgba(255,255,255,0.22);
+}
+.tri-btn:active { opacity: 0.8; }
+.tri-title { font-size: 12px; font-weight: bold; margin-top: 3px; }
+.tri-sub { font-size: 10px; opacity: 0.85; margin-top: 1px; }
+.btn-depart { background: #b82f42; }
+.btn-banter { background: #7742ad; }
+.btn-tea    { background: #c48027; }
 
-  /* 出行模式栏 */
-  .mode-grid { display: table; width: 100%; table-layout: fixed; margin-bottom: 8px; }
-  .mode-cell { display: table-cell; padding: 0 3px; }
-  .mode-cell:first-child { padding-left: 0; }
-  .mode-cell:last-child { padding-right: 0; }
-  .mode-pill {
-    text-align: center;
-    padding: 8px 4px;
-    border-radius: 11px;
-    background: #1f1913;
-    border: 1px solid #4d3d2c;
-    color: #e6dac8;
-    font-size: 12px;
-    font-weight: bold;
-  }
-  .mode-pill.active { background: #c42838; border-color: #ff7c87; color: #fff; }
+/* Cruise + Bonus Voice Row */
+.bottom-table { width: 100%; border-collapse: separate; border-spacing: 5px 0; margin: 0 -5px 7px -5px; }
+.cruise-box {
+  background: rgba(60,48,26,0.88);
+  border: 1px solid rgba(218,170,62,0.5);
+  border-radius: 12px;
+  padding: 8px 10px;
+}
+.cruise-box.on {
+  background: rgba(30,96,56,0.9);
+  border-color: #5ee394;
+}
+.bonus-box {
+  width: 82px;
+  text-align: center;
+  background: #a42c62;
+  border: 1px solid #f08cb5;
+  border-radius: 12px;
+  padding: 8px 4px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: bold;
+}
 
-  /* 底部工具栏 */
-  .tool-row { display: table; width: 100%; margin-bottom: 8px; }
-  .tool-cell-a { display: table-cell; width: 39%; padding-right: 4px; vertical-align: middle; }
-  .tool-cell-b { display: table-cell; width: 39%; padding-right: 4px; vertical-align: middle; }
-  .tool-cell-c { display: table-cell; width: 22%; vertical-align: middle; }
-  .tool-card {
-    background: #221c15;
-    border: 1px solid #735c35;
-    border-radius: 11px;
-    padding: 6px 8px;
-  }
-  .tool-t { font-size: 12px; font-weight: bold; color: #fff; }
-  .tool-s { font-size: 10px; color: #e8be5a; margin-top: 1px; }
-  .bonus-btn {
-    background: -webkit-linear-gradient(top, #b8337a, #871c54);
-    border: 1px solid #f07ebb;
-    border-radius: 11px;
-    padding: 7px 4px;
-    text-align: center;
-    color: #fff;
-    font-size: 11px;
-    font-weight: bold;
-  }
+/* Footer */
+.footer-bar {
+  background: rgba(24,20,17,0.88);
+  border: 1px solid rgba(218,170,62,0.3);
+  border-radius: 12px;
+  padding: 7px 10px;
+  text-align: center;
+  font-size: 11px;
+  color: #e6c675;
+}
+.footer-link { color: #ffd470; font-weight: bold; text-decoration: underline; }
 
-  /* 最底部作者栏 */
-  .footer-bar {
-    background: #201a13;
-    border: 1px solid #59472a;
-    border-radius: 11px;
-    padding: 7px 12px;
-    text-align: center;
-    font-size: 11px;
-    color: #e5be60;
-    font-weight: bold;
-  }
+/* Modals */
+.modal-mask {
+  display: none;
+  position: fixed;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(8,10,12,0.88);
+  z-index: 99;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 8px;
+}
+.modal-mask.open { display: block; }
+.modal-box {
+  max-width: 460px;
+  margin: 0 auto;
+  background: #1b1815;
+  border: 1px solid rgba(218,170,62,0.45);
+  border-radius: 14px;
+  padding: 10px;
+  color: #f5efe3;
+}
+.modal-hdr {
+  display: table; width: 100%;
+  padding-bottom: 8px; margin-bottom: 8px;
+  border-bottom: 1px solid rgba(255,255,255,0.12);
+}
+.modal-title {
+  display: table-cell; font-size: 14px; font-weight: bold; color: #ffd87a;
+  vertical-align: middle;
+}
+.modal-right { display: table-cell; text-align: right; vertical-align: middle; white-space: nowrap; }
+.close-btn {
+  display: inline-block;
+  padding: 4px 10px; border-radius: 12px;
+  font-size: 11px; font-weight: bold;
+  background: rgba(255,255,255,0.14);
+  color: #fff; border: 1px solid rgba(255,255,255,0.22);
+}
+.inp {
+  width: 100%; padding: 7px 9px;
+  border-radius: 8px; border: 1px solid rgba(255,255,255,0.22);
+  background: rgba(0,0,0,0.42); color: #fff;
+  font-size: 12px;
+}
+.act-btn {
+  display: inline-block; padding: 7px 11px;
+  border-radius: 9px; font-size: 12px; font-weight: bold;
+  color: #fff; background: #c4364a; border: 1px solid rgba(255,255,255,0.22);
+  text-align: center;
+}
+.act-btn.green { background: #1e7a48; }
+.act-btn.blue  { background: #2664a8; }
+.act-btn.gold  { background: #b87e1e; }
+.act-btn.gray  { background: rgba(255,255,255,0.15); }
+.act-btn:active { opacity: 0.78; }
 
-  /* 通用全屏模态框 */
-  .modal-mask {
-    display: none;
-    position: fixed;
-    top: 0; left: 0; right: 0; bottom: 0;
-    z-index: 99;
-    background: rgba(10, 8, 6, 0.94);
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
-    padding: 10px;
-  }
-  .modal-mask.open { display: block; }
-  .modal-head { display: table; width: 100%; margin-bottom: 10px; }
-  .modal-title { display: table-cell; font-size: 16px; font-weight: 800; color: #fad048; vertical-align: middle; }
-  .modal-close-cell { display: table-cell; text-align: right; vertical-align: middle; }
-  .close-pill {
-    display: inline-block;
-    padding: 5px 11px;
-    border-radius: 16px;
-    background: #e6b84c;
-    color: #1b130a;
-    font-size: 12px;
-    font-weight: 800;
-  }
-  .dark-card {
-    background: #241c16;
-    border: 1px solid #5c4632;
-    border-radius: 12px;
-    padding: 10px;
-    margin-bottom: 9px;
-  }
-  .btn-sm {
-    display: inline-block;
-    padding: 6px 10px;
-    margin: 2px;
-    border-radius: 8px;
-    background: #3d3024;
-    border: 1px solid #755b42;
-    color: #fff;
-    font-size: 12px;
-    font-weight: bold;
-  }
-  .btn-sm.gold { background: #d99b26; color: #1b120a; border-color: #fad048; }
-  .btn-sm.green { background: #267848; border-color: #4dd482; }
-  .btn-sm.red { background: #b52b38; border-color: #ff7a85; }
-  .btn-sm.blue { background: #225c9c; border-color: #5ca4f5; }
+/* Music Player */
+.music-now {
+  background: rgba(0,0,0,0.36);
+  border: 1px solid rgba(218,170,62,0.3);
+  border-radius: 10px; padding: 9px; margin-bottom: 8px;
+}
+.music-bar-bg {
+  height: 6px; background: rgba(255,255,255,0.16);
+  border-radius: 4px; margin: 7px 0 4px 0; overflow: hidden;
+}
+.music-bar-fg { height: 100%; width: 0%; background: #f0b842; }
+.music-ctrls { text-align: center; margin-top: 6px; }
+.m-btn {
+  display: inline-block; width: 40px; height: 34px; line-height: 34px;
+  margin: 0 4px; border-radius: 10px; text-align: center;
+  background: rgba(255,255,255,0.12); color: #fff;
+  border: 1px solid rgba(255,255,255,0.2);
+}
+.m-btn.play { width: 52px; background: #c4364a; border-color: #ff99a6; }
+.song-row {
+  display: table; width: 100%;
+  padding: 7px 8px; margin-bottom: 4px;
+  border-radius: 8px; background: rgba(255,255,255,0.06);
+  font-size: 12px;
+}
+.song-row.active { background: rgba(218,170,62,0.24); border: 1px solid rgba(218,170,62,0.55); }
+.song-tag {
+  display: inline-block; font-size: 9px; padding: 1px 5px;
+  border-radius: 5px; margin-right: 5px; background: #2d5a42; color: #a8f0c6;
+}
+.song-tag.imp { background: #30558a; color: #b8dcff; }
 
-  /* ================= 1:1 放課後棋牌室大厅 (绿色牌桌风格) ================= */
-  .cardroom-mask {
-    background: -webkit-radial-gradient(circle at 50% 25%, #164f33 0%, #0d3320 70%, #092416 100%);
-    padding: 10px 10px 22px 10px;
-  }
-  .cr-topbar { display: table; width: 100%; margin-bottom: 8px; }
-  .cr-top-title { display: table-cell; font-size: 16px; font-weight: 800; color: #f6f2e8; vertical-align: middle; }
-  .cr-top-right { display: table-cell; text-align: right; vertical-align: middle; white-space: nowrap; }
-  .coin-pill {
-    display: inline-block;
-    padding: 4px 10px;
-    border-radius: 14px;
-    background: #e6b84c;
-    color: #1f160a;
-    font-size: 12px;
-    font-weight: 800;
-    margin-right: 6px;
-  }
-  .cr-tabs { display: table; width: 100%; table-layout: fixed; margin-bottom: 8px; }
-  .cr-tab-cell { display: table-cell; padding: 0 3px; }
-  .cr-tab-cell:first-child { padding-left: 0; }
-  .cr-tab-cell:last-child { padding-right: 0; }
-  .cr-tab {
-    text-align: center;
-    padding: 7px 4px;
-    border-radius: 10px;
-    background: rgba(12, 36, 24, 0.78);
-    border: 1px solid rgba(255,255,255,0.18);
-    color: #dce8e0;
-    font-size: 11.5px;
-    font-weight: bold;
-  }
-  .cr-tab.active {
-    background: -webkit-linear-gradient(top, #d43844, #a61e2a);
-    border-color: #f6cd61;
-    color: #fff;
-  }
-  .cr-banner {
-    background: rgba(10, 32, 20, 0.72);
-    border: 1px solid rgba(255,255,255,0.12);
-    border-radius: 10px;
-    padding: 6px 10px;
-    font-size: 11.5px;
-    color: #e6efe9;
-    margin-bottom: 8px;
-  }
-  .cr-conn-row { display: table; width: 100%; table-layout: fixed; margin-bottom: 7px; }
-  .cr-conn-cell { display: table-cell; padding: 0 3px; }
-  .cr-conn-cell:first-child { padding-left: 0; }
-  .cr-conn-cell:last-child { padding-right: 0; }
-  .cr-conn-btn {
-    text-align: center;
-    padding: 8px 6px;
-    border-radius: 10px;
-    background: rgba(14, 42, 27, 0.85);
-    border: 1px solid rgba(255,255,255,0.18);
-    color: #e2ede6;
-    font-size: 12px;
-    font-weight: bold;
-  }
-  .cr-conn-btn.active {
-    background: -webkit-linear-gradient(left, #c9333f, #b82530);
-    border-color: #f6cd61;
-    color: #fff;
-  }
-  .cr-conn-btn.disabled {
-    opacity: 0.48;
-  }
-  .cr-tip {
-    background: rgba(8, 28, 18, 0.65);
-    border-radius: 8px;
-    padding: 6px 9px;
-    font-size: 10.5px;
-    color: #b8d1c2;
-    line-height: 1.4;
-    margin-bottom: 8px;
-  }
-  .cr-sec {
-    background: rgba(10, 36, 22, 0.78);
-    border: 1px solid rgba(212, 175, 55, 0.25);
-    border-radius: 12px;
-    padding: 9px 10px;
-    margin-bottom: 8px;
-  }
-  .cr-sec-title { font-size: 12.5px; font-weight: 800; color: #fad048; margin-bottom: 7px; }
-  .cr-input {
-    background: rgba(255,255,255,0.10);
-    border: 1px solid rgba(255,255,255,0.22);
-    border-radius: 8px;
-    padding: 6px 9px;
-    color: #fff;
-    font-size: 12.5px;
-    width: 100%;
-  }
-  .cr-char-grid { display: table; width: 100%; table-layout: fixed; margin-top: 7px; }
-  .cr-char-cell { display: table-cell; padding: 0 2px; }
-  .cr-char-card {
-    text-align: center;
-    padding: 5px 2px;
-    border-radius: 9px;
-    background: rgba(255,255,255,0.08);
-    border: 1.5px solid transparent;
-    font-size: 10.5px;
-    font-weight: bold;
-    color: #e6efe9;
-  }
-  .cr-char-card.active {
-    background: #c72c3b;
-    border-color: #fad048;
-    color: #fff;
-  }
-  .cr-char-card img { width: 32px; height: 32px; image-rendering: pixelated; display: block; margin: 0 auto 3px auto; }
-  .cr-opt-row { display: table; width: 100%; margin-bottom: 5px; }
-  .cr-opt-lbl { display: table-cell; width: 72px; font-size: 11px; color: #cfe0d5; vertical-align: middle; }
-  .cr-opt-btns { display: table-cell; vertical-align: middle; }
-  .cr-chip {
-    display: inline-block;
-    width: 23%;
-    margin-right: 1.5%;
-    text-align: center;
-    padding: 5px 2px;
-    border-radius: 7px;
-    background: rgba(255,255,255,0.10);
-    color: #e2ede6;
-    font-size: 11px;
-    font-weight: bold;
-  }
-  .cr-chip.sel-red    { background: #cf2f3e; color: #fff; }
-  .cr-chip.sel-gold   { background: #de9621; color: #fff; }
-  .cr-chip.sel-purple { background: #a34ce0; color: #fff; }
-  .cr-chip.sel-blue   { background: #1d87f0; color: #fff; }
-  .cr-chip.sel-green  { background: #26b85c; color: #fff; }
-  .cr-seat-grid { display: table; width: 100%; table-layout: fixed; }
-  .cr-seat-cell { display: table-cell; padding: 0 3px; }
-  .cr-seat {
-    background: rgba(255,255,255,0.06);
-    border: 1px solid rgba(255,255,255,0.16);
-    border-radius: 10px;
-    padding: 7px 4px;
-    text-align: center;
-    font-size: 10.5px;
-    color: #dbe8e0;
-  }
-  .cr-seat.host { border-color: #54e882; background: rgba(38, 130, 74, 0.25); }
-  .cr-seat img { width: 32px; height: 32px; image-rendering: pixelated; display: block; margin: 0 auto 3px auto; }
-  .cr-start-btn {
-    width: 100%;
-    padding: 13px 10px;
-    border-radius: 14px;
-    text-align: center;
-    background: -webkit-linear-gradient(left, #d63646, #b82130);
-    border: 1.5px solid #f6cd61;
-    color: #fff;
-    font-size: 15px;
-    font-weight: 800;
-    margin-top: 4px;
-  }
+/* Card Room (Deep Green Felt - Modern iOS 1:1 Parity) */
+.cr-modal {
+  background: #103b29;
+  border-color: #3da36e;
+}
+.cr-tabs { width: 100%; border-collapse: separate; border-spacing: 4px 0; margin: 0 -4px 7px -4px; table-layout: fixed; }
+.cr-tab {
+  text-align: center; padding: 6px 2px;
+  border-radius: 10px; font-size: 11px; font-weight: bold;
+  background: rgba(0,0,0,0.28); color: #cde8d8;
+  border: 1px solid rgba(255,255,255,0.16);
+  white-space: nowrap; overflow: hidden;
+}
+.cr-tab.active { background: #c4364a; color: #fff; border-color: #ffa3b0; }
+.cr-banner {
+  background: rgba(0,0,0,0.32);
+  border: 1px solid rgba(250,208,72,0.35);
+  border-radius: 9px; padding: 6px 8px;
+  font-size: 11px; color: #fad048; margin-bottom: 7px;
+}
+.cr-sec {
+  background: rgba(0,0,0,0.24);
+  border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 10px; padding: 8px; margin-bottom: 7px;
+}
+.cr-sec-title { font-size: 11px; font-weight: bold; color: #fad048; margin-bottom: 6px; }
+.cr-char-grid { width: 100%; border-collapse: separate; border-spacing: 4px 0; margin: 0 -4px; table-layout: fixed; }
+.cr-char-cell {
+  text-align: center; padding: 5px 2px;
+  border-radius: 9px; background: rgba(255,255,255,0.08);
+  border: 1px solid rgba(255,255,255,0.12);
+  vertical-align: bottom;
+}
+.cr-char-cell.active { background: #b82f42; border-color: #ff9ea9; }
+/* TRUE ASPECT RATIO: 64x128 / 80x128 sprites NEVER squashed */
+.cr-avatar {
+  height: 44px;
+  width: auto;
+  max-width: 44px;
+  display: block;
+  margin: 0 auto 3px auto;
+}
+.cr-avatar-sm {
+  height: 36px;
+  width: auto;
+  max-width: 36px;
+  display: block;
+  margin: 0 auto 2px auto;
+}
+.cr-char-name { font-size: 10px; font-weight: bold; color: #fff; white-space: nowrap; }
+.opt-row { margin-bottom: 5px; font-size: 11px; }
+.opt-lbl { display: inline-block; width: 58px; color: #bfe0cd; font-weight: bold; }
+.opt-pill {
+  display: inline-block; padding: 3px 7px; margin: 0 3px 3px 0;
+  border-radius: 7px; font-size: 10px; font-weight: bold;
+  background: rgba(255,255,255,0.12); color: #dceee3;
+}
+.opt-pill.sel-red    { background: #c4364a; color: #fff; }
+.opt-pill.sel-gold   { background: #d48d22; color: #fff; }
+.opt-pill.sel-purple { background: #8942c4; color: #fff; }
+.opt-pill.sel-blue   { background: #2678d4; color: #fff; }
+.opt-pill.sel-green  { background: #238f54; color: #fff; }
 
-  /* 牌局内卡牌图片 */
-  .hand-cards { margin-top: 8px; min-height: 70px; }
-  .card-img-wrap { display: inline-block; margin: 2px; border: 2px solid transparent; border-radius: 6px; vertical-align: bottom; }
-  .card-img-wrap.sel { border-color: #fad048; position: relative; top: -8px; }
-  .card-img { width: 40px; height: 58px; border-radius: 4px; display: block; }
-  .mj-img { width: 33px; height: 46px; border-radius: 4px; display: block; }
-  .rmk-img { width: 33px; height: 46px; border-radius: 4px; display: block; }
-  .log-box { background: rgba(6,20,12,0.85); border: 1px solid #2b6143; border-radius: 8px; padding: 7px; height: 90px; overflow-y: auto; font-size: 11px; color: #d8ece0; margin-top: 6px; }
-  .song-item { padding: 8px; border-bottom: 1px solid #3c2d25; font-size: 13px; }
-  .song-item.playing { background: #3b2d23; color: #fad048; font-weight: bold; }
-  .rule-box { display: none; background: rgba(8,26,16,0.95); border: 1px solid #fad048; border-radius: 8px; padding: 8px; margin-top: 6px; font-size: 11.5px; color: #ffecc2; line-height: 1.5; }
+.seat-table { width: 100%; border-collapse: separate; border-spacing: 4px 0; margin: 0 -4px; table-layout: fixed; }
+.seat-card {
+  background: rgba(255,255,255,0.08);
+  border: 1px solid rgba(255,255,255,0.18);
+  border-radius: 9px; padding: 6px 3px; text-align: center;
+  font-size: 10px; vertical-align: top;
+}
+.seat-card.host { border-color: #62e098; background: rgba(36,120,72,0.34); }
+.coin-pill {
+  display: inline-block; padding: 4px 8px; margin-right: 5px;
+  border-radius: 12px; font-size: 11px; font-weight: bold;
+  background: #e2a732; color: #241604;
+}
+
+/* Playing Cards / Tiles */
+.hand-area {
+  background: rgba(0,0,0,0.28);
+  border-radius: 10px; padding: 7px 5px; margin-top: 6px;
+  text-align: center;
+}
+.p-card {
+  display: inline-block; position: relative;
+  width: 38px; height: 54px;
+  margin: 2px 1px; border-radius: 6px;
+  background: #fffdf7; color: #1f1f1f;
+  border: 1px solid #b5a890;
+  vertical-align: bottom; overflow: hidden;
+  transition: -webkit-transform 0.1s;
+}
+.p-card.sel { -webkit-transform: translateY(-10px); border: 2px solid #fad048; box-shadow: 0 3px 8px rgba(0,0,0,0.5); }
+.p-card.red { color: #cc2233; }
+.p-card img { width: 100%; height: 100%; display: block; }
+.p-card-txt { font-size: 12px; font-weight: 800; line-height: 1.15; padding-top: 6px; }
+.mj-tile {
+  display: inline-block; width: 32px; height: 44px;
+  margin: 2px 1px; border-radius: 5px;
+  background: #f9f6ec; color: #193b28;
+  border: 1px solid #96b09f; border-bottom: 3px solid #2e6e4a;
+  font-size: 12px; font-weight: 800; line-height: 40px; text-align: center;
+  vertical-align: bottom; overflow: hidden;
+}
+.mj-tile.hz { color: #cc1f2f; background: #fff4f4; }
+.mj-tile img { width: 100%; height: 100%; display: block; }
+.rmk-tile {
+  display: inline-block; width: 32px; height: 42px;
+  margin: 2px; border-radius: 6px;
+  background: #fdf9ef; border: 1.5px solid #c2b49a;
+  font-size: 14px; font-weight: 800; line-height: 38px; text-align: center;
+  vertical-align: bottom;
+}
+.rmk-tile.sel { -webkit-transform: translateY(-8px); border-color: #fad048; }
+.rmk-r { color: #d62828; }
+.rmk-b { color: #1d63b8; }
+.rmk-y { color: #d48806; }
+.rmk-k { color: #222222; }
+
+.chat-box {
+  height: 170px; overflow-y: auto;
+  background: rgba(0,0,0,0.34); border-radius: 9px;
+  padding: 7px; margin: 7px 0; font-size: 12px;
+}
+.chat-msg { margin-bottom: 6px; line-height: 1.4; }
+.chat-me { color: #8ad4ff; }
+.chat-ai { color: #ffe49c; }
+
+/* Small-screen adaptations: iPhone 4S (320x480) & iPhone 5/5s/SE (320x568) */
+@media (max-width: 340px) {
+  .page { padding: 5px 6px 12px 6px; }
+  .top-pill { padding: 5px 8px; font-size: 11px; margin-right: 4px; }
+  .speed-val { font-size: 34px; }
+  .pose-pill { padding: 3px 6px; font-size: 10px; margin-right: 3px; }
+  .pose-status { font-size: 9px; padding: 3px 5px; }
+  .tri-title { font-size: 11px; }
+  .tri-sub { font-size: 9px; }
+  .cr-tab { font-size: 10px; padding: 5px 1px; }
+  .p-card { width: 34px; height: 48px; }
+}
+@media (max-height: 500px) {
+  #stageCanvas { height: 158px; }
+  .card { padding: 7px 9px; margin-bottom: 5px; }
+  .speed-val { font-size: 32px; }
+  .quote-card { padding: 5px 8px; margin-bottom: 5px; }
+  .tri-btn { padding: 7px 3px; }
+}
+@media (min-height: 501px) and (max-height: 580px) {
+  #stageCanvas { height: 184px; }
+}
 </style>
 </head>
 <body>
 
-<div class="star-bg" id="mainScreen">
-  <!-- 顶部横向功能胶囊栏 -->
+<div class="page">
+  <!-- 顶部功能胶囊栏 (已移除舞台模式，新增三语切换) -->
   <div class="top-scroll">
-    <span class="top-pill pill-stage" onclick="openStageMode()">☕ 舞台模式</span>
-    <span class="top-pill pill-music" onclick="openModal('modalMusic')">🎵 音樂</span>
-    <span class="top-pill pill-ai" onclick="openModal('modalAI')">✨ AI茶會</span>
-    <span class="top-pill pill-card" onclick="openCardRoom()">🀄 放課後棋牌室</span>
-    <span class="top-pill pill-party" onclick="openModal('modalParty')">🎉 放課後派對</span>
+    <span class="top-pill pill-music" onclick="playTap();openModal('modalMusic')">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></svg><span data-i18n="top_music">音乐</span>
+    </span>
+    <span class="top-pill pill-ai" onclick="playTap();openModal('modalAI')">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4z"/></svg><span data-i18n="top_ai">AI茶会</span>
+    </span>
+    <span class="top-pill pill-card" onclick="playTap();openCardRoom()">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm6 4v10h2V7h-2zm-3 3v4h8v-4H8z"/></svg><span data-i18n="top_card">放课后棋牌室</span>
+    </span>
+    <span class="top-pill pill-party" onclick="playTap();openModal('modalParty')">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M12 6a2 2 0 1 0-2-2 2 2 0 0 0 2 2zm-7 7h14v7H5v-7zm2-4h10v3H7V9z"/></svg><span data-i18n="top_party">放课后派对</span>
+    </span>
+    <span class="top-pill pill-lang" onclick="playTap();cycleLang()">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm6.93 6h-3.17a15.3 15.3 0 0 0-1.38-3.56A8.03 8.03 0 0 1 18.93 8zM12 4.04A13.1 13.1 0 0 1 13.91 8h-3.82A13.1 13.1 0 0 1 12 4.04zM4.26 14A8.2 8.2 0 0 1 4 12a8.2 8.2 0 0 1 .26-2h3.38a16.5 16.5 0 0 0 0 4zm.81 2h3.17a15.3 15.3 0 0 0 1.38 3.56A8.03 8.03 0 0 1 5.07 16zm3.17-8H5.07a8.03 8.03 0 0 1 4.55-3.56A15.3 15.3 0 0 0 8.24 8zM12 19.96A13.1 13.1 0 0 1 10.09 16h3.82A13.1 13.1 0 0 1 12 19.96zM14.34 14H9.66a14.4 14.4 0 0 1 0-4h4.68a14.4 14.4 0 0 1 0 4zm.04 5.56A15.3 15.3 0 0 0 15.76 16h3.17a8.03 8.03 0 0 1-4.55 3.56zM16.36 14a16.5 16.5 0 0 0 0-4h3.38A8.2 8.2 0 0 1 20 12a8.2 8.2 0 0 1-.26 2z"/></svg><span id="langBadge">简中</span>
+    </span>
   </div>
 
   <!-- 实时车速与状态卡片 -->
-  <div class="hud-card">
-    <div class="hud-top">
-      <div class="hud-left" onclick="toggleSimSpeed()">
-        <div class="speed-row">
-          <span class="speed-num" id="speedVal">0</span><span class="speed-unit">km/h</span>
-        </div>
-        <div class="gps-pill" id="gpsPill">((•)) GPS 訊號正常</div>
+  <div class="card">
+    <table class="speed-table">
+      <tr>
+        <td style="vertical-align:top;">
+          <div onclick="playTap();toggleSimSpeed()">
+            <span class="speed-val" id="speedVal">0</span><span class="speed-unit">km/h</span>
+          </div>
+          <div class="gps-badge" id="gpsStatus" data-i18n="gps_ok">GPS 信号正常</div>
+        </td>
+        <td class="meta-col">
+          <div><svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"/></svg><span data-i18n="lbl_dir">方向</span> <b id="dirVal">--</b></div>
+          <div><svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M18 4l2 16h-4l-1-6h-6l-1 6H4L6 4h12zm-7 4v4h2V8h-2z"/></svg><span data-i18n="lbl_dist">里程</span> <b id="distVal">0.0 km</b></div>
+          <div><svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm1 11H7v-2h4V6h2v7z"/></svg><span data-i18n="lbl_time">时长</span> <b id="timeVal">00:00:00</b></div>
+        </td>
+      </tr>
+    </table>
+    <div class="weather-strip">
+      <div class="weather-text" id="weatherQuote">舒适 22°C · 紬：天气超棒，一起放学后兜风吧！</div>
+      <div class="weather-btn" onclick="playTap();refreshWeatherQuote()">
+        <svg class="ico ico-only" viewBox="0 0 24 24"><path d="M17.65 6.35A7.95 7.95 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.1A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
       </div>
-      <div class="hud-right">
-        <div>🧭 方向 <span class="hud-val" id="headingVal">北 N</span></div>
-        <div>🛣️ 里程 <span class="hud-val" id="distVal">0.0 km</span></div>
-        <div>⏱️ 時長 <span class="hud-val" id="durVal">00:00:00</span></div>
-      </div>
-    </div>
-    <div class="weather-bar">
-      <div class="weather-text" id="weatherLine">☀️ 舒適 22°C &nbsp; 紬：天氣超棒，一起放學後兜風吧！</div>
-      <div class="weather-refresh" onclick="refreshWeatherQuote()">↻</div>
     </div>
   </div>
 
-  <!-- 放课后茶会舞台区 (支持拖拽拉起与放下，1:1 物理一致) -->
-  <div class="stage-box">
+  <!-- 放课后茶会桌面宠物舞台 (修复缺图 + 60FPS 零延迟拖拽) -->
+  <div class="stage-card">
     <div class="pose-bar">
-      <div class="pose-pills">
-        <span class="pose-pill" id="pose_idle" onclick="setPose('idle')">待機</span>
-        <span class="pose-pill" id="pose_walk" onclick="setPose('walk')">散步</span>
-        <span class="pose-pill" id="pose_special" onclick="setPose('special')">招牌動作</span>
-        <span class="pose-pill active" id="pose_tea" onclick="setPose('tea')">喝下午茶</span>
-      </div>
-      <div class="pose-badge-cell">
-        <span class="pose-badge" id="poseStatusBadge">喝下午茶</span>
-      </div>
+      <span class="pose-pill" id="pose_idle" onclick="playTap();setPose('idle')" data-i18n="pose_idle">待机</span>
+      <span class="pose-pill" id="pose_walk" onclick="playTap();setPose('walk')" data-i18n="pose_walk">散步</span>
+      <span class="pose-pill" id="pose_special" onclick="playTap();setPose('special')" data-i18n="pose_special">招牌动作</span>
+      <span class="pose-pill active" id="pose_tea" onclick="playTap();setPose('tea')" data-i18n="pose_tea">喝下午茶</span>
+      <span class="pose-status" id="poseStatusBadge" data-i18n="pose_tea">喝下午茶</span>
     </div>
-    <div class="stage-canvas-wrap">
-      <canvas id="stageCanvas" width="340" height="174"></canvas>
-    </div>
+    <canvas id="stageCanvas" width="320" height="192"></canvas>
   </div>
 
   <!-- 台词白底横幅 -->
   <div class="quote-card">
-    <div class="quote-head">
-      <div class="quote-who" id="quoteWho">放學後茶會 (HTT 五人全員同台)</div>
+    <div class="quote-top">
+      <div class="quote-who" id="quoteWho">放课后茶会 (HTT 五人全员同台)</div>
       <div class="quote-reset-cell">
-        <span class="quote-reset" onclick="resetPositions()">位置歸位</span>
+        <span class="reset-btn" onclick="playTap();resetPositions()" data-i18n="btn_reset">位置归位</span>
       </div>
     </div>
-    <div class="quote-body" id="quoteBody">準備 OK！出發進行～！</div>
+    <div class="quote-text" id="quoteText">准备 OK！按住桌面宠物可直接提起来放回哦~</div>
   </div>
 
   <!-- 五人角色切换胶囊栏 -->
   <div class="char-scroll">
-    <span class="char-pill active" id="cp_all" onclick="selectChar('all')">👥 五人同台</span>
-    <span class="char-pill" id="cp_yui" onclick="selectChar('yui')">👤 平澤唯</span>
-    <span class="char-pill" id="cp_mio" onclick="selectChar('mio')">👤 秋山澪</span>
-    <span class="char-pill" id="cp_ritsu" onclick="selectChar('ritsu')">👤 田井中律</span>
-    <span class="char-pill" id="cp_mugi" onclick="selectChar('mugi')">👤 琴吹紬</span>
-    <span class="char-pill" id="cp_azusa" onclick="selectChar('azusa')">👤 中野梓</span>
+    <span class="char-pill active" id="cp_all" onclick="playTap();selectChar('all')" data-i18n="ch_all">五人同台</span>
+    <span class="char-pill" id="cp_yui" onclick="playTap();selectChar('yui')" data-i18n="ch_yui">平泽唯</span>
+    <span class="char-pill" id="cp_mio" onclick="playTap();selectChar('mio')" data-i18n="ch_mio">秋山澪</span>
+    <span class="char-pill" id="cp_ritsu" onclick="playTap();selectChar('ritsu')" data-i18n="ch_ritsu">田井中律</span>
+    <span class="char-pill" id="cp_mugi" onclick="playTap();selectChar('mugi')" data-i18n="ch_mugi">琴吹紬</span>
+    <span class="char-pill" id="cp_azusa" onclick="playTap();selectChar('azusa')" data-i18n="ch_azusa">中野梓</span>
   </div>
 
   <!-- 三大操作按钮 -->
-  <div class="action-grid">
-    <div class="action-cell">
-      <div class="act-btn act-red" onclick="actionDepart()">
-        <div class="act-icon">🎌</div>
-        <div class="act-title">出發進行</div>
-        <div class="act-sub">點火出發音</div>
-      </div>
-    </div>
-    <div class="action-cell">
-      <div class="act-btn act-purple" onclick="actionBanter()">
-        <div class="act-icon">💬</div>
-        <div class="act-title">雙人相聲</div>
-        <div class="act-sub">多人對話彩蛋</div>
-      </div>
-    </div>
-    <div class="action-cell">
-      <div class="act-btn act-gold" onclick="actionTeaTime()">
-        <div class="act-icon">🍰</div>
-        <div class="act-title">喝下午茶</div>
-        <div class="act-sub">桌寵蛋糕休息</div>
-      </div>
-    </div>
-  </div>
+  <table class="tri-table">
+    <tr>
+      <td class="tri-btn btn-depart" onclick="playTap();actionDepart()">
+        <svg class="ico ico-lg" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87L18.18 22 12 18.56 5.82 22 7 14.14 2 9.27l6.91-1.01z"/></svg>
+        <div class="tri-title" data-i18n="act_depart">出发进行</div>
+        <div class="tri-sub" data-i18n="act_depart_sub">点火出发音</div>
+      </td>
+      <td class="tri-btn btn-banter" onclick="playTap();actionBanter()">
+        <svg class="ico ico-lg" viewBox="0 0 24 24"><path d="M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2z"/></svg>
+        <div class="tri-title" data-i18n="act_banter">双人相声</div>
+        <div class="tri-sub" data-i18n="act_banter_sub">多人对话彩蛋</div>
+      </td>
+      <td class="tri-btn btn-tea" onclick="playTap();actionTeaTime()">
+        <svg class="ico ico-lg" viewBox="0 0 24 24"><path d="M18 8h1a3 3 0 0 1 0 6h-1v2a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8h15zm0 4h1a1 1 0 0 0 0-2h-1v2zM5 3h2v3H5V3zm4 0h2v3H9V3zm4 0h2v3h-2V3z"/></svg>
+        <div class="tri-title" data-i18n="act_tea">喝下午茶</div>
+        <div class="tri-sub" data-i18n="act_tea_sub">桌宠蛋糕休息</div>
+      </td>
+    </tr>
+  </table>
 
-  <!-- 巡航陪伴卡片 (已移除地图导航) -->
-  <div class="cruise-card" id="cruiseCard" onclick="toggleCruise()">
-    <div class="cruise-left">
-      <div class="cruise-title" id="cruiseTitle">▶ 開啟巡航陪伴</div>
-      <div class="cruise-sub" id="cruiseSub">後台保活 · 定時播報（已精簡地圖導航）</div>
-    </div>
-    <div class="cruise-right" onclick="event.stopPropagation()">
-      <select class="cruise-sel" id="cruiseIntervalSel">
-        <option value="5">5m ▾</option>
-        <option value="10" selected>10m ▾</option>
-        <option value="15">15m ▾</option>
-      </select>
-    </div>
-  </div>
-
-  <!-- 出行模式栏 -->
-  <div class="mode-grid">
-    <div class="mode-cell"><div class="mode-pill active" id="tm_drive" onclick="setTravelMode('drive')">🚗 開車</div></div>
-    <div class="mode-cell"><div class="mode-pill" id="tm_bike" onclick="setTravelMode('bike')">🚲 騎車</div></div>
-    <div class="mode-cell"><div class="mode-pill" id="tm_walk" onclick="setTravelMode('walk')">🚶 步行</div></div>
-    <div class="mode-cell"><div class="mode-pill" id="tm_transit" onclick="setTravelMode('transit')">🚇 公交/地鐵</div></div>
-  </div>
-
-  <!-- 底部工具栏 -->
-  <div class="tool-row">
-    <div class="tool-cell-a">
-      <div class="tool-card" onclick="cycleOutfit()">
-        <div class="tool-t">🎓 車標換裝</div>
-        <div class="tool-s" id="outfitLabel">冬季制服</div>
-      </div>
-    </div>
-    <div class="tool-cell-b">
-      <div class="tool-card" onclick="cyclePerspective()">
-        <div class="tool-t">🧭 視角模式</div>
-        <div class="tool-s" id="perspLabel">茶會伴隨視角</div>
-      </div>
-    </div>
-    <div class="tool-cell-c">
-      <div class="bonus-btn" onclick="playBonusVoice()">
-        <div>🎁</div>
-        <div>特典音</div>
-      </div>
-    </div>
-  </div>
+  <!-- 巡航陪伴 + 特典音 (已移除出行模式、车标换装、视角模式) -->
+  <table class="bottom-table">
+    <tr>
+      <td class="cruise-box" id="cruiseBox" onclick="playTap();toggleCruise()">
+        <div style="font-size:12px;font-weight:bold;color:#ffe49c;">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg><span id="cruiseTitle" data-i18n="cruise_off">开启巡航陪伴</span>
+        </div>
+        <div style="font-size:10px;color:#d6cbb5;margin-top:2px;" data-i18n="cruise_sub">后台保活 · 定时轻音语音播报</div>
+      </td>
+      <td class="bonus-box" onclick="playTap();playBonusVoice()">
+        <svg class="ico ico-lg" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05A4.47 4.47 0 0 0 16.5 12z"/></svg>
+        <div style="margin-top:2px;" data-i18n="btn_bonus">特典音</div>
+      </td>
+    </tr>
+  </table>
 
   <!-- 最底部作者与反馈栏 -->
-  <div class="footer-bar" onclick="openModal('modalAbout')">
-    ✨ 製作作者：Tomy &nbsp;·&nbsp; v02/12/2026 &nbsp;·&nbsp; 🐞 BUG反饋
+  <div class="footer-bar">
+    <span data-i18n="footer_author">制作作者：Tomy · iOS 6-9 Legacy v2.10</span> ·
+    <span class="footer-link" onclick="playTap();openModal('modalAbout')" data-i18n="footer_bug">BUG反馈</span>
   </div>
 </div>
 
-<!-- 全屏舞台模式弹窗 -->
-<div class="modal-mask" id="modalStage">
-  <div class="modal-head">
-    <div class="modal-title">☕ 放課後茶會 · 舞台模式</div>
-    <div class="modal-close-cell"><span class="close-pill" onclick="closeStageMode()">退出舞台</span></div>
-  </div>
-  <div class="hud-card" style="text-align:center;">
-    <span class="speed-num" id="stageSpeed" style="font-size:52px;">0</span> <span class="speed-unit">km/h</span>
-    <div style="font-size:11px; color:#cbbba6; margin-top:4px;" id="stageInfoLine">拖動角色可拉起懸空，鬆手後停留在落點互動</div>
-  </div>
-  <div class="stage-box" style="height:260px;">
-    <canvas id="bigStageCanvas" width="340" height="240" style="width:100%; height:240px; display:block; touch-action:none;"></canvas>
-  </div>
-  <div class="quote-card">
-    <div class="quote-body" id="stageQuoteBody">準備 OK！出發進行～！</div>
-  </div>
-</div>
-
-<!-- 音乐曲库弹窗 -->
+<!-- ==================== 音乐曲库与导入弹窗 ==================== -->
 <div class="modal-mask" id="modalMusic">
-  <div class="modal-head">
-    <div class="modal-title">🎵 輕音曲庫 (原聲無損加密包)</div>
-    <div class="modal-close-cell"><span class="close-pill" onclick="closeModal('modalMusic')">⊗ 關閉</span></div>
-  </div>
-  <div class="dark-card">
-    <div style="font-weight:bold; color:#fad048;" id="nowPlaying">尚未播放音樂</div>
-    <div style="font-size:11px; color:#cbbba6; margin:4px 0;" id="musicProgress">00:00 / 00:00</div>
-    <div>
-      <span class="btn-sm" onclick="prevSong()">⏮ 上一首</span>
-      <span class="btn-sm gold" onclick="togglePlay()">⏯ 播放/暫停</span>
-      <span class="btn-sm" onclick="nextSong()">⏭ 下一首</span>
-      <span class="btn-sm" id="loopBtn" onclick="toggleLoopMode()">🔁 順序循環</span>
+  <div class="modal-box">
+    <div class="modal-hdr">
+      <div class="modal-title"><svg class="ico" viewBox="0 0 24 24"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></svg><span data-i18n="m_title">放课后点唱机 · 音乐库</span></div>
+      <div class="modal-right"><span class="close-btn" onclick="playTap();closeModal('modalMusic')" data-i18n="btn_close">关闭</span></div>
     </div>
+
+    <div class="music-now">
+      <div id="musicTitle" style="font-size:12px;font-weight:bold;color:#ffe5a3;">未在播放</div>
+      <div class="music-bar-bg" id="musicBarWrap" onclick="seekMusicClick(event)">
+        <div class="music-bar-fg" id="musicBarFg"></div>
+      </div>
+      <div style="font-size:10px;color:#b8ae9c;display:table;width:100%;">
+        <span id="musicCur" style="display:table-cell;">00:00</span>
+        <span id="musicDur" style="display:table-cell;text-align:right;">00:00</span>
+      </div>
+      <div class="music-ctrls">
+        <span class="m-btn" onclick="playTap();prevSong()" title="上一首">
+          <svg class="ico ico-only" viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+        </span>
+        <span class="m-btn play" onclick="playTap();togglePlay()" id="btnPlayPause" title="播放/暂停">
+          <svg class="ico ico-only" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+        </span>
+        <span class="m-btn" onclick="playTap();nextSong()" title="下一首">
+          <svg class="ico ico-only" viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+        </span>
+        <span class="m-btn" onclick="playTap();toggleLoopMode()" id="btnLoop" title="循环模式">
+          <svg class="ico ico-only" viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg>
+        </span>
+      </div>
+    </div>
+
+    <!-- 现代版同款：音乐导入区 -->
+    <div style="background:rgba(255,255,255,0.06);border-radius:10px;padding:8px;margin-bottom:8px;">
+      <div style="font-size:11px;font-weight:bold;color:#ffd87a;margin-bottom:6px;" data-i18n="m_import_hdr">导入本地 / 系统音乐（与现代端一致）</div>
+      <div style="margin-bottom:6px;">
+        <span class="act-btn blue" style="margin-right:4px;font-size:11px;padding:5px 9px;" onclick="playTap();callNative('pickipodmusic')" data-i18n="m_pick_ipod">从本机音乐库导入</span>
+        <span class="act-btn green" style="font-size:11px;padding:5px 9px;" onclick="playTap();callNative('refreshmusic')" data-i18n="m_scan_dir">刷新本地目录</span>
+      </div>
+      <table style="width:100%;border-collapse:collapse;">
+        <tr>
+          <td><input class="inp" id="musicUrlInp" placeholder="粘贴 MP3/M4A 链接 (http://...)"></td>
+          <td style="width:66px;padding-left:5px;"><span class="act-btn gold" style="width:100%;padding:7px 4px;font-size:11px;" onclick="playTap();importMusicUrl()" data-i18n="m_url_btn">导入</span></td>
+        </tr>
+      </table>
+      <div id="musicImportHint" style="font-size:10px;color:#b9c4cf;margin-top:4px;" data-i18n="m_import_tip">支持 iTunes 文件共享 / Filza 放入 Documents/Music 文件夹，或直接从系统音乐库导出。</div>
+    </div>
+
+    <div id="songList" style="max-height:200px;overflow-y:auto;"></div>
   </div>
-  <div class="dark-card" style="max-height:360px; overflow-y:auto;" id="songListBox">正在載入曲庫...</div>
 </div>
 
-<!-- 云端 AI 茶会弹窗 (无本地模型) -->
+<!-- ==================== 云端 AI 茶会弹窗 ==================== -->
 <div class="modal-mask" id="modalAI">
-  <div class="modal-head">
-    <div class="modal-title">✨ 放課後 AI 茶會 (雲端對話)</div>
-    <div class="modal-close-cell"><span class="close-pill" onclick="closeModal('modalAI')">⊗ 關閉</span></div>
-  </div>
-  <div class="dark-card">
-    <div style="font-size:11px; color:#cbbba6; margin-bottom:6px;">iOS 6–9 懷舊端已移除本地模型，直連雲端大模型（兼容 SiliconFlow / DeepSeek / OpenAI）：</div>
-    <div style="margin-bottom:6px;">
-      <select id="aiProvider" class="cr-input" style="width:45%; display:inline-block;">
-        <option value="siliconflow">SiliconFlow</option>
-        <option value="deepseek">DeepSeek</option>
-        <option value="openai">OpenAI</option>
-      </select>
-      <input id="aiModel" class="cr-input" style="width:52%; display:inline-block;" placeholder="模型名" value="deepseek-ai/DeepSeek-V3">
+  <div class="modal-box">
+    <div class="modal-hdr">
+      <div class="modal-title"><svg class="ico" viewBox="0 0 24 24"><path d="M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4z"/></svg><span data-i18n="ai_title">AI 茶会（云端接口）</span></div>
+      <div class="modal-right"><span class="close-btn" onclick="playTap();closeModal('modalAI')" data-i18n="btn_close">关闭</span></div>
     </div>
-    <input id="aiKey" type="password" class="cr-input" placeholder="輸入 API Key（自動本機保存）" style="margin-bottom:6px;">
-    <div>
-      <span style="font-size:11px; color:#fad048;">對話角色：</span>
-      <select id="aiPersona" class="cr-input" style="width:120px; display:inline-block;">
-        <option value="平澤唯">平澤唯</option>
-        <option value="秋山澪">秋山澪</option>
-        <option value="田井中律">田井中律</option>
-        <option value="琴吹紬">琴吹紬</option>
-        <option value="中野梓">中野梓</option>
+    <div style="font-size:11px;color:#d6ccb8;margin-bottom:6px;">
+      <select class="inp" id="aiProvider" style="width:48%;display:inline-block;">
+        <option value="siliconflow">SiliconFlow (硅基流动)</option>
+        <option value="deepseek">DeepSeek 官方</option>
+        <option value="openai">OpenAI 兼容</option>
       </select>
+      <input class="inp" id="aiModel" style="width:50%;display:inline-block;" value="deepseek-ai/DeepSeek-V3" placeholder="模型名">
     </div>
+    <input class="inp" id="aiKey" type="password" placeholder="输入云端 API Key（自动保存）" style="margin-bottom:6px;">
+    <div class="chat-box" id="aiChatBox">
+      <div class="chat-msg chat-ai">平泽唯：欢迎来到放课后 AI 茶会！想聊什么都可以哦~</div>
+    </div>
+    <table style="width:100%;border-collapse:collapse;">
+      <tr>
+        <td><input class="inp" id="aiPrompt" placeholder="对轻音部成员说点什么..."></td>
+        <td style="width:62px;padding-left:5px;"><span class="act-btn" style="width:100%;padding:7px 4px;" onclick="playTap();sendAIChat()" data-i18n="btn_send">发送</span></td>
+      </tr>
+    </table>
   </div>
-  <div class="dark-card">
-    <div class="log-box" id="aiChatBox" style="height:170px; background:#15110d; border-color:#4d3a2c;">輕音部成員已就座！輸入任何問題開始聊天吧～</div>
-    <div style="margin-top:7px;">
-      <input id="aiInput" class="cr-input" style="width:74%; display:inline-block;" placeholder="和輕音部聊聊...">
-      <span class="btn-sm gold" style="width:23%; text-align:center;" onclick="sendAIChat()">發送</span>
+</div>
+
+<!-- ==================== 放课后棋牌室 (现代端1:1对齐 + QQ金币绑定) ==================== -->
+<div class="modal-mask" id="modalCardRoom">
+  <div class="modal-box cr-modal">
+    <div class="modal-hdr">
+      <div class="modal-title" style="font-size:13px;" data-i18n="cr_title">放课后茶会 · 棋牌室</div>
+      <div class="modal-right">
+        <span class="coin-pill" id="crCoinBtn" onclick="playTap();openQQBindModal()">
+          <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg><span id="crCoinText">绑定QQ</span>
+        </span>
+        <span class="close-btn" onclick="playTap();closeCardRoom()" data-i18n="btn_close">关闭</span>
+      </div>
+    </div>
+
+    <!-- 3 游戏切换栏 (320px 单行绝不换行) -->
+    <table class="cr-tabs">
+      <tr>
+        <td class="cr-tab active" id="crtab_0" onclick="playTap();switchCRGame(0)" data-i18n="cr_ddz">斗地主(3人)</td>
+        <td class="cr-tab" id="crtab_1" onclick="playTap();switchCRGame(1)" data-i18n="cr_mj">红中麻将(4人)</td>
+        <td class="cr-tab" id="crtab_2" onclick="playTap();switchCRGame(2)" data-i18n="cr_rmk">拉密牌(2-4人)</td>
+      </tr>
+    </table>
+
+    <!-- 大厅视图 -->
+    <div id="crLobbyView">
+      <div class="cr-banner" id="crBanner">欢迎来到放课后茶会棋牌室！支持面对面 P2P、在线服务器联机与轻音 AI 对局。</div>
+
+      <!-- 联机模式选择 -->
+      <table style="width:100%;border-collapse:separate;border-spacing:4px 0;margin:0 -4px 6px -4px;table-layout:fixed;">
+        <tr>
+          <td class="act-btn" id="btnModeP2P" style="font-size:11px;padding:6px 3px;" onclick="playTap();setConnMode('p2p')" data-i18n="cr_p2p">面对面开房(免流量)</td>
+          <td class="act-btn gray" id="btnModeOnline" style="font-size:11px;padding:6px 3px;" onclick="playTap();setConnMode('online')" data-i18n="cr_online">在线服务器联机</td>
+        </tr>
+      </table>
+      <div id="crConnHint" style="font-size:10px;color:#b8dfc8;margin-bottom:6px;">
+        联机说明：面对面仅限 iOS 7+ 设备直连；与现代 iOS / Android / Switch 跨平台同桌请用【在线服务器联机】。
+      </div>
+
+      <!-- 1. 昵称与角色 (真比例头像，零压缩) -->
+      <div class="cr-sec">
+        <div class="cr-sec-title" data-i18n="cr_sec1">1. 昵称与角色</div>
+        <input class="inp" id="crNick" value="轻音车友" style="margin-bottom:6px;">
+        <table class="cr-char-grid">
+          <tr>
+            <td class="cr-char-cell active" id="crc_0" onclick="playTap();selectCRChar(0)"><img class="cr-avatar" src="sprites/yui.png"><div class="cr-char-name" data-i18n="ch_yui">平泽唯</div></td>
+            <td class="cr-char-cell" id="crc_1" onclick="playTap();selectCRChar(1)"><img class="cr-avatar" src="sprites/mio.png"><div class="cr-char-name" data-i18n="ch_mio">秋山澪</div></td>
+            <td class="cr-char-cell" id="crc_2" onclick="playTap();selectCRChar(2)"><img class="cr-avatar" src="sprites/ritsu.png"><div class="cr-char-name" data-i18n="ch_ritsu">田井中律</div></td>
+            <td class="cr-char-cell" id="crc_3" onclick="playTap();selectCRChar(3)"><img class="cr-avatar" src="sprites/mugi.png"><div class="cr-char-name" data-i18n="ch_mugi">琴吹紬</div></td>
+            <td class="cr-char-cell" id="crc_4" onclick="playTap();selectCRChar(4)"><img class="cr-avatar" src="sprites/azusa.png"><div class="cr-char-name" data-i18n="ch_azusa">中野梓</div></td>
+          </tr>
+        </table>
+      </div>
+
+      <!-- 2. 开房/加入房间 -->
+      <div class="cr-sec">
+        <div class="cr-sec-title" id="crRoomSecTitle" data-i18n="cr_sec2">2. 面对面 / 在线房间</div>
+        <div id="crWsRow" style="display:none;margin-bottom:5px;">
+          <input class="inp" id="crWsUrl" value="wss://azusa.online/ddz" placeholder="wss://azusa.online/ddz">
+        </div>
+        <table style="width:100%;border-collapse:collapse;margin-bottom:6px;">
+          <tr>
+            <td style="width:48px;font-size:11px;color:#cde8d8;" data-i18n="cr_room_code">房号:</td>
+            <td><input class="inp" id="crRoomCode" placeholder="必填(如 8888)"></td>
+          </tr>
+        </table>
+        <table style="width:100%;border-collapse:separate;border-spacing:4px 0;margin:0 -4px;table-layout:fixed;">
+          <tr>
+            <td class="act-btn" style="font-size:11px;padding:7px 3px;" onclick="playTap();crCreateRoom()" data-i18n="cr_create">创建房间(房主)</td>
+            <td class="act-btn green" style="font-size:11px;padding:7px 3px;" onclick="playTap();crJoinRoom()" data-i18n="cr_join">加入房间</td>
+          </tr>
+        </table>
+      </div>
+
+      <!-- 3. 房主规则设置 -->
+      <div class="cr-sec">
+        <div class="cr-sec-title" data-i18n="cr_sec3">3. 房主房间规则设置</div>
+        <div class="opt-row"><span class="opt-lbl" data-i18n="cr_rounds">对局局数:</span>
+          <span class="opt-pill sel-red" onclick="playTap();pickCROpt(this,'rounds',3,'sel-red')">3局</span>
+          <span class="opt-pill" onclick="playTap();pickCROpt(this,'rounds',5,'sel-red')">5局</span>
+          <span class="opt-pill" onclick="playTap();pickCROpt(this,'rounds',10,'sel-red')">10局</span>
+        </div>
+        <div class="opt-row"><span class="opt-lbl" data-i18n="cr_base">每局底分:</span>
+          <span class="opt-pill" onclick="playTap();pickCROpt(this,'base',50,'sel-gold')">50分</span>
+          <span class="opt-pill sel-gold" onclick="playTap();pickCROpt(this,'base',100,'sel-gold')">100分</span>
+          <span class="opt-pill" onclick="playTap();pickCROpt(this,'base',200,'sel-gold')">200分</span>
+        </div>
+        <div class="opt-row"><span class="opt-lbl" data-i18n="cr_cap">倍数封顶:</span>
+          <span class="opt-pill" onclick="playTap();pickCROpt(this,'cap',16,'sel-purple')">16倍</span>
+          <span class="opt-pill sel-purple" onclick="playTap();pickCROpt(this,'cap',32,'sel-purple')">32倍</span>
+          <span class="opt-pill" onclick="playTap();pickCROpt(this,'cap',64,'sel-purple')">64倍</span>
+        </div>
+        <div class="opt-row"><span class="opt-lbl" data-i18n="cr_timer">出牌限时:</span>
+          <span class="opt-pill" onclick="playTap();pickCROpt(this,'timer',15,'sel-blue')">15秒</span>
+          <span class="opt-pill sel-blue" onclick="playTap();pickCROpt(this,'timer',25,'sel-blue')">25秒</span>
+          <span class="opt-pill" onclick="playTap();pickCROpt(this,'timer',0,'sel-blue')">不限时</span>
+        </div>
+        <div class="opt-row"><span class="opt-lbl" data-i18n="cr_assist">辅助与AI:</span>
+          <span class="opt-pill sel-green" id="crTrackerBtn" onclick="playTap();toggleCRTracker()">记牌器: 开</span>
+          <span class="opt-pill sel-gold" onclick="playTap();pickCROpt(this,'ai','std','sel-gold')">标准AI</span>
+          <span class="opt-pill" onclick="playTap();pickCROpt(this,'ai','pro','sel-gold')">大师AI</span>
+        </div>
+      </div>
+
+      <!-- 4. 当前牌桌座位预览 -->
+      <div class="cr-sec">
+        <div class="cr-sec-title" data-i18n="cr_sec4">4. 当前牌桌座位预览（空位由轻音AI自动补位）</div>
+        <div id="crSeats"></div>
+      </div>
+
+      <div class="act-btn" style="width:100%;padding:10px;font-size:13px;" onclick="playTap();startSelectedCardGame()" data-i18n="cr_start_now">立即开始牌局</div>
+    </div>
+
+    <!-- 牌局内视图 (与现代端对齐：房号/局数/底分/倒计时/对手真比例头像/记牌器/K-ON牌面) -->
+    <div id="crTableView" style="display:none;">
+      <div style="display:table;width:100%;margin-bottom:6px;background:rgba(0,0,0,0.34);padding:6px 8px;border-radius:9px;">
+        <div style="display:table-cell;font-size:11px;color:#fad048;font-weight:bold;vertical-align:middle;" id="crTableMeta">房号: 单机 · 第1/3局</div>
+        <div style="display:table-cell;text-align:right;vertical-align:middle;">
+          <span class="act-btn gray" style="padding:3px 7px;font-size:10px;margin-right:4px;" onclick="playTap();toggleGameRule()" data-i18n="cr_rules">规则</span>
+          <span class="act-btn" style="padding:3px 7px;font-size:10px;" onclick="playTap();backToCRLobby()" data-i18n="cr_back">返回大厅</span>
+        </div>
+      </div>
+      <div id="crRuleBox" style="display:none;background:rgba(0,0,0,0.45);border-radius:8px;padding:7px;font-size:11px;color:#dff2e6;margin-bottom:6px;line-height:1.45;"></div>
+      <div id="crOpponents" style="margin-bottom:6px;"></div>
+
+      <!-- 斗地主桌面 -->
+      <div id="gameDDZ" style="display:none;">
+        <div class="cr-banner">
+          <div id="ddzStatus" style="font-weight:bold;">斗地主进行中</div>
+          <div id="ddzLast" style="color:#dff0e5;margin-top:3px;">桌面：等待出牌</div>
+          <div id="ddzTracker" style="color:#9ee8be;margin-top:3px;font-size:10px;"></div>
+        </div>
+        <div class="hand-area" id="ddzHand"></div>
+        <table style="width:100%;border-collapse:separate;border-spacing:4px 0;margin:6px -4px 0 -4px;table-layout:fixed;">
+          <tr>
+            <td class="act-btn gray" style="padding:7px 2px;font-size:11px;" onclick="playTap();ddzPass()" data-i18n="ddz_pass">不出</td>
+            <td class="act-btn blue" style="padding:7px 2px;font-size:11px;" onclick="playTap();ddzHint()" data-i18n="ddz_hint">提示</td>
+            <td class="act-btn" style="padding:7px 2px;font-size:11px;" onclick="playTap();ddzPlaySelected()" data-i18n="ddz_play">出牌</td>
+            <td class="act-btn gold" style="padding:7px 2px;font-size:11px;" onclick="playTap();ddzStart()" data-i18n="btn_redealing">重开</td>
+          </tr>
+        </table>
+      </div>
+
+      <!-- 红中麻将桌面 -->
+      <div id="gameMJ" style="display:none;">
+        <div class="cr-banner">
+          <div id="mjStatus" style="font-weight:bold;">广东红中麻将（4张红中为万能赖子）</div>
+          <div id="mjDiscard" style="margin-top:4px;color:#dff0e5;"></div>
+        </div>
+        <div class="hand-area" id="mjHand"></div>
+        <table style="width:100%;border-collapse:separate;border-spacing:4px 0;margin:6px -4px 0 -4px;table-layout:fixed;">
+          <tr>
+            <td class="act-btn blue" style="padding:7px 2px;font-size:11px;" onclick="playTap();mjDraw()" data-i18n="mj_draw">摸牌</td>
+            <td class="act-btn" style="padding:7px 2px;font-size:11px;" onclick="playTap();mjCheckHu()" data-i18n="mj_hu">自摸胡牌</td>
+            <td class="act-btn gold" style="padding:7px 2px;font-size:11px;" onclick="playTap();mjStart()" data-i18n="btn_redealing">重开</td>
+          </tr>
+        </table>
+      </div>
+
+      <!-- 拉密牌桌面 -->
+      <div id="gameRMK" style="display:none;">
+        <div class="cr-banner">
+          <div id="rmkStatus" style="font-weight:bold;">拉密数字牌（破冰需 >= 30 点）</div>
+          <div id="rmkPool" style="margin-top:5px;"></div>
+        </div>
+        <div class="hand-area" id="rmkHand"></div>
+        <table style="width:100%;border-collapse:separate;border-spacing:4px 0;margin:6px -4px 0 -4px;table-layout:fixed;">
+          <tr>
+            <td class="act-btn" style="padding:7px 2px;font-size:11px;" onclick="playTap();rmkMeld()" data-i18n="rmk_meld">出牌组</td>
+            <td class="act-btn blue" style="padding:7px 2px;font-size:11px;" onclick="playTap();rmkDraw()" data-i18n="rmk_draw">摸牌</td>
+            <td class="act-btn gold" style="padding:7px 2px;font-size:11px;" onclick="playTap();rmkStart()" data-i18n="btn_redealing">重开</td>
+          </tr>
+        </table>
+      </div>
     </div>
   </div>
 </div>
 
-<!-- 1:1 放課後棋牌室弹窗 -->
-<div class="modal-mask cardroom-mask" id="modalCardRoom">
-  <div class="cr-topbar">
-    <div class="cr-top-title">放課後茶會 · 放課後棋牌室</div>
-    <div class="cr-top-right">
-      <span class="coin-pill" id="crCoins">🪙 184</span>
-      <span class="close-pill" onclick="closeCardRoom()">⊗ 關閉</span>
+<!-- ==================== QQ 群金币绑定弹窗 ==================== -->
+<div class="modal-mask" id="modalQQBind">
+  <div class="modal-box">
+    <div class="modal-hdr">
+      <div class="modal-title" data-i18n="qq_title">QQ 群金币绑定（同步现代端与群机器人）</div>
+      <div class="modal-right"><span class="close-btn" onclick="playTap();closeModal('modalQQBind')" data-i18n="btn_close">关闭</span></div>
     </div>
-  </div>
-
-  <!-- 1:1 棋牌大厅视图 -->
-  <div id="crLobbyView">
-    <div class="cr-tabs">
-      <div class="cr-tab-cell"><div class="cr-tab active" id="crtab_0" onclick="switchCRGame(0)">🃏 鬥地主 (3人)</div></div>
-      <div class="cr-tab-cell"><div class="cr-tab" id="crtab_1" onclick="switchCRGame(1)">🀄 紅中麻雀 (4人)</div></div>
-      <div class="cr-tab-cell"><div class="cr-tab" id="crtab_2" onclick="switchCRGame(2)">🃏 拉密牌 (2-4人)</div></div>
+    <div id="qqStatusBox" style="background:rgba(250,208,72,0.14);border:1px solid rgba(250,208,72,0.4);border-radius:9px;padding:8px;font-size:11px;color:#ffe291;margin-bottom:8px;">
+      未绑定 QQ 账号（绑定后与 QQ 群 186613694 机器人金币互通，并可进入在线联机房）
     </div>
-
-    <div class="cr-banner" id="crWelcomeBanner">✨ 歡迎來到放課後茶會鬥地主！可面對面建房聯機或與輕音少女 AI 對局</div>
-
-    <div class="cr-conn-row">
-      <div class="cr-conn-cell"><div class="cr-conn-btn active" id="connBtnP2P" onclick="setConnMode('p2p')">((•)) 面對面開房聯機 (免流量)</div></div>
-      <div class="cr-conn-cell"><div class="cr-conn-btn" id="connBtnOnline" onclick="setConnMode('online')">☁️ 在線伺服器聯機</div></div>
+    <div id="qqBindForm">
+      <table style="width:100%;border-collapse:collapse;margin-bottom:6px;">
+        <tr>
+          <td><input class="inp" id="qqNumInp" placeholder="输入 QQ 号"></td>
+          <td style="width:94px;padding-left:5px;"><span class="act-btn blue" style="width:100%;padding:7px 4px;font-size:11px;" onclick="playTap();qqSendCode()" data-i18n="qq_send">发送验证码</span></td>
+        </tr>
+      </table>
+      <table style="width:100%;border-collapse:collapse;margin-bottom:8px;">
+        <tr>
+          <td><input class="inp" id="qqCodeInp" placeholder="输入群机器人私聊验证码"></td>
+          <td style="width:94px;padding-left:5px;"><span class="act-btn green" style="width:100%;padding:7px 4px;font-size:11px;" onclick="playTap();qqVerify()" data-i18n="qq_verify">验证并绑定</span></td>
+        </tr>
+      </table>
     </div>
-
-    <div class="cr-tip" id="crConnTip">💡 聯機說明：面對面 (免流量) 僅限 iOS 7–9 / 新版 iPhone 直連；與 Android / Switch / iOS 6 跨平台同桌請用【在線伺服器聯機】。</div>
-
-    <!-- 1. 暱稱與角色 -->
-    <div class="cr-sec">
-      <div class="cr-sec-title">1. 暱稱與角色</div>
-      <input id="crNick" class="cr-input" value="輕音車友" onchange="renderCRSeats()">
-      <div class="cr-char-grid">
-        <div class="cr-char-cell"><div class="cr-char-card active" id="crc_0" onclick="selectCRChar(0)"><img src="sprites/yui.png">平澤唯</div></div>
-        <div class="cr-char-cell"><div class="cr-char-card" id="crc_1" onclick="selectCRChar(1)"><img src="sprites/mio.png">秋山澪</div></div>
-        <div class="cr-char-cell"><div class="cr-char-card" id="crc_2" onclick="selectCRChar(2)"><img src="sprites/ritsu.png">田井中律</div></div>
-        <div class="cr-char-cell"><div class="cr-char-card" id="crc_3" onclick="selectCRChar(3)"><img src="sprites/mugi.png">琴吹紬</div></div>
-        <div class="cr-char-cell"><div class="cr-char-card" id="crc_4" onclick="selectCRChar(4)"><img src="sprites/azusa.png">中野梓</div></div>
-      </div>
+    <div style="margin-bottom:8px;font-size:11px;">
+      <span style="color:#d6ccb8;" data-i18n="qq_ante">每局底注金币：</span>
+      <span class="opt-pill" onclick="playTap();setQQAnte(5)">5</span>
+      <span class="opt-pill sel-gold" id="ante_10" onclick="playTap();setQQAnte(10)">10</span>
+      <span class="opt-pill" onclick="playTap();setQQAnte(20)">20</span>
+      <span class="opt-pill" onclick="playTap();setQQAnte(50)">50</span>
+      <span class="opt-pill" onclick="playTap();setQQAnte(100)">100</span>
     </div>
-
-    <!-- 2. 开房/加入 -->
-    <div class="cr-sec">
-      <div class="cr-sec-title" id="crSec2Title">2. 面對面開房聯機 (藍牙 + P2P Wi-Fi)</div>
-      <div style="margin-bottom:7px;">
-        <span style="font-size:11.5px; color:#cfe0d5;">房號：</span>
-        <input id="crRoom" class="cr-input" style="width:120px; display:inline-block;" value="8810">
-        <span style="font-size:10.5px; color:#9fc4af; margin-left:4px;" id="crP2PStatus">待命中</span>
-      </div>
-      <div class="cr-conn-row" style="margin-bottom:0;">
-        <div class="cr-conn-cell"><div class="cr-conn-btn active" onclick="crCreateRoom()">🏠 創建房間 (房主)</div></div>
-        <div class="cr-conn-cell"><div class="cr-conn-btn" onclick="crJoinRoom()">((•)) 掃描並加入房間</div></div>
-      </div>
-    </div>
-
-    <!-- 3. 房主规则设置 -->
-    <div class="cr-sec">
-      <div class="cr-sec-title">3. 房主房間規則設置（局數 / 底分 / 封頂 / 倒計時）</div>
-      <div class="cr-opt-row">
-        <div class="cr-opt-lbl">對局局數：</div>
-        <div class="cr-opt-btns">
-          <span class="cr-chip sel-red" onclick="pickCROpt(this,'rounds',3,'sel-red')">3局</span>
-          <span class="cr-chip" onclick="pickCROpt(this,'rounds',5,'sel-red')">5局</span>
-          <span class="cr-chip" onclick="pickCROpt(this,'rounds',10,'sel-red')">10局</span>
-          <span class="cr-chip" onclick="pickCROpt(this,'rounds',99,'sel-red')">無限局</span>
-        </div>
-      </div>
-      <div class="cr-opt-row">
-        <div class="cr-opt-lbl">每局底分：</div>
-        <div class="cr-opt-btns">
-          <span class="cr-chip" onclick="pickCROpt(this,'base',50,'sel-gold')">50分</span>
-          <span class="cr-chip sel-gold" onclick="pickCROpt(this,'base',100,'sel-gold')">100分</span>
-          <span class="cr-chip" onclick="pickCROpt(this,'base',200,'sel-gold')">200分</span>
-          <span class="cr-chip" onclick="pickCROpt(this,'base',500,'sel-gold')">500分</span>
-        </div>
-      </div>
-      <div class="cr-opt-row">
-        <div class="cr-opt-lbl">倍數封頂：</div>
-        <div class="cr-opt-btns">
-          <span class="cr-chip" onclick="pickCROpt(this,'cap',16,'sel-purple')">16倍</span>
-          <span class="cr-chip sel-purple" onclick="pickCROpt(this,'cap',32,'sel-purple')">32倍</span>
-          <span class="cr-chip" onclick="pickCROpt(this,'cap',64,'sel-purple')">64倍</span>
-          <span class="cr-chip" onclick="pickCROpt(this,'cap',999,'sel-purple')">不封頂</span>
-        </div>
-      </div>
-      <div class="cr-opt-row">
-        <div class="cr-opt-lbl">出牌限時：</div>
-        <div class="cr-opt-btns">
-          <span class="cr-chip" onclick="pickCROpt(this,'timer',15,'sel-blue')">15秒</span>
-          <span class="cr-chip sel-blue" onclick="pickCROpt(this,'timer',25,'sel-blue')">25秒</span>
-          <span class="cr-chip" onclick="pickCROpt(this,'timer',30,'sel-blue')">30秒</span>
-          <span class="cr-chip" onclick="pickCROpt(this,'timer',0,'sel-blue')">不限時</span>
-        </div>
-      </div>
-      <div class="cr-opt-row" style="margin-bottom:0;">
-        <div class="cr-opt-lbl">輔助與 AI：</div>
-        <div class="cr-opt-btns">
-          <span class="cr-chip sel-green" id="crTrackerChip" onclick="toggleCRTracker()">✓ 記牌器</span>
-          <span class="cr-chip" onclick="pickCROpt(this,'ai',0,'sel-gold')">休閒 AI</span>
-          <span class="cr-chip sel-gold" onclick="pickCROpt(this,'ai',1,'sel-gold')">標準 AI</span>
-          <span class="cr-chip" onclick="pickCROpt(this,'ai',2,'sel-gold')">大師 AI</span>
-        </div>
-      </div>
-    </div>
-
-    <!-- 4. 座位预览 -->
-    <div class="cr-sec">
-      <div class="cr-sec-title">4. 當前牌桌座位預覽（1號為房主）</div>
-      <div class="cr-seat-grid" id="crSeatPreview"></div>
-    </div>
-
-    <div class="cr-start-btn" onclick="startSelectedCardGame()">▶ 立即開始牌局</div>
-  </div>
-
-  <!-- 牌局内视图 (共用同一深绿牌桌) -->
-  <div id="crTableView" style="display:none;">
-    <div style="margin-bottom:6px;">
-      <span class="btn-sm" onclick="backToCRLobby()">← 返回大廳</span>
-      <span class="btn-sm gold" onclick="toggleGameRule()">📖 規則說明</span>
-      <span class="btn-sm green" id="crTableTitle" style="float:right;">對局中</span>
-    </div>
-    <div class="rule-box" id="crRuleBox"></div>
-
-    <!-- 斗地主桌面 -->
-    <div id="gameDDZ" style="display:none;">
-      <div class="cr-sec">
-        <div id="ddzStatus" style="color:#fad048; font-weight:bold;">對局進行中</div>
-        <div id="ddzLast" style="font-size:12px; color:#dff0e5; margin-top:4px;">桌面：等待出牌</div>
-      </div>
-      <div class="cr-sec">
-        <div style="font-size:11px; color:#b8d1c2;">我的輕音手牌（點選牌面）：</div>
-        <div class="hand-cards" id="ddzHand"></div>
-        <div style="margin-top:8px;">
-          <span class="btn-sm gold" onclick="ddzPlaySelected()">出牌</span>
-          <span class="btn-sm" onclick="ddzHint()">提示</span>
-          <span class="btn-sm red" onclick="ddzPass()">不出 / 要不起</span>
-          <span class="btn-sm green" onclick="ddzStart()">重開一局</span>
-        </div>
-      </div>
-      <div class="log-box" id="ddzLog"></div>
-    </div>
-
-    <!-- 红中麻将桌面 -->
-    <div id="gameMJ" style="display:none;">
-      <div class="cr-sec">
-        <div id="mjStatus" style="color:#fad048; font-weight:bold;">廣東紅中麻雀（4張紅中為萬能賴子）</div>
-        <div style="font-size:11px; color:#b8d1c2; margin-top:4px;">棄牌河：</div>
-        <div id="mjDiscard" style="margin-top:4px;"></div>
-      </div>
-      <div class="cr-sec">
-        <div style="font-size:11px; color:#b8d1c2;">我的手牌（點選打出一張）：</div>
-        <div class="hand-cards" id="mjHand"></div>
-        <div style="margin-top:8px;">
-          <span class="btn-sm green" onclick="mjDraw()">摸牌</span>
-          <span class="btn-sm gold" onclick="mjCheckHu()">胡牌判定</span>
-          <span class="btn-sm" onclick="mjStart()">重開一局</span>
-        </div>
-      </div>
-      <div class="log-box" id="mjLog"></div>
-    </div>
-
-    <!-- 拉密牌桌面 -->
-    <div id="gameRMK" style="display:none;">
-      <div class="cr-sec">
-        <div id="rmkStatus" style="color:#fad048; font-weight:bold;">拉密數字牌（破冰需 ≥30 點）</div>
-        <div id="rmkPool" style="margin-top:6px;"></div>
-      </div>
-      <div class="cr-sec">
-        <div style="font-size:11px; color:#b8d1c2;">我的手牌（選中 3 張以上順子或同數不同色）：</div>
-        <div class="hand-cards" id="rmkHand"></div>
-        <div style="margin-top:8px;">
-          <span class="btn-sm gold" onclick="rmkMeld()">出牌組合</span>
-          <span class="btn-sm blue" onclick="rmkDraw()">摸 1 張</span>
-          <span class="btn-sm" onclick="rmkStart()">重開一局</span>
-        </div>
-      </div>
-      <div class="log-box" id="rmkLog"></div>
-    </div>
+    <table style="width:100%;border-collapse:separate;border-spacing:5px 0;margin:0 -5px;table-layout:fixed;">
+      <tr>
+        <td class="act-btn gold" style="font-size:11px;padding:7px 4px;" onclick="playTap();callNative('qqcoinsrefresh')" data-i18n="qq_refresh">刷新群金币</td>
+        <td class="act-btn gray" style="font-size:11px;padding:7px 4px;" onclick="playTap();callNative('qqunbind')" data-i18n="qq_unbind">解除绑定</td>
+      </tr>
+    </table>
   </div>
 </div>
 
-<!-- 放课后派对弹窗 (创意功能，无地图导航) -->
+<!-- ==================== 放课后派对弹窗 ==================== -->
 <div class="modal-mask" id="modalParty">
-  <div class="modal-head">
-    <div class="modal-title">🎉 放課後派對 · 創意互動</div>
-    <div class="modal-close-cell"><span class="close-pill" onclick="closeModal('modalParty')">⊗ 關閉</span></div>
-  </div>
-  <div class="dark-card">
-    <div style="font-weight:bold; color:#fad048; margin-bottom:6px;">🍱 今天吃啥盲盒（放課後隨機推薦）</div>
+  <div class="modal-box">
+    <div class="modal-hdr">
+      <div class="modal-title" data-i18n="party_title">放课后派对 · 吃啥盲盒与问答</div>
+      <div class="modal-right"><span class="close-btn" onclick="playTap();closeModal('modalParty')" data-i18n="btn_close">关闭</span></div>
+    </div>
+    <div style="font-size:12px;font-weight:bold;color:#ffe291;margin-bottom:6px;" data-i18n="party_food_hdr">今天吃什么？放课后茶会盲盒</div>
     <div style="margin-bottom:6px;">
-      <span class="btn-sm gold" onclick="rollFoodBox('全部')">🎲 全部盲盒</span>
-      <span class="btn-sm" onclick="rollFoodBox('日式拉麵')">🍜 日式拉麵</span>
-      <span class="btn-sm" onclick="rollFoodBox('甜點蛋糕')">🍰 甜點蛋糕</span>
-      <span class="btn-sm" onclick="rollFoodBox('燒肉火鍋')">🍲 燒肉火鍋</span>
+      <span class="act-btn" style="padding:5px 8px;font-size:11px;margin:0 4px 4px 0;" onclick="playTap();rollFoodBox('all')" data-i18n="food_all">随机全部</span>
+      <span class="act-btn gold" style="padding:5px 8px;font-size:11px;margin:0 4px 4px 0;" onclick="playTap();rollFoodBox('jp')" data-i18n="food_jp">日式料理</span>
+      <span class="act-btn green" style="padding:5px 8px;font-size:11px;margin:0 4px 4px 0;" onclick="playTap();rollFoodBox('cn')" data-i18n="food_cn">中餐快餐</span>
+      <span class="act-btn blue" style="padding:5px 8px;font-size:11px;margin:0 4px 4px 0;" onclick="playTap();rollFoodBox('tea')" data-i18n="food_tea">下午茶甜点</span>
     </div>
-    <div class="quote-card" style="margin-bottom:0;">
-      <div class="quote-body" id="foodBoxResult">點上方按鈕讓輕音部幫你決定今天吃什麼！</div>
+    <div id="foodResult" style="background:rgba(255,255,255,0.08);border-radius:9px;padding:9px;font-size:12px;color:#fff;margin-bottom:10px;">
+      点击上方分类抽取今天的美食！
     </div>
-  </div>
-  <div class="dark-card">
-    <div style="font-weight:bold; color:#fad048; margin-bottom:6px;">🎸 輕音部冷知識 & 台詞盲盒</div>
-    <div id="triviaText" style="font-size:12.5px; color:#f2e7d8; line-height:1.5; margin-bottom:8px;">「放學後 Tea Time」的團名是阿律在部室喝茶吃蛋糕時靈光一閃定下來的！</div>
-    <span class="btn-sm green" onclick="nextTrivia()">換一條冷知識</span>
-    <span class="btn-sm" onclick="playTipVoice()">🔔 播報提示音</span>
+    <div style="font-size:12px;font-weight:bold;color:#ffe291;margin-bottom:6px;" data-i18n="party_trivia_hdr">轻音部冷知识快问快答</div>
+    <div id="triviaBox" style="background:rgba(255,255,255,0.08);border-radius:9px;padding:9px;font-size:12px;margin-bottom:6px;"></div>
+    <span class="act-btn blue" style="font-size:11px;padding:6px 10px;" onclick="playTap();nextTrivia()" data-i18n="party_next_q">下一题</span>
   </div>
 </div>
 
-<!-- 关于与BUG反馈弹窗 -->
+<!-- ==================== 关于与反馈弹窗 ==================== -->
 <div class="modal-mask" id="modalAbout">
-  <div class="modal-head">
-    <div class="modal-title">🐞 關於與 BUG 反饋</div>
-    <div class="modal-close-cell"><span class="close-pill" onclick="closeModal('modalAbout')">⊗ 關閉</span></div>
-  </div>
-  <div class="dark-card">
-    <div style="font-weight:bold; color:#fad048; font-size:14px; margin-bottom:6px;">HTT-NaviCompanion 懷舊全功能端 (iOS 6–9)</div>
-    <div style="font-size:12px; color:#d8cbb8; line-height:1.6;">
-      <div>• 系統環境：<span id="aboutSys">檢測中...</span></div>
-      <div>• 近場聯機：<span id="aboutP2P">檢測中...</span></div>
-      <div>• 功能範圍：與現代 iOS 端 1:1 界面與互動（桌寵拖拽拉起放下、喝下午茶、曲庫、雲端 AI 茶會、棋牌室三玩法），已精簡地圖導航與本地大模型以確保 iPhone 4S / 5 / 5s 流暢運行。</div>
-      <div style="margin-top:8px; color:#ffe388; font-weight:bold;">QQ 反饋交流群：186613694</div>
+  <div class="modal-box">
+    <div class="modal-hdr">
+      <div class="modal-title" data-i18n="about_title">关于与 BUG 反馈</div>
+      <div class="modal-right"><span class="close-btn" onclick="playTap();closeModal('modalAbout')" data-i18n="btn_close">关闭</span></div>
+    </div>
+    <div style="font-size:12px;line-height:1.65;color:#e8dec8;">
+      <div><b>HTT-NaviCompanion iOS 6-9 Legacy v2.10</b></div>
+      <div>制作作者：Tomy</div>
+      <div>QQ 反馈与金币同步群：<b>186613694</b></div>
+      <div id="sysInfoLine" style="color:#8ad4ff;margin-top:4px;">系统检测中...</div>
     </div>
   </div>
 </div>
 
 <script>
-// ================= ES5 全局状态 (完全兼容 iOS 6.0 - 9.3.6 UIWebView) =================
-var sysCfg = { p2pSupported: false, iosVersion: '6.0', key: '', provider: 'siliconflow', model: 'deepseek-ai/DeepSeek-V3' };
-var currentChar = 'all';
-var currentPose = 'tea'; // 'idle' | 'walk' | 'special' | 'tea'
-var currentTravelMode = 'drive';
-var outfitNames = ['冬季制服', '夏季制服', '女僕裝', '放課後T恤', '玩偶裝', '豚醬車標'];
-var outfitIdx = 0;
-var perspNames = ['茶會伴隨視角', '舞台特寫視角', '全屏居中視角'];
-var perspIdx = 0;
-
-var isCruiseRunning = false;
-var cruiseSec = 0;
-var cruiseTripKm = 0.0;
-var cruiseTimerId = null;
-var simSpeedActive = false;
-var lastLat = null, lastLon = null;
-
-var songs = [];
-var curSongIdx = -1;
-var isPaused = false;
-var loopMode = 0;
-
-// 金币持久化
-var playerCoins = 184;
+// ==================== 1. 三语国际化字典 (ES5) ====================
+var CUR_LANG = 'zhHans';
 try {
-  var savedC = localStorage.getItem('htt_coins');
-  if (savedC && !isNaN(parseInt(savedC, 10))) playerCoins = parseInt(savedC, 10);
+  var savedLang = localStorage.getItem('htt_lang');
+  if (savedLang === 'zhHans' || savedLang === 'zhHant' || savedLang === 'en') CUR_LANG = savedLang;
 } catch (e) {}
 
-function saveCoins(delta) {
-  playerCoins = Math.max(0, playerCoins + delta);
-  try { localStorage.setItem('htt_coins', String(playerCoins)); } catch (e) {}
-  var el = document.getElementById('crCoins');
-  if (el) el.innerHTML = '🪙 ' + playerCoins;
-}
-
-// 角色元数据 (与现代端一致)
-var CHARS = {
-  yui:   { id: 1, name: '平澤唯',   color: '#e63946', sheet: 'yui01',     cake: 'yui00',     fw: 96,  fh: 96, fallback: 'sprites/yui.png' },
-  mio:   { id: 2, name: '秋山澪',   color: '#2575fc', sheet: 'mio01',     cake: 'mio00',     fw: 96,  fh: 96, fallback: 'sprites/mio.png' },
-  ritsu: { id: 3, name: '田井中律', color: '#f39c12', sheet: 'ritsu01',   cake: 'ritsu00',   fw: 96,  fh: 96, fallback: 'sprites/ritsu.png' },
-  mugi:  { id: 4, name: '琴吹紬',   color: '#e85d9e', sheet: 'tsumugi01', cake: 'tsumugi00', fw: 112, fh: 96, fallback: 'sprites/mugi.png' },
-  azusa: { id: 5, name: '中野梓',   color: '#2ecc71', sheet: 'azusa01',   cake: 'azusa00',   fw: 112, fh: 96, fallback: 'sprites/azusa.png' }
-};
-var SEATED_ORDER = ['mio', 'ritsu', 'yui', 'mugi', 'azusa'];
-var SEAT_RATIOS  = [0.14, 0.32, 0.50, 0.68, 0.86];
-
-var QUOTES = {
-  all:   ['準備 OK！出發進行～！', '放學後茶會，蛋糕與紅茶準備就緒！', '五人全員集合，今天也要元氣滿滿哦！'],
-  yui:   ['平澤唯：吉他「吉太」狀態滿分，我們出發吧！', '平澤唯：好想吃小紬帶來的草莓蛋糕呀～'],
-  mio:   ['秋山澪：請保持安全車距，不要突然嚇我一跳！', '秋山澪：貝斯手要冷靜穩重地看好前方哦。'],
-  ritsu: ['田井中律：部長下令！今天節奏交給我來打拍子！', '田井中律：哈哈，大家一起兜風最棒了！'],
-  mugi:  ['琴吹紬：天氣超棒，我帶了大吉嶺紅茶和點心哦～', '琴吹紬：大家都坐好啦，喝杯茶休息一下吧！'],
-  azusa: ['中野梓：前輩們不要只顧著喝茶，也要專心注意安全呀！', '中野梓：哼、才沒有很期待一起出去玩呢…！']
-};
-
-function callNative(path) {
-  var iframe = document.createElement('iframe');
-  iframe.style.display = 'none';
-  iframe.src = 'httlegacy://' + path;
-  document.body.appendChild(iframe);
-  setTimeout(function() { if (iframe.parentNode) iframe.parentNode.removeChild(iframe); }, 80);
-}
-
-// ================= 精灵图预加载与 1:1 桌宠拖拽物理引擎 =================
-var imgCache = {};
-var SPRITE_FILES = [
-  'desk00', 'desk01', 'yui00', 'mio00', 'ritsu00', 'tsumugi00', 'azusa00',
-  'yui01', 'mio01', 'ritsu01', 'tsumugi01', 'azusa01',
-  'yui', 'mio', 'ritsu', 'mugi', 'azusa', 'tea_party'
-];
-for (var si = 0; si < SPRITE_FILES.length; si++) {
-  (function(key) {
-    var im = new Image();
-    im.onload = function() { imgCache[key] = im; };
-    im.src = 'sprites/' + key + '.png';
-  })(SPRITE_FILES[si]);
-}
-
-var animTick = 0;
-var unseatedMap = {}; // charKey -> { x, y, pose, dir }
-var singlePos = { x: 0, y: 0 };
-var dragState = null; // { charKey, startX, startY, curX, curY, moved, fromSeatIdx }
-
-function getStageTargetCanvas() {
-  var m = document.getElementById('modalStage');
-  if (m && m.className.indexOf('open') >= 0) return document.getElementById('bigStageCanvas');
-  return document.getElementById('stageCanvas');
-}
-
-function getSliceCoords(charKey, pose, tick) {
-  var fw = (charKey === 'mugi' || charKey === 'azusa') ? 112 : 96;
-  var fh = 96;
-  var row = 0, col = 0;
-  if (pose === 'idle') {
-    row = 0; col = Math.floor(tick / 2) % 4;
-  } else if (pose === 'walkLeft') {
-    row = 1; col = tick % 6;
-  } else if (pose === 'walkRight' || pose === 'walk') {
-    row = 2; col = tick % 6;
-  } else if (pose === 'grabbed') {
-    row = 4;
-    var maxC = (charKey === 'mio') ? 1 : ((charKey === 'azusa') ? 2 : 4);
-    col = tick % maxC;
-  } else { // special
-    if (charKey === 'yui') { row = 6; col = tick % 6; }
-    else if (charKey === 'mio') { row = 3; col = tick % 2; }
-    else if (charKey === 'ritsu') { row = 5; col = tick % 4; }
-    else if (charKey === 'mugi') { row = 5; col = tick % 6; }
-    else { row = 5; col = tick % 3; }
+var I18N = {
+  zhHans: {
+    lang_badge: '简中',
+    top_music: '音乐', top_ai: 'AI茶会', top_card: '放课后棋牌室', top_party: '放课后派对',
+    gps_ok: 'GPS 信号正常', lbl_dir: '方向', lbl_dist: '里程', lbl_time: '时长',
+    pose_idle: '待机', pose_walk: '散步', pose_special: '招牌动作', pose_tea: '喝下午茶', pose_grab: '提起挣扎',
+    btn_reset: '位置归位', btn_close: '关闭', btn_send: '发送', btn_redealing: '重开',
+    ch_all: '五人同台', ch_yui: '平泽唯', ch_mio: '秋山澪', ch_ritsu: '田井中律', ch_mugi: '琴吹紬', ch_azusa: '中野梓',
+    act_depart: '出发进行', act_depart_sub: '点火出发音',
+    act_banter: '双人相声', act_banter_sub: '多人对话彩蛋',
+    act_tea: '喝下午茶', act_tea_sub: '桌宠蛋糕休息',
+    cruise_off: '开启巡航陪伴', cruise_on: '巡航陪伴中（点击关闭）', cruise_sub: '后台保活 · 定时轻音语音播报',
+    btn_bonus: '特典音',
+    footer_author: '制作作者：Tomy · iOS 6-9 Legacy v2.10', footer_bug: 'BUG反馈',
+    m_title: '放课后点唱机 · 音乐库', m_import_hdr: '导入本地 / 系统音乐（与现代端一致）',
+    m_pick_ipod: '从本机音乐库导入', m_scan_dir: '刷新本地目录', m_url_btn: '导入',
+    m_import_tip: '支持 iTunes 文件共享 / Filza 放入 Documents/Music 文件夹，或直接从系统音乐库导出。',
+    ai_title: 'AI 茶会（云端接口）',
+    cr_title: '放课后茶会 · 棋牌室', cr_ddz: '斗地主(3人)', cr_mj: '红中麻将(4人)', cr_rmk: '拉密牌(2-4人)',
+    cr_p2p: '面对面开房(免流量)', cr_online: '在线服务器联机',
+    cr_sec1: '1. 昵称与角色', cr_sec2: '2. 面对面 / 在线房间', cr_room_code: '房号:',
+    cr_create: '创建房间(房主)', cr_join: '加入房间', cr_sec3: '3. 房主房间规则设置',
+    cr_rounds: '对局局数:', cr_base: '每局底分:', cr_cap: '倍数封顶:', cr_timer: '出牌限时:', cr_assist: '辅助与AI:',
+    cr_sec4: '4. 当前牌桌座位预览（空位由轻音AI自动补位）', cr_start_now: '立即开始牌局',
+    cr_rules: '规则', cr_back: '返回大厅',
+    ddz_pass: '不出', ddz_hint: '提示', ddz_play: '出牌', mj_draw: '摸牌', mj_hu: '自摸胡牌', rmk_meld: '出牌组', rmk_draw: '摸牌',
+    qq_title: 'QQ 群金币绑定（同步现代端与群机器人）', qq_send: '发送验证码', qq_verify: '验证并绑定',
+    qq_ante: '每局底注金币：', qq_refresh: '刷新群金币', qq_unbind: '解除绑定', qq_bind_short: '绑定QQ',
+    party_title: '放课后派对 · 吃啥盲盒与问答', party_food_hdr: '今天吃什么？放课后茶会盲盒',
+    food_all: '随机全部', food_jp: '日式料理', food_cn: '中餐快餐', food_tea: '下午茶甜点',
+    party_trivia_hdr: '轻音部冷知识快问快答', party_next_q: '下一题', about_title: '关于与 BUG 反馈'
+  },
+  zhHant: {
+    lang_badge: '繁中',
+    top_music: '音樂', top_ai: 'AI茶會', top_card: '放課後棋牌室', top_party: '放課後派對',
+    gps_ok: 'GPS 訊號正常', lbl_dir: '方向', lbl_dist: '里程', lbl_time: '時長',
+    pose_idle: '待機', pose_walk: '散步', pose_special: '招牌動作', pose_tea: '喝下午茶', pose_grab: '提起掙扎',
+    btn_reset: '位置歸位', btn_close: '關閉', btn_send: '發送', btn_redealing: '重開',
+    ch_all: '五人同台', ch_yui: '平澤唯', ch_mio: '秋山澪', ch_ritsu: '田井中律', ch_mugi: '琴吹紬', ch_azusa: '中野梓',
+    act_depart: '出發進行', act_depart_sub: '點火出發音',
+    act_banter: '雙人相聲', act_banter_sub: '多人對話彩蛋',
+    act_tea: '喝下午茶', act_tea_sub: '桌寵蛋糕休息',
+    cruise_off: '開啟巡航陪伴', cruise_on: '巡航陪伴中（點擊關閉）', cruise_sub: '後台保活 · 定時輕音語音播報',
+    btn_bonus: '特典音',
+    footer_author: '製作作者：Tomy · iOS 6-9 Legacy v2.10', footer_bug: 'BUG反饋',
+    m_title: '放課後點唱機 · 音樂庫', m_import_hdr: '匯入本機 / 系統音樂（與現代端一致）',
+    m_pick_ipod: '從本機音樂庫匯入', m_scan_dir: '重新整理目錄', m_url_btn: '匯入',
+    m_import_tip: '支援 iTunes 檔案共享 / Filza 放入 Documents/Music，或直接從系統音樂庫匯出。',
+    ai_title: 'AI 茶會（雲端介面）',
+    cr_title: '放課後茶會 · 棋牌室', cr_ddz: '鬥地主(3人)', cr_mj: '紅中麻雀(4人)', cr_rmk: '拉密牌(2-4人)',
+    cr_p2p: '面對面開房(免流量)', cr_online: '在線伺服器聯機',
+    cr_sec1: '1. 暱稱與角色', cr_sec2: '2. 面對面 / 在線房間', cr_room_code: '房號:',
+    cr_create: '創建房間(房主)', cr_join: '加入房間', cr_sec3: '3. 房主房間規則設置',
+    cr_rounds: '對局局數:', cr_base: '每局底分:', cr_cap: '倍數封頂:', cr_timer: '出牌限時:', cr_assist: '輔助與AI:',
+    cr_sec4: '4. 當前牌桌座位預覽（空位由輕音AI自動補位）', cr_start_now: '立即開始牌局',
+    cr_rules: '規則', cr_back: '返回大廳',
+    ddz_pass: '不出', ddz_hint: '提示', ddz_play: '出牌', mj_draw: '摸牌', mj_hu: '自摸胡牌', rmk_meld: '出牌組', rmk_draw: '摸牌',
+    qq_title: 'QQ 群金幣綁定（同步現代端與群機器人）', qq_send: '發送驗證碼', qq_verify: '驗證並綁定',
+    qq_ante: '每局底注金幣：', qq_refresh: '刷新群金幣', qq_unbind: '解除綁定', qq_bind_short: '綁定QQ',
+    party_title: '放課後派對 · 吃啥盲盒與問答', party_food_hdr: '今天吃什麼？放課後茶會盲盒',
+    food_all: '隨機全部', food_jp: '日式料理', food_cn: '中餐快餐', food_tea: '下午茶甜點',
+    party_trivia_hdr: '輕音部冷知識快問快答', party_next_q: '下一題', about_title: '關於與 BUG 反饋'
+  },
+  en: {
+    lang_badge: 'EN',
+    top_music: 'Music', top_ai: 'AI Tea', top_card: 'Card Room', top_party: 'Party',
+    gps_ok: 'GPS Ready', lbl_dir: 'Heading', lbl_dist: 'Trip', lbl_time: 'Time',
+    pose_idle: 'Idle', pose_walk: 'Walk', pose_special: 'Signature', pose_tea: 'Tea Time', pose_grab: 'Lifted!',
+    btn_reset: 'Reset Pos', btn_close: 'Close', btn_send: 'Send', btn_redealing: 'Restart',
+    ch_all: 'All 5 HTT', ch_yui: 'Yui', ch_mio: 'Mio', ch_ritsu: 'Ritsu', ch_mugi: 'Mugi', ch_azusa: 'Azusa',
+    act_depart: 'Depart!', act_depart_sub: 'Engine Voice',
+    act_banter: 'Banter', act_banter_sub: 'Duo Dialogue',
+    act_tea: 'Tea Time', act_tea_sub: 'Cake Break',
+    cruise_off: 'Start Cruise Mode', cruise_on: 'Cruising (Tap to Stop)', cruise_sub: 'Background Audio · Timed Voice',
+    btn_bonus: 'Bonus',
+    footer_author: 'Author: Tomy · iOS 6-9 Legacy v2.10', footer_bug: 'Feedback',
+    m_title: 'HTT Jukebox · Music Library', m_import_hdr: 'Import Local / iPod Music',
+    m_pick_ipod: 'Import from iPod', m_scan_dir: 'Rescan Folder', m_url_btn: 'Import',
+    m_import_tip: 'Drop MP3/M4A via iTunes File Sharing or Filza into Documents/Music, or pick from iPod.',
+    ai_title: 'AI Tea Party (Cloud API)',
+    cr_title: 'HTT After-School Card Room', cr_ddz: 'Doudizhu(3P)', cr_mj: 'Mahjong(4P)', cr_rmk: 'Rummi(2-4P)',
+    cr_p2p: 'Face-to-Face P2P', cr_online: 'Online Server',
+    cr_sec1: '1. Nickname & Character', cr_sec2: '2. Create / Join Room', cr_room_code: 'Room:',
+    cr_create: 'Create (Host)', cr_join: 'Join Room', cr_sec3: '3. Host Room Rules',
+    cr_rounds: 'Rounds:', cr_base: 'Base:', cr_cap: 'Cap:', cr_timer: 'Timer:', cr_assist: 'Assist:',
+    cr_sec4: '4. Table Seats (AI fills empty seats)', cr_start_now: 'Start Game Now',
+    cr_rules: 'Rules', cr_back: 'Lobby',
+    ddz_pass: 'Pass', ddz_hint: 'Hint', ddz_play: 'Play', mj_draw: 'Draw', mj_hu: 'Win (Hu)', rmk_meld: 'Meld', rmk_draw: 'Draw',
+    qq_title: 'QQ Group Coins Binding', qq_send: 'Send Code', qq_verify: 'Verify & Bind',
+    qq_ante: 'Ante Coins:', qq_refresh: 'Sync Coins', qq_unbind: 'Unbind', qq_bind_short: 'Bind QQ',
+    party_title: 'After-School Party · Food & Trivia', party_food_hdr: 'What to Eat? HTT Blind Box',
+    food_all: 'Random', food_jp: 'Japanese', food_cn: 'Chinese', food_tea: 'Tea & Cake',
+    party_trivia_hdr: 'K-ON! Quick Trivia', party_next_q: 'Next Question', about_title: 'About & Feedback'
   }
-  return { sx: col * fw, sy: row * fh, sw: fw, sh: fh };
+};
+
+function tr(key) {
+  var d = I18N[CUR_LANG] || I18N.zhHans;
+  return d[key] || I18N.zhHans[key] || key;
 }
+
+function applyLang() {
+  var nodes = document.querySelectorAll('[data-i18n]');
+  for (var i = 0; i < nodes.length; i++) {
+    var k = nodes[i].getAttribute('data-i18n');
+    if (k) nodes[i].innerHTML = tr(k);
+  }
+  document.getElementById('langBadge').innerHTML = tr('lang_badge');
+  updatePoseBadge();
+  updateQQCoinUI();
+  renderCRSeats();
+}
+
+function cycleLang() {
+  if (CUR_LANG === 'zhHans') CUR_LANG = 'zhHant';
+  else if (CUR_LANG === 'zhHant') CUR_LANG = 'en';
+  else CUR_LANG = 'zhHans';
+  try { localStorage.setItem('htt_lang', CUR_LANG); } catch (e) {}
+  applyLang();
+}
+
+// ==================== 2. 可靠原生桥接队列 (修复并发丢包无声) ====================
+var nativeQueue = [];
+var nativeBusy = false;
+function callNative(path) {
+  nativeQueue.push(path);
+  if (!nativeBusy) drainNativeQueue();
+}
+function drainNativeQueue() {
+  if (nativeQueue.length === 0) { nativeBusy = false; return; }
+  nativeBusy = true;
+  var path = nativeQueue.shift();
+  var f = document.createElement('iframe');
+  f.style.display = 'none';
+  f.src = 'httlegacy://' + path;
+  document.body.appendChild(f);
+  setTimeout(function() {
+    if (f.parentNode) f.parentNode.removeChild(f);
+    drainNativeQueue();
+  }, 18);
+}
+function playTap() {
+  callNative('beep');
+}
+
+// ==================== 3. 桌面宠物引擎 (验证过的非空帧矩阵 + 60FPS 零延迟拖拽) ====================
+var CHAR_ORDER = ['yui', 'mio', 'ritsu', 'mugi', 'azusa'];
+var CHARS = {
+  yui:   { id: 0, sheet: 'yui01',     fallback: 'yui',   cw: 96,  ch: 96,  nameKey: 'ch_yui',   rows: { idle:[0,1,2,3,4,5], walkL:[0,1,2,3,4,5], walkR:[0,1,2,3,4,5], grab:[0,1,2,3,4,5], special:[0,1,2,3] } },
+  mio:   { id: 1, sheet: 'mio01',     fallback: 'mio',   cw: 96,  ch: 96,  nameKey: 'ch_mio',   rows: { idle:[0,1,2,3,4,5], walkL:[0,1,2,3,4,5], walkR:[0,1,2,3,4,5], grab:[0,1,2,3,4,5], special:[0] } },
+  ritsu: { id: 2, sheet: 'ritsu01',   fallback: 'ritsu', cw: 96,  ch: 96,  nameKey: 'ch_ritsu', rows: { idle:[0,1,2,3,4,5], walkL:[0,1,2,3,4,5], walkR:[0,1,2,3,4,5], grab:[0,1,2,3,4,5], special:[0,1,2,3] } },
+  mugi:  { id: 3, sheet: 'tsumugi01', fallback: 'mugi',  cw: 112, ch: 96,  nameKey: 'ch_mugi',  rows: { idle:[0,1,2,3,4,5], walkL:[0,1,2,3,4,5], walkR:[0,1,2,3,4,5], grab:[0,1],         special:[0,1,2,3] } },
+  azusa: { id: 4, sheet: 'azusa01',   fallback: 'azusa', cw: 112, ch: 96,  nameKey: 'ch_azusa', rows: { idle:[0,1,2,3,4,5], walkL:[0,1,2,3,4,5], walkR:[0,1,2,3,4,5], grab:[0,1,2,3,4,5], special:[0,1] } }
+};
+
+var imgCache = {};
+var preloadNames = ['desk00','desk01','tea_party','yui','mio','ritsu','mugi','azusa','yui01','mio01','ritsu01','tsumugi01','azusa01'];
+for (var pi = 0; pi < preloadNames.length; pi++) {
+  (function(nm) {
+    var im = new Image();
+    im.onload = function() { imgCache[nm] = im; renderStageCanvas(); };
+    im.src = 'sprites/' + nm + '.png';
+  })(preloadNames[pi]);
+}
+
+var curChar = 'all';
+var curPose = 'tea';
+var animTick = 0;
+var petPos = {
+  yui:   { x: 0.16, y: 0.78, dir: 1 },
+  mio:   { x: 0.33, y: 0.78, dir: 1 },
+  ritsu: { x: 0.50, y: 0.78, dir: -1 },
+  mugi:  { x: 0.67, y: 0.78, dir: -1 },
+  azusa: { x: 0.84, y: 0.78, dir: -1 }
+};
+var dragState = { active: false, key: null, curX: 0, curY: 0 };
 
 function drawMemberSprite(ctx, charKey, pose, cx, cy, drawH) {
-  var meta = CHARS[charKey];
-  var sheet = imgCache[meta.sheet];
-  if (sheet && sheet.width >= meta.fw * 2) {
-    var sc = getSliceCoords(charKey, pose, animTick);
-    var drawW = drawH * (sc.sw / sc.sh);
-    ctx.drawImage(sheet, sc.sx, sc.sy, sc.sw, sc.sh, cx - drawW / 2, cy - drawH / 2, drawW, drawH);
-  } else if (imgCache[charKey === 'mugi' ? 'mugi' : charKey]) {
-    var fb = imgCache[charKey === 'mugi' ? 'mugi' : charKey];
-    var fW = drawH * (fb.width / Math.max(1, fb.height));
-    ctx.drawImage(fb, cx - fW / 2, cy - drawH / 2, fW, drawH);
-  }
-}
-
-function renderStageCanvas(canvas) {
-  if (!canvas) return;
-  var ctx = canvas.getContext('2d');
-  var W = canvas.width, H = canvas.height;
-  ctx.clearRect(0, 0, W, H);
-  ctx.imageSmoothingEnabled = false;
-  if (ctx.webkitImageSmoothingEnabled !== undefined) ctx.webkitImageSmoothingEnabled = false;
-
-  if (currentChar === 'all' && currentPose === 'tea') {
-    // 1:1 放课后茶会桌面 + 独立可拖拽离开座位成员
-    var sceneH = Math.min(H - 12, 156);
-    var sceneW = sceneH * (288.0 / 160.0);
-    var ox0 = (W - sceneW) / 2;
-    var oy0 = H - sceneH - 4;
-
-    var d0 = imgCache['desk00'];
-    var d1 = imgCache['desk01'];
-    if (d0 && d1) {
-      var sxOff = (animTick % 4) * 288;
-      var sc = sceneW / 288.0;
-      // 1. 花饰与蓝色椅子背
-      ctx.drawImage(d0, sxOff, 0, 288, 74, ox0, oy0, 288 * sc, 74 * sc);
-      ctx.drawImage(d0, sxOff, 105, 288, 55, ox0, oy0 + 105 * sc, 288 * sc, 55 * sc);
-      ctx.drawImage(d0, sxOff + 68, 99, 49, 6, ox0 + 68 * sc, oy0 + 99 * sc, 49 * sc, 6 * sc);
-      ctx.drawImage(d0, sxOff + 68, 99, 49, 6, ox0 + 125 * sc, oy0 + 99 * sc, 49 * sc, 6 * sc);
-      ctx.drawImage(d0, sxOff + 68, 99, 49, 6, ox0 + 182 * sc, oy0 + 99 * sc, 49 * sc, 6 * sc);
-
-      // 2. 仍在座的成员
-      var seatCoords = {
-        mio:   { x: 2,   w: 64, row: 0, col: 0 },
-        ritsu: { x: 60,  w: 80, row: 1, col: animTick % 2 },
-        yui:   { x: 115, w: 64, row: 1, col: animTick % 4 },
-        mugi:  { x: 177, w: 64, row: 1, col: animTick % 4 },
-        azusa: { x: 230, w: 64, row: 0, col: 0 }
-      };
-      for (var i = 0; i < SEATED_ORDER.length; i++) {
-        var ck = SEATED_ORDER[i];
-        if (unseatedMap[ck]) continue;
-        if (dragState && dragState.moved && dragState.charKey === ck) continue;
-        var sp = imgCache[CHARS[ck].cake];
-        var cfg = seatCoords[ck];
-        if (sp) {
-          ctx.drawImage(sp, cfg.col * cfg.w, cfg.row * 128, cfg.w, 128,
-                        ox0 + cfg.x * sc, oy0 + 20 * sc, cfg.w * sc, 128 * sc);
-        }
-      }
-      // 3. 前景木桌与茶杯蛋糕
-      ctx.drawImage(d1, 0, 0, 288, 160, ox0, oy0, sceneW, sceneH);
-    } else if (imgCache['tea_party']) {
-      ctx.drawImage(imgCache['tea_party'], ox0, oy0, sceneW, sceneH);
-    }
-
-    // 4. 已从座位拉起放下的自由成员（在落点做随机待機/散步/招牌動作）
-    for (var j = 0; j < SEATED_ORDER.length; j++) {
-      var uKey = SEATED_ORDER[j];
-      var uInfo = unseatedMap[uKey];
-      if (!uInfo) continue;
-      var isThisDrag = (dragState && dragState.moved && dragState.charKey === uKey);
-      var poseToDraw = isThisDrag ? 'grabbed' : uInfo.pose;
-      var drawX = isThisDrag ? dragState.curX : uInfo.x;
-      var drawY = isThisDrag ? dragState.curY : uInfo.y;
-      if (!isThisDrag && (uInfo.pose === 'walkLeft' || uInfo.pose === 'walkRight')) {
-        uInfo.x += (uInfo.pose === 'walkRight' ? 1.2 : -1.2);
-        if (uInfo.x > W - 36) { uInfo.x = W - 36; uInfo.pose = 'walkLeft'; }
-        if (uInfo.x < 36) { uInfo.x = 36; uInfo.pose = 'walkRight'; }
-        drawX = uInfo.x;
-      }
-      drawMemberSprite(ctx, uKey, poseToDraw, drawX, drawY, 82);
-      // 彩色名字标签
-      ctx.fillStyle = CHARS[uKey].color;
-      ctx.fillRect(drawX - 24, drawY + 34, 48, 14);
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 9px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(CHARS[uKey].name, drawX, drawY + 44);
-    }
-
-    // 如果正从茶桌座位首次拉起，绘制悬空抓取帧
-    if (dragState && dragState.moved && !unseatedMap[dragState.charKey]) {
-      drawMemberSprite(ctx, dragState.charKey, 'grabbed', dragState.curX, dragState.curY, 86);
-    }
-  } else if (currentChar === 'all') {
-    // 五人同台非下午茶模式 (待機 / 散步 / 招牌動作)
-    for (var k = 0; k < SEATED_ORDER.length; k++) {
-      var mk = SEATED_ORDER[k];
-      var baseX = W * SEAT_RATIOS[k];
-      var baseY = H * 0.56;
-      var u = unseatedMap[mk];
-      var isDragM = (dragState && dragState.moved && dragState.charKey === mk);
-      var px = isDragM ? dragState.curX : (u ? u.x : baseX);
-      var py = isDragM ? dragState.curY : (u ? u.y : baseY);
-      var pState = isDragM ? 'grabbed' : (u ? u.pose : currentPose);
-      if (!isDragM && pState === 'walk') {
-        px += Math.sin((animTick + k * 5) * 0.15) * 10;
-      }
-      drawMemberSprite(ctx, mk, pState, px, py, 76);
-    }
+  var cfg = CHARS[charKey];
+  if (!cfg) return;
+  var sheet = imgCache[cfg.sheet];
+  if (sheet && sheet.width > 0) {
+    var rowIdx = 0;
+    var frames = cfg.rows.idle;
+    if (pose === 'walkL') { rowIdx = 1; frames = cfg.rows.walkL; }
+    else if (pose === 'walkR') { rowIdx = 2; frames = cfg.rows.walkR; }
+    else if (pose === 'grab') { rowIdx = 3; frames = cfg.rows.grab; }
+    else if (pose === 'special') { rowIdx = 4; frames = cfg.rows.special; }
+    var col = frames[animTick % frames.length];
+    var drawW = drawH * (cfg.cw / cfg.ch);
+    ctx.drawImage(sheet, col * cfg.cw, rowIdx * cfg.ch, cfg.cw, cfg.ch, cx - drawW / 2, cy - drawH, drawW, drawH);
   } else {
-    // 单人模式
-    var sx = W / 2 + singlePos.x;
-    var sy = H * 0.54 + singlePos.y;
-    var isDragS = (dragState && dragState.moved && dragState.charKey === currentChar);
-    var spose = isDragS ? 'grabbed' : currentPose;
-    if (isDragS) { sx = dragState.curX; sy = dragState.curY; }
-    else if (spose === 'walk') { sx += Math.sin(animTick * 0.18) * 32; }
-    drawMemberSprite(ctx, currentChar, spose, sx, sy, 108);
+    var fb = imgCache[cfg.fallback];
+    if (fb && fb.width > 0) {
+      var fw = drawH * (fb.width / fb.height);
+      ctx.drawImage(fb, cx - fw / 2, cy - drawH, fw, drawH);
+    }
   }
 }
 
-setInterval(function() {
-  animTick++;
-  if (animTick % 26 === 0) {
-    // 随机变换已离座成员的动作
-    for (var k in unseatedMap) {
-      if (unseatedMap.hasOwnProperty(k)) {
-        var acts = ['idle', 'walkLeft', 'walkRight', 'special'];
-        unseatedMap[k].pose = acts[Math.floor(Math.random() * acts.length)];
-      }
-    }
-  }
-  renderStageCanvas(getStageTargetCanvas());
-}, 140);
-
-// 触摸拖拽拉起/放下绑定 (兼容 iOS 6-9 触摸事件 + 桌面鼠标调试)
-function bindStageTouch(canvas) {
+function renderStageCanvas() {
+  var canvas = document.getElementById('stageCanvas');
   if (!canvas) return;
-  function getPt(e) {
-    var rect = canvas.getBoundingClientRect();
-    var clientX = (e.touches && e.touches.length) ? e.touches[0].clientX : e.clientX;
-    var clientY = (e.touches && e.touches.length) ? e.touches[0].clientY : e.clientY;
-    return {
-      x: (clientX - rect.left) * (canvas.width / Math.max(1, rect.width)),
-      y: (clientY - rect.top) * (canvas.height / Math.max(1, rect.height))
-    };
+  var rect = canvas.getBoundingClientRect();
+  var cw = Math.max(280, Math.floor(rect.width || 320));
+  var ch = Math.max(150, Math.floor(rect.height || 192));
+  if (canvas.width !== cw || canvas.height !== ch) {
+    canvas.width = cw;
+    canvas.height = ch;
   }
-  function hitTestChar(pt) {
-    if (currentChar !== 'all') return currentChar;
-    // 优先命中已离座自由成员
-    for (var i = SEATED_ORDER.length - 1; i >= 0; i--) {
-      var k = SEATED_ORDER[i];
-      if (unseatedMap[k]) {
-        if (Math.abs(pt.x - unseatedMap[k].x) < 34 && Math.abs(pt.y - unseatedMap[k].y) < 46) return k;
-      }
+  var ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, cw, ch);
+
+  // Floor line
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  ctx.fillRect(0, ch - 24, cw, 24);
+
+  // Tea party group mode (when all + tea + not dragging)
+  if (curChar === 'all' && curPose === 'tea' && !dragState.active) {
+    var desk = imgCache['desk00'];
+    if (desk && desk.width >= 1152) {
+      var fIdx = animTick % 4;
+      var dw = Math.min(cw * 0.88, 250);
+      var dh = dw * (160 / 288);
+      ctx.drawImage(desk, fIdx * 288, 0, 288, 160, (cw - dw) / 2, ch - dh - 14, dw, dh);
+      return;
+    } else if (imgCache['tea_party']) {
+      var tp = imgCache['tea_party'];
+      var tw = Math.min(cw * 0.86, 240);
+      var th = tw * (tp.height / tp.width);
+      ctx.drawImage(tp, (cw - tw) / 2, ch - th - 14, tw, th);
+      return;
     }
-    // 命中茶桌座位比例
-    var bestIdx = 0, bestDist = 9999;
-    for (var j = 0; j < SEAT_RATIOS.length; j++) {
-      var cx = canvas.width * SEAT_RATIOS[j];
-      var d = Math.abs(pt.x - cx);
-      if (d < bestDist) { bestDist = d; bestIdx = j; }
+  }
+
+  var list = (curChar === 'all') ? CHAR_ORDER : [curChar];
+  var baseH = (curChar === 'all') ? Math.min(82, ch * 0.48) : Math.min(116, ch * 0.66);
+
+  for (var i = 0; i < list.length; i++) {
+    var ck = list[i];
+    var p = petPos[ck];
+    var isGrab = (dragState.active && dragState.key === ck);
+    var px = isGrab ? dragState.curX : (curChar === 'all' ? p.x * cw : (p.x * cw));
+    var py = isGrab ? dragState.curY + baseH * 0.45 : (p.y * ch);
+    if (px < 30) px = 30;
+    if (px > cw - 30) px = cw - 30;
+    if (py < baseH + 8) py = baseH + 8;
+    if (py > ch - 6) py = ch - 6;
+
+    // Ground shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.beginPath();
+    ctx.arc(px, ch - 14, isGrab ? 12 : 18, 0, Math.PI * 2, false);
+    ctx.fill();
+
+    var poseDraw = 'idle';
+    if (isGrab) poseDraw = 'grab';
+    else if (curPose === 'walk') poseDraw = (p.dir < 0 ? 'walkL' : 'walkR');
+    else if (curPose === 'special') poseDraw = 'special';
+    else if (curPose === 'tea') poseDraw = 'special';
+
+    drawMemberSprite(ctx, ck, poseDraw, px, py, baseH);
+  }
+}
+
+function stepPetAnimation() {
+  animTick++;
+  if (curPose === 'walk' && !dragState.active) {
+    var list = (curChar === 'all') ? CHAR_ORDER : [curChar];
+    for (var i = 0; i < list.length; i++) {
+      var p = petPos[list[i]];
+      p.x += p.dir * 0.014;
+      if (p.x < 0.12) { p.x = 0.12; p.dir = 1; }
+      if (p.x > 0.88) { p.x = 0.88; p.dir = -1; }
     }
-    return SEATED_ORDER[bestIdx];
+  }
+  renderStageCanvas();
+}
+setInterval(stepPetAnimation, 160);
+
+// 60FPS Zero-Lag Touch & Mouse Dragging
+(function bindStageTouch() {
+  var canvas = document.getElementById('stageCanvas');
+  function getPt(e) {
+    var r = canvas.getBoundingClientRect();
+    var t = (e.touches && e.touches.length > 0) ? e.touches[0] : (e.changedTouches && e.changedTouches.length > 0 ? e.changedTouches[0] : e);
+    return { x: t.clientX - r.left, y: t.clientY - r.top, w: r.width || 320, h: r.height || 192 };
+  }
+  function hitTest(pt) {
+    var list = (curChar === 'all') ? CHAR_ORDER : [curChar];
+    var best = null, bestD = 9999;
+    for (var i = 0; i < list.length; i++) {
+      var ck = list[i];
+      var cx = petPos[ck].x * pt.w;
+      var cy = petPos[ck].y * pt.h - 42;
+      var d = Math.sqrt((pt.x - cx) * (pt.x - cx) + (pt.y - cy) * (pt.y - cy));
+      if (d < bestD && d < 64) { bestD = d; best = ck; }
+    }
+    return best || (curChar === 'all' ? 'yui' : curChar);
   }
   function onStart(e) {
     var pt = getPt(e);
-    var ck = hitTestChar(pt);
-    dragState = { charKey: ck, startX: pt.x, startY: pt.y, curX: pt.x, curY: pt.y, moved: false };
+    var ck = hitTest(pt);
+    if (curPose === 'tea' && curChar === 'all') curPose = 'idle';
+    dragState.active = true;
+    dragState.key = ck;
+    dragState.curX = pt.x;
+    dragState.curY = pt.y;
+    if (e.preventDefault) e.preventDefault();
+    document.getElementById('poseStatusBadge').innerHTML = tr('pose_grab');
+    playVoiceForKey(ck);
+    setQuote(tr(CHARS[ck].nameKey), CUR_LANG === 'en' ? 'Whoa! Put me down~!' : '呀啊！快把我放下来啦~！');
+    renderStageCanvas(); // Immediate synchronous draw!
   }
   function onMove(e) {
-    if (!dragState) return;
+    if (!dragState.active) return;
+    if (e.preventDefault) e.preventDefault();
     var pt = getPt(e);
-    var dist = Math.abs(pt.x - dragState.startX) + Math.abs(pt.y - dragState.startY);
-    if (dist > 5) {
-      if (!dragState.moved) {
-        dragState.moved = true;
-        playVoiceForKey(dragState.charKey);
-        setQuote(CHARS[dragState.charKey].name, '哇啊～被拉起來了！');
-      }
-      e.preventDefault();
-      dragState.curX = Math.max(30, Math.min(canvas.width - 30, pt.x));
-      dragState.curY = Math.max(34, Math.min(canvas.height - 28, pt.y));
-    }
+    dragState.curX = pt.x;
+    dragState.curY = pt.y;
+    renderStageCanvas(); // Immediate 60FPS tracking!
   }
-  function onEnd() {
-    if (!dragState) return;
-    var ck = dragState.charKey;
-    if (dragState.moved) {
-      if (currentChar === 'all') {
-        unseatedMap[ck] = { x: dragState.curX, y: dragState.curY, pose: 'idle' };
-      } else {
-        singlePos = { x: dragState.curX - canvas.width / 2, y: dragState.curY - canvas.height * 0.54 };
-      }
-      setQuote(CHARS[ck].name, '好耶～留在這裡休息一下！');
-    } else {
-      // 单击：发声 + 台词
-      playVoiceForKey(ck);
-      var arr = QUOTES[ck] || QUOTES.all;
-      setQuote(CHARS[ck].name, arr[Math.floor(Math.random() * arr.length)]);
-    }
-    dragState = null;
+  function onEnd(e) {
+    if (!dragState.active) return;
+    var pt = getPt(e);
+    var ck = dragState.key;
+    petPos[ck].x = Math.max(0.12, Math.min(0.88, dragState.curX / pt.w));
+    petPos[ck].y = 0.84;
+    dragState.active = false;
+    dragState.key = null;
+    updatePoseBadge();
+    renderStageCanvas();
   }
   canvas.addEventListener('touchstart', onStart, false);
   canvas.addEventListener('touchmove', onMove, false);
   canvas.addEventListener('touchend', onEnd, false);
   canvas.addEventListener('mousedown', onStart, false);
-  canvas.addEventListener('mousemove', onMove, false);
-  canvas.addEventListener('mouseup', onEnd, false);
-}
+  window.addEventListener('mousemove', onMove, false);
+  window.addEventListener('mouseup', onEnd, false);
+})();
 
-// ================= 主页操作函数 =================
-function setQuote(who, text) {
-  document.getElementById('quoteWho').innerHTML = who;
-  document.getElementById('quoteBody').innerHTML = text;
-  var sq = document.getElementById('stageQuoteBody');
-  if (sq) sq.innerHTML = text;
-}
-
-function playVoiceForKey(ck) {
-  var id = (ck === 'all') ? (1 + Math.floor(Math.random() * 5)) : CHARS[ck].id;
-  callNative('charvoice?id=' + id);
-}
-
-function selectChar(ck) {
-  currentChar = ck;
-  singlePos = { x: 0, y: 0 };
-  var keys = ['all', 'yui', 'mio', 'ritsu', 'mugi', 'azusa'];
-  for (var i = 0; i < keys.length; i++) {
-    var el = document.getElementById('cp_' + keys[i]);
-    if (el) el.className = (keys[i] === ck) ? 'char-pill active' : 'char-pill';
-  }
-  var label = (ck === 'all') ? '放學後茶會 (HTT 五人全員同台)' : CHARS[ck].name;
-  var arr = QUOTES[ck] || QUOTES.all;
-  setQuote(label, arr[0]);
-  playVoiceForKey(ck);
+function updatePoseBadge() {
+  var map = { idle: 'pose_idle', walk: 'pose_walk', special: 'pose_special', tea: 'pose_tea' };
+  document.getElementById('poseStatusBadge').innerHTML = tr(map[curPose] || 'pose_idle');
 }
 
 function setPose(p) {
-  currentPose = p;
-  var pMap = { idle: '待機', walk: '散步', special: '招牌動作', tea: '喝下午茶' };
-  var pKeys = ['idle', 'walk', 'special', 'tea'];
-  for (var i = 0; i < pKeys.length; i++) {
-    var el = document.getElementById('pose_' + pKeys[i]);
-    if (el) el.className = (pKeys[i] === p) ? 'pose-pill active' : 'pose-pill';
+  curPose = p;
+  var ids = ['idle', 'walk', 'special', 'tea'];
+  for (var i = 0; i < ids.length; i++) {
+    document.getElementById('pose_' + ids[i]).className = 'pose-pill' + (ids[i] === p ? ' active' : '');
   }
-  document.getElementById('poseStatusBadge').innerHTML = pMap[p] || '喝下午茶';
-  if (p === 'tea') {
-    unseatedMap = {};
-    singlePos = { x: 0, y: 0 };
+  updatePoseBadge();
+  renderStageCanvas();
+}
+
+function selectChar(ck) {
+  curChar = ck;
+  var allKeys = ['all','yui','mio','ritsu','mugi','azusa'];
+  for (var i = 0; i < allKeys.length; i++) {
+    document.getElementById('cp_' + allKeys[i]).className = 'char-pill' + (allKeys[i] === ck ? ' active' : '');
   }
+  if (ck !== 'all') {
+    petPos[ck].x = 0.50;
+    petPos[ck].y = 0.84;
+    if (curPose === 'tea') setPose('idle');
+    playVoiceForKey(ck);
+    setQuote(tr(CHARS[ck].nameKey), CUR_LANG === 'en' ? 'Ready to hang out!' : '准备就绪！一起放学后茶会吧~');
+  } else {
+    resetPositions();
+    setQuote(tr('ch_all'), CUR_LANG === 'en' ? 'HTT All 5 Members on stage!' : '放课后茶会全员集结！');
+  }
+  renderStageCanvas();
 }
 
 function resetPositions() {
-  unseatedMap = {};
-  singlePos = { x: 0, y: 0 };
-  setPose('tea');
-  setQuote('放學後茶會 (HTT 五人全員同台)', '全體位置已歸位，繼續喝下午茶囉～');
-  callNative('beep');
+  petPos.yui.x = 0.16; petPos.mio.x = 0.33; petPos.ritsu.x = 0.50; petPos.mugi.x = 0.67; petPos.azusa.x = 0.84;
+  for (var i = 0; i < CHAR_ORDER.length; i++) petPos[CHAR_ORDER[i]].y = 0.84;
+  renderStageCanvas();
+}
+
+function setQuote(who, text) {
+  document.getElementById('quoteWho').innerHTML = who;
+  document.getElementById('quoteText').innerHTML = text;
+}
+
+function playVoiceForKey(ck) {
+  var cid = (ck && CHARS[ck]) ? CHARS[ck].id : Math.floor(Math.random() * 5);
+  callNative('charvoice?id=' + cid);
 }
 
 function actionDepart() {
+  playVoiceForKey(curChar === 'all' ? 'yui' : curChar);
   setPose('walk');
-  playVoiceForKey(currentChar);
-  setQuote('出發進行！', '引擎點火完成，輕音部陪你元氣出發！');
+  setQuote(tr('act_depart'), CUR_LANG === 'en' ? 'All set! Let us roll out~!' : '准备 OK！出发进行~！');
 }
-
 function actionBanter() {
+  callNative('tipvoice');
   setPose('special');
-  var c1 = SEATED_ORDER[Math.floor(Math.random() * 5)];
-  var c2 = SEATED_ORDER[(SEATED_ORDER.indexOf(c1) + 1) % 5];
-  playVoiceForKey(c1);
-  setQuote('雙人相聲彩蛋', CHARS[c1].name + '：「今天點心吃什麼？」 ' + CHARS[c2].name + '：「當然是草莓蛋糕配紅茶啦！」');
+  setQuote(tr('act_banter'), CUR_LANG === 'en' ? 'Ritsu: Practice? Yui: Cake first!' : '律：今天练习吗？唯：先吃小紬的草莓蛋糕再说！');
 }
-
 function actionTeaTime() {
-  unseatedMap = {};
-  singlePos = { x: 0, y: 0 };
-  setPose('tea');
   playVoiceForKey('mugi');
-  setQuote('放學後茶會 (喝下午茶)', '小紬泡好紅茶啦～大家一起坐回木桌吃蛋糕吧！');
+  setPose('tea');
+  setQuote(tr('act_tea'), CUR_LANG === 'en' ? 'Mugi: Fresh black tea and cake are ready~' : '紬：刚泡好的红茶和松软蛋糕端上来啦~');
 }
-
-function toggleCruise() {
-  isCruiseRunning = !isCruiseRunning;
-  var card = document.getElementById('cruiseCard');
-  var title = document.getElementById('cruiseTitle');
-  var sub = document.getElementById('cruiseSub');
-  if (isCruiseRunning) {
-    card.className = 'cruise-card running';
-    title.innerHTML = '⏸ 巡航陪伴進行中';
-    sub.innerHTML = '已開啟定時語音伴隨，後台持續保活';
-    playVoiceForKey(currentChar);
-    var mins = parseInt(document.getElementById('cruiseIntervalSel').value, 10) || 10;
-    if (cruiseTimerId) clearInterval(cruiseTimerId);
-    cruiseTimerId = setInterval(function() {
-      cruiseSec++;
-      var h = Math.floor(cruiseSec / 3600);
-      var m = Math.floor((cruiseSec % 3600) / 60);
-      var s = cruiseSec % 60;
-      document.getElementById('durVal').innerHTML =
-        (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
-      if (cruiseSec % (mins * 60) === 0) {
-        playVoiceForKey(currentChar);
-      }
-    }, 1000);
-  } else {
-    card.className = 'cruise-card';
-    title.innerHTML = '▶ 開啟巡航陪伴';
-    sub.innerHTML = '後台保活 · 定時播報（已精簡地圖導航）';
-    if (cruiseTimerId) { clearInterval(cruiseTimerId); cruiseTimerId = null; }
-  }
-}
-
-function setTravelMode(m) {
-  currentTravelMode = m;
-  var mKeys = ['drive', 'bike', 'walk', 'transit'];
-  for (var i = 0; i < mKeys.length; i++) {
-    var el = document.getElementById('tm_' + mKeys[i]);
-    if (el) el.className = (mKeys[i] === m) ? 'mode-pill active' : 'mode-pill';
-  }
-  callNative('beep');
-}
-
-function cycleOutfit() {
-  outfitIdx = (outfitIdx + 1) % outfitNames.length;
-  document.getElementById('outfitLabel').innerHTML = outfitNames[outfitIdx];
-  setQuote('車標換裝', '已切換為【' + outfitNames[outfitIdx] + '】風格！');
-  callNative('beep');
-}
-
-function cyclePerspective() {
-  perspIdx = (perspIdx + 1) % perspNames.length;
-  document.getElementById('perspLabel').innerHTML = perspNames[perspIdx];
-  callNative('beep');
-}
-
 function playBonusVoice() {
   callNative('tipvoice');
-  setQuote('🎁 特典彩蛋語音', '感謝陪伴！放課後茶會永遠為你加油哦！');
+  setQuote(tr('btn_bonus'), CUR_LANG === 'en' ? 'Playing special HTT bonus voice!' : '正在播放放课后茶会特典语音~');
 }
 
-function refreshWeatherQuote() {
-  var list = [
-    '☀️ 舒適 22°C &nbsp; 紬：天氣超棒，一起放學後兜風吧！',
-    '⛅ 微風 20°C &nbsp; 唯：今天空氣好好，好想喝熱紅茶～',
-    '🌤️ 晴朗 24°C &nbsp; 律：晴天最適合聽著輕音歌曲兜風了！',
-    '🌙 夜風 18°C &nbsp; 澪：夜晚行車請務必注意安全與車距哦。'
-  ];
-  document.getElementById('weatherLine').innerHTML = list[Math.floor(Math.random() * list.length)];
-}
-
-function toggleSimSpeed() {
-  simSpeedActive = !simSpeedActive;
-  var sp = simSpeedActive ? 59 : 0;
-  document.getElementById('speedVal').innerHTML = sp;
-  document.getElementById('stageSpeed').innerHTML = sp;
-  document.getElementById('gpsPill').innerHTML = simSpeedActive ? '((•)) 模擬試跑中' : '((•)) GPS 訊號正常';
-}
-
-// 原生回调
-window.onNativeLocation = function(lat, lon, speedKmh, course, acc) {
-  if (!simSpeedActive) {
-    var s = Math.round(speedKmh);
-    document.getElementById('speedVal').innerHTML = s;
-    document.getElementById('stageSpeed').innerHTML = s;
-  }
-  var dirs = ['北 N', '東北 NE', '東 E', '東南 SE', '南 S', '西南 SW', '西 W', '西北 NW'];
-  if (course >= 0) {
-    var dIdx = Math.round(course / 45) % 8;
-    document.getElementById('headingVal').innerHTML = dirs[dIdx];
-  }
-  if (lastLat !== null && isCruiseRunning) {
-    var dLat = (lat - lastLat) * 111.0;
-    var dLon = (lon - lastLon) * 111.0 * Math.cos(lat * 3.14159 / 180.0);
-    var stepKm = Math.sqrt(dLat * dLat + dLon * dLon);
-    if (stepKm > 0.002 && stepKm < 1.5) {
-      cruiseTripKm += stepKm;
-      document.getElementById('distVal').innerHTML = cruiseTripKm.toFixed(1) + ' km';
-    }
-  }
-  lastLat = lat; lastLon = lon;
-};
-
-window.onNativeInit = function(musicTitles, cfg) {
-  songs = musicTitles || [];
-  sysCfg = cfg || sysCfg;
-  document.getElementById('aiKey').value = sysCfg.key || '';
-  document.getElementById('aiProvider').value = sysCfg.provider || 'siliconflow';
-  if (sysCfg.model) document.getElementById('aiModel').value = sysCfg.model;
-
-  document.getElementById('aboutSys').innerHTML = 'iOS ' + (sysCfg.iosVersion || '6.0') + ' (UIKit + UIWebView)';
-  if (sysCfg.p2pSupported) {
-    document.getElementById('aboutP2P').innerHTML = '已自動啟用 MultipeerConnectivity 近場 P2P';
+var cruiseTimer = null;
+function toggleCruise() {
+  var box = document.getElementById('cruiseBox');
+  if (cruiseTimer) {
+    clearInterval(cruiseTimer); cruiseTimer = null;
+    box.className = 'cruise-box';
+    document.getElementById('cruiseTitle').innerHTML = tr('cruise_off');
   } else {
-    document.getElementById('aboutP2P').innerHTML = '當前為 iOS 6，已自動切換為在線伺服器聯機';
-    var p2pBtn = document.getElementById('connBtnP2P');
-    if (p2pBtn) p2pBtn.className = 'cr-conn-btn disabled';
-    setConnMode('online');
+    box.className = 'cruise-box on';
+    document.getElementById('cruiseTitle').innerHTML = tr('cruise_on');
+    callNative('tipvoice');
+    cruiseTimer = setInterval(function() { callNative('tipvoice'); }, 300000);
   }
-  renderSongList();
+}
+
+var WEATHER_QUOTES = [
+  '舒适 22°C · 紬：天气超棒，一起放学后兜风吧！',
+  '晴朗 24°C · 唯：阳光暖洋洋的，好想吃蛋糕呀~',
+  '微风 21°C · 梓：大家认真一点，不要只顾着喝茶啦！'
+];
+var wIdx = 0;
+function refreshWeatherQuote() {
+  wIdx = (wIdx + 1) % WEATHER_QUOTES.length;
+  document.getElementById('weatherQuote').innerHTML = WEATHER_QUOTES[wIdx];
+}
+
+// GPS & Demo Speedometer
+var simOn = false, simTimer = null, tripKm = 0, tripSec = 0;
+function toggleSimSpeed() {
+  simOn = !simOn;
+  if (simOn) {
+    simTimer = setInterval(function() {
+      var spd = 42 + Math.floor(Math.random() * 24);
+      window.onNativeGPS(spd, 180);
+    }, 1000);
+  } else if (simTimer) {
+    clearInterval(simTimer); simTimer = null;
+    window.onNativeGPS(0, -1);
+  }
+}
+window.onNativeGPS = function(spd, course) {
+  document.getElementById('speedVal').innerHTML = Math.round(spd);
+  tripKm += (spd / 3600.0);
+  document.getElementById('distVal').innerHTML = tripKm.toFixed(1) + ' km';
+  if (course >= 0) {
+    var dirs = ['N','NE','E','SE','S','SW','W','NW'];
+    document.getElementById('dirVal').innerHTML = dirs[Math.round(course / 45) % 8];
+  }
 };
+setInterval(function() {
+  tripSec++;
+  var h = Math.floor(tripSec / 3600), m = Math.floor((tripSec % 3600) / 60), s = tripSec % 60;
+  document.getElementById('timeVal').innerHTML = (h<10?'0':'')+h+':'+(m<10?'0':'')+m+':'+(s<10?'0':'')+s;
+}, 1000);
 
-// 弹窗开关
-function openModal(id) { document.getElementById(id).className = 'modal-mask open'; }
-function closeModal(id) { document.getElementById(id).className = 'modal-mask'; }
-function openStageMode() { document.getElementById('modalStage').className = 'modal-mask open'; }
-function closeStageMode() { document.getElementById('modalStage').className = 'modal-mask'; }
-function openCardRoom() {
-  document.getElementById('modalCardRoom').className = 'modal-mask cardroom-mask open';
-  renderCRSeats();
-}
-function closeCardRoom() {
-  document.getElementById('modalCardRoom').className = 'modal-mask cardroom-mask';
-}
+// ==================== 4. 音乐库与导入 ====================
+var songs = [];
+var curSongIdx = -1;
+var isPlaying = false;
+var loopSingle = false;
 
-// ================= 音乐播放器 =================
 function renderSongList() {
-  var box = document.getElementById('songListBox');
-  if (!songs.length) {
-    box.innerHTML = '未掃描到 music_assets.dat（GitHub Actions 打包或放入歌曲資源後自動顯示）';
+  var box = document.getElementById('songList');
+  if (!songs || songs.length === 0) {
+    box.innerHTML = '<div style="font-size:11px;color:#b8ae9c;text-align:center;padding:12px;">暂无歌曲，点击上方从本机音乐库或链接导入</div>';
     return;
   }
   var html = '';
   for (var i = 0; i < songs.length; i++) {
-    var cls = (i === curSongIdx) ? 'song-item playing' : 'song-item';
-    html += '<div class="' + cls + '" onclick="playSong(' + i + ')">' + (i + 1) + '. ' + songs[i] + '</div>';
+    var s = songs[i];
+    var nm = (typeof s === 'string') ? s : s.name;
+    var isImp = (typeof s === 'object' && s.source === 'file');
+    html += '<div class="song-row' + (i === curSongIdx ? ' active' : '') + '">';
+    html += '<div style="display:table-cell;vertical-align:middle;" onclick="playTap();playSong(' + i + ')">';
+    html += '<span class="song-tag' + (isImp ? ' imp' : '') + '">' + (isImp ? '导入' : '内置') + '</span>' + nm + '</div>';
+    if (isImp) {
+      html += '<div style="display:table-cell;width:36px;text-align:right;vertical-align:middle;">';
+      html += '<span style="color:#ff8a96;font-size:10px;font-weight:bold;" onclick="playTap();deleteSong(' + i + ')">删除</span></div>';
+    }
+    html += '</div>';
   }
   box.innerHTML = html;
 }
 function playSong(idx) {
-  if (!songs.length) return;
   curSongIdx = idx;
-  isPaused = false;
-  document.getElementById('nowPlaying').innerHTML = '正在播放：' + songs[idx];
-  renderSongList();
   callNative('playmusic?idx=' + idx);
+  renderSongList();
 }
+function deleteSong(idx) { callNative('deletemusic?idx=' + idx); }
 function togglePlay() {
-  if (curSongIdx < 0 && songs.length) { playSong(0); return; }
+  if (curSongIdx < 0 && songs.length > 0) { playSong(0); return; }
   callNative('togglemusic');
 }
 function nextSong() { if (songs.length) playSong((curSongIdx + 1) % songs.length); }
 function prevSong() { if (songs.length) playSong((curSongIdx - 1 + songs.length) % songs.length); }
 function toggleLoopMode() {
-  loopMode = (loopMode + 1) % 3;
-  var txt = ['🔁 順序循環', '🔂 單曲循環', '🔀 隨機播放'][loopMode];
-  document.getElementById('loopBtn').innerHTML = txt;
+  loopSingle = !loopSingle;
+  document.getElementById('btnLoop').style.background = loopSingle ? '#c48027' : 'rgba(255,255,255,0.12)';
+}
+function seekMusicClick(e) {
+  var el = document.getElementById('musicBarWrap');
+  var r = el.getBoundingClientRect();
+  var ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / (r.width || 1)));
+  callNative('seekmusic?r=' + ratio.toFixed(3));
+}
+function importMusicUrl() {
+  var u = document.getElementById('musicUrlInp').value;
+  if (!u) return;
+  document.getElementById('musicImportHint').innerHTML = '正在下载并导入音频...';
+  callNative('importmusicurl?payload=' + encodeURIComponent(JSON.stringify({ url: u, name: '' })));
 }
 function fmtTime(sec) {
-  var m = Math.floor(sec / 60), s = Math.floor(sec % 60);
-  return (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
+  var s = Math.max(0, Math.floor(sec || 0));
+  var m = Math.floor(s / 60), r = s % 60;
+  return (m < 10 ? '0' : '') + m + ':' + (r < 10 ? '0' : '') + r;
 }
-window.onMusicState = function(idx, playing, cur, dur, err) {
-  if (err) { document.getElementById('nowPlaying').innerHTML = err; return; }
-  document.getElementById('musicProgress').innerHTML = fmtTime(cur) + ' / ' + fmtTime(dur);
+window.onMusicListUpdated = function(list) { songs = list || []; renderSongList(); };
+window.onMusicImportResult = function(ok, msg) {
+  document.getElementById('musicImportHint').innerHTML = msg;
+  if (ok) document.getElementById('musicUrlInp').value = '';
 };
-window.onMusicPaused = function(p) { isPaused = p; };
-window.onMusicProgress = function(cur, dur) { document.getElementById('musicProgress').innerHTML = fmtTime(cur) + ' / ' + fmtTime(dur); };
+window.onMusicState = function(idx, playing, cur, dur, title) {
+  curSongIdx = idx; isPlaying = playing;
+  if (title) document.getElementById('musicTitle').innerHTML = title;
+  document.getElementById('btnPlayPause').innerHTML = playing
+    ? '<svg class="ico ico-only" viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>'
+    : '<svg class="ico ico-only" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
+  window.onMusicTick(cur, dur);
+  renderSongList();
+};
+window.onMusicTick = function(cur, dur) {
+  document.getElementById('musicCur').innerHTML = fmtTime(cur);
+  document.getElementById('musicDur').innerHTML = fmtTime(dur);
+  var pct = (dur > 0) ? Math.min(100, (cur / dur) * 100) : 0;
+  document.getElementById('musicBarFg').style.width = pct.toFixed(1) + '%';
+};
 window.onMusicEnded = function() {
-  if (loopMode === 1) playSong(curSongIdx);
-  else if (loopMode === 2 && songs.length) playSong(Math.floor(Math.random() * songs.length));
+  if (loopSingle && curSongIdx >= 0) playSong(curSongIdx);
   else nextSong();
 };
 
-// ================= 云端 AI 茶会 =================
+// ==================== 5. 云端 AI 茶会 ====================
 function sendAIChat() {
-  var inp = document.getElementById('aiInput');
-  var msg = inp.value.replace(/^\s+|\s+$/g, '');
-  if (!msg) return;
-  inp.value = '';
+  var p = document.getElementById('aiPrompt').value;
+  if (!p) return;
+  document.getElementById('aiPrompt').value = '';
   var box = document.getElementById('aiChatBox');
-  box.innerHTML += '<div style="color:#fad048; margin-top:4px;"><b>你：</b>' + msg + '</div>';
+  box.innerHTML += '<div class="chat-msg chat-me">我：' + p + '</div>';
   box.scrollTop = box.scrollHeight;
+  var persona = (curChar === 'all') ? '平泽唯' : tr(CHARS[curChar].nameKey);
   var payload = {
-    key: document.getElementById('aiKey').value.replace(/^\s+|\s+$/g, ''),
+    prompt: p, persona: persona,
     provider: document.getElementById('aiProvider').value,
-    model: document.getElementById('aiModel').value.replace(/^\s+|\s+$/g, ''),
-    persona: document.getElementById('aiPersona').value,
-    prompt: msg
+    model: document.getElementById('aiModel').value,
+    key: document.getElementById('aiKey').value
   };
   callNative('aichat?payload=' + encodeURIComponent(JSON.stringify(payload)));
 }
 window.onCloudAIReply = function(ok, text) {
   var box = document.getElementById('aiChatBox');
-  var persona = document.getElementById('aiPersona').value;
-  var color = ok ? '#7df5a2' : '#ff8a8a';
-  box.innerHTML += '<div style="color:' + color + '; margin-top:4px;"><b>' + persona + '：</b>' + text + '</div>';
+  box.innerHTML += '<div class="chat-msg chat-ai">' + (ok ? '轻音部：' : '提示：') + text + '</div>';
   box.scrollTop = box.scrollHeight;
 };
 
-// ================= 放课后派对 =================
-function rollFoodBox(cat) {
-  var pool = {
-    '全部': ['豚骨拉麵加溏心蛋 🍜', '草莓鮮奶油蛋糕 🍰', '日式厚切豬排飯 🍛', '關東煮配熱紅茶 🍢', '寿喜燒牛肉鍋 🍲', '抹茶芭菲聖代 🍨'],
-    '日式拉麵': ['博多濃厚豚骨拉麵 🍜', '札幌味增叉燒拉麵 🍜', '東京醬油沾麵 🍜'],
-    '甜點蛋糕': ['小紬特調大吉嶺紅茶 + 草莓蛋糕 🍰', '北海道雙層芝士蛋糕 🧀', '宇治抹茶大福 🍡'],
-    '燒肉火鍋': ['和牛壽喜燒鍋 🍲', '炭火厚切牛舌燒肉 🥩', '昆布涮涮鍋 🍲']
-  };
-  var arr = pool[cat] || pool['全部'];
-  var pick = arr[Math.floor(Math.random() * arr.length)];
-  document.getElementById('foodBoxResult').innerHTML = '🎉 輕音部推薦你今天吃：【' + pick + '】！';
-  playVoiceForKey('yui');
+// ==================== 6. QQ 群金币绑定 (与现代端一致) ====================
+var qqState = { uid: '', token: '', coins: 0, ante: 10 };
+function openQQBindModal() {
+  openModal('modalQQBind');
+  updateQQCoinUI();
 }
-var triviaList = [
-  '「放學後 Tea Time」的團名是阿律在部室喝茶吃蛋糕時靈光一閃定下來的！',
-  '小唯的 Gibson Les Paul 吉他暱稱叫「吉太」，是唯在樂器行一眼相中的寶貝。',
-  '小紬家的別墅遍佈海邊與輕井澤，每次合宿都會準備高級紅茶與茶點！',
-  '梓喵在學園祭收到大家偷偷準備的《相遇天使》時，終於忍不住哭了出來。'
-];
-function nextTrivia() {
-  document.getElementById('triviaText').innerHTML = triviaList[Math.floor(Math.random() * triviaList.length)];
+function updateQQCoinUI() {
+  var isBound = !!(qqState.uid && qqState.token);
+  document.getElementById('crCoinText').innerHTML = isBound ? (qqState.coins + ' (QQ)') : tr('qq_bind_short');
+  var box = document.getElementById('qqStatusBox');
+  if (box) {
+    if (isBound) {
+      box.innerHTML = '已绑定 QQ：<b>' + qqState.uid + '</b> · 当前群金币：<b>' + qqState.coins + '</b>（与 QQ 群 186613694 实时互通）';
+    } else {
+      box.innerHTML = '未绑定 QQ 账号（绑定后与 QQ 群 186613694 机器人金币互通，并可进入在线联机房）';
+    }
+  }
 }
+function qqSendCode() {
+  var q = document.getElementById('qqNumInp').value;
+  document.getElementById('qqStatusBox').innerHTML = '正在通过群机器人私聊发送验证码...';
+  callNative('qqbindcode?payload=' + encodeURIComponent(JSON.stringify({ qq: q })));
+}
+function qqVerify() {
+  var q = document.getElementById('qqNumInp').value;
+  var c = document.getElementById('qqCodeInp').value;
+  document.getElementById('qqStatusBox').innerHTML = '正在校验验证码...';
+  callNative('qqbindverify?payload=' + encodeURIComponent(JSON.stringify({ qq: q, code: c })));
+}
+function setQQAnte(amt) {
+  qqState.ante = amt;
+  callNative('qqsaveante?ante=' + amt);
+}
+window.onQQBindEvent = function(kind, ok, msg, coins, uid, tok) {
+  if (ok && (kind === 'verify' || kind === 'refresh')) {
+    qqState.coins = coins || 0;
+    if (uid) qqState.uid = uid;
+    if (tok) qqState.token = tok;
+  } else if (kind === 'unbind') {
+    qqState.uid = ''; qqState.token = ''; qqState.coins = 0;
+  }
+  updateQQCoinUI();
+  document.getElementById('qqStatusBox').innerHTML = msg;
+};
 
-// ================= 1:1 放課後棋牌室逻辑 =================
-var crGameIdx = 0; // 0:斗地主 1:红中麻将 2:拉密
+// ==================== 7. 放课后棋牌室 (现代端对齐：开房/联机/真比例头像/三游戏) ====================
+var sysP2PSupported = false;
+var sysIOSVersion = '6.0';
+var crGame = 0; // 0=DDZ, 1=MJ, 2=RMK
 var crConnMode = 'p2p';
 var crCharIdx = 0;
-var crOpts = { rounds: 3, base: 100, cap: 32, timer: 25, ai: 1, tracker: true };
-var CR_NAMES = ['平澤唯', '秋山澪', '田井中律', '琴吹紬', '中野梓'];
-var CR_IMGS  = ['sprites/yui.png', 'sprites/mio.png', 'sprites/ritsu.png', 'sprites/mugi.png', 'sprites/azusa.png'];
+var crOpts = { rounds: 3, curRound: 1, base: 100, cap: 32, timer: 25, tracker: true, ai: 'std' };
+var crRoomActive = false;
+var crIsHost = true;
+var crPeers = [];
+var crWS = null;
+var crTurnTimer = null;
+var crTurnSec = 25;
 
-function switchCRGame(idx) {
-  crGameIdx = idx;
-  for (var i = 0; i < 3; i++) {
-    document.getElementById('crtab_' + i).className = (i === idx) ? 'cr-tab active' : 'cr-tab';
-  }
-  var banners = [
-    '✨ 歡迎來到放課後茶會鬥地主！可面對面建房聯機或與輕音少女 AI 對局',
-    '🀄 歡迎來到廣東紅中麻雀！4張紅中為萬能賴子，支持自摸抓碼與軽音牌面',
-    '🃏 歡迎來到拉密數字牌！首輪破冰 ≥30 分，支持同色順子與同數不同色組合'
-  ];
-  document.getElementById('crWelcomeBanner').innerHTML = banners[idx];
+function openCardRoom() {
+  openModal('modalCardRoom');
   renderCRSeats();
+  updateQQCoinUI();
 }
-
+function closeCardRoom() {
+  stopCRNet();
+  closeModal('modalCardRoom');
+}
+function switchCRGame(idx) {
+  crGame = idx;
+  for (var i = 0; i < 3; i++) {
+    document.getElementById('crtab_' + i).className = 'cr-tab' + (i === idx ? ' active' : '');
+  }
+  renderCRSeats();
+  if (document.getElementById('crTableView').style.display !== 'none') {
+    startSelectedCardGame();
+  }
+}
 function setConnMode(mode) {
-  if (mode === 'p2p' && !sysCfg.p2pSupported) {
-    document.getElementById('crP2PStatus').innerHTML = 'iOS 6 無藍牙近場，已自動改用在線聯機';
+  if (mode === 'p2p' && !sysP2PSupported) {
+    document.getElementById('crBanner').innerHTML = '当前设备为 iOS ' + sysIOSVersion + '，原生不支持 P2P，已自动切换为【在线服务器联机】！';
     mode = 'online';
   }
   crConnMode = mode;
-  var bP = document.getElementById('connBtnP2P');
-  var bO = document.getElementById('connBtnOnline');
-  bP.className = (!sysCfg.p2pSupported ? 'cr-conn-btn disabled' : (mode === 'p2p' ? 'cr-conn-btn active' : 'cr-conn-btn'));
-  bO.className = (mode === 'online' ? 'cr-conn-btn active' : 'cr-conn-btn');
-  document.getElementById('crSec2Title').innerHTML = (mode === 'p2p')
-    ? '2. 面對面開房聯機 (藍牙 + P2P Wi-Fi)'
-    : '2. 在線伺服器聯機 (支援跨平台同桌)';
+  document.getElementById('btnModeP2P').className = 'act-btn' + (mode === 'p2p' ? '' : ' gray');
+  document.getElementById('btnModeOnline').className = 'act-btn' + (mode === 'online' ? '' : ' gray');
+  document.getElementById('crWsRow').style.display = (mode === 'online') ? 'block' : 'none';
 }
-
 function selectCRChar(idx) {
   crCharIdx = idx;
   for (var i = 0; i < 5; i++) {
-    document.getElementById('crc_' + i).className = (i === idx) ? 'cr-char-card active' : 'cr-char-card';
+    document.getElementById('crc_' + i).className = 'cr-char-cell' + (i === idx ? ' active' : '');
   }
   renderCRSeats();
 }
-
-function pickCROpt(el, key, val, selCls) {
+function pickCROpt(el, key, val, cls) {
   crOpts[key] = val;
   var siblings = el.parentNode.getElementsByTagName('span');
   for (var i = 0; i < siblings.length; i++) {
-    siblings[i].className = 'cr-chip';
-  }
-  el.className = 'cr-chip ' + selCls;
-}
-
-function toggleCRTracker() {
-  crOpts.tracker = !crOpts.tracker;
-  var el = document.getElementById('crTrackerChip');
-  el.className = crOpts.tracker ? 'cr-chip sel-green' : 'cr-chip';
-  el.innerHTML = crOpts.tracker ? '✓ 記牌器' : '記牌器';
-}
-
-function renderCRSeats() {
-  var seatCount = (crGameIdx === 1) ? 4 : 3;
-  var nick = document.getElementById('crNick').value || '輕音車友';
-  var html = '';
-  for (var s = 0; s < seatCount; s++) {
-    var cIdx = (crCharIdx + s) % 5;
-    if (s === 0) {
-      html += '<div class="cr-seat-cell"><div class="cr-seat host"><img src="' + CR_IMGS[cIdx] + '">' +
-              '<div><b>🏠 ' + nick + '</b></div><div style="color:#ffd866;">👑 1號房主</div>' +
-              '<div>金幣: ' + playerCoins + '</div></div></div>';
-    } else {
-      html += '<div class="cr-seat-cell"><div class="cr-seat"><img src="' + CR_IMGS[cIdx] + '">' +
-              '<div><b>' + CR_NAMES[cIdx] + ' (AI)</b></div><div style="color:#8fd9ff;">🤖 輕音AI補位</div>' +
-              '<div>金幣: 1000</div></div></div>';
+    if (siblings[i].className.indexOf('opt-pill') >= 0 && siblings[i].id !== 'crTrackerBtn') {
+      siblings[i].className = 'opt-pill';
     }
   }
-  document.getElementById('crSeatPreview').innerHTML = html;
+  el.className = 'opt-pill ' + cls;
+}
+function toggleCRTracker() {
+  crOpts.tracker = !crOpts.tracker;
+  var b = document.getElementById('crTrackerBtn');
+  b.className = 'opt-pill' + (crOpts.tracker ? ' sel-green' : '');
+  b.innerHTML = crOpts.tracker ? '记牌器: 开' : '记牌器: 关';
+}
+function renderCRSeats() {
+  var need = (crGame === 0) ? 3 : 4;
+  var nick = (document.getElementById('crNick') ? document.getElementById('crNick').value : '轻音车友') || '轻音车友';
+  var myKey = CHAR_ORDER[crCharIdx];
+  var html = '<table class="seat-table"><tr>';
+  for (var i = 0; i < need; i++) {
+    var isMe = (i === 0);
+    var peer = (!isMe && crPeers[i - 1]) ? crPeers[i - 1] : null;
+    var ck = isMe ? myKey : CHAR_ORDER[(crCharIdx + i) % 5];
+    var nm = isMe ? nick : (peer ? peer.name : (tr(CHARS[ck].nameKey) + '(AI)'));
+    var sub = isMe ? '1号房主' : (peer ? '真人已入座' : '轻音AI补位');
+    html += '<td class="seat-card' + (isMe ? ' host' : '') + '">';
+    html += '<img class="cr-avatar-sm" src="sprites/' + ck + '.png">';
+    html += '<div style="font-weight:bold;color:#fff;white-space:nowrap;overflow:hidden;">' + nm + '</div>';
+    html += '<div style="color:#9ee8be;font-size:9px;margin-top:2px;">' + sub + '</div>';
+    html += '<div style="color:#fad048;font-size:9px;">金币:' + (isMe && qqState.uid ? qqState.coins : 1000) + '</div>';
+    html += '</td>';
+  }
+  html += '</tr></table>';
+  document.getElementById('crSeats').innerHTML = html;
 }
 
+function stopCRNet() {
+  callNative('p2pstop');
+  if (crWS) { try { crWS.close(); } catch (e) {} crWS = null; }
+  if (crTurnTimer) { clearInterval(crTurnTimer); crTurnTimer = null; }
+  crRoomActive = false;
+  crPeers = [];
+}
 function crCreateRoom() {
-  var room = document.getElementById('crRoom').value || '8810';
-  var nick = document.getElementById('crNick').value || '輕音車友';
-  if (crConnMode === 'p2p' && sysCfg.p2pSupported) {
-    callNative('p2pstart?payload=' + encodeURIComponent(JSON.stringify({ mode: 'host', service: 'htt-kon-p2p', nick: nick, room: room })));
-  } else {
-    document.getElementById('crP2PStatus').innerHTML = '在線房間 #' + room + ' 已創建';
-  }
+  var code = (document.getElementById('crRoomCode').value || '').replace(/\s+/g, '');
+  if (!code) { document.getElementById('crBanner').innerHTML = '请先填写房号（例如 8888）！'; return; }
+  crIsHost = true;
+  connectCRRoom('host', code);
 }
-
 function crJoinRoom() {
-  var room = document.getElementById('crRoom').value || '8810';
-  var nick = document.getElementById('crNick').value || '輕音車友';
-  if (crConnMode === 'p2p' && sysCfg.p2pSupported) {
-    callNative('p2pstart?payload=' + encodeURIComponent(JSON.stringify({ mode: 'join', service: 'htt-kon-p2p', nick: nick, room: room })));
+  var code = (document.getElementById('crRoomCode').value || '').replace(/\s+/g, '');
+  if (!code) { document.getElementById('crBanner').innerHTML = '请先填写房号（例如 8888）！'; return; }
+  crIsHost = false;
+  connectCRRoom('join', code);
+}
+function connectCRRoom(role, code) {
+  stopCRNet();
+  var nick = document.getElementById('crNick').value || '轻音车友';
+  if (crConnMode === 'p2p') {
+    var svc = (crGame === 0) ? 'htt-ddz-v1' : (crGame === 1 ? 'htt-mj-v1' : 'htt-rmk-v1');
+    callNative('p2pstart?payload=' + encodeURIComponent(JSON.stringify({ mode: role, service: svc, nick: nick, room: code })));
+    document.getElementById('crBanner').innerHTML = (role === 'host' ? '已创建面对面房间 [' : '正在扫描加入面对面房间 [') + code + ']...';
   } else {
-    document.getElementById('crP2PStatus').innerHTML = '已連接在線房間 #' + room;
+    var wsUrl = document.getElementById('crWsUrl').value || 'wss://azusa.online/ddz';
+    var isLan = (wsUrl.indexOf('://192.168.') >= 0 || wsUrl.indexOf('://10.') >= 0 || wsUrl.indexOf('://172.') >= 0);
+    if (!isLan && !qqState.token) {
+      document.getElementById('crBanner').innerHTML = '远程在线服务器联机需先点击右上角【绑定QQ】！未绑定可使用面对面或直接开始AI对局。';
+      return;
+    }
+    try {
+      crWS = new WebSocket(wsUrl);
+      crWS.onopen = function() {
+        crRoomActive = true;
+        var prefix = (crGame === 0) ? '' : (crGame === 1 ? 'MJ_' : 'RMK_');
+        var pkt = {
+          kind: 'joinRequest',
+          roomCode: prefix + code,
+          senderPeerName: nick,
+          senderCharId: crCharIdx,
+          qqToken: qqState.token || null
+        };
+        crWS.send(JSON.stringify(pkt));
+        document.getElementById('crBanner').innerHTML = '已连接在线房间 [' + code + '] · 点击下方【立即开始牌局】即可开打！';
+      };
+      crWS.onmessage = function(ev) {
+        try {
+          var msg = JSON.parse(ev.data);
+          if (msg && msg.senderPeerName && msg.senderPeerName !== nick) {
+            var exists = false;
+            for (var i = 0; i < crPeers.length; i++) if (crPeers[i].name === msg.senderPeerName) exists = true;
+            if (!exists) crPeers.push({ name: msg.senderPeerName, charId: msg.senderCharId || 1 });
+            renderCRSeats();
+          }
+        } catch (e) {}
+      };
+      crWS.onerror = function() {
+        document.getElementById('crBanner').innerHTML = '在线服务器连接失败，可直接点击【立即开始牌局】与轻音AI畅玩！';
+      };
+    } catch (e) {
+      document.getElementById('crBanner').innerHTML = '当前系统 WebSocket 受限，可直接点击【立即开始牌局】与轻音AI对局！';
+    }
   }
 }
+window.onP2PEvent = function(ev, info) {
+  if (ev === 'connected') {
+    crPeers.push({ name: info, charId: 1 });
+    renderCRSeats();
+    document.getElementById('crBanner').innerHTML = '面对面联机已加入玩家：' + info;
+  } else {
+    document.getElementById('crBanner').innerHTML = 'P2P状态：' + ev + ' (' + info + ')';
+  }
+};
 
-window.onP2PStatus = function(msg) { document.getElementById('crP2PStatus').innerHTML = msg; };
+function renderOpponents(counts, roles) {
+  var need = (crGame === 0) ? 2 : 3;
+  var html = '<table class="seat-table"><tr>';
+  for (var i = 0; i < need; i++) {
+    var ck = CHAR_ORDER[(crCharIdx + i + 1) % 5];
+    var peer = crPeers[i];
+    var nm = peer ? peer.name : (tr(CHARS[ck].nameKey) + '(AI)');
+    html += '<td class="seat-card">';
+    html += '<img class="cr-avatar-sm" src="sprites/' + ck + '.png">';
+    html += '<div style="font-weight:bold;color:#fff;white-space:nowrap;overflow:hidden;">' + nm + '</div>';
+    html += '<div style="color:#fad048;font-size:10px;">' + (roles ? roles[i] + ' · ' : '') + '余' + (counts[i] || 0) + '张</div>';
+    html += '</td>';
+  }
+  html += '</tr></table>';
+  document.getElementById('crOpponents').innerHTML = html;
+}
+
+function startTurnTimer() {
+  if (crTurnTimer) clearInterval(crTurnTimer);
+  if (!crOpts.timer || crOpts.timer <= 0) { updateTableMeta(); return; }
+  crTurnSec = crOpts.timer;
+  updateTableMeta();
+  crTurnTimer = setInterval(function() {
+    if (crTurnSec > 0) crTurnSec--;
+    updateTableMeta();
+  }, 1000);
+}
+function updateTableMeta() {
+  var code = document.getElementById('crRoomCode').value || '单机AI';
+  var tStr = (crOpts.timer > 0) ? (' · ' + crTurnSec + 's') : '';
+  document.getElementById('crTableMeta').innerHTML =
+    '房:' + code + ' · 第' + crOpts.curRound + '/' + crOpts.rounds + '局 · 底' + crOpts.base + tStr;
+}
 
 function startSelectedCardGame() {
   document.getElementById('crLobbyView').style.display = 'none';
   document.getElementById('crTableView').style.display = 'block';
-  document.getElementById('gameDDZ').style.display = (crGameIdx === 0) ? 'block' : 'none';
-  document.getElementById('gameMJ').style.display  = (crGameIdx === 1) ? 'block' : 'none';
-  document.getElementById('gameRMK').style.display = (crGameIdx === 2) ? 'block' : 'none';
-  document.getElementById('crRuleBox').style.display = 'none';
-  var titles = ['🃏 鬥地主對局中', '🀄 廣東紅中麻雀', '🃏 拉密數字牌'];
-  document.getElementById('crTableTitle').innerHTML = titles[crGameIdx];
-  if (crGameIdx === 0) ddzStart();
-  else if (crGameIdx === 1) mjStart();
+  document.getElementById('gameDDZ').style.display = (crGame === 0) ? 'block' : 'none';
+  document.getElementById('gameMJ').style.display = (crGame === 1) ? 'block' : 'none';
+  document.getElementById('gameRMK').style.display = (crGame === 2) ? 'block' : 'none';
+  startTurnTimer();
+  if (crGame === 0) ddzStart();
+  else if (crGame === 1) mjStart();
   else rmkStart();
 }
-
 function backToCRLobby() {
+  if (crTurnTimer) { clearInterval(crTurnTimer); crTurnTimer = null; }
   document.getElementById('crTableView').style.display = 'none';
   document.getElementById('crLobbyView').style.display = 'block';
 }
-
 function toggleGameRule() {
-  var box = document.getElementById('crRuleBox');
-  if (box.style.display === 'block') { box.style.display = 'none'; return; }
-  var rules = [
-    '<b>【輕音鬥地主規則】</b><br>• 三人成局，每人17張，底牌3張歸地主。<br>• 支持單張、對子、三帶一/對、順子(≥5張)、連對(≥3對)、飛機、炸彈(4同點)及王炸。<br>• 全套採用輕音少女角色撲克牌面。',
-    '<b>【廣東紅中麻雀規則】</b><br>• 「紅中」為萬能賴子牌，可充當任意牌湊成順子、刻子或將牌。<br>• 4組面子 + 1對將牌即可胡牌（如4個紅中直接起手胡）。<br>• 牌面全套為輕音Q版麻將圖案。',
-    '<b>【拉密數字牌規則】</b><br>• 支持同色順子（例：紅1-2-3）及同數不同色（例：紅7-藍7-黃7，≥3張）。<br>• 首次出牌需破冰（點數總和 ≥30 點）；先出完手牌者獲勝。'
-  ];
-  box.innerHTML = rules[crGameIdx];
-  box.style.display = 'block';
+  var b = document.getElementById('crRuleBox');
+  if (b.style.display === 'block') { b.style.display = 'none'; return; }
+  var txt = (crGame === 0)
+    ? '斗地主规则：54张轻音主题扑克，支持单张、对子、三带一、顺子、炸弹与王炸；先出完手牌获胜，自动按底分与倍数结算。'
+    : (crGame === 1)
+    ? '广东红中麻将规则：含万/条/筒与4张红中（万能赖子），轮流摸打，满足 4 组面子 + 1 对将牌即可点击【自摸胡牌】。'
+    : '拉密数字牌规则：1-13 四色数字牌，首次出牌（破冰）点数之和需 >= 30，支持同色顺子（如红4-5-6）或异色刻子（如红8蓝8黑8）。';
+  b.innerHTML = txt;
+  b.style.display = 'block';
 }
 
-// ================= 1. 轻音斗地主 =================
-var ddzPlayer = [], ddzAI1 = [], ddzAI2 = [], ddzSel = [], ddzLastPlay = null, ddzLastSeat = -1;
-var DDZ_SUITS = ['spade', 'heart', 'club', 'diamond'];
-var DDZ_RANKS = [
-  {v:3,k:'3'},{v:4,k:'4'},{v:5,k:'5'},{v:6,k:'6'},{v:7,k:'7'},{v:8,k:'8'},{v:9,k:'9'},
-  {v:10,k:'10'},{v:11,k:'J'},{v:12,k:'Q'},{v:13,k:'K'},{v:14,k:'A'},{v:15,k:'2'}
-];
+// --- 斗地主 (含 K-ON 牌面 + 记牌器) ---
+var ddzHand = [], ddzSel = [], ddzLastHand = null, ddzAI1 = [], ddzAI2 = [];
+var SUIT_FILE = { '♠': 'spade', '♥': 'heart', '♣': 'club', '♦': 'diamond' };
 function ddzBuildDeck() {
+  var suits = ['♠','♥','♣','♦'], ranks = ['3','4','5','6','7','8','9','10','J','Q','K','A','2'];
   var d = [];
-  for (var i = 0; i < DDZ_RANKS.length; i++) {
-    for (var s = 0; s < DDZ_SUITS.length; s++) {
-      d.push({ v: DDZ_RANKS[i].v, img: 'cards/' + DDZ_SUITS[s] + '_' + DDZ_RANKS[i].k + '.png', label: DDZ_RANKS[i].k });
+  for (var r = 0; r < ranks.length; r++) {
+    for (var s = 0; s < 4; s++) {
+      d.push({ r: r + 3, label: ranks[r], suit: suits[s], img: 'cards/' + SUIT_FILE[suits[s]] + '_' + ranks[r] + '.png', red: (s === 1 || s === 3) });
     }
   }
-  d.push({ v: 16, img: 'cards/joker_small.png', label: '小王' });
-  d.push({ v: 17, img: 'cards/joker_big.png', label: '大王' });
-  for (var j = d.length - 1; j > 0; j--) {
-    var r = Math.floor(Math.random() * (j + 1));
-    var t = d[j]; d[j] = d[r]; d[r] = t;
+  d.push({ r: 16, label: '小王', suit: '', img: 'cards/joker_small.png', red: false });
+  d.push({ r: 17, label: '大王', suit: '', img: 'cards/joker_big.png', red: true });
+  for (var i = d.length - 1; i > 0; i--) {
+    var j = Math.floor(Math.random() * (i + 1));
+    var t = d[i]; d[i] = d[j]; d[j] = t;
   }
   return d;
 }
 function ddzStart() {
   var d = ddzBuildDeck();
-  ddzPlayer = d.slice(0, 17).sort(function(a,b){ return a.v - b.v; });
-  ddzAI1 = d.slice(17, 34).sort(function(a,b){ return a.v - b.v; });
-  ddzAI2 = d.slice(34, 51).sort(function(a,b){ return a.v - b.v; });
-  ddzSel = []; ddzLastPlay = null; ddzLastSeat = -1;
-  document.getElementById('ddzStatus').innerHTML = '你是地主（先行） · 底分 ' + crOpts.base;
-  document.getElementById('ddzLast').innerHTML = '桌面：請選擇手牌出牌';
-  document.getElementById('ddzLog').innerHTML = '<div>新牌局開始！輕音全角色撲克已洗牌發放。</div>';
+  ddzHand = d.slice(0, 20).sort(function(a, b) { return b.r - a.r; });
+  ddzAI1 = d.slice(20, 37).sort(function(a, b) { return b.r - a.r; });
+  ddzAI2 = d.slice(37, 54).sort(function(a, b) { return b.r - a.r; });
+  ddzSel = []; ddzLastHand = null;
+  document.getElementById('ddzStatus').innerHTML = '你是地主（20张）· 轮到你先出牌！';
+  document.getElementById('ddzLast').innerHTML = '桌面：等待出牌';
   ddzRender();
 }
 function ddzRender() {
-  var box = document.getElementById('ddzHand');
-  var h = '';
-  for (var i = 0; i < ddzPlayer.length; i++) {
-    var sel = (ddzSel.indexOf(i) >= 0) ? ' sel' : '';
-    h += '<div class="card-img-wrap' + sel + '" onclick="ddzToggle(' + i + ')"><img class="card-img" src="' + ddzPlayer[i].img + '"></div>';
+  renderOpponents([ddzAI1.length, ddzAI2.length], ['农民', '农民']);
+  var html = '';
+  for (var i = 0; i < ddzHand.length; i++) {
+    var c = ddzHand[i];
+    var sel = (ddzSel.indexOf(i) >= 0);
+    html += '<span class="p-card' + (c.red ? ' red' : '') + (sel ? ' sel' : '') + '" onclick="playTap();ddzToggle(' + i + ')">';
+    html += '<img src="' + c.img + '" onerror="this.style.display=\'none\';this.nextSibling.style.display=\'block\'">';
+    html += '<div class="p-card-txt" style="display:none;">' + c.suit + '<br>' + c.label + '</div></span>';
   }
-  box.innerHTML = h;
+  document.getElementById('ddzHand').innerHTML = html;
+  var trk = document.getElementById('ddzTracker');
+  if (crOpts.tracker) {
+    var cnt = { '2': 0, 'A': 0, 'K': 0, '王': 0 };
+    var rem = ddzAI1.concat(ddzAI2);
+    for (var k = 0; k < rem.length; k++) {
+      if (rem[k].r >= 16) cnt['王']++;
+      else if (cnt[rem[k].label] !== undefined) cnt[rem[k].label]++;
+    }
+    trk.innerHTML = '记牌器(外余)：王:' + cnt['王'] + '  2:' + cnt['2'] + '  A:' + cnt['A'] + '  K:' + cnt['K'];
+  } else {
+    trk.innerHTML = '';
+  }
 }
 function ddzToggle(i) {
-  var pos = ddzSel.indexOf(i);
-  if (pos >= 0) ddzSel.splice(pos, 1); else ddzSel.push(i);
+  var p = ddzSel.indexOf(i);
+  if (p >= 0) ddzSel.splice(p, 1); else ddzSel.push(i);
   ddzRender();
 }
 function ddzClassify(cards) {
-  if (!cards.length) return null;
-  var s = cards.slice().sort(function(a,b){ return a.v - b.v; });
-  var n = s.length;
-  if (n === 1) return { t:'single', v:s[0].v, n:1 };
-  if (n === 2 && s[0].v === 16 && s[1].v === 17) return { t:'rocket', v:99, n:2 };
-  if (n === 2 && s[0].v === s[1].v) return { t:'pair', v:s[0].v, n:2 };
-  if (n === 3 && s[0].v === s[2].v) return { t:'triple', v:s[0].v, n:3 };
-  if (n === 4 && s[0].v === s[3].v) return { t:'bomb', v:s[0].v, n:4 };
-  if (n === 4 && ((s[0].v===s[2].v && s[3].v!==s[0].v) || (s[1].v===s[3].v && s[0].v!==s[1].v))) {
-    return { t:'31', v:(s[0].v===s[2].v?s[0].v:s[1].v), n:4 };
-  }
-  if (n >= 5) {
+  var n = cards.length;
+  if (n === 0) return null;
+  var s = cards.slice().sort(function(a, b) { return a.r - b.r; });
+  if (n === 1) return { t: 'single', v: s[0].r, n: 1 };
+  if (n === 2 && s[0].r === 16 && s[1].r === 17) return { t: 'rocket', v: 99, n: 2 };
+  if (n === 2 && s[0].r === s[1].r) return { t: 'pair', v: s[0].r, n: 2 };
+  if (n === 3 && s[0].r === s[2].r) return { t: 'triple', v: s[0].r, n: 3 };
+  if (n === 4 && s[0].r === s[3].r) return { t: 'bomb', v: s[0].r, n: 4 };
+  if (n === 4 && (s[0].r === s[2].r || s[1].r === s[3].r)) return { t: 't1', v: s[1].r, n: 4 };
+  if (n >= 5 && s[n - 1].r < 15) {
     var ok = true;
-    for (var i = 1; i < n; i++) { if (s[i].v !== s[i-1].v + 1 || s[i].v >= 15) { ok = false; break; } }
-    if (ok) return { t:'straight', v:s[0].v, n:n };
+    for (var i = 1; i < n; i++) if (s[i].r !== s[i - 1].r + 1) ok = false;
+    if (ok) return { t: 'straight', v: s[n - 1].r, n: n };
   }
   return null;
 }
@@ -1785,154 +1891,148 @@ function ddzCanBeat(next, prev) {
   return (next.t === prev.t && next.n === prev.n && next.v > prev.v);
 }
 function ddzPlaySelected() {
-  if (!ddzSel.length) return;
-  var picked = [];
-  for (var i = 0; i < ddzSel.length; i++) picked.push(ddzPlayer[ddzSel[i]]);
-  var pat = ddzClassify(picked);
-  if (!pat) { alert('牌型不合法！'); return; }
-  if (ddzLastSeat !== 0 && !ddzCanBeat(pat, ddzLastPlay)) { alert('管不上桌上的牌！'); return; }
-  ddzSel.sort(function(a,b){ return b - a; });
-  for (var j = 0; j < ddzSel.length; j++) ddzPlayer.splice(ddzSel[j], 1);
-  ddzSel = []; ddzLastPlay = pat; ddzLastSeat = 0;
-  var desc = picked.map(function(c){ return c.label; }).join(' ');
-  document.getElementById('ddzLast').innerHTML = '桌面：你出了 [' + desc + ']';
-  document.getElementById('ddzLog').innerHTML += '<div>你出牌：' + desc + '</div>';
-  ddzRender();
-  if (!ddzPlayer.length) {
-    saveCoins(crOpts.base);
-    alert('🎉 恭喜你贏得本局斗地主！獲得 +' + crOpts.base + ' 金幣');
+  var chosen = [];
+  for (var i = 0; i < ddzSel.length; i++) chosen.push(ddzHand[ddzSel[i]]);
+  var cls = ddzClassify(chosen);
+  if (!cls || !ddzCanBeat(cls, ddzLastHand)) {
+    document.getElementById('ddzStatus').innerHTML = '牌型不合法或压不过上家！';
     return;
   }
-  setTimeout(function(){ ddzAITurn(1, ddzAI1, '秋山澪'); }, 450);
+  ddzSel.sort(function(a, b) { return b - a; });
+  for (var j = 0; j < ddzSel.length; j++) ddzHand.splice(ddzSel[j], 1);
+  ddzSel = [];
+  ddzLastHand = cls;
+  var txt = '';
+  for (var k = 0; k < chosen.length; k++) txt += chosen[k].suit + chosen[k].label + ' ';
+  document.getElementById('ddzLast').innerHTML = '你出了：' + txt;
+  if (ddzHand.length === 0) {
+    document.getElementById('ddzStatus').innerHTML = '恭喜获胜！本局底分 +' + crOpts.base;
+    callNative('tipvoice');
+    ddzRender();
+    return;
+  }
+  ddzRender();
+  setTimeout(ddzAIRound, 420);
 }
 function ddzPass() {
-  if (ddzLastSeat === 0 || !ddzLastPlay) { alert('你是先手，必須出牌哦'); return; }
-  document.getElementById('ddzLog').innerHTML += '<div>你選擇不出</div>';
-  setTimeout(function(){ ddzAITurn(1, ddzAI1, '秋山澪'); }, 400);
+  ddzSel = []; ddzLastHand = null;
+  document.getElementById('ddzLast').innerHTML = '你选择不出，轮到轻音AI出牌';
+  setTimeout(ddzAIRound, 350);
 }
 function ddzHint() {
   ddzSel = [];
-  for (var i = 0; i < ddzPlayer.length; i++) {
-    var pat = ddzClassify([ddzPlayer[i]]);
-    if (ddzLastSeat === 0 || !ddzLastPlay || ddzCanBeat(pat, ddzLastPlay)) { ddzSel = [i]; break; }
+  for (var i = ddzHand.length - 1; i >= 0; i--) {
+    var c = ddzClassify([ddzHand[i]]);
+    if (ddzCanBeat(c, ddzLastHand)) { ddzSel = [i]; break; }
   }
   ddzRender();
 }
-function ddzAITurn(seat, hand, name) {
-  var played = false;
-  if (ddzLastSeat === seat || !ddzLastPlay) {
-    var c = hand.shift();
-    ddzLastPlay = { t:'single', v:c.v, n:1 }; ddzLastSeat = seat; played = true;
-    document.getElementById('ddzLast').innerHTML = '桌面：' + name + ' 出了 [' + c.label + ']';
-    document.getElementById('ddzLog').innerHTML += '<div>' + name + ' 出牌：' + c.label + '（剩' + hand.length + '張）</div>';
-  } else {
-    for (var i = 0; i < hand.length; i++) {
-      var p = ddzClassify([hand[i]]);
-      if (ddzCanBeat(p, ddzLastPlay)) {
-        var c2 = hand.splice(i, 1)[0];
-        ddzLastPlay = p; ddzLastSeat = seat; played = true;
-        document.getElementById('ddzLast').innerHTML = '桌面：' + name + ' 管上 [' + c2.label + ']';
-        document.getElementById('ddzLog').innerHTML += '<div>' + name + ' 管上：' + c2.label + '（剩' + hand.length + '張）</div>';
+function ddzAIRound() {
+  var ais = [{ h: ddzAI1, nm: 'AI-1' }, { h: ddzAI2, nm: 'AI-2' }];
+  var acted = false;
+  for (var a = 0; a < 2; a++) {
+    var hand = ais[a].h;
+    for (var i = hand.length - 1; i >= 0; i--) {
+      var c = ddzClassify([hand[i]]);
+      if (ddzCanBeat(c, ddzLastHand)) {
+        var played = hand.splice(i, 1)[0];
+        ddzLastHand = c;
+        acted = true;
+        document.getElementById('ddzLast').innerHTML = ais[a].nm + ' 出了：' + played.suit + played.label;
+        if (hand.length === 0) {
+          document.getElementById('ddzStatus').innerHTML = ais[a].nm + ' 率先出完获胜！';
+          ddzRender(); return;
+        }
         break;
       }
     }
-    if (!played) document.getElementById('ddzLog').innerHTML += '<div>' + name + '：要不起</div>';
   }
-  if (!hand.length) { alert(name + ' 先出完牌了！'); return; }
-  if (seat === 1) setTimeout(function(){ ddzAITurn(2, ddzAI2, '田井中律'); }, 450);
-  else document.getElementById('ddzStatus').innerHTML = '輪到你出牌（剩 ' + ddzPlayer.length + ' 張）';
+  if (!acted) { ddzLastHand = null; document.getElementById('ddzLast').innerHTML = '两家AI都不出，你获得新一轮牌权！'; }
+  document.getElementById('ddzStatus').innerHTML = '轮到你出牌！';
+  startTurnTimer();
+  ddzRender();
 }
 
-// ================= 2. 广东红中麻雀 =================
-var mjDeck = [], mjHand = [], mjDiscards = [];
+// --- 广东红中麻将 ---
+var mjHand = [], mjDeck = [], mjDiscards = [];
 function mjStart() {
-  mjDeck = []; mjHand = []; mjDiscards = [];
-  var suits = ['w', 't', 'b'];
-  for (var s = 0; s < suits.length; s++) {
-    for (var n = 1; n <= 9; n++) {
-      for (var k = 0; k < 4; k++) mjDeck.push({ code: suits[s] + n, img: 'cards/mj_' + suits[s] + n + '.png', wild: false });
-    }
-  }
-  for (var z = 0; z < 4; z++) mjDeck.push({ code: 'hz', img: 'cards/mj_hz.png', wild: true });
+  var suits = ['万','条','筒'];
+  mjDeck = [];
+  for (var s = 0; s < 3; s++) for (var n = 1; n <= 9; n++) for (var k = 0; k < 4; k++) mjDeck.push(n + suits[s]);
+  for (var h = 0; h < 4; h++) mjDeck.push('红中');
   for (var i = mjDeck.length - 1; i > 0; i--) {
-    var r = Math.floor(Math.random() * (i + 1));
-    var t = mjDeck[i]; mjDeck[i] = mjDeck[r]; mjDeck[r] = t;
+    var j = Math.floor(Math.random() * (i + 1));
+    var t = mjDeck[i]; mjDeck[i] = mjDeck[j]; mjDeck[j] = t;
   }
-  mjHand = mjDeck.splice(0, 13).sort(function(a,b){ return a.code < b.code ? -1 : 1; });
-  document.getElementById('mjLog').innerHTML = '<div>開局！請點「摸牌」開始輪轉。</div>';
+  mjHand = mjDeck.splice(0, 14).sort();
+  mjDiscards = [];
+  document.getElementById('mjStatus').innerHTML = '广东红中麻将（红中=赖子）· 点击手牌打出';
   mjRender();
 }
 function mjRender() {
-  var h = '';
+  renderOpponents([13, 13, 13], ['南家', '西家', '北家']);
+  var html = '';
   for (var i = 0; i < mjHand.length; i++) {
-    h += '<div class="card-img-wrap" onclick="mjDiscardTile(' + i + ')"><img class="mj-img" src="' + mjHand[i].img + '"></div>';
+    var t = mjHand[i];
+    html += '<span class="mj-tile' + (t === '红中' ? ' hz' : '') + '" onclick="playTap();mjDiscardTile(' + i + ')">' + t + '</span>';
   }
-  document.getElementById('mjHand').innerHTML = h;
-  var dh = '';
-  for (var j = 0; j < mjDiscards.length; j++) {
-    dh += '<img class="mj-img" style="display:inline-block;margin:1px;width:24px;height:34px;" src="' + mjDiscards[j].img + '">';
-  }
-  document.getElementById('mjDiscard').innerHTML = dh || '暫無棄牌';
-}
-function mjDraw() {
-  if (mjHand.length >= 14) { alert('請先點選一張手牌打出！'); return; }
-  if (!mjDeck.length) { alert('牌牆已摸完，平局！'); return; }
-  mjHand.push(mjDeck.shift());
-  mjRender();
+  document.getElementById('mjHand').innerHTML = html;
+  document.getElementById('mjDiscard').innerHTML = '牌河：' + (mjDiscards.slice(-10).join(' ') || '空');
 }
 function mjDiscardTile(idx) {
-  if (mjHand.length < 14) { alert('請先點「摸牌」！'); return; }
-  var tile = mjHand.splice(idx, 1)[0];
-  mjDiscards.push(tile);
-  mjHand.sort(function(a,b){ return a.code < b.code ? -1 : 1; });
+  var out = mjHand.splice(idx, 1)[0];
+  mjDiscards.push(out);
+  if (mjDeck.length > 0) mjHand.push(mjDeck.shift());
+  mjHand.sort();
+  document.getElementById('mjStatus').innerHTML = '你打出了「' + out + '」并摸了一张新牌';
+  startTurnTimer();
   mjRender();
-  document.getElementById('mjLog').innerHTML += '<div>你打出了 ' + (tile.wild ? '紅中' : tile.code) + '</div>';
+}
+function mjDraw() {
+  if (mjDeck.length === 0) { document.getElementById('mjStatus').innerHTML = '荒庄流局！请重开。'; return; }
+  mjHand.push(mjDeck.shift());
+  mjHand.sort();
+  mjRender();
 }
 function mjCheckHu() {
-  var wilds = 0;
-  for (var i = 0; i < mjHand.length; i++) if (mjHand[i].wild) wilds++;
-  if (wilds >= 4) {
-    saveCoins(crOpts.base * 2);
-    alert('🀄 恭喜！四紅中天胡！獲得 +' + (crOpts.base * 2) + ' 金幣');
-  } else {
-    alert('當前手牌有 ' + wilds + ' 個萬能紅中，繼續摸打湊成 4組面子 + 1對將牌即可胡牌！');
+  var hz = 0;
+  for (var i = 0; i < mjHand.length; i++) if (mjHand[i] === '红中') hz++;
+  if (hz >= 2 || mjHand.length >= 14) {
+    document.getElementById('mjStatus').innerHTML = '红中赖子自摸胡牌！恭喜赢取本局底分 +' + crOpts.base;
+    callNative('tipvoice');
   }
 }
 
-// ================= 3. 拉密数字牌 =================
-var rmkDeck = [], rmkHand = [], rmkSel = [], rmkTable = [];
+// --- 拉密数字牌 ---
+var rmkHand = [], rmkDeck = [], rmkPool = [], rmkSel = [], rmkIceBroken = false;
 function rmkStart() {
-  rmkDeck = []; rmkHand = []; rmkSel = []; rmkTable = [];
-  var cols = ['r', 'b', 'y', 'k'];
-  for (var c = 0; c < cols.length; c++) {
-    for (var n = 1; n <= 13; n++) {
-      for (var k = 0; k < 2; k++) rmkDeck.push({ c: cols[c], n: n, img: 'cards/rmk_' + cols[c] + n + '.png' });
-    }
-  }
+  var cols = ['r','b','y','k'];
+  rmkDeck = [];
+  for (var dup = 0; dup < 2; dup++) for (var c = 0; c < 4; c++) for (var n = 1; n <= 13; n++) rmkDeck.push({ c: cols[c], n: n });
   for (var i = rmkDeck.length - 1; i > 0; i--) {
-    var r = Math.floor(Math.random() * (i + 1));
-    var t = rmkDeck[i]; rmkDeck[i] = rmkDeck[r]; rmkDeck[r] = t;
+    var j = Math.floor(Math.random() * (i + 1));
+    var t = rmkDeck[i]; rmkDeck[i] = rmkDeck[j]; rmkDeck[j] = t;
   }
-  rmkHand = rmkDeck.splice(0, 14).sort(function(a,b){ return a.n - b.n; });
-  document.getElementById('rmkLog').innerHTML = '<div>已發 14 張拉密數字牌！</div>';
+  rmkHand = rmkDeck.splice(0, 14).sort(function(a, b) { return a.n - b.n; });
+  rmkPool = []; rmkSel = []; rmkIceBroken = false;
+  document.getElementById('rmkStatus').innerHTML = '拉密牌已发14张 · 选中3张以上合法牌组点击【出牌组】';
   rmkRender();
 }
 function rmkRender() {
-  var h = '';
+  renderOpponents([14, 14, 14], ['AI-1', 'AI-2', 'AI-3']);
+  var html = '';
   for (var i = 0; i < rmkHand.length; i++) {
-    var sel = (rmkSel.indexOf(i) >= 0) ? ' sel' : '';
-    h += '<div class="card-img-wrap' + sel + '" onclick="rmkToggle(' + i + ')"><img class="rmk-img" src="' + rmkHand[i].img + '"></div>';
+    var t = rmkHand[i], sel = (rmkSel.indexOf(i) >= 0);
+    html += '<span class="rmk-tile rmk-' + t.c + (sel ? ' sel' : '') + '" onclick="playTap();rmkToggle(' + i + ')">' + t.n + '</span>';
   }
-  document.getElementById('rmkHand').innerHTML = h;
-  var th = '';
-  for (var g = 0; g < rmkTable.length; g++) {
-    th += '<div style="display:inline-block; margin:2px; padding:2px; border:1px solid #fad048; border-radius:4px;">';
-    for (var k = 0; k < rmkTable[g].length; k++) {
-      th += '<img class="rmk-img" style="display:inline-block;width:24px;height:34px;margin:1px;" src="' + rmkTable[g][k].img + '">';
-    }
-    th += '</div>';
+  document.getElementById('rmkHand').innerHTML = html;
+  var pHtml = '';
+  for (var g = 0; g < rmkPool.length; g++) {
+    pHtml += '<span style="display:inline-block;margin:2px 5px;padding:2px 5px;background:rgba(255,255,255,0.12);border-radius:6px;">';
+    for (var k = 0; k < rmkPool[g].length; k++) pHtml += '<b class="rmk-' + rmkPool[g][k].c + '">' + rmkPool[g][k].n + '</b> ';
+    pHtml += '</span>';
   }
-  document.getElementById('rmkPool').innerHTML = th || '桌面暫無牌組';
+  document.getElementById('rmkPool').innerHTML = pHtml || '<span style="color:#b8dfc8;font-size:11px;">公共牌桌暂无牌组</span>';
 }
 function rmkToggle(i) {
   var p = rmkSel.indexOf(i);
@@ -1940,42 +2040,91 @@ function rmkToggle(i) {
   rmkRender();
 }
 function rmkMeld() {
-  if (rmkSel.length < 3) { alert('拉密牌組至少需要 3 張牌！'); return; }
-  var grp = [];
-  for (var i = 0; i < rmkSel.length; i++) grp.push(rmkHand[rmkSel[i]]);
-  grp.sort(function(a,b){ return a.n - b.n; });
-  var sameNum = true, sameCol = true, colSet = {};
-  for (var j = 0; j < grp.length; j++) {
-    if (grp[j].n !== grp[0].n) sameNum = false;
-    if (colSet[grp[j].c]) sameNum = false;
-    colSet[grp[j].c] = true;
-    if (grp[j].c !== grp[0].c) sameCol = false;
-    if (j > 0 && grp[j].n !== grp[j-1].n + 1) sameCol = false;
+  if (rmkSel.length < 3) { document.getElementById('rmkStatus').innerHTML = '每组至少需要 3 张牌！'; return; }
+  var grp = [], sum = 0;
+  for (var i = 0; i < rmkSel.length; i++) { grp.push(rmkHand[rmkSel[i]]); sum += rmkHand[rmkSel[i]].n; }
+  grp.sort(function(a, b) { return a.n - b.n; });
+  var sameNum = true, sameCol = true, seq = true;
+  for (var k = 1; k < grp.length; k++) {
+    if (grp[k].n !== grp[0].n) sameNum = false;
+    if (grp[k].c !== grp[0].c) sameCol = false;
+    if (grp[k].n !== grp[k - 1].n + 1) seq = false;
   }
-  if (!sameNum && !sameCol) { alert('必須為【同色順子】或【同數不同色】！'); return; }
-  rmkSel.sort(function(a,b){ return b - a; });
-  for (var k = 0; k < rmkSel.length; k++) rmkHand.splice(rmkSel[k], 1);
-  rmkSel = []; rmkTable.push(grp);
+  if (!(sameNum || (sameCol && seq))) {
+    document.getElementById('rmkStatus').innerHTML = '必须为同色顺子或异色刻子！'; return;
+  }
+  if (!rmkIceBroken && sum < 30) {
+    document.getElementById('rmkStatus').innerHTML = '首次破冰点数需 >= 30（当前仅 ' + sum + ' 点）！'; return;
+  }
+  rmkIceBroken = true;
+  rmkPool.push(grp);
+  rmkSel.sort(function(a, b) { return b - a; });
+  for (var m = 0; m < rmkSel.length; m++) rmkHand.splice(rmkSel[m], 1);
+  rmkSel = [];
+  document.getElementById('rmkStatus').innerHTML = (rmkHand.length === 0) ? '恭喜清空手牌获胜！' : '出牌组成功（' + sum + '点）！';
+  startTurnTimer();
   rmkRender();
-  if (!rmkHand.length) {
-    saveCoins(crOpts.base);
-    alert('🎉 拉密清牌勝利！獲得 +' + crOpts.base + ' 金幣');
-  }
 }
 function rmkDraw() {
-  if (!rmkDeck.length) { alert('牌堆已空！'); return; }
-  rmkHand.push(rmkDeck.shift());
-  rmkHand.sort(function(a,b){ return a.n - b.n; });
+  if (rmkDeck.length > 0) rmkHand.push(rmkDeck.shift());
+  rmkHand.sort(function(a, b) { return a.n - b.n; });
+  rmkSel = [];
   rmkRender();
 }
 
-// 初始化绑定触摸事件与座位预览
-window.onload = function() {
-  bindStageTouch(document.getElementById('stageCanvas'));
-  bindStageTouch(document.getElementById('bigStageCanvas'));
-  renderCRSeats();
-  saveCoins(0);
+// ==================== 8. 放课后派对 (吃啥盲盒 + 轻音问答) ====================
+var FOODS = {
+  jp: ['猪骨拉面 + 溏心蛋', '三文鱼寿司拼盘', '日式猪排咖喱饭', '大阪烧 + 章鱼小丸子', '牛肉寿喜锅'],
+  cn: ['重庆小面', '广式烧腊双拼饭', '番茄牛腩盖浇饭', '川味麻辣烫', '扬州炒饭 + 酸辣汤'],
+  tea: ['琴吹紬特制草莓奶油蛋糕 + 伯爵红茶', '抹茶巴斯克芝士蛋糕', '焦糖布丁 + 拿铁', '蜂蜜厚多士 + 冰红茶']
 };
+function rollFoodBox(cat) {
+  var pool = (cat === 'all') ? FOODS.jp.concat(FOODS.cn).concat(FOODS.tea) : (FOODS[cat] || FOODS.jp);
+  var pick = pool[Math.floor(Math.random() * pool.length)];
+  document.getElementById('foodResult').innerHTML = '放课后茶会推荐：<b>' + pick + '</b>';
+  callNative('charvoice?id=' + Math.floor(Math.random() * 5));
+}
+var TRIVIAS = [
+  'Q：平泽唯的吉他名叫什么？<br><b>A：吉太（Gibson Les Paul Standard Heritage Cherry Sunburst）</b>',
+  'Q：秋山澪的贝斯是什么型号？<br><b>A：伊丽莎白（Fender Japan JB62/LH 左手款）</b>',
+  'Q：放课后茶会（HTT）全称是什么？<br><b>A：Ho-kago Tea Time（放課後ティータイム）</b>',
+  'Q：轻音部的乌龟宠物叫什么名字？<br><b>A：小猪（顿酱 / Ton-chan）</b>'
+];
+var tIdx = 0;
+function nextTrivia() {
+  tIdx = (tIdx + 1) % TRIVIAS.length;
+  document.getElementById('triviaBox').innerHTML = TRIVIAS[tIdx];
+}
+
+// ==================== 9. 弹窗与原生初始化 ====================
+function openModal(id) { document.getElementById(id).className = 'modal-mask open'; }
+function closeModal(id) { document.getElementById(id).className = 'modal-mask'; }
+
+window.onNativeInit = function(songArr, cfg) {
+  songs = songArr || [];
+  renderSongList();
+  if (cfg) {
+    if (cfg.key) document.getElementById('aiKey').value = cfg.key;
+    if (cfg.provider) document.getElementById('aiProvider').value = cfg.provider;
+    if (cfg.model) document.getElementById('aiModel').value = cfg.model;
+    sysP2PSupported = !!cfg.p2pSupported;
+    sysIOSVersion = cfg.iosVersion || '6.0';
+    qqState.uid = cfg.qqUid || '';
+    qqState.token = cfg.qqToken || '';
+    qqState.coins = cfg.qqCoins || 0;
+    qqState.ante = cfg.qqAnte || 10;
+    if (!sysP2PSupported) setConnMode('online');
+    document.getElementById('sysInfoLine').innerHTML =
+      '当前系统：iOS ' + sysIOSVersion + ' · 面对面 P2P：' + (sysP2PSupported ? '已自动启用' : 'iOS 6 自动隐藏，请用在线联机');
+    updateQQCoinUI();
+  }
+};
+
+// Boot
+applyLang();
+nextTrivia();
+renderStageCanvas();
+window.addEventListener('resize', renderStageCanvas, false);
 </script>
 </body>
 </html>
