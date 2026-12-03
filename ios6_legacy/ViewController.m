@@ -3,6 +3,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <math.h>
+#include <dlfcn.h>
 
 @interface ViewController ()
 @property (nonatomic, retain) UIWebView *webView;
@@ -600,27 +601,45 @@
 }
 
 - (void)openIpodMusicPicker {
-    MPMediaPickerController *picker = [[[MPMediaPickerController alloc] initWithMediaTypes:MPMediaTypeMusic] autorelease];
-    picker.delegate = self;
-    picker.allowsPickingMultipleItems = YES;
-    picker.prompt = @"选择要导入放课后点唱机的歌曲";
-    [self presentViewController:picker animated:YES completion:nil];
+    dlopen("/System/Library/Frameworks/MediaPlayer.framework/MediaPlayer", RTLD_LAZY);
+    Class clsPicker = NSClassFromString(@"MPMediaPickerController");
+    if (!clsPicker) {
+        [self evalJS:@"if(window.onMusicImportResult){window.onMusicImportResult(false,'当前系统不支持直接打开音乐库，请使用链接导入或 iTunes/Filza 放入 Documents/Music');}"];
+        return;
+    }
+    id picker = [clsPicker alloc];
+    SEL selInit = @selector(initWithMediaTypes:);
+    id (*msgInit)(id, SEL, NSUInteger) = (id (*)(id, SEL, NSUInteger))objc_msgSend;
+    picker = [msgInit(picker, selInit, 1) autorelease]; // 1 == MPMediaTypeMusic
+    if (!picker) return;
+    if ([picker respondsToSelector:@selector(setDelegate:)]) {
+        [picker performSelector:@selector(setDelegate:) withObject:self];
+    }
+    if ([picker respondsToSelector:@selector(setAllowsPickingMultipleItems:)]) {
+        void (*msgBool)(id, SEL, BOOL) = (void (*)(id, SEL, BOOL))objc_msgSend;
+        msgBool(picker, @selector(setAllowsPickingMultipleItems:), YES);
+    }
+    if ([picker respondsToSelector:@selector(setPrompt:)]) {
+        [picker performSelector:@selector(setPrompt:) withObject:@"选择要导入放课后点唱机的歌曲"];
+    }
+    [self presentViewController:(UIViewController *)picker animated:YES completion:nil];
 }
 
-- (void)mediaPickerDidCancel:(MPMediaPickerController *)mediaPicker {
+- (void)mediaPickerDidCancel:(id)mediaPicker {
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 
-- (void)mediaPicker:(MPMediaPickerController *)mediaPicker didPickMediaItems:(MPMediaItemCollection *)mediaItemCollection {
+- (void)mediaPicker:(id)mediaPicker didPickMediaItems:(id)mediaItemCollection {
     [self dismissViewControllerAnimated:YES completion:nil];
-    NSArray *items = mediaItemCollection.items;
+    NSArray *items = [mediaItemCollection respondsToSelector:@selector(items)] ? [mediaItemCollection performSelector:@selector(items)] : nil;
     if (!items || items.count == 0) return;
 
     [self evalJS:@"if(window.onMusicImportResult){window.onMusicImportResult(true,'正在从系统音乐库导出歌曲，请稍候...');}"];
     NSString *musicDir = [self importedMusicDir];
-    for (MPMediaItem *mItem in items) {
-        NSURL *assetURL = [mItem valueForProperty:MPMediaItemPropertyAssetURL];
-        NSString *title = [mItem valueForProperty:MPMediaItemPropertyTitle];
+    for (id mItem in items) {
+        if (![mItem respondsToSelector:@selector(valueForProperty:)]) continue;
+        NSURL *assetURL = [mItem performSelector:@selector(valueForProperty:) withObject:@"assetURL"];
+        NSString *title = [mItem performSelector:@selector(valueForProperty:) withObject:@"title"];
         if (!assetURL) continue;
         if (!title || title.length == 0) title = @"iPod_Track";
         title = [[title stringByReplacingOccurrencesOfString:@"/" withString:@"_"] stringByReplacingOccurrencesOfString:@":" withString:@"_"];
@@ -789,8 +808,8 @@
     }
     NSString *encTok = (NSString *)CFURLCreateStringByAddingPercentEscapes(NULL, (CFStringRef)tok, NULL, (CFStringRef)@"!*'();:@&=+$,/?%#[]", kCFStringEncodingUTF8);
     [encTok autorelease];
-    long long ts = (long long)([[NSDate date] timeIntervalSince1970] * 1000.0);
-    NSString *urlStr = [NSString stringWithFormat:@"https://azusa.online/club/coins?token=%@&_t=%lld", encTok, ts];
+    double ts = [[NSDate date] timeIntervalSince1970] * 1000.0;
+    NSString *urlStr = [NSString stringWithFormat:@"https://azusa.online/club/coins?token=%@&_t=%.0f", encTok, ts];
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlStr]
                                                        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                    timeoutInterval:10.0];
