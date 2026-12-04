@@ -1072,63 +1072,74 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func fetchMyYouTubePlaylists() {
         guard !ytSapisid.isEmpty, !ytCookie.isEmpty,
               let url = URL(string: "https://music.youtube.com/youtubei/v1/browse") else { return }
-        let bodyDict: [String: Any] = [
-            "context": ["client": [
-                "clientName": "WEB_REMIX",
-                "clientVersion": "1.20241120.01.00",
-                "hl": "zh-TW",
-                "gl": "HK"
-            ]],
-            "browseId": "FEmusic_liked_playlists"
-        ]
-        var req = URLRequest(url: url, timeoutInterval: 15)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        applyYouTubeAuthHeaders(&req)
-        req.httpBody = try? JSONSerialization.data(withJSONObject: bodyDict)
-        URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
-            DispatchQueue.main.async {
-                guard let self = self,
-                      let d = data,
-                      let root = try? JSONSerialization.jsonObject(with: d) else { return }
-                var found: [(id: String, name: String)] = [("LM", "我点赞的音乐")]
-                var seen = Set<String>(["LM"])
-                func extractRunsText(_ obj: Any?) -> String {
-                    guard let dict = obj as? [String: Any] else { return "" }
-                    if let runs = dict["runs"] as? [[String: Any]] {
-                        return runs.compactMap { $0["text"] as? String }.joined()
-                    }
-                    if let s = dict["simpleText"] as? String { return s }
-                    return ""
-                }
-                func walk(_ node: Any) {
-                    if let dict = node as? [String: Any] {
-                        let navBr = (dict["navigationEndpoint"] as? [String: Any])?["browseEndpoint"] as? [String: Any]
-                        let directBr = dict["browseEndpoint"] as? [String: Any]
-                        if let bid = (navBr?["browseId"] as? String) ?? (directBr?["browseId"] as? String),
-                           (bid.hasPrefix("VL") || bid.hasPrefix("PL")), !seen.contains(bid) {
-                            var nm = extractRunsText(dict["title"])
-                            if nm.isEmpty,
-                               let flex = dict["flexColumns"] as? [[String: Any]],
-                               let firstCol = flex.first?["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any] {
-                                nm = extractRunsText(firstCol["text"])
-                            }
-                            if nm.isEmpty, let t = dict["text"] as? String { nm = t }
-                            if !nm.isEmpty {
-                                seen.insert(bid)
-                                found.append((id: bid, name: nm))
-                            }
-                        }
-                        for (_, v) in dict { walk(v) }
-                    } else if let arr = node as? [Any] {
-                        for item in arr { walk(item) }
-                    }
-                }
-                walk(root)
-                self.ytUserPlaylists = found
-                self.libraryStatusMessage = "✅ 已同步 \(found.count) 个 YouTube 个人歌单"
+        let browseIds = ["FEmusic_liked_playlists", "FEmusic_library_landing"]
+        var combined: [(id: String, name: String)] = [("LM", "我点赞的音乐")]
+        var seen = Set<String>(["LM"])
+        let group = DispatchGroup()
+
+        func extractRunsText(_ obj: Any?) -> String {
+            guard let dict = obj as? [String: Any] else { return "" }
+            if let runs = dict["runs"] as? [[String: Any]] {
+                return runs.compactMap { $0["text"] as? String }.joined()
             }
-        }.resume()
+            if let s = dict["simpleText"] as? String { return s }
+            return ""
+        }
+
+        func walk(_ node: Any, into list: inout [(id: String, name: String)]) {
+            if let dict = node as? [String: Any] {
+                let navBr = (dict["navigationEndpoint"] as? [String: Any])?["browseEndpoint"] as? [String: Any]
+                let directBr = dict["browseEndpoint"] as? [String: Any]
+                if let bid = (navBr?["browseId"] as? String) ?? (directBr?["browseId"] as? String),
+                   (bid.hasPrefix("VL") || bid.hasPrefix("PL")), !seen.contains(bid) {
+                    var nm = extractRunsText(dict["title"])
+                    if nm.isEmpty,
+                       let flex = dict["flexColumns"] as? [[String: Any]],
+                       let firstCol = flex.first?["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any] {
+                        nm = extractRunsText(firstCol["text"])
+                    }
+                    if nm.isEmpty, let t = dict["text"] as? String { nm = t }
+                    if !nm.isEmpty {
+                        seen.insert(bid)
+                        list.append((id: bid, name: nm))
+                    }
+                }
+                for (_, v) in dict { walk(v, into: &list) }
+            } else if let arr = node as? [Any] {
+                for item in arr { walk(item, into: &list) }
+            }
+        }
+
+        for bid in browseIds {
+            group.enter()
+            let bodyDict: [String: Any] = [
+                "context": ["client": [
+                    "clientName": "WEB_REMIX",
+                    "clientVersion": "1.20241120.01.00",
+                    "hl": "zh-TW",
+                    "gl": "HK"
+                ]],
+                "browseId": bid
+            ]
+            var req = URLRequest(url: url, timeoutInterval: 15)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            applyYouTubeAuthHeaders(&req)
+            req.httpBody = try? JSONSerialization.data(withJSONObject: bodyDict)
+            URLSession.shared.dataTask(with: req) { data, _, _ in
+                defer { group.leave() }
+                guard let d = data, let root = try? JSONSerialization.jsonObject(with: d) else { return }
+                DispatchQueue.main.sync {
+                    walk(root, into: &combined)
+                }
+            }.resume()
+        }
+
+        group.notify(queue: .main) { [weak self] in
+            guard let self = self else { return }
+            self.ytUserPlaylists = combined
+            self.libraryStatusMessage = "✅ 已同步 \(combined.count) 个 YouTube 个人歌单"
+        }
     }
 
     private func extractYouTubeTracks(from root: Any) -> [(videoId: String, title: String, artist: String)] {
@@ -1348,11 +1359,35 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func resolveYouTubeStreamURL(videoId: String, completion: @escaping (URL?) -> Void) {
-        let clients: [(clientName: String, clientVersion: String, ua: String, extra: [String: Any])] = [
-            ("IOS", "19.29.1", "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X)", ["deviceMake": "Apple", "deviceModel": "iPhone16,2"]),
-            ("ANDROID_MUSIC", "6.42.52", "com.google.android.apps.youtube.music/6.42.52 (Linux; U; Android 14)", ["androidSdkVersion": 34]),
-            ("TVHTML5_SIMPLY_EMBEDDED_PLAYER", "2.0", ytWebUserAgent, [:])
+        let clients: [(clientName: String, clientVersion: String, clientId: String, ua: String, extra: [String: Any], useAuth: Bool)] = [
+            ("ANDROID_VR", "1.60.19", "28", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip", ["deviceMake": "Oculus", "deviceModel": "Quest 3", "osName": "Android", "osVersion": "12L", "androidSdkVersion": 32], false),
+            ("IOS", "19.45.4", "5", "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X)", ["deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.1.0.22B83"], false),
+            ("ANDROID", "19.44.38", "3", "com.google.android.youtube/19.44.38 (Linux; U; Android 14) gzip", ["androidSdkVersion": 34], false),
+            ("MWEB", "2.20241120.01.00", "2", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1", [:], true)
         ]
+
+        func pickPlayableURL(from sd: [String: Any]) -> String? {
+            let formats = ((sd["adaptiveFormats"] as? [[String: Any]]) ?? []) + ((sd["formats"] as? [[String: Any]]) ?? [])
+            // 1. Prefer direct audio/mp4 (m4a) which AVPlayer plays natively without video overhead
+            for f in formats {
+                let mime = (f["mimeType"] as? String ?? "").lowercased()
+                if (mime.contains("audio/mp4") || mime.contains("audio/m4a")), let u = f["url"] as? String, !u.isEmpty {
+                    return u
+                }
+            }
+            // 2. Fallback to muxed video/mp4 (AVPlayer plays audio seamlessly, skip webm/opus which AVPlayer rejects)
+            for f in formats {
+                let mime = (f["mimeType"] as? String ?? "").lowercased()
+                if mime.contains("mp4"), let u = f["url"] as? String, !u.isEmpty {
+                    return u
+                }
+            }
+            // 3. Fallback to HLS manifest
+            if let hls = sd["hlsManifestUrl"] as? String, !hls.isEmpty {
+                return hls
+            }
+            return nil
+        }
 
         func tryClient(index: Int) {
             guard index < clients.count,
@@ -1363,51 +1398,39 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             let c = clients[index]
             var clientDict: [String: Any] = [
                 "clientName": c.clientName,
-                "clientVersion": c.clientVersion
+                "clientVersion": c.clientVersion,
+                "hl": "zh-TW",
+                "gl": "HK"
             ]
             for (k, v) in c.extra { clientDict[k] = v }
-            var body: [String: Any] = [
+            let body: [String: Any] = [
                 "videoId": videoId,
+                "contentCheckOk": true,
+                "racyCheckOk": true,
                 "context": ["client": clientDict]
             ]
-            if c.clientName == "TVHTML5_SIMPLY_EMBEDDED_PLAYER" {
-                body["context"] = [
-                    "client": clientDict,
-                    "thirdParty": ["embedUrl": "https://music.youtube.com/"]
-                ]
-            }
             var req = URLRequest(url: url, timeoutInterval: 12)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue(c.ua, forHTTPHeaderField: "User-Agent")
-            if !ytSapisid.isEmpty && !ytCookie.isEmpty && c.clientName != "TVHTML5_SIMPLY_EMBEDDED_PLAYER" {
+            req.setValue(c.clientId, forHTTPHeaderField: "X-Youtube-Client-Name")
+            req.setValue(c.clientVersion, forHTTPHeaderField: "X-Youtube-Client-Version")
+            if c.useAuth && !ytSapisid.isEmpty && !ytCookie.isEmpty {
                 req.setValue(ytCookie, forHTTPHeaderField: "Cookie")
+                req.setValue("https://m.youtube.com", forHTTPHeaderField: "Origin")
+                let ts = Int(Date().timeIntervalSince1970)
+                let hash = sha1Hex("\(ts) \(ytSapisid) https://m.youtube.com")
+                req.setValue("SAPISIDHASH \(ts)_\(hash)", forHTTPHeaderField: "Authorization")
             }
             req.httpBody = try? JSONSerialization.data(withJSONObject: body)
             URLSession.shared.dataTask(with: req) { data, _, _ in
                 if let data = data,
                    let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                   let sd = root["streamingData"] as? [String: Any] {
-                    let formats = ((sd["adaptiveFormats"] as? [[String: Any]]) ?? []) + ((sd["formats"] as? [[String: Any]]) ?? [])
-                    var bestUrl: String? = nil
-                    for f in formats {
-                        let mime = f["mimeType"] as? String ?? ""
-                        if mime.contains("audio/mp4") || mime.contains("audio/m4a") {
-                            if let u = f["url"] as? String { bestUrl = u; break }
-                        }
-                    }
-                    if bestUrl == nil {
-                        for f in formats {
-                            if let u = f["url"] as? String { bestUrl = u; break }
-                        }
-                    }
-                    if bestUrl == nil, let hls = sd["hlsManifestUrl"] as? String {
-                        bestUrl = hls
-                    }
-                    if let uStr = bestUrl, let u = URL(string: uStr) {
-                        DispatchQueue.main.async { completion(u) }
-                        return
-                    }
+                   let sd = root["streamingData"] as? [String: Any],
+                   let uStr = pickPlayableURL(from: sd),
+                   let u = URL(string: uStr) {
+                    DispatchQueue.main.async { completion(u) }
+                    return
                 }
                 tryClient(index: index + 1)
             }.resume()
@@ -2411,14 +2434,16 @@ struct KOnYTAuthWebView: UIViewRepresentable {
         func extractCookies(from webView: WKWebView, force: Bool) {
             guard !done else { return }
             webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
-                let ytCookies = cookies.filter { $0.domain.contains("youtube.com") || $0.domain.contains("google.com") }
-                let sapisid = ytCookies.first(where: {
-                    $0.name == "SAPISID" || $0.name == "__Secure-3PAPISID" || $0.name == "__Secure-1PAPISID"
-                })?.value ?? ""
+                let ytFirst = cookies.filter { $0.domain.contains("youtube.com") }
+                let gRest = cookies.filter { $0.domain.contains("google.com") && !$0.domain.contains("youtube.com") }
+                var map: [String: String] = [:]
+                for c in gRest { map[c.name] = c.value }
+                for c in ytFirst { map[c.name] = c.value }
+                let sapisid = map["SAPISID"] ?? map["__Secure-3PAPISID"] ?? map["__Secure-1PAPISID"] ?? ""
                 if !sapisid.isEmpty || force {
                     self.done = true
                     self.timer?.invalidate()
-                    let header = ytCookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+                    let header = map.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
                     DispatchQueue.main.async { self.onSynced(header, sapisid) }
                 }
             }
