@@ -1124,7 +1124,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             applyYouTubeAuthHeaders(&req)
             req.httpBody = try? JSONSerialization.data(withJSONObject: bodyDict)
-            URLSession.shared.dataTask(with: req) { data, _, _ in
+            URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
                 defer { group.leave() }
                 guard let d = data, let root = try? JSONSerialization.jsonObject(with: d) else { return }
                 if let rDict = root as? [String: Any],
@@ -2534,7 +2534,7 @@ final class KOnYTStreamWebResolver: NSObject, WKNavigationDelegate {
         if let win = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })
             .flatMap({ $0.windows })
-            .first(where: { $0.isKeyWindow }) ?? UIApplication.shared.windows.first {
+            .first(where: { $0.isKeyWindow }) ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap({ $0.windows }).first {
             win.addSubview(wv)
         }
         self.webView = wv
