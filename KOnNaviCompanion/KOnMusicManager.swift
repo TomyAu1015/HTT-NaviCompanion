@@ -28,9 +28,6 @@ enum MusicCategoryFilter: String, CaseIterable, Identifiable {
     case imported = "我导入"
     case youtube = "YT歌单"
     case netease = "网易云"
-    case oped = "OP/ED"
-    case insert = "剧中歌"
-    case character = "角色歌"
     case ready = "已就绪"
     
     var id: String { rawValue }
@@ -370,37 +367,37 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     // MARK: - Built-in Canonical K-ON! Discography Index
     private static let canonicalKOnSongs: [KOnSongItem] = [
         // 1. OP & ED
-        KOnSongItem(trackNumber: 1, title: "Cagayake! GIRLS", titleRomaji: "Cagayake! GIRLS", artist: "放课后茶会 / 平泽唯", album: "K-ON! 1st Season OP", category: .oped, vocalistChar: "平泽唯", durationFormatted: "04:10", approxDurationSeconds: 250),
-        KOnSongItem(trackNumber: 2, title: "Don't say \"lazy\"", titleRomaji: "Don't say lazy", artist: "放课后茶会 / 秋山澪", album: "K-ON! 1st Season ED", category: .oped, vocalistChar: "秋山澪", durationFormatted: "04:24", approxDurationSeconds: 264),
-        KOnSongItem(trackNumber: 3, title: "GO! GO! MANIAC", titleRomaji: "GO! GO! MANIAC", artist: "放课后茶会 / 平泽唯", album: "K-ON!! 2nd Season OP1", category: .oped, vocalistChar: "平泽唯", durationFormatted: "04:11", approxDurationSeconds: 251),
-        KOnSongItem(trackNumber: 4, title: "Listen!!", titleRomaji: "Listen!!", artist: "放课后茶会 / 秋山澪", album: "K-ON!! 2nd Season ED1", category: .oped, vocalistChar: "秋山澪", durationFormatted: "03:47", approxDurationSeconds: 227),
-        KOnSongItem(trackNumber: 5, title: "Utauyo!!MIRACLE", titleRomaji: "Utauyo!! MIRACLE", artist: "放课后茶会 / 平泽唯", album: "K-ON!! 2nd Season OP2", category: .oped, vocalistChar: "平泽唯", durationFormatted: "04:02", approxDurationSeconds: 242),
-        KOnSongItem(trackNumber: 6, title: "NO,Thank You!", titleRomaji: "NO, Thank You!", artist: "放课后茶会 / 秋山澪", album: "K-ON!! 2nd Season ED2", category: .oped, vocalistChar: "秋山澪", durationFormatted: "04:17", approxDurationSeconds: 257),
-        KOnSongItem(trackNumber: 7, title: "Singing!", titleRomaji: "Singing!", artist: "放课后茶会 / 秋山澪", album: "K-ON! 电影版 ED", category: .oped, vocalistChar: "秋山澪", durationFormatted: "03:54", approxDurationSeconds: 234),
-        KOnSongItem(trackNumber: 8, title: "Unmei♪wa♪Endless!", titleRomaji: "Unmei wa Endless!", artist: "放课后茶会 / 平泽唯", album: "K-ON! 电影版 OP", category: .oped, vocalistChar: "平泽唯", durationFormatted: "03:52", approxDurationSeconds: 232),
+        KOnSongItem(trackNumber: 1, title: "Cagayake! GIRLS", titleRomaji: "Cagayake! GIRLS", artist: "放课后茶会 / 平泽唯", album: "K-ON! 1st Season OP", category: .all, vocalistChar: "平泽唯", durationFormatted: "04:10", approxDurationSeconds: 250),
+        KOnSongItem(trackNumber: 2, title: "Don't say \"lazy\"", titleRomaji: "Don't say lazy", artist: "放课后茶会 / 秋山澪", album: "K-ON! 1st Season ED", category: .all, vocalistChar: "秋山澪", durationFormatted: "04:24", approxDurationSeconds: 264),
+        KOnSongItem(trackNumber: 3, title: "GO! GO! MANIAC", titleRomaji: "GO! GO! MANIAC", artist: "放课后茶会 / 平泽唯", album: "K-ON!! 2nd Season OP1", category: .all, vocalistChar: "平泽唯", durationFormatted: "04:11", approxDurationSeconds: 251),
+        KOnSongItem(trackNumber: 4, title: "Listen!!", titleRomaji: "Listen!!", artist: "放课后茶会 / 秋山澪", album: "K-ON!! 2nd Season ED1", category: .all, vocalistChar: "秋山澪", durationFormatted: "03:47", approxDurationSeconds: 227),
+        KOnSongItem(trackNumber: 5, title: "Utauyo!!MIRACLE", titleRomaji: "Utauyo!! MIRACLE", artist: "放课后茶会 / 平泽唯", album: "K-ON!! 2nd Season OP2", category: .all, vocalistChar: "平泽唯", durationFormatted: "04:02", approxDurationSeconds: 242),
+        KOnSongItem(trackNumber: 6, title: "NO,Thank You!", titleRomaji: "NO, Thank You!", artist: "放课后茶会 / 秋山澪", album: "K-ON!! 2nd Season ED2", category: .all, vocalistChar: "秋山澪", durationFormatted: "04:17", approxDurationSeconds: 257),
+        KOnSongItem(trackNumber: 7, title: "Singing!", titleRomaji: "Singing!", artist: "放课后茶会 / 秋山澪", album: "K-ON! 电影版 ED", category: .all, vocalistChar: "秋山澪", durationFormatted: "03:54", approxDurationSeconds: 234),
+        KOnSongItem(trackNumber: 8, title: "Unmei♪wa♪Endless!", titleRomaji: "Unmei wa Endless!", artist: "放课后茶会 / 平泽唯", album: "K-ON! 电影版 OP", category: .all, vocalistChar: "平泽唯", durationFormatted: "03:52", approxDurationSeconds: 232),
         
         // 2. Insert Songs (剧中歌)
-        KOnSongItem(trackNumber: 9, title: "ふわふわ時間 (Fuwa Fuwa Time)", titleRomaji: "Fuwa Fuwa Time", artist: "放课后茶会 / 秋山澪·平泽唯", album: "放课后茶会 经典舞台曲", category: .insert, vocalistChar: "放课后茶会", durationFormatted: "03:59", approxDurationSeconds: 239),
-        KOnSongItem(trackNumber: 10, title: "わたしの恋はホッチキス (My Love is a Stapler)", titleRomaji: "Watashi no Koi wa Hotchkiss", artist: "放课后茶会 / 平泽唯·秋山澪", album: "放课后茶会 I", category: .insert, vocalistChar: "平泽唯·秋山澪", durationFormatted: "04:24", approxDurationSeconds: 264),
-        KOnSongItem(trackNumber: 11, title: "ふでペン 〜ボールペン〜", titleRomaji: "Fude Pen ~Ballpoint Pen~", artist: "放课后茶会 / 秋山澪·平泽唯", album: "放课后茶会 I", category: .insert, vocalistChar: "秋山澪", durationFormatted: "03:58", approxDurationSeconds: 238),
-        KOnSongItem(trackNumber: 12, title: "ぴゅあぴゅあはーと (Pure Pure Heart)", titleRomaji: "Pure Pure Heart", artist: "放课后茶会 / 秋山澪", album: "放课后茶会 II", category: .insert, vocalistChar: "秋山澪", durationFormatted: "04:35", approxDurationSeconds: 275),
-        KOnSongItem(trackNumber: 13, title: "ごはんはおかず (米饭是小菜)", titleRomaji: "Gohan wa Okazu", artist: "放课后茶会 / 平泽唯", album: "放课后茶会 II", category: .insert, vocalistChar: "平泽唯", durationFormatted: "03:12", approxDurationSeconds: 192),
-        KOnSongItem(trackNumber: 14, title: "U&I", titleRomaji: "U and I", artist: "放课后茶会 / 平泽唯", album: "放课后茶会 II (献给妹妹忧)", category: .insert, vocalistChar: "平泽唯", durationFormatted: "04:36", approxDurationSeconds: 276),
-        KOnSongItem(trackNumber: 15, title: "天使にふれたよ! (相遇天使)", titleRomaji: "Tenshi ni Fureta yo!", artist: "放课后茶会 (给梓喵的毕业赠歌)", album: "放课后茶会 II 最终话", category: .insert, vocalistChar: "放课后茶会四人", durationFormatted: "04:42", approxDurationSeconds: 282),
-        KOnSongItem(trackNumber: 16, title: "カレーのちライス (咖喱之后是米饭)", titleRomaji: "Curry Nochi Rice", artist: "放课后茶会 / 平泽唯", album: "放课后茶会 I", category: .insert, vocalistChar: "平泽唯", durationFormatted: "03:16", approxDurationSeconds: 196),
-        KOnSongItem(trackNumber: 17, title: "いちばんいっぱい", titleRomaji: "Ichiban Ippai", artist: "平泽唯", album: "K-ON! 剧场版 主题曲", category: .insert, vocalistChar: "平泽唯", durationFormatted: "03:10", approxDurationSeconds: 190),
+        KOnSongItem(trackNumber: 9, title: "ふわふわ時間 (Fuwa Fuwa Time)", titleRomaji: "Fuwa Fuwa Time", artist: "放课后茶会 / 秋山澪·平泽唯", album: "放课后茶会 经典舞台曲", category: .all, vocalistChar: "放课后茶会", durationFormatted: "03:59", approxDurationSeconds: 239),
+        KOnSongItem(trackNumber: 10, title: "わたしの恋はホッチキス (My Love is a Stapler)", titleRomaji: "Watashi no Koi wa Hotchkiss", artist: "放课后茶会 / 平泽唯·秋山澪", album: "放课后茶会 I", category: .all, vocalistChar: "平泽唯·秋山澪", durationFormatted: "04:24", approxDurationSeconds: 264),
+        KOnSongItem(trackNumber: 11, title: "ふでペン 〜ボールペン〜", titleRomaji: "Fude Pen ~Ballpoint Pen~", artist: "放课后茶会 / 秋山澪·平泽唯", album: "放课后茶会 I", category: .all, vocalistChar: "秋山澪", durationFormatted: "03:58", approxDurationSeconds: 238),
+        KOnSongItem(trackNumber: 12, title: "ぴゅあぴゅあはーと (Pure Pure Heart)", titleRomaji: "Pure Pure Heart", artist: "放课后茶会 / 秋山澪", album: "放课后茶会 II", category: .all, vocalistChar: "秋山澪", durationFormatted: "04:35", approxDurationSeconds: 275),
+        KOnSongItem(trackNumber: 13, title: "ごはんはおかず (米饭是小菜)", titleRomaji: "Gohan wa Okazu", artist: "放课后茶会 / 平泽唯", album: "放课后茶会 II", category: .all, vocalistChar: "平泽唯", durationFormatted: "03:12", approxDurationSeconds: 192),
+        KOnSongItem(trackNumber: 14, title: "U&I", titleRomaji: "U and I", artist: "放课后茶会 / 平泽唯", album: "放课后茶会 II (献给妹妹忧)", category: .all, vocalistChar: "平泽唯", durationFormatted: "04:36", approxDurationSeconds: 276),
+        KOnSongItem(trackNumber: 15, title: "天使にふれたよ! (相遇天使)", titleRomaji: "Tenshi ni Fureta yo!", artist: "放课后茶会 (给梓喵的毕业赠歌)", album: "放课后茶会 II 最终话", category: .all, vocalistChar: "放课后茶会四人", durationFormatted: "04:42", approxDurationSeconds: 282),
+        KOnSongItem(trackNumber: 16, title: "カレーのちライス (咖喱之后是米饭)", titleRomaji: "Curry Nochi Rice", artist: "放课后茶会 / 平泽唯", album: "放课后茶会 I", category: .all, vocalistChar: "平泽唯", durationFormatted: "03:16", approxDurationSeconds: 196),
+        KOnSongItem(trackNumber: 17, title: "いちばんいっぱい", titleRomaji: "Ichiban Ippai", artist: "平泽唯", album: "K-ON! 剧场版 主题曲", category: .all, vocalistChar: "平泽唯", durationFormatted: "03:10", approxDurationSeconds: 190),
         
         // 3. Character Image Songs (角色歌)
-        KOnSongItem(trackNumber: 18, title: "ギー太に首ったけ", titleRomaji: "Giita ni Kubittake", artist: "平泽唯 (CV: 丰崎爱生)", album: "平泽唯 Character Single", category: .character, vocalistChar: "平泽唯", durationFormatted: "03:33", approxDurationSeconds: 213),
-        KOnSongItem(trackNumber: 19, title: "Sunday Siesta", titleRomaji: "Sunday Siesta", artist: "平泽唯 (CV: 丰崎爱生)", album: "平泽唯 Character Single", category: .character, vocalistChar: "平泽唯", durationFormatted: "03:38", approxDurationSeconds: 218),
-        KOnSongItem(trackNumber: 20, title: "Heart Goes Boom!!", titleRomaji: "Heart Goes Boom!!", artist: "秋山澪 (CV: 日笠阳子)", album: "秋山澪 Character Single", category: .character, vocalistChar: "秋山澪", durationFormatted: "03:56", approxDurationSeconds: 236),
-        KOnSongItem(trackNumber: 21, title: "Hello Little Girl", titleRomaji: "Hello Little Girl", artist: "秋山澪 (CV: 日笠阳子)", album: "秋山澪 Character Single", category: .character, vocalistChar: "秋山澪", durationFormatted: "04:42", approxDurationSeconds: 282),
-        KOnSongItem(trackNumber: 22, title: "Girly Storm 疾走 Style", titleRomaji: "Girly Storm Shissou Style", artist: "田井中律 (CV: 佐藤聪美)", album: "田井中律 Character Single", category: .character, vocalistChar: "田井中律", durationFormatted: "03:52", approxDurationSeconds: 232),
-        KOnSongItem(trackNumber: 23, title: "目指せハッピー100%↑↑↑", titleRomaji: "Mezase Happy 100%", artist: "田井中律 (CV: 佐藤聪美)", album: "田井中律 Character Single", category: .character, vocalistChar: "田井中律", durationFormatted: "03:17", approxDurationSeconds: 197),
-        KOnSongItem(trackNumber: 24, title: "Dear My Keys 〜鍵盤の魔法〜", titleRomaji: "Dear My Keys", artist: "琴吹紬 (CV: 寿美菜子)", album: "琴吹紬 Character Single", category: .character, vocalistChar: "琴吹紬", durationFormatted: "04:39", approxDurationSeconds: 279),
-        KOnSongItem(trackNumber: 25, title: "Humming Bird", titleRomaji: "Humming Bird", artist: "琴吹紬 (CV: 寿美菜子)", album: "琴吹紬 Character Single", category: .character, vocalistChar: "琴吹紬", durationFormatted: "03:48", approxDurationSeconds: 228),
-        KOnSongItem(trackNumber: 26, title: "じゃじゃ馬Way To Go", titleRomaji: "Jajauma Way To Go", artist: "中野梓 (CV: 竹达彩奈)", album: "中野梓 Character Single", category: .character, vocalistChar: "中野梓", durationFormatted: "04:29", approxDurationSeconds: 269),
-        KOnSongItem(trackNumber: 27, title: "私は私の道を行く", titleRomaji: "Watashi wa Watashi no Michi wo Yuku", artist: "中野梓 (CV: 竹达彩奈)", album: "中野梓 Character Single", category: .character, vocalistChar: "中野梓", durationFormatted: "03:18", approxDurationSeconds: 198)
+        KOnSongItem(trackNumber: 18, title: "ギー太に首ったけ", titleRomaji: "Giita ni Kubittake", artist: "平泽唯 (CV: 丰崎爱生)", album: "平泽唯 Character Single", category: .all, vocalistChar: "平泽唯", durationFormatted: "03:33", approxDurationSeconds: 213),
+        KOnSongItem(trackNumber: 19, title: "Sunday Siesta", titleRomaji: "Sunday Siesta", artist: "平泽唯 (CV: 丰崎爱生)", album: "平泽唯 Character Single", category: .all, vocalistChar: "平泽唯", durationFormatted: "03:38", approxDurationSeconds: 218),
+        KOnSongItem(trackNumber: 20, title: "Heart Goes Boom!!", titleRomaji: "Heart Goes Boom!!", artist: "秋山澪 (CV: 日笠阳子)", album: "秋山澪 Character Single", category: .all, vocalistChar: "秋山澪", durationFormatted: "03:56", approxDurationSeconds: 236),
+        KOnSongItem(trackNumber: 21, title: "Hello Little Girl", titleRomaji: "Hello Little Girl", artist: "秋山澪 (CV: 日笠阳子)", album: "秋山澪 Character Single", category: .all, vocalistChar: "秋山澪", durationFormatted: "04:42", approxDurationSeconds: 282),
+        KOnSongItem(trackNumber: 22, title: "Girly Storm 疾走 Style", titleRomaji: "Girly Storm Shissou Style", artist: "田井中律 (CV: 佐藤聪美)", album: "田井中律 Character Single", category: .all, vocalistChar: "田井中律", durationFormatted: "03:52", approxDurationSeconds: 232),
+        KOnSongItem(trackNumber: 23, title: "目指せハッピー100%↑↑↑", titleRomaji: "Mezase Happy 100%", artist: "田井中律 (CV: 佐藤聪美)", album: "田井中律 Character Single", category: .all, vocalistChar: "田井中律", durationFormatted: "03:17", approxDurationSeconds: 197),
+        KOnSongItem(trackNumber: 24, title: "Dear My Keys 〜鍵盤の魔法〜", titleRomaji: "Dear My Keys", artist: "琴吹紬 (CV: 寿美菜子)", album: "琴吹紬 Character Single", category: .all, vocalistChar: "琴吹紬", durationFormatted: "04:39", approxDurationSeconds: 279),
+        KOnSongItem(trackNumber: 25, title: "Humming Bird", titleRomaji: "Humming Bird", artist: "琴吹紬 (CV: 寿美菜子)", album: "琴吹紬 Character Single", category: .all, vocalistChar: "琴吹紬", durationFormatted: "03:48", approxDurationSeconds: 228),
+        KOnSongItem(trackNumber: 26, title: "じゃじゃ馬Way To Go", titleRomaji: "Jajauma Way To Go", artist: "中野梓 (CV: 竹达彩奈)", album: "中野梓 Character Single", category: .all, vocalistChar: "中野梓", durationFormatted: "04:29", approxDurationSeconds: 269),
+        KOnSongItem(trackNumber: 27, title: "私は私の道を行く", titleRomaji: "Watashi wa Watashi no Michi wo Yuku", artist: "中野梓 (CV: 竹达彩奈)", album: "中野梓 Character Single", category: .all, vocalistChar: "中野梓", durationFormatted: "03:18", approxDurationSeconds: 198)
     ]
     
     // MARK: - Library Directory Paths
@@ -512,7 +509,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 titleRomaji: cleanTitle,
                 artist: "放课后茶会 / 自定义导入",
                 album: "轻音少女导入曲库",
-                category: .insert,
+                category: .all,
                 vocalistChar: "放课后茶会",
                 durationFormatted: customDurFormatted,
                 approxDurationSeconds: customApproxSecs,
@@ -1031,6 +1028,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private let ytWebUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    private var ytVisitorData: String = ""
 
     private func applyYouTubeAuthHeaders(_ req: inout URLRequest) {
         req.setValue(ytWebUserAgent, forHTTPHeaderField: "User-Agent")
@@ -1129,6 +1127,11 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             URLSession.shared.dataTask(with: req) { data, _, _ in
                 defer { group.leave() }
                 guard let d = data, let root = try? JSONSerialization.jsonObject(with: d) else { return }
+                if let rDict = root as? [String: Any],
+                   let rc = rDict["responseContext"] as? [String: Any],
+                   let vd = rc["visitorData"] as? String, !vd.isEmpty {
+                    DispatchQueue.main.async { self?.ytVisitorData = vd }
+                }
                 DispatchQueue.main.sync {
                     walk(root, into: &combined)
                 }
@@ -1266,6 +1269,11 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         URLSession.shared.dataTask(with: req) { [weak self] data, _, err in
             guard let self = self else { return }
             if let data = data, let root = try? JSONSerialization.jsonObject(with: data) {
+                if let rDict = root as? [String: Any],
+                   let rc = rDict["responseContext"] as? [String: Any],
+                   let vd = rc["visitorData"] as? String, !vd.isEmpty {
+                    DispatchQueue.main.async { self.ytVisitorData = vd }
+                }
                 let tracks = self.extractYouTubeTracks(from: root)
                 if !tracks.isEmpty {
                     DispatchQueue.main.async {
@@ -1392,7 +1400,9 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         func tryClient(index: Int) {
             guard index < clients.count,
                   let url = URL(string: "https://www.youtube.com/youtubei/v1/player") else {
-                DispatchQueue.main.async { completion(nil) }
+                DispatchQueue.main.async {
+                    KOnYTStreamWebResolver.shared.resolve(videoId: videoId, completion: completion)
+                }
                 return
             }
             let c = clients[index]
@@ -1402,6 +1412,9 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 "hl": "zh-TW",
                 "gl": "HK"
             ]
+            if !ytVisitorData.isEmpty {
+                clientDict["visitorData"] = ytVisitorData
+            }
             for (k, v) in c.extra { clientDict[k] = v }
             let body: [String: Any] = [
                 "videoId": videoId,
@@ -1409,12 +1422,15 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 "racyCheckOk": true,
                 "context": ["client": clientDict]
             ]
-            var req = URLRequest(url: url, timeoutInterval: 12)
+            var req = URLRequest(url: url, timeoutInterval: 10)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue(c.ua, forHTTPHeaderField: "User-Agent")
             req.setValue(c.clientId, forHTTPHeaderField: "X-Youtube-Client-Name")
             req.setValue(c.clientVersion, forHTTPHeaderField: "X-Youtube-Client-Version")
+            if !ytVisitorData.isEmpty {
+                req.setValue(ytVisitorData, forHTTPHeaderField: "X-Goog-Visitor-Id")
+            }
             if c.useAuth && !ytSapisid.isEmpty && !ytCookie.isEmpty {
                 req.setValue(ytCookie, forHTTPHeaderField: "Cookie")
                 req.setValue("https://m.youtube.com", forHTTPHeaderField: "Origin")
@@ -1507,6 +1523,30 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         setupAndScanLibrary()
         self.libraryStatusMessage = "已移除歌曲: \(song.title)"
     }
+
+    func removeSongCache(_ song: KOnSongItem) {
+        if song == currentSong {
+            stopAllPlayers()
+            isPlaying = false
+            playbackTimer?.invalidate()
+            updateNowPlayingInfo()
+        }
+        if let url = song.fileURL, url.path.contains("/Documents/") {
+            try? FileManager.default.removeItem(at: url)
+        }
+        if let idx = playlist.firstIndex(where: { $0.id == song.id }) {
+            if song.isCustomImport || song.youtubeVideoId != nil || song.neteaseSongId != nil {
+                playlist.remove(at: idx)
+            } else {
+                playlist[idx].fileURL = nil
+                playlist[idx].encryptedDataBlock = nil
+            }
+        }
+        if currentSong?.id == song.id {
+            currentSong = playlist.first(where: { $0.isAvailable }) ?? playlist.first
+        }
+        self.libraryStatusMessage = "🗑️ 已删除缓存: \(song.title)"
+    }
     
     func formatTime(_ seconds: TimeInterval) -> String {
         let s = Int(max(0, seconds))
@@ -1561,7 +1601,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     titleRomaji: cleanTitle,
                     artist: "放课后茶会 / 内置曲库",
                     album: "放课后茶会 独立音乐馆",
-                    category: .insert,
+                    category: .all,
                     vocalistChar: "放课后茶会",
                     durationFormatted: "--:--",
                     encryptedDataBlock: trackEncData
@@ -2025,6 +2065,21 @@ struct KOnMusicLibraryView: View {
                                         .font(.system(size: 10, weight: .bold, design: .monospaced))
                                         .foregroundColor(.gray)
                                     
+                                    if musicManager.selectedCategory == .ready {
+                                        Button(action: {
+                                            musicManager.removeSongCache(song)
+                                        }) {
+                                            Text("删除缓存")
+                                                .font(.system(size: 10, weight: .bold))
+                                                .foregroundColor(.white)
+                                                .padding(.horizontal, 7)
+                                                .padding(.vertical, 4)
+                                                .background(Color.red.opacity(0.75))
+                                                .cornerRadius(6)
+                                        }
+                                        .buttonStyle(PlainButtonStyle())
+                                    }
+
                                     Button(action: {
                                         musicManager.toggleOrPlaySong(song)
                                     }) {
@@ -2448,5 +2503,97 @@ struct KOnYTAuthWebView: UIViewRepresentable {
                 }
             }
         }
+    }
+}
+
+
+// MARK: - Hidden WKWebView Stream Resolver (Fallback when YouTube InnerTube player API requires JS poToken/signature)
+final class KOnYTStreamWebResolver: NSObject, WKNavigationDelegate {
+    static let shared = KOnYTStreamWebResolver()
+    private var webView: WKWebView?
+    private var pollTimer: Timer?
+    private var timeoutWork: DispatchWorkItem?
+    private var completion: ((URL?) -> Void)?
+    private var finished = false
+
+    func resolve(videoId: String, completion: @escaping (URL?) -> Void) {
+        cleanup()
+        self.completion = completion
+        self.finished = false
+
+        let cfg = WKWebViewConfiguration()
+        cfg.websiteDataStore = .default()
+        cfg.allowsInlineMediaPlayback = true
+        cfg.mediaTypesRequiringUserActionForPlayback = []
+
+        let wv = WKWebView(frame: CGRect(x: -10, y: -10, width: 2, height: 2), configuration: cfg)
+        wv.isHidden = true
+        wv.alpha = 0.01
+        wv.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"
+        wv.navigationDelegate = self
+        if let win = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .flatMap({ $0.windows })
+            .first(where: { $0.isKeyWindow }) ?? UIApplication.shared.windows.first {
+            win.addSubview(wv)
+        }
+        self.webView = wv
+
+        if let url = URL(string: "https://m.youtube.com/watch?v=\(videoId)") {
+            wv.load(URLRequest(url: url))
+        }
+
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: true) { [weak self] _ in
+            self?.checkVideoSrc()
+        }
+
+        let to = DispatchWorkItem { [weak self] in
+            self?.finish(with: nil)
+        }
+        timeoutWork = to
+        DispatchQueue.main.asyncAfter(deadline: .now() + 14.0, execute: to)
+    }
+
+    private func checkVideoSrc() {
+        guard !finished, let wv = webView else { return }
+        let js = """
+        (function() {
+            var v = document.querySelector('video');
+            if (v) {
+                v.muted = true;
+                if (v.paused) { try { v.play().catch(function(){}); } catch(e) {} }
+                var s = v.currentSrc || v.src || '';
+                if (s && s.indexOf('http') === 0 && s.indexOf('blob:') !== 0) return s;
+            }
+            var btn = document.querySelector('.ytp-large-play-button, button[aria-label*="Play"], button[aria-label*="播放"]');
+            if (btn) { try { btn.click(); } catch(e) {} }
+            return '';
+        })();
+        """
+        wv.evaluateJavaScript(js) { [weak self] res, _ in
+            guard let self = self, !self.finished,
+                  let s = res as? String, !s.isEmpty,
+                  let u = URL(string: s) else { return }
+            self.finish(with: u)
+        }
+    }
+
+    private func finish(with url: URL?) {
+        guard !finished else { return }
+        finished = true
+        let cb = completion
+        cleanup()
+        DispatchQueue.main.async { cb?(url) }
+    }
+
+    private func cleanup() {
+        pollTimer?.invalidate()
+        pollTimer = nil
+        timeoutWork?.cancel()
+        timeoutWork = nil
+        completion = nil
+        webView?.stopLoading()
+        webView?.removeFromSuperview()
+        webView = nil
     }
 }
