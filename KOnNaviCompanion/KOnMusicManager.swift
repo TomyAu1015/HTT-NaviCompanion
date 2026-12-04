@@ -636,11 +636,17 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             return
         }
         if let ytId = song.youtubeVideoId {
+            if let cached = ytStreamCache[ytId], cached.expiresAt > Date() {
+                self.playStreamURLInBuiltinPlayer(cached.url, song: song, headers: cached.headers)
+                self.prefetchNextYouTubeStreams(after: song)
+                return
+            }
             self.libraryStatusMessage = "正在直连解析 YT 音频流：\(song.title)..."
-            resolveYouTubeStreamURL(videoId: ytId) { [weak self] url in
+            resolveYouTubeStreamURL(videoId: ytId) { [weak self] result in
                 guard let self = self, self.currentSong?.id == song.id else { return }
-                if let u = url {
-                    self.playStreamURLInBuiltinPlayer(u, song: song)
+                if let res = result {
+                    self.playStreamURLInBuiltinPlayer(res.url, song: song, headers: res.headers)
+                    self.prefetchNextYouTubeStreams(after: song)
                 } else {
                     self.isPlaying = false
                     self.libraryStatusMessage = "⚠️ YT 音频解析失败（需确保当前网络可访问 YouTube）"
@@ -880,14 +886,15 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private func playStreamURLInBuiltinPlayer(_ url: URL, song: KOnSongItem, headers: [String: String]? = nil) {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
         try? AVAudioSession.sharedInstance().setActive(true)
-        let item: AVPlayerItem
+        var assetOpts: [String: Any] = [
+            AVURLAssetPreferPreciseDurationAndTimingKey: false
+        ]
         if let hdrs = headers, !hdrs.isEmpty {
-            let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": hdrs])
-            item = AVPlayerItem(asset: asset)
-        } else {
-            item = AVPlayerItem(url: url)
+            assetOpts["AVURLAssetHTTPHeaderFieldsKey"] = hdrs
         }
-        item.preferredForwardBufferDuration = 2.0
+        let asset = AVURLAsset(url: url, options: assetOpts)
+        let item = AVPlayerItem(asset: asset)
+        item.preferredForwardBufferDuration = 0.5
         item.preferredPeakBitRate = 192_000
         let sp = AVPlayer(playerItem: item)
         sp.automaticallyWaitsToMinimizeStalling = false
@@ -1110,7 +1117,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private let ytWebUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     private var ytVisitorData: String = ""
-    private var ytStreamCache: [String: (url: URL, expiresAt: Date)] = [:]
+    private var ytStreamCache: [String: (url: URL, headers: [String: String], expiresAt: Date)] = [:]
 
     private func applyYouTubeAuthHeaders(_ req: inout URLRequest) {
         req.setValue(ytWebUserAgent, forHTTPHeaderField: "User-Agent")
@@ -1556,9 +1563,21 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         self.libraryStatusMessage = added > 0 ? "✅ 已加载 \(added) 首 YT Music 歌曲，点击即播" : "⚠️ 未找到可播放曲目"
     }
 
-    private func resolveYouTubeStreamURL(videoId: String, completion: @escaping (URL?) -> Void) {
+    private func prefetchNextYouTubeStreams(after song: KOnSongItem) {
+        let ytList = playlist.filter { $0.category == .youtube && $0.youtubeVideoId != nil }
+        guard let idx = ytList.firstIndex(of: song) else { return }
+        for offset in 1...2 {
+            let nextIdx = (idx + offset) % ytList.count
+            if let vid = ytList[nextIdx].youtubeVideoId,
+               ytStreamCache[vid] == nil || (ytStreamCache[vid]?.expiresAt ?? .distantPast) <= Date() {
+                resolveYouTubeStreamURL(videoId: vid) { _ in }
+            }
+        }
+    }
+
+    private func resolveYouTubeStreamURL(videoId: String, completion: @escaping ((url: URL, headers: [String: String])?) -> Void) {
         if let cached = ytStreamCache[videoId], cached.expiresAt > Date() {
-            DispatchQueue.main.async { completion(cached.url) }
+            DispatchQueue.main.async { completion((cached.url, cached.headers)) }
             return
         }
         let clients: [(clientName: String, clientVersion: String, clientId: String, ua: String, extra: [String: Any], useAuth: Bool)] = [
@@ -1597,9 +1616,12 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 DispatchQueue.main.async {
                     KOnYTStreamWebResolver.shared.resolve(videoId: videoId) { [weak self] url in
                         if let u = url {
-                            self?.ytStreamCache[videoId] = (u, Date().addingTimeInterval(1500))
+                            let hdrs = ["User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"]
+                            self?.ytStreamCache[videoId] = (u, hdrs, Date().addingTimeInterval(1500))
+                            completion((u, hdrs))
+                        } else {
+                            completion(nil)
                         }
-                        completion(url)
                     }
                 }
                 return
@@ -1644,9 +1666,10 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                    let sd = root["streamingData"] as? [String: Any],
                    let uStr = pickPlayableURL(from: sd),
                    let u = URL(string: uStr) {
+                    let hdrs = ["User-Agent": c.ua]
                     DispatchQueue.main.async {
-                        self.ytStreamCache[videoId] = (u, Date().addingTimeInterval(1500))
-                        completion(u)
+                        self.ytStreamCache[videoId] = (u, hdrs, Date().addingTimeInterval(1500))
+                        completion((u, hdrs))
                     }
                     return
                 }
