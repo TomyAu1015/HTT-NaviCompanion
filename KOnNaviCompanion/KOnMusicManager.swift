@@ -133,7 +133,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var streamPlayer: AVPlayer?
     private var streamEndObserver: NSObjectProtocol?
     @Published var onlineInputText: String = ""
-    @Published var isFetchingOnline: Bool = false = nil
+    @Published var isFetchingOnline: Bool = false
     private var playbackTimer: Timer? = nil
     private var rotationTimer: Timer? = nil
     private var isDucked: Bool = false
@@ -695,7 +695,6 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             return
         }
         guard let player = audioPlayer, duration > 0 else { return }
-        let clamped = max(0.0, min(1.0, targetProgress))
         let targetTime = clamped * duration
         player.currentTime = targetTime
         self.currentTime = targetTime
