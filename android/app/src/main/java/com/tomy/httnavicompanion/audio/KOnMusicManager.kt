@@ -18,6 +18,9 @@ import java.io.FileOutputStream
 
 enum class MusicCategoryFilter(val label: String) {
     ALL("全部"),
+    IMPORTED("我导入"),
+    YOUTUBE("YT歌单"),
+    NETEASE("网易云"),
     READY("已就绪"),
     OPED("OP/ED"),
     INSERT("剧中歌"),
@@ -44,10 +47,12 @@ data class KOnSongItem(
     var encryptedLength: Int = 0,
     var rawFilename: String = "",
     var localFilePath: String? = null,
-    var isCustomImport: Boolean = false
+    var isCustomImport: Boolean = false,
+    var youtubeVideoId: String? = null,
+    var neteaseSongId: String? = null
 ) {
     val isAvailable: Boolean
-        get() = encryptedOffset >= 0 || localFilePath != null
+        get() = encryptedOffset >= 0 || localFilePath != null || youtubeVideoId != null || neteaseSongId != null
 }
 
 class KOnMusicManager(private val context: Context) {
@@ -402,6 +407,30 @@ class KOnMusicManager(private val context: Context) {
         _currentTimeSec.value = 0
         _durationSec.value = song.approxDurationSeconds
 
+        // 0. Play online direct stream (Netease / YouTube Music) inside built-in MediaPlayer
+        val neId = song.neteaseSongId
+        if (!neId.isNullOrBlank()) {
+            playRemoteStreamUrl("https://music.163.com/song/media/outer/url?id=$neId.mp3", song, mySeq)
+            return
+        }
+        val ytId = song.youtubeVideoId
+        if (!ytId.isNullOrBlank()) {
+            _libraryStatusMessage.value = "正在直连解析 YT 音频流：${song.title}..."
+            kotlin.concurrent.thread(isDaemon = true) {
+                val resolved = resolveYouTubeStreamUrl(ytId)
+                mainHandler.post {
+                    if (mySeq != playSeq) return@post
+                    if (resolved != null) {
+                        playRemoteStreamUrl(resolved, song, mySeq)
+                    } else {
+                        _isPlaying.value = false
+                        _libraryStatusMessage.value = "⚠️ YT 音频解析失败（需确保当前网络可访问 YouTube）"
+                    }
+                }
+            }
+            return
+        }
+
         // 1. Play local imported file if present
         val localPath = song.localFilePath
         if (localPath != null && File(localPath).exists()) {
@@ -575,6 +604,235 @@ class KOnMusicManager(private val context: Context) {
         val idx = list.indexOfFirst { it.trackNumber == _currentTrack.value.trackNumber }
         val prev = list[if (idx - 1 < 0) list.lastIndex else idx - 1]
         playSong(prev)
+    }
+
+
+    private fun playRemoteStreamUrl(url: String, song: KOnSongItem, mySeq: Long) {
+        try {
+            try { mediaPlayer?.stop() } catch (_: Exception) {}
+            mediaPlayer?.release()
+            mediaPlayer = null
+            currentTempFile?.delete()
+            currentTempFile = null
+            _libraryStatusMessage.value = "正在缓冲直连播放：${song.title}..."
+            mediaPlayer = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                setDataSource(url)
+                setOnPreparedListener { mp ->
+                    if (mySeq != playSeq) { mp.release(); return@setOnPreparedListener }
+                    val v = if (isDucked) 0.16f else baseVolume
+                    mp.setVolume(v, v)
+                    mp.start()
+                    _isPlaying.value = true
+                    _durationSec.value = maxOf(1, mp.duration / 1000)
+                    _libraryStatusMessage.value = "正在直连播放：${song.title}"
+                    startProgressLoop()
+                }
+                setOnCompletionListener {
+                    if (mySeq != playSeq) return@setOnCompletionListener
+                    if (_playMode.value == MusicPlayMode.LOOP_SINGLE) playSong(song) else nextTrack()
+                }
+                setOnErrorListener { _, _, _ ->
+                    _isPlaying.value = false
+                    _libraryStatusMessage.value = "⚠️ 该曲目受版权/网络限制，无法直连播放"
+                    true
+                }
+                prepareAsync()
+            }
+        } catch (e: Exception) {
+            _isPlaying.value = false
+            _libraryStatusMessage.value = "⚠️ 播放失败：${e.localizedMessage ?: "未知错误"}"
+        }
+    }
+
+    fun fetchEmbeddedNeteasePlaylist(rawInput: String) {
+        val m = Regex("\\d{5,15}").find(rawInput.trim())
+        if (m == null) {
+            _libraryStatusMessage.value = "⚠️ 请输入有效的网易云歌单 ID 或分享链接"
+            return
+        }
+        val pid = m.value
+        _libraryStatusMessage.value = "正在本机直连拉取网易云歌单 $pid..."
+        kotlin.concurrent.thread(isDaemon = true) {
+            try {
+                val conn = (java.net.URL("https://music.163.com/api/playlist/detail?id=$pid").openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 10000; readTimeout = 10000
+                    setRequestProperty("User-Agent", "Mozilla/5.0")
+                    setRequestProperty("Referer", "https://music.163.com/")
+                }
+                val root = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
+                val container = root.optJSONObject("result") ?: root.optJSONObject("playlist")
+                val arr = container?.optJSONArray("tracks")
+                val addedList = mutableListOf<KOnSongItem>()
+                if (arr != null) {
+                    val limit = minOf(arr.length(), 80)
+                    for (i in 0 until limit) {
+                        val obj = arr.getJSONObject(i)
+                        val sid = obj.optString("id", "")
+                        if (sid.isBlank()) continue
+                        val name = obj.optString("name", "Unknown")
+                        val ars = obj.optJSONArray("artists") ?: obj.optJSONArray("ar")
+                        val arNames = mutableListOf<String>()
+                        if (ars != null) {
+                            for (j in 0 until ars.length()) {
+                                val an = ars.optJSONObject(j)?.optString("name", "") ?: ""
+                                if (an.isNotBlank()) arNames.add(an)
+                            }
+                        }
+                        val durSec = maxOf(30, (obj.optInt("duration", obj.optInt("dt", 210000))) / 1000)
+                        val durFmt = String.format("%02d:%02d", durSec / 60, durSec % 60)
+                        addedList.add(
+                            KOnSongItem(
+                                trackNumber = addedList.size + 1,
+                                title = name,
+                                titleRomaji = name,
+                                artist = if (arNames.isEmpty()) "网易云音乐" else arNames.joinToString("/"),
+                                album = "网易云歌单",
+                                category = MusicCategoryFilter.NETEASE,
+                                vocalistChar = "网易云",
+                                durationFormatted = durFmt,
+                                approxDurationSeconds = durSec,
+                                neteaseSongId = sid
+                            )
+                        )
+                    }
+                }
+                mainHandler.post {
+                    val kept = _playlist.value.filter { it.category != MusicCategoryFilter.NETEASE }
+                    _playlist.value = kept + addedList
+                    _libraryStatusMessage.value = if (addedList.isEmpty()) "⚠️ 歌单为空或为私密歌单" else "✅ 已拉取 ${addedList.size} 首网易云歌单，点击即播"
+                }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    _libraryStatusMessage.value = "⚠️ 网易云拉取失败：${e.localizedMessage ?: "请检查网络"}"
+                }
+            }
+        }
+    }
+
+    fun fetchEmbeddedYouTubePlaylist(rawInput: String) {
+        val raw = rawInput.trim()
+        if (raw.isEmpty()) return
+        _libraryStatusMessage.value = "正在本机直连解析 YouTube Music..."
+        kotlin.concurrent.thread(isDaemon = true) {
+            try {
+                val listMatch = Regex("list=([A-Za-z0-9_-]+)").find(raw)
+                val listId = when {
+                    listMatch != null -> listMatch.groupValues[1]
+                    raw.startsWith("PL") || raw.startsWith("VL") || raw.startsWith("OLAK") -> raw
+                    else -> null
+                }
+                val endpoint = if (listId != null) "https://music.youtube.com/youtubei/v1/browse" else "https://music.youtube.com/youtubei/v1/search"
+                val payload = org.json.JSONObject().apply {
+                    put("context", org.json.JSONObject().put("client", org.json.JSONObject().put("clientName", "WEB_REMIX").put("clientVersion", "1.20241120.01.00")))
+                    if (listId != null) put("browseId", if (listId.startsWith("VL")) listId else "VL$listId")
+                    else {
+                        put("query", raw)
+                        put("params", "EgWKAQIIAWoMEAMQBBAJEAoQBRAV")
+                    }
+                }
+                val conn = (java.net.URL(endpoint).openConnection() as java.net.HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    connectTimeout = 12000; readTimeout = 12000
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Origin", "https://music.youtube.com")
+                }
+                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                val root = org.json.JSONTokener(conn.inputStream.bufferedReader().readText()).nextValue()
+                val seen = HashSet<String>()
+                val addedList = mutableListOf<KOnSongItem>()
+
+                fun walk(node: Any?) {
+                    if (addedList.size >= 60) return
+                    when (node) {
+                        is org.json.JSONObject -> {
+                            val vid = node.optString("videoId", "")
+                            if (vid.isNotBlank() && !seen.contains(vid)) {
+                                var title = ""
+                                val tObj = node.optJSONObject("title")
+                                val runs = tObj?.optJSONArray("runs")
+                                if (runs != null) {
+                                    val sb = StringBuilder()
+                                    for (i in 0 until runs.length()) sb.append(runs.optJSONObject(i)?.optString("text", "") ?: "")
+                                    title = sb.toString()
+                                } else {
+                                    val flex = node.optJSONArray("flexColumns")
+                                    val r2 = flex?.optJSONObject(0)?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")?.optJSONObject("text")?.optJSONArray("runs")
+                                    if (r2 != null) {
+                                        val sb = StringBuilder()
+                                        for (i in 0 until r2.length()) sb.append(r2.optJSONObject(i)?.optString("text", "") ?: "")
+                                        title = sb.toString()
+                                    }
+                                }
+                                if (title.isNotBlank() && title != "[Deleted video]" && title != "[Private video]") {
+                                    seen.add(vid)
+                                    addedList.add(
+                                        KOnSongItem(
+                                            trackNumber = addedList.size + 1,
+                                            title = title,
+                                            titleRomaji = title,
+                                            artist = "YouTube Music",
+                                            album = "YT Music 歌单",
+                                            category = MusicCategoryFilter.YOUTUBE,
+                                            vocalistChar = "YTM",
+                                            durationFormatted = "--:--",
+                                            approxDurationSeconds = 210,
+                                            youtubeVideoId = vid
+                                        )
+                                    )
+                                }
+                            }
+                            val it = node.keys()
+                            while (it.hasNext()) walk(node.opt(it.next()))
+                        }
+                        is org.json.JSONArray -> {
+                            for (i in 0 until node.length()) walk(node.opt(i))
+                        }
+                    }
+                }
+                walk(root)
+                mainHandler.post {
+                    val kept = _playlist.value.filter { it.category != MusicCategoryFilter.YOUTUBE }
+                    _playlist.value = kept + addedList
+                    _libraryStatusMessage.value = if (addedList.isEmpty()) "⚠️ 未解析到公开曲目" else "✅ 已拉取 ${addedList.size} 首 YT Music 歌曲，点击即播"
+                }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    _libraryStatusMessage.value = "⚠️ YT 解析失败：${e.localizedMessage ?: "请检查网络"}"
+                }
+            }
+        }
+    }
+
+    private fun resolveYouTubeStreamUrl(videoId: String): String? {
+        return try {
+            val payload = org.json.JSONObject().apply {
+                put("videoId", videoId)
+                put("context", org.json.JSONObject().put("client", org.json.JSONObject().put("clientName", "ANDROID").put("clientVersion", "19.29.37")))
+            }
+            val conn = (java.net.URL("https://www.youtube.com/youtubei/v1/player").openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "POST"; doOutput = true; connectTimeout = 10000; readTimeout = 10000
+                setRequestProperty("Content-Type", "application/json")
+            }
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val root = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
+            val sd = root.optJSONObject("streamingData") ?: return null
+            val list = mutableListOf<org.json.JSONObject>()
+            sd.optJSONArray("adaptiveFormats")?.let { a -> for (i in 0 until a.length()) list.add(a.getJSONObject(i)) }
+            sd.optJSONArray("formats")?.let { a -> for (i in 0 until a.length()) list.add(a.getJSONObject(i)) }
+            for (f in list) {
+                val mime = f.optString("mimeType", "")
+                val u = f.optString("url", "")
+                if (u.isNotBlank() && (mime.contains("audio/mp4") || mime.contains("audio/m4a"))) return u
+            }
+            list.firstOrNull { it.optString("url", "").isNotBlank() }?.optString("url")
+        } catch (_: Exception) { null }
     }
 
     fun duckForVoice(duck: Boolean) {

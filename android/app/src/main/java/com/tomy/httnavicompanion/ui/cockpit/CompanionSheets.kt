@@ -79,7 +79,6 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
     val playMode by musicMgr.playMode.collectAsState()
     val selectedCat by musicMgr.selectedCategory.collectAsState()
     val statusMsg by musicMgr.libraryStatusMessage.collectAsState()
-    var showDirectOnlineMusic by remember { mutableStateOf(false) }
 
     val importMusicLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
@@ -93,6 +92,7 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
     val filteredList = remember(playlist, selectedCat) {
         when (selectedCat) {
             MusicCategoryFilter.ALL -> playlist
+            MusicCategoryFilter.IMPORTED -> playlist.filter { it.isCustomImport }
             MusicCategoryFilter.READY -> playlist.filter { it.isAvailable }
             else -> playlist.filter { it.category == selectedCat }
         }
@@ -130,14 +130,6 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Button(
-                            onClick = { showDirectOnlineMusic = true },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2463A8), contentColor = Color.White),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                            modifier = Modifier.height(30.dp)
-                        ) {
-                            Text("网易云/YT", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
                         // Gold "导入音乐" Button matching iOS KOnMusicLibraryView
                         Row(
                             modifier = Modifier
@@ -298,6 +290,35 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
 
                 // Track List
+                var onlineInput by remember { mutableStateOf("") }
+                if (selectedCat == MusicCategoryFilter.YOUTUBE || selectedCat == MusicCategoryFilter.NETEASE) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = onlineInput,
+                            onValueChange = { onlineInput = it },
+                            placeholder = {
+                                Text(
+                                    if (selectedCat == MusicCategoryFilter.YOUTUBE) "粘贴 YT Music 歌单链接或搜歌名" else "粘贴网易云公开歌单链接或 ID",
+                                    fontSize = 11.sp
+                                )
+                            },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Button(
+                            onClick = {
+                                if (selectedCat == MusicCategoryFilter.YOUTUBE) musicMgr.fetchEmbeddedYouTubePlaylist(onlineInput)
+                                else musicMgr.fetchEmbeddedNeteasePlaylist(onlineInput)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = SheetGold, contentColor = Color.Black)
+                        ) { Text("拉取", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                    }
+                }
+
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -371,10 +392,7 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                 }
             }
         }
-        if (showDirectOnlineMusic) {
-        DirectOnlineMusicDialog(onDismiss = { showDirectOnlineMusic = false })
     }
-}
 }
 
 // 2. RM-500HTT Album & Outfit Sheet Dialog
@@ -1276,232 +1294,6 @@ fun SoundboardSheetDialog(onDismiss: () -> Unit) {
                             )
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-
-// =====================================================================
-// 安卓端本机直连在线音乐（网易云歌单 + YouTube Music，不经过 VPS）
-// =====================================================================
-private data class DirectNeteaseTrack(val id: String, val title: String, val artist: String)
-
-@Composable
-private fun DirectOnlineMusicDialog(onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("htt_direct_music", android.content.Context.MODE_PRIVATE) }
-    var tab by remember { mutableIntStateOf(0) } // 0=网易云直连, 1=YouTube Music直连
-    var inputId by remember { mutableStateOf(prefs.getString("ne_playlist_id", "") ?: "") }
-    var statusText by remember { mutableStateOf("手机本机直连网易云（不经VPS，大陆版权最全）· 粘贴公开歌单 ID 或链接") }
-    var isLoading by remember { mutableStateOf(false) }
-    val tracks = remember { mutableStateListOf<DirectNeteaseTrack>() }
-    var playingId by remember { mutableStateOf("") }
-    var playingTitle by remember { mutableStateOf("") }
-    var isPlaying by remember { mutableStateOf(false) }
-    val mpHolder = remember { arrayOfNulls<MediaPlayer>(1) }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            try { mpHolder[0]?.stop(); mpHolder[0]?.release() } catch (_: Exception) {}
-            mpHolder[0] = null
-        }
-    }
-
-    fun fetchPlaylist() {
-        val m = Regex("\\d{5,15}").find(inputId.trim())
-        if (m == null) {
-            statusText = "⚠️ 请输入有效的网易云歌单 ID 或分享链接"
-            return
-        }
-        val pid = m.value
-        prefs.edit().putString("ne_playlist_id", pid).apply()
-        isLoading = true
-        statusText = "正在本机直连拉取歌单 $pid..."
-        thread(isDaemon = true) {
-            try {
-                val url = java.net.URL("https://music.163.com/api/playlist/detail?id=$pid")
-                val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
-                    connectTimeout = 10000
-                    readTimeout = 10000
-                    setRequestProperty("User-Agent", "Mozilla/5.0")
-                    setRequestProperty("Referer", "https://music.163.com/")
-                }
-                val body = conn.inputStream.bufferedReader().readText()
-                val root = org.json.JSONObject(body)
-                val container = root.optJSONObject("result") ?: root.optJSONObject("playlist")
-                val arr = container?.optJSONArray("tracks")
-                val parsed = mutableListOf<DirectNeteaseTrack>()
-                if (arr != null) {
-                    val limit = minOf(arr.length(), 80)
-                    for (i in 0 until limit) {
-                        val obj = arr.getJSONObject(i)
-                        val sid = obj.optString("id", "")
-                        if (sid.isBlank()) continue
-                        val name = obj.optString("name", "Unknown")
-                        val ars = obj.optJSONArray("artists") ?: obj.optJSONArray("ar")
-                        val arNames = mutableListOf<String>()
-                        if (ars != null) {
-                            for (j in 0 until ars.length()) {
-                                val an = ars.optJSONObject(j)?.optString("name", "") ?: ""
-                                if (an.isNotBlank()) arNames.add(an)
-                            }
-                        }
-                        parsed.add(DirectNeteaseTrack(sid, name, if (arNames.isEmpty()) "网易云音乐" else arNames.joinToString("/")))
-                    }
-                }
-                android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    isLoading = false
-                    tracks.clear()
-                    tracks.addAll(parsed)
-                    statusText = if (parsed.isEmpty()) "⚠️ 歌单为空或为私密歌单（请先设为公开）" else "✅ 已直连拉取 ${parsed.size} 首歌曲，点击即播"
-                }
-            } catch (e: Exception) {
-                android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    isLoading = false
-                    statusText = "⚠️ 拉取失败：${e.localizedMessage ?: "请检查网络"}"
-                }
-            }
-        }
-    }
-
-    fun playTrack(t: DirectNeteaseTrack) {
-        playingId = t.id
-        playingTitle = "${t.title} - ${t.artist}"
-        try { mpHolder[0]?.stop(); mpHolder[0]?.release() } catch (_: Exception) {}
-        val mp = MediaPlayer().apply {
-            setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
-            )
-            setDataSource("https://music.163.com/song/media/outer/url?id=${t.id}.mp3")
-            setOnPreparedListener {
-                start()
-                isPlaying = true
-            }
-            setOnErrorListener { _, _, _ ->
-                isPlaying = false
-                statusText = "⚠️ 该歌曲受网易云 VIP/版权限制，无法外链直播"
-                true
-            }
-            prepareAsync()
-        }
-        mpHolder[0] = mp
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth(0.95f)
-                .fillMaxHeight(0.88f)
-                .clip(RoundedCornerShape(16.dp))
-                .border(2.dp, SheetGold, RoundedCornerShape(16.dp)),
-            color = SheetDarkBg
-        ) {
-            Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("🌐 本机直连歌单（不经过 VPS）", color = SheetGold, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    TextButton(onClick = onDismiss) { Text("关闭", color = Color.White) }
-                }
-
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Button(
-                        onClick = { tab = 0 },
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = if (tab == 0) SheetGold else SheetCardBg, contentColor = if (tab == 0) Color.Black else Color.White)
-                    ) { Text("网易云歌单", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-                    Button(
-                        onClick = { tab = 1 },
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = if (tab == 1) SheetGold else SheetCardBg, contentColor = if (tab == 1) Color.Black else Color.White)
-                    ) { Text("YouTube Music", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                if (tab == 0) {
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = inputId,
-                            onValueChange = { inputId = it },
-                            placeholder = { Text("粘贴网易云歌单链接或 ID", fontSize = 12.sp) },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Button(
-                            onClick = { fetchPlaylist() },
-                            enabled = !isLoading,
-                            colors = ButtonDefaults.buttonColors(containerColor = SheetGold, contentColor = Color.Black)
-                        ) { Text(if (isLoading) "拉取中" else "拉取", fontWeight = FontWeight.Bold) }
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(statusText, color = Color.White.copy(alpha = 0.8f), fontSize = 11.sp)
-
-                    if (playingId.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(SheetCardBg).padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("🎵 $playingTitle", color = SheetGold, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f))
-                            TextButton(onClick = {
-                                val mp = mpHolder[0] ?: return@TextButton
-                                if (isPlaying) { mp.pause(); isPlaying = false } else { mp.start(); isPlaying = true }
-                            }) { Text(if (isPlaying) "暂停" else "播放", color = SheetGold, fontWeight = FontWeight.Bold) }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-                    LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        items(tracks.size) { idx ->
-                            val t = tracks[idx]
-                            val sel = (t.id == playingId)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (sel) SheetGold.copy(alpha = 0.2f) else SheetCardBg)
-                                    .clickable { playTrack(t) }
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(t.title, color = if (sel) SheetGold else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                                    Text(t.artist, color = Color.LightGray, fontSize = 11.sp, maxLines = 1)
-                                }
-                                Text(if (sel) "播放中" else "播放", color = SheetGold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                } else {
-                    Text("自动走手机当前所在地网络 · 登录你的 Google 账号即可播放私人歌单", color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    AndroidView(
-                        modifier = Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(10.dp)),
-                        factory = { ctx ->
-                            WebView(ctx).apply {
-                                settings.javaScriptEnabled = true
-                                settings.domStorageEnabled = true
-                                settings.mediaPlaybackRequiresUserGesture = false
-                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                                webViewClient = WebViewClient()
-                                loadUrl("https://music.youtube.com")
-                            }
-                        }
-                    )
                 }
             }
         }
