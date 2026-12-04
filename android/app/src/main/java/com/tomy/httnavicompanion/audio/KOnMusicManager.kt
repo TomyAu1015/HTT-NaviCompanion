@@ -631,7 +631,7 @@ class KOnMusicManager(private val context: Context) {
                     _isPlaying.value = true
                     _durationSec.value = maxOf(1, mp.duration / 1000)
                     _libraryStatusMessage.value = "正在直连播放：${song.title}"
-                    startProgressLoop()
+                    startProgressTimer()
                 }
                 setOnCompletionListener {
                     if (mySeq != playSeq) return@setOnCompletionListener
