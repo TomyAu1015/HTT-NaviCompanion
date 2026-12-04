@@ -102,7 +102,9 @@ struct KOnAIChatSheetView: View {
                 }
             }
             .onDisappear {
-                endVoiceCallMode()
+                if isVoiceCallMode || voiceInput.isRecording {
+                    endVoiceCallMode()
+                }
             }
             .navigationTitle("放课后茶会 · AI 副驾")
             .navigationBarTitleDisplayMode(.inline)
@@ -1433,6 +1435,7 @@ final class KOnVoiceInputManager: NSObject, ObservableObject {
     }
 
     func stopRecording() {
+        let wasActive = isRecording || audioEngine != nil || recognitionTask != nil || recognitionRequest != nil
         if let engine = audioEngine {
             if engine.isRunning { engine.stop() }
             engine.inputNode.removeTap(onBus: 0)
@@ -1444,9 +1447,13 @@ final class KOnVoiceInputManager: NSObject, ObservableObject {
         recognitionTask = nil
         isRecording = false
         rmsLevel = 0.0
+        guard wasActive else { return }
         let session = AVAudioSession.sharedInstance()
-        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        if !KOnMusicManager.shared.isPlaying {
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        }
         try? session.setCategory(.playback, mode: .default, options: KOnMusicManager.shared.isPlaying ? [] : [.mixWithOthers])
         try? session.setActive(true)
+        KOnMusicManager.shared.resumeIfNeededAfterSessionChange()
     }
 }

@@ -150,6 +150,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var rotationTimer: Timer? = nil
     private var isDucked: Bool = false
     private var baseVolume: Float = 0.85
+    private var wasPlayingBeforeInterruption: Bool = false
     
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
 
@@ -202,10 +203,39 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
               let typeValue = userInfo[AVAudioSessionInterruptionTypeKey] as? UInt,
               let type = AVAudioSession.InterruptionType(rawValue: typeValue) else { return }
         
-        if type == .ended {
-            try? AVAudioSession.sharedInstance().setActive(true)
-            if self.isPlaying, let player = self.audioPlayer, !player.isPlaying {
-                player.play()
+        if type == .began {
+            self.wasPlayingBeforeInterruption = self.isPlaying
+            if self.isPlaying {
+                DispatchQueue.main.async {
+                    self.isPlaying = false
+                    self.playbackTimer?.invalidate()
+                    self.libraryStatusMessage = "已暂停播放"
+                    self.updateNowPlayingInfo()
+                }
+            }
+        } else if type == .ended {
+            let optVal = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            let options = AVAudioSession.InterruptionOptions(rawValue: optVal)
+            if self.wasPlayingBeforeInterruption && (options.contains(.shouldResume) || options.isEmpty) {
+                self.wasPlayingBeforeInterruption = false
+                DispatchQueue.main.async {
+                    try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
+                    try? AVAudioSession.sharedInstance().setActive(true)
+                    var resumed = false
+                    if let player = self.audioPlayer {
+                        if !player.isPlaying { player.play() }
+                        resumed = true
+                    } else if let sp = self.streamPlayer {
+                        sp.play()
+                        resumed = true
+                    }
+                    if resumed {
+                        self.isPlaying = true
+                        self.startProgressTimer()
+                        self.libraryStatusMessage = "正在播放: \(self.currentSong?.title ?? "")"
+                        self.updateNowPlayingInfo()
+                    }
+                }
             }
         }
     }
@@ -215,14 +245,39 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
               let reasonValue = userInfo[AVAudioSessionRouteChangeReasonKey] as? UInt,
               let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue) else { return }
         
+        if reason == .oldDeviceUnavailable {
+            DispatchQueue.main.async {
+                if self.isPlaying {
+                    self.audioPlayer?.pause()
+                    self.streamPlayer?.pause()
+                    self.isPlaying = false
+                    self.playbackTimer?.invalidate()
+                    self.libraryStatusMessage = "已暂停播放"
+                    self.updateNowPlayingInfo()
+                }
+            }
+            return
+        }
+        
         // When an external notification banner finishes or route reconfigures, keep A2DP stream alive
         if reason == .categoryChange || reason == .override || reason == .wakeFromSleep {
-            if self.isPlaying, let player = self.audioPlayer, !player.isPlaying {
-                try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
-                try? AVAudioSession.sharedInstance().setActive(true)
-                player.play()
+            DispatchQueue.main.async {
+                self.resumeIfNeededAfterSessionChange()
             }
         }
+    }
+
+    func resumeIfNeededAfterSessionChange() {
+        guard self.isPlaying else { return }
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
+        try? AVAudioSession.sharedInstance().setActive(true)
+        if let player = self.audioPlayer, !player.isPlaying {
+            player.play()
+        }
+        if let sp = self.streamPlayer, sp.timeControlStatus == .paused {
+            sp.play()
+        }
+        self.updateNowPlayingInfo()
     }
 
     // MARK: - Lock Screen & Control Center Integration (锁屏/控制中心媒体控制 & 彻底杜绝后台被杀)
@@ -611,7 +666,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
     
     func toggleOrPlaySong(_ song: KOnSongItem) {
-        if let cur = currentSong, cur == song, audioPlayer != nil {
+        if let cur = currentSong, cur == song, (audioPlayer != nil || streamPlayer != nil) {
             playOrPause()
         } else {
             playSong(song)
@@ -753,7 +808,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     // MARK: - 嵌入式本地直连（网易云 + YouTube Music 登录、搜歌、私人歌单）
     private func playStreamURLInBuiltinPlayer(_ url: URL, song: KOnSongItem, headers: [String: String]? = nil) {
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
         try? AVAudioSession.sharedInstance().setActive(true)
         let item: AVPlayerItem
         if let hdrs = headers, !hdrs.isEmpty {
@@ -975,20 +1030,30 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
+    private let ytWebUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
     private func applyYouTubeAuthHeaders(_ req: inout URLRequest) {
+        req.setValue(ytWebUserAgent, forHTTPHeaderField: "User-Agent")
         req.setValue("https://music.youtube.com", forHTTPHeaderField: "Origin")
-        if !ytCookie.isEmpty {
+        req.setValue("https://music.youtube.com/", forHTTPHeaderField: "Referer")
+        req.setValue("https://music.youtube.com", forHTTPHeaderField: "X-Origin")
+        req.setValue("67", forHTTPHeaderField: "X-Youtube-Client-Name")
+        req.setValue("1.20241120.01.00", forHTTPHeaderField: "X-Youtube-Client-Version")
+        if !ytSapisid.isEmpty && !ytCookie.isEmpty {
             req.setValue(ytCookie, forHTTPHeaderField: "Cookie")
-        }
-        if !ytSapisid.isEmpty {
             let ts = Int(Date().timeIntervalSince1970)
             let hash = sha1Hex("\(ts) \(ytSapisid) https://music.youtube.com")
             req.setValue("SAPISIDHASH \(ts)_\(hash)", forHTTPHeaderField: "Authorization")
-            req.setValue("https://music.youtube.com", forHTTPHeaderField: "X-Origin")
+            req.setValue("0", forHTTPHeaderField: "X-Goog-AuthUser")
+            req.setValue("true", forHTTPHeaderField: "X-Youtube-Bootstrap-Logged-In")
         }
     }
 
     func saveYouTubeLogin(cookieHeader: String, sapisid: String) {
+        guard !sapisid.isEmpty else {
+            self.libraryStatusMessage = "⚠️ 未检测到 Google 登录凭证，请在网页完成登录后再点击「同步并返回」"
+            return
+        }
         self.ytCookie = cookieHeader
         self.ytSapisid = sapisid
         UserDefaults.standard.set(cookieHeader, forKey: "htt_yt_cookie")
@@ -1005,10 +1070,15 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func fetchMyYouTubePlaylists() {
-        guard !ytCookie.isEmpty,
+        guard !ytSapisid.isEmpty, !ytCookie.isEmpty,
               let url = URL(string: "https://music.youtube.com/youtubei/v1/browse") else { return }
         let bodyDict: [String: Any] = [
-            "context": ["client": ["clientName": "WEB_REMIX", "clientVersion": "1.20241120.01.00"]],
+            "context": ["client": [
+                "clientName": "WEB_REMIX",
+                "clientVersion": "1.20241120.01.00",
+                "hl": "zh-TW",
+                "gl": "HK"
+            ]],
             "browseId": "FEmusic_liked_playlists"
         ]
         var req = URLRequest(url: url, timeoutInterval: 15)
@@ -1023,18 +1093,27 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                       let root = try? JSONSerialization.jsonObject(with: d) else { return }
                 var found: [(id: String, name: String)] = [("LM", "我点赞的音乐")]
                 var seen = Set<String>(["LM"])
+                func extractRunsText(_ obj: Any?) -> String {
+                    guard let dict = obj as? [String: Any] else { return "" }
+                    if let runs = dict["runs"] as? [[String: Any]] {
+                        return runs.compactMap { $0["text"] as? String }.joined()
+                    }
+                    if let s = dict["simpleText"] as? String { return s }
+                    return ""
+                }
                 func walk(_ node: Any) {
                     if let dict = node as? [String: Any] {
                         let navBr = (dict["navigationEndpoint"] as? [String: Any])?["browseEndpoint"] as? [String: Any]
                         let directBr = dict["browseEndpoint"] as? [String: Any]
                         if let bid = (navBr?["browseId"] as? String) ?? (directBr?["browseId"] as? String),
                            (bid.hasPrefix("VL") || bid.hasPrefix("PL")), !seen.contains(bid) {
-                            var nm = ""
-                            if let runs = (dict["title"] as? [String: Any])?["runs"] as? [[String: Any]] {
-                                nm = runs.compactMap { $0["text"] as? String }.joined()
-                            } else if let t = dict["text"] as? String {
-                                nm = t
+                            var nm = extractRunsText(dict["title"])
+                            if nm.isEmpty,
+                               let flex = dict["flexColumns"] as? [[String: Any]],
+                               let firstCol = flex.first?["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any] {
+                                nm = extractRunsText(firstCol["text"])
                             }
+                            if nm.isEmpty, let t = dict["text"] as? String { nm = t }
                             if !nm.isEmpty {
                                 seen.insert(bid)
                                 found.append((id: bid, name: nm))
@@ -1050,6 +1129,89 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 self.libraryStatusMessage = "✅ 已同步 \(found.count) 个 YouTube 个人歌单"
             }
         }.resume()
+    }
+
+    private func extractYouTubeTracks(from root: Any) -> [(videoId: String, title: String, artist: String)] {
+        var seen = Set<String>()
+        var extracted: [(videoId: String, title: String, artist: String)] = []
+
+        func runsText(_ obj: Any?) -> String {
+            guard let d = obj as? [String: Any] else { return "" }
+            if let runs = d["runs"] as? [[String: Any]] {
+                return runs.compactMap { $0["text"] as? String }.joined()
+            }
+            if let s = d["simpleText"] as? String { return s }
+            return ""
+        }
+
+        func findWatchVideoId(_ node: Any?) -> String? {
+            guard let node = node else { return nil }
+            if let dict = node as? [String: Any] {
+                if let vid = dict["videoId"] as? String, !vid.isEmpty { return vid }
+                for (_, v) in dict {
+                    if let found = findWatchVideoId(v) { return found }
+                }
+            } else if let arr = node as? [Any] {
+                for item in arr {
+                    if let found = findWatchVideoId(item) { return found }
+                }
+            }
+            return nil
+        }
+
+        func addTrack(vid: String?, title: String, artist: String) {
+            guard let vid = vid, !vid.isEmpty, !seen.contains(vid) else { return }
+            let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleanTitle.isEmpty,
+                  cleanTitle != "[Deleted video]",
+                  cleanTitle != "[Private video]" else { return }
+            seen.insert(vid)
+            let cleanArtist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+            extracted.append((vid, cleanTitle, cleanArtist.isEmpty ? "YouTube Music" : cleanArtist))
+        }
+
+        func walk(_ node: Any) {
+            if let dict = node as? [String: Any] {
+                // 1. musicResponsiveListItemRenderer (YTM Search & Playlists)
+                if let flex = dict["flexColumns"] as? [[String: Any]], !flex.isEmpty {
+                    let titleObj = (flex[0]["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any])?["text"]
+                    let title = runsText(titleObj)
+                    var artist = ""
+                    if flex.count > 1,
+                       let subObj = (flex[1]["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any])?["text"] {
+                        artist = runsText(subObj)
+                    }
+                    let vid = (dict["playlistItemData"] as? [String: Any])?["videoId"] as? String
+                        ?? findWatchVideoId(dict["overlay"])
+                        ?? findWatchVideoId(titleObj)
+                    if let v = vid, !title.isEmpty {
+                        addTrack(vid: v, title: title, artist: artist)
+                    }
+                }
+                // 2. musicTwoRowItemRenderer (YTM shelves / cards)
+                if let nav = dict["navigationEndpoint"] as? [String: Any],
+                   let watch = nav["watchEndpoint"] as? [String: Any],
+                   let vid = watch["videoId"] as? String {
+                    let title = runsText(dict["title"])
+                    let artist = runsText(dict["subtitle"])
+                    if !title.isEmpty {
+                        addTrack(vid: vid, title: title, artist: artist)
+                    }
+                }
+                // 3. Standard YouTube videoRenderer / playlistVideoRenderer / compactVideoRenderer
+                if let vid = dict["videoId"] as? String, dict["title"] != nil {
+                    let title = runsText(dict["title"])
+                    let artist = runsText(dict["ownerText"] ?? dict["shortBylineText"] ?? dict["longBylineText"])
+                    addTrack(vid: vid, title: title, artist: artist)
+                }
+                for (_, v) in dict { walk(v) }
+            } else if let arr = node as? [Any] {
+                for item in arr { walk(item) }
+            }
+        }
+
+        walk(root)
+        return extracted
     }
 
     func fetchEmbeddedYouTubePlaylist(_ rawInput: String) {
@@ -1070,7 +1232,12 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             : "https://music.youtube.com/youtubei/v1/search"
         guard let url = URL(string: endpoint) else { return }
         var bodyDict: [String: Any] = [
-            "context": ["client": ["clientName": "WEB_REMIX", "clientVersion": "1.20241120.01.00"]]
+            "context": ["client": [
+                "clientName": "WEB_REMIX",
+                "clientVersion": "1.20241120.01.00",
+                "hl": "zh-TW",
+                "gl": "HK"
+            ]]
         ]
         if let lid = listId {
             bodyDict["browseId"] = (lid == "LM" || lid.hasPrefix("VL")) ? lid : "VL\(lid)"
@@ -1086,109 +1253,167 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         req.httpBody = try? JSONSerialization.data(withJSONObject: bodyDict)
 
         URLSession.shared.dataTask(with: req) { [weak self] data, _, err in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.isFetchingOnline = false
-                guard let data = data,
-                      let root = try? JSONSerialization.jsonObject(with: data) else {
-                    self.libraryStatusMessage = "⚠️ YT 解析失败：\(err?.localizedDescription ?? "请检查当前网络")"
+            guard let self = self else { return }
+            if let data = data, let root = try? JSONSerialization.jsonObject(with: data) {
+                let tracks = self.extractYouTubeTracks(from: root)
+                if !tracks.isEmpty {
+                    DispatchQueue.main.async {
+                        self.applyYouTubeTracks(tracks, isPlaylist: listId != nil)
+                    }
                     return
                 }
-                var seen = Set<String>()
-                var extracted: [(String, String)] = []
-                func walk(_ node: Any) {
-                    if let dict = node as? [String: Any] {
-                        if let vid = dict["videoId"] as? String, !vid.isEmpty, !seen.contains(vid) {
-                            var title = ""
-                            if let tObj = dict["title"] as? [String: Any],
-                               let runs = tObj["runs"] as? [[String: Any]] {
-                                title = runs.compactMap { $0["text"] as? String }.joined()
-                            } else if let flex = dict["flexColumns"] as? [[String: Any]],
-                                      let first = flex.first,
-                                      let col = first["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any],
-                                      let txt = col["text"] as? [String: Any],
-                                      let runs = txt["runs"] as? [[String: Any]] {
-                                title = runs.compactMap { $0["text"] as? String }.joined()
-                            }
-                            if !title.isEmpty && title != "[Deleted video]" && title != "[Private video]" {
-                                seen.insert(vid)
-                                extracted.append((vid, title))
-                            }
-                        }
-                        for (_, v) in dict { walk(v) }
-                    } else if let arr = node as? [Any] {
-                        for item in arr { walk(item) }
+            }
+            // Fallback for search: retry without strict filter params or via standard YouTube search
+            if listId == nil {
+                self.fallbackYouTubeSearch(query: raw)
+            } else {
+                DispatchQueue.main.async {
+                    self.isFetchingOnline = false
+                    if let err = err {
+                        self.libraryStatusMessage = "⚠️ YT 解析失败：\(err.localizedDescription)"
+                    } else {
+                        self.libraryStatusMessage = "⚠️ 该歌单暂无可播放曲目（请确认已登录对应账号）"
                     }
                 }
-                walk(root)
-                self.playlist.removeAll { $0.category == .youtube }
-                var added = 0
-                for (vid, title) in extracted.prefix(60) {
-                    var song = KOnSongItem(
-                        trackNumber: added + 1,
-                        title: title,
-                        titleRomaji: title,
-                        artist: "YouTube Music",
-                        album: listId != nil ? "YT 歌单" : "YT 搜索",
-                        category: .youtube,
-                        vocalistChar: "YTM",
-                        durationFormatted: "--:--",
-                        approxDurationSeconds: 210,
-                        fileURL: nil,
-                        isCustomImport: false,
-                        encryptedDataBlock: nil
-                    )
-                    song.youtubeVideoId = vid
-                    self.playlist.append(song)
-                    added += 1
-                }
-                self.libraryStatusMessage = added > 0 ? "✅ 已加载 \(added) 首 YT Music 歌曲，点击即播" : "⚠️ 未找到可播放曲目"
             }
         }.resume()
     }
 
-    private func resolveYouTubeStreamURL(videoId: String, completion: @escaping (URL?) -> Void) {
-        guard let url = URL(string: "https://www.youtube.com/youtubei/v1/player") else { completion(nil); return }
-        let body: [String: Any] = [
-            "videoId": videoId,
-            "context": [
-                "client": [
-                    "clientName": "IOS",
-                    "clientVersion": "19.29.1",
-                    "deviceMake": "Apple",
-                    "deviceModel": "iPhone16,2"
-                ]
-            ]
+    private func fallbackYouTubeSearch(query: String) {
+        guard let url = URL(string: "https://www.youtube.com/youtubei/v1/search") else {
+            DispatchQueue.main.async {
+                self.isFetchingOnline = false
+                self.libraryStatusMessage = "⚠️ YT 搜索请求无效"
+            }
+            return
+        }
+        let bodyDict: [String: Any] = [
+            "context": ["client": [
+                "clientName": "WEB",
+                "clientVersion": "2.20241120.01.00",
+                "hl": "zh-TW",
+                "gl": "HK"
+            ]],
+            "query": query
         ]
-        var req = URLRequest(url: url, timeoutInterval: 12)
+        var req = URLRequest(url: url, timeoutInterval: 15)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if !ytCookie.isEmpty { req.setValue(ytCookie, forHTTPHeaderField: "Cookie") }
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        URLSession.shared.dataTask(with: req) { data, _, _ in
-            guard let data = data,
-                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let sd = root["streamingData"] as? [String: Any] else {
+        req.setValue(ytWebUserAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
+        req.setValue("https://www.youtube.com/", forHTTPHeaderField: "Referer")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: bodyDict)
+        URLSession.shared.dataTask(with: req) { [weak self] data, _, err in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if let data = data, let root = try? JSONSerialization.jsonObject(with: data) {
+                    let tracks = self.extractYouTubeTracks(from: root)
+                    if !tracks.isEmpty {
+                        self.applyYouTubeTracks(tracks, isPlaylist: false)
+                        return
+                    }
+                }
+                self.isFetchingOnline = false
+                self.libraryStatusMessage = err != nil
+                    ? "⚠️ YT 搜索失败：\(err!.localizedDescription)"
+                    : "⚠️ 未找到可播放曲目"
+            }
+        }.resume()
+    }
+
+    private func applyYouTubeTracks(_ extracted: [(videoId: String, title: String, artist: String)], isPlaylist: Bool) {
+        self.isFetchingOnline = false
+        self.playlist.removeAll { $0.category == .youtube }
+        var added = 0
+        for item in extracted.prefix(60) {
+            var song = KOnSongItem(
+                trackNumber: added + 1,
+                title: item.title,
+                titleRomaji: item.title,
+                artist: item.artist,
+                album: isPlaylist ? "YT 歌单" : "YT 搜索",
+                category: .youtube,
+                vocalistChar: "YTM",
+                durationFormatted: "--:--",
+                approxDurationSeconds: 210,
+                fileURL: nil,
+                isCustomImport: false,
+                encryptedDataBlock: nil
+            )
+            song.youtubeVideoId = item.videoId
+            self.playlist.append(song)
+            added += 1
+        }
+        self.libraryStatusMessage = added > 0 ? "✅ 已加载 \(added) 首 YT Music 歌曲，点击即播" : "⚠️ 未找到可播放曲目"
+    }
+
+    private func resolveYouTubeStreamURL(videoId: String, completion: @escaping (URL?) -> Void) {
+        let clients: [(clientName: String, clientVersion: String, ua: String, extra: [String: Any])] = [
+            ("IOS", "19.29.1", "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X)", ["deviceMake": "Apple", "deviceModel": "iPhone16,2"]),
+            ("ANDROID_MUSIC", "6.42.52", "com.google.android.apps.youtube.music/6.42.52 (Linux; U; Android 14)", ["androidSdkVersion": 34]),
+            ("TVHTML5_SIMPLY_EMBEDDED_PLAYER", "2.0", ytWebUserAgent, [:])
+        ]
+
+        func tryClient(index: Int) {
+            guard index < clients.count,
+                  let url = URL(string: "https://www.youtube.com/youtubei/v1/player") else {
                 DispatchQueue.main.async { completion(nil) }
                 return
             }
-            let formats = ((sd["adaptiveFormats"] as? [[String: Any]]) ?? []) + ((sd["formats"] as? [[String: Any]]) ?? [])
-            var bestUrl: String? = nil
-            for f in formats {
-                let mime = f["mimeType"] as? String ?? ""
-                if mime.contains("audio/mp4") || mime.contains("audio/m4a") {
-                    if let u = f["url"] as? String { bestUrl = u; break }
+            let c = clients[index]
+            var clientDict: [String: Any] = [
+                "clientName": c.clientName,
+                "clientVersion": c.clientVersion
+            ]
+            for (k, v) in c.extra { clientDict[k] = v }
+            var body: [String: Any] = [
+                "videoId": videoId,
+                "context": ["client": clientDict]
+            ]
+            if c.clientName == "TVHTML5_SIMPLY_EMBEDDED_PLAYER" {
+                body["context"] = [
+                    "client": clientDict,
+                    "thirdParty": ["embedUrl": "https://music.youtube.com/"]
+                ]
+            }
+            var req = URLRequest(url: url, timeoutInterval: 12)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue(c.ua, forHTTPHeaderField: "User-Agent")
+            if !ytSapisid.isEmpty && !ytCookie.isEmpty && c.clientName != "TVHTML5_SIMPLY_EMBEDDED_PLAYER" {
+                req.setValue(ytCookie, forHTTPHeaderField: "Cookie")
+            }
+            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+            URLSession.shared.dataTask(with: req) { data, _, _ in
+                if let data = data,
+                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let sd = root["streamingData"] as? [String: Any] {
+                    let formats = ((sd["adaptiveFormats"] as? [[String: Any]]) ?? []) + ((sd["formats"] as? [[String: Any]]) ?? [])
+                    var bestUrl: String? = nil
+                    for f in formats {
+                        let mime = f["mimeType"] as? String ?? ""
+                        if mime.contains("audio/mp4") || mime.contains("audio/m4a") {
+                            if let u = f["url"] as? String { bestUrl = u; break }
+                        }
+                    }
+                    if bestUrl == nil {
+                        for f in formats {
+                            if let u = f["url"] as? String { bestUrl = u; break }
+                        }
+                    }
+                    if bestUrl == nil, let hls = sd["hlsManifestUrl"] as? String {
+                        bestUrl = hls
+                    }
+                    if let uStr = bestUrl, let u = URL(string: uStr) {
+                        DispatchQueue.main.async { completion(u) }
+                        return
+                    }
                 }
-            }
-            if bestUrl == nil {
-                for f in formats {
-                    if let u = f["url"] as? String { bestUrl = u; break }
-                }
-            }
-            DispatchQueue.main.async {
-                completion(bestUrl.flatMap { URL(string: $0) })
-            }
-        }.resume()
+                tryClient(index: index + 1)
+            }.resume()
+        }
+
+        tryClient(index: 0)
     }
 
     // MARK: - Timer Loops
@@ -1698,14 +1923,14 @@ struct KOnMusicLibraryView: View {
                                 }
                             } else {
                                 Button(action: {
-                                    if musicManager.ytCookie.isEmpty { musicManager.showYouTubeLoginSheet = true }
+                                    if musicManager.ytSapisid.isEmpty { musicManager.showYouTubeLoginSheet = true }
                                     else { musicManager.logoutYouTube() }
                                 }) {
-                                    Text(musicManager.ytCookie.isEmpty ? "登录" : "已登")
+                                    Text(musicManager.ytSapisid.isEmpty ? "登录" : "已登")
                                         .font(.system(size: 11, weight: .bold))
                                         .foregroundColor(.white)
                                         .padding(.horizontal, 9).padding(.vertical, 7)
-                                        .background(musicManager.ytCookie.isEmpty ? Color.red.opacity(0.85) : Color.green.opacity(0.75))
+                                        .background(musicManager.ytSapisid.isEmpty ? Color.red.opacity(0.85) : Color.green.opacity(0.75))
                                         .cornerRadius(8)
                                 }
                                 .sheet(isPresented: $musicManager.showYouTubeLoginSheet) {
@@ -1811,7 +2036,8 @@ struct KOnMusicLibraryView: View {
                             }
                         }
                         
-                        // 5. Help banner at bottom of list
+                        // 5. Help banner at bottom of list (local tabs only)
+                        if musicManager.selectedCategory != .youtube && musicManager.selectedCategory != .netease {
                         VStack(alignment: .leading, spacing: 5) {
                             HStack(spacing: 4) {
                                 Image(systemName: "folder.fill")
@@ -1831,6 +2057,7 @@ struct KOnMusicLibraryView: View {
                         .padding(.horizontal, 12)
                         .padding(.top, 10)
                         .padding(.bottom, 25)
+                        }
                     }
                     .padding(.vertical, 6)
                 }
@@ -2144,9 +2371,10 @@ struct KOnYTAuthWebView: UIViewRepresentable {
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .default()
         let wv = WKWebView(frame: .zero, configuration: cfg)
+        wv.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
         wv.navigationDelegate = context.coordinator
         context.coordinator.startPolling(webView: wv)
-        if let u = URL(string: "https://accounts.google.com/ServiceLogin?continue=https://music.youtube.com") {
+        if let u = URL(string: "https://music.youtube.com/") {
             wv.load(URLRequest(url: u))
         }
         return wv
