@@ -1126,7 +1126,7 @@ class KOnMusicManager(private val context: Context) {
         }
 
         fun parseDuration(raw: String): Pair<String, Int>? {
-            val m = Regex("(?:(\d{1,2}):)?(\d{1,2}):(\d{2})").find(raw) ?: return null
+            val m = Regex("""(?:(\d{1,2}):)?(\d{1,2}):(\d{2})""").find(raw) ?: return null
             val parts = m.value.split(":").mapNotNull { it.toIntOrNull() }
             val sec = when (parts.size) {
                 2 -> parts[0] * 60 + parts[1]
