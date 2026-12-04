@@ -12,6 +12,7 @@ import SwiftUI
 import Combine
 import UniformTypeIdentifiers
 import MediaPlayer
+import WebKit
 
 // MARK: - HTT Theme Colors
 private let httCrimson = Color(red: 0.65, green: 0.12, blue: 0.18)
@@ -845,6 +846,7 @@ struct KOnMusicLibraryView: View {
     @Environment(\.presentationMode) var presentationMode
     @State private var showingDeleteAlert = false
     @State private var songToDelete: KOnSongItem? = nil
+    @State private var showingDirectOnlineMusic = false
     
     var filteredPlaylist: [KOnSongItem] {
         var list = musicManager.playlist
@@ -889,6 +891,26 @@ struct KOnMusicLibraryView: View {
                     }
                     
                     Spacer()
+                    
+                    // Local Direct Online Music (Netease + YouTube Music, NO VPS)
+                    Button(action: {
+                        showingDirectOnlineMusic = true
+                    }) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "globe")
+                                .font(.system(size: 11, weight: .bold))
+                            Text("网易云/YT")
+                                .font(.system(size: 11, weight: .bold))
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(Color.blue.opacity(0.75))
+                        .cornerRadius(12)
+                    }
+                    .sheet(isPresented: $showingDirectOnlineMusic) {
+                        KOnDirectOnlineMusicSheet()
+                    }
                     
                     // Import Audio Files Button
                     Button(action: {
@@ -1329,5 +1351,214 @@ struct KOnMusicMiniPlayerBar: View {
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(httGold.opacity(0.8), lineWidth: 1.2))
                 .shadow(color: .black.opacity(0.5), radius: 6)
         )
+    }
+}
+
+
+// MARK: - 现代 iOS 本机直连在线音乐（网易云歌单 + YouTube Music，不经过 VPS）
+
+struct KOnDirectNeteaseTrack: Identifiable {
+    let id: String
+    let title: String
+    let artist: String
+}
+
+struct KOnYouTubeMusicWebView: UIViewRepresentable {
+    let urlString: String
+    func makeUIView(context: Context) -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        cfg.allowsInlineMediaPlayback = true
+        cfg.mediaTypesRequiringUserActionForPlayback = []
+        cfg.websiteDataStore = .default()
+        let wv = WKWebView(frame: .zero, configuration: cfg)
+        wv.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+        wv.backgroundColor = .black
+        wv.isOpaque = false
+        if let u = URL(string: urlString) {
+            wv.load(URLRequest(url: u))
+        }
+        return wv
+    }
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+}
+
+struct KOnDirectOnlineMusicSheet: View {
+    @Environment(\.presentationMode) var presentationMode
+    @State private var selectedTab: Int = 0 // 0=网易云本地直连, 1=YouTube Music本地直连
+    @State private var playlistInput: String = UserDefaults.standard.string(forKey: "htt_ne_playlist_id") ?? ""
+    @State private var tracks: [KOnDirectNeteaseTrack] = []
+    @State private var statusText: String = "手机本机直连网易云（不经VPS，大陆版权最全）· 粘贴公开歌单 ID 或链接"
+    @State private var isLoading: Bool = false
+    @State private var currentPlayingId: String = ""
+    @State private var currentTitle: String = "未播放"
+    @State private var isStreamPlaying: Bool = false
+    @State private var avPlayer: AVPlayer? = nil
+
+    private let httGold = Color(red: 0.98, green: 0.80, blue: 0.28)
+
+    private func fetchNeteasePlaylist() {
+        let raw = playlistInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let range = raw.range(of: #"\d{5,15}"#, options: .regularExpression) else {
+            statusText = "⚠️ 请输入有效的网易云歌单 ID 或分享链接"
+            return
+        }
+        let pid = String(raw[range])
+        UserDefaults.standard.set(pid, forKey: "htt_ne_playlist_id")
+        isLoading = true
+        statusText = "正在本机直连拉取歌单 \(pid)..."
+        guard let url = URL(string: "https://music.163.com/api/playlist/detail?id=\(pid)") else { return }
+        var req = URLRequest(url: url, timeoutInterval: 12)
+        req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        URLSession.shared.dataTask(with: req) { data, _, err in
+            DispatchQueue.main.async {
+                isLoading = false
+                guard let data = data,
+                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                    statusText = "⚠️ 拉取失败：\(err?.localizedDescription ?? "请检查网络")"
+                    return
+                }
+                let container = (root["result"] as? [String: Any]) ?? (root["playlist"] as? [String: Any]) ?? [:]
+                let rawTracks = container["tracks"] as? [[String: Any]] ?? []
+                var parsed: [KOnDirectNeteaseTrack] = []
+                for item in rawTracks.prefix(80) {
+                    let sid: String
+                    if let n = item["id"] as? Int { sid = String(n) }
+                    else if let s = item["id"] as? String { sid = s }
+                    else { continue }
+                    let name = item["name"] as? String ?? "Unknown"
+                    let ars = (item["artists"] as? [[String: Any]]) ?? (item["ar"] as? [[String: Any]]) ?? []
+                    let artist = ars.compactMap { $0["name"] as? String }.joined(separator: "/")
+                    parsed.append(KOnDirectNeteaseTrack(id: sid, title: name, artist: artist.isEmpty ? "网易云音乐" : artist))
+                }
+                tracks = parsed
+                statusText = parsed.isEmpty ? "⚠️ 歌单为空或为私密歌单（请先设为公开）" : "✅ 已直连拉取 \(parsed.count) 首歌曲，点击即播"
+            }
+        }.resume()
+    }
+
+    private func playNeteaseTrack(_ t: KOnDirectNeteaseTrack) {
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try? AVAudioSession.sharedInstance().setActive(true)
+        guard let url = URL(string: "https://music.163.com/song/media/outer/url?id=\(t.id).mp3") else { return }
+        avPlayer?.pause()
+        avPlayer = AVPlayer(url: url)
+        avPlayer?.play()
+        currentPlayingId = t.id
+        currentTitle = "\(t.title) - \(t.artist)"
+        isStreamPlaying = true
+    }
+
+    var body: some View {
+        ZStack {
+            Color(red: 0.08, green: 0.08, blue: 0.11).ignoresSafeArea()
+            VStack(spacing: 10) {
+                HStack {
+                    Text("🌐 本机直连歌单（不经过 VPS）")
+                        .font(.system(size: 15, weight: .heavy))
+                        .foregroundColor(httGold)
+                    Spacer()
+                    Button("关闭") {
+                        avPlayer?.pause()
+                        presentationMode.wrappedValue.dismiss()
+                    }
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(Color.white.opacity(0.15)).cornerRadius(10)
+                }
+                .padding(.horizontal, 14).padding(.top, 12)
+
+                Picker("平台", selection: $selectedTab) {
+                    Text("网易云歌单 (直连)").tag(0)
+                    Text("YouTube Music (直连)").tag(1)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 14)
+
+                if selectedTab == 0 {
+                    VStack(spacing: 8) {
+                        HStack(spacing: 6) {
+                            TextField("粘贴网易云歌单链接或歌单 ID", text: $playlistInput)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 13))
+                            Button(action: fetchNeteasePlaylist) {
+                                Text(isLoading ? "拉取中" : "拉取")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundColor(.black)
+                                    .padding(.horizontal, 14).padding(.vertical, 8)
+                                    .background(httGold).cornerRadius(8)
+                            }
+                            .disabled(isLoading)
+                        }
+                        Text(statusText)
+                            .font(.system(size: 11))
+                            .foregroundColor(.white.opacity(0.8))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        if !currentPlayingId.isEmpty {
+                            HStack {
+                                Text("🎵 \(currentTitle)")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundColor(httGold)
+                                    .lineLimit(1)
+                                Spacer()
+                                Button(action: {
+                                    if isStreamPlaying { avPlayer?.pause(); isStreamPlaying = false }
+                                    else { avPlayer?.play(); isStreamPlaying = true }
+                                }) {
+                                    Image(systemName: isStreamPlaying ? "pause.circle.fill" : "play.circle.fill")
+                                        .font(.system(size: 24))
+                                        .foregroundColor(httGold)
+                                }
+                            }
+                            .padding(10)
+                            .background(Color.white.opacity(0.08))
+                            .cornerRadius(10)
+                        }
+
+                        ScrollView {
+                            LazyVStack(spacing: 6) {
+                                ForEach(tracks) { t in
+                                    Button(action: { playNeteaseTrack(t) }) {
+                                        HStack {
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(t.title)
+                                                    .font(.system(size: 13, weight: .bold))
+                                                    .foregroundColor(currentPlayingId == t.id ? httGold : .white)
+                                                    .lineLimit(1)
+                                                Text(t.artist)
+                                                    .font(.system(size: 11))
+                                                    .foregroundColor(.gray)
+                                                    .lineLimit(1)
+                                            }
+                                            Spacer()
+                                            Image(systemName: currentPlayingId == t.id ? "waveform" : "play.fill")
+                                                .foregroundColor(httGold)
+                                        }
+                                        .padding(.horizontal, 12).padding(.vertical, 8)
+                                        .background(currentPlayingId == t.id ? httGold.opacity(0.18) : Color.white.opacity(0.06))
+                                        .cornerRadius(10)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                } else {
+                    VStack(spacing: 4) {
+                        Text("自动走手机当前所在地网络 · 登录你的 Google 账号即可播放私人歌单")
+                            .font(.system(size: 11))
+                            .foregroundColor(.white.opacity(0.75))
+                            .padding(.horizontal, 14)
+                        KOnYouTubeMusicWebView(urlString: "https://music.youtube.com")
+                            .cornerRadius(10)
+                            .padding(.horizontal, 8)
+                            .padding(.bottom, 8)
+                    }
+                }
+            }
+        }
     }
 }

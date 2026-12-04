@@ -813,6 +813,38 @@ body {
       </div>
     </div>
 
+        <!-- 本地曲库 / 在线歌单(VPS白名单) 切换 -->
+    <table style="width:100%;border-collapse:separate;border-spacing:4px 0;margin:0 -4px 7px -4px;table-layout:fixed;">
+      <tr>
+        <td class="act-btn" id="mTabLocal" style="font-size:11px;padding:6px 2px;" onclick="playTap();switchMusicTab('local')">本地 / 导入曲库</td>
+        <td class="act-btn gray" id="mTabOnline" style="font-size:11px;padding:6px 2px;" onclick="playTap();switchMusicTab('online')">在线歌单 (VPS白名单)</td>
+      </tr>
+    </table>
+
+    <div id="musicOnlinePane" style="display:none;">
+      <div id="musicAuthBar" style="background:rgba(250,208,72,0.14);border:1px solid rgba(250,208,72,0.4);border-radius:9px;padding:7px;font-size:10px;color:#ffe291;margin-bottom:6px;">
+        正在检查 QQ 怀旧版音乐白名单状态...
+      </div>
+      <div style="margin-bottom:6px;">
+        <span class="act-btn blue" style="font-size:10px;padding:4px 8px;margin-right:4px;" onclick="playTap();callNative('musicauthcheck')">刷新授权</span>
+        <span class="act-btn gold" style="font-size:10px;padding:4px 8px;" onclick="playTap();openQQBindModal()">绑定 / 切换 QQ</span>
+      </div>
+      <table style="width:100%;border-collapse:separate;border-spacing:4px 0;margin:0 -4px 6px -4px;table-layout:fixed;">
+        <tr>
+          <td class="act-btn" id="mProvYT" style="font-size:10px;padding:5px 2px;" onclick="playTap();setOnlineProv('yt')">YouTube Music (免代理)</td>
+          <td class="act-btn gray" id="mProvNE" style="font-size:10px;padding:5px 2px;" onclick="playTap();setOnlineProv('netease')">网易云歌单</td>
+        </tr>
+      </table>
+      <table style="width:100%;border-collapse:collapse;margin-bottom:6px;">
+        <tr>
+          <td><input class="inp" id="onlineMusicQuery" placeholder="粘贴 YouTube Music 歌单链接或输入歌名"></td>
+          <td style="width:62px;padding-left:5px;"><span class="act-btn green" style="width:100%;padding:7px 4px;font-size:11px;" onclick="playTap();fetchOnlineMusic()">拉取</span></td>
+        </tr>
+      </table>
+      <div id="onlineMusicList" style="max-height:175px;overflow-y:auto;"></div>
+    </div>
+
+    <div id="musicLocalPane">
     <!-- 现代版同款：音乐导入区 -->
     <div style="background:rgba(255,255,255,0.06);border-radius:10px;padding:8px;margin-bottom:8px;">
       <div style="font-size:11px;font-weight:bold;color:#ffd87a;margin-bottom:6px;" data-i18n="m_import_hdr">导入本地 / 系统音乐（与现代端一致）</div>
@@ -829,7 +861,8 @@ body {
       <div id="musicImportHint" style="font-size:10px;color:#b9c4cf;margin-top:4px;" data-i18n="m_import_tip">支持 iTunes 文件共享 / Filza 放入 Documents/Music 文件夹，或直接从系统音乐库导出。</div>
     </div>
 
-    <div id="songList" style="max-height:200px;overflow-y:auto;"></div>
+    <div id="songList" style="max-height:190px;overflow-y:auto;"></div>
+    </div>
   </div>
 </div>
 
@@ -1800,6 +1833,66 @@ window.onMusicTick = function(cur, dur) {
 window.onMusicEnded = function() {
   if (loopSingle && curSongIdx >= 0) playSong(curSongIdx);
   else nextSong();
+};
+
+
+// --- iOS 6-9 VPS 在线歌单 (YouTube Music / 网易云 + QQ白名单) ---
+var onlineProv = 'yt';
+var onlineTracks = [];
+function switchMusicTab(tab) {
+  var isOn = (tab === 'online');
+  document.getElementById('musicLocalPane').style.display = isOn ? 'none' : 'block';
+  document.getElementById('musicOnlinePane').style.display = isOn ? 'block' : 'none';
+  document.getElementById('mTabLocal').className = 'act-btn' + (isOn ? ' gray' : '');
+  document.getElementById('mTabOnline').className = 'act-btn' + (isOn ? '' : ' gray');
+  if (isOn) callNative('musicauthcheck');
+}
+function setOnlineProv(p) {
+  onlineProv = p;
+  document.getElementById('mProvYT').className = 'act-btn' + (p === 'yt' ? '' : ' gray');
+  document.getElementById('mProvNE').className = 'act-btn' + (p === 'netease' ? '' : ' gray');
+  document.getElementById('onlineMusicQuery').placeholder = (p === 'yt')
+    ? '粘贴 YouTube Music 歌单链接或输入歌名'
+    : '粘贴网易云歌单链接或歌单 ID';
+}
+function fetchOnlineMusic() {
+  var q = (document.getElementById('onlineMusicQuery').value || '').replace(/^\s+|\s+$/g, '');
+  if (!q) return;
+  document.getElementById('onlineMusicList').innerHTML = '<div style="font-size:11px;color:#ffe291;text-align:center;padding:10px;">正在通过新加坡 VPS 解析歌单...</div>';
+  var cmd = (onlineProv === 'netease') ? 'neplaylist' : 'ytplaylist';
+  callNative(cmd + '?payload=' + encodeURIComponent(JSON.stringify({ q: q })));
+}
+function playOnlineTrack(idx) {
+  var t = onlineTracks[idx];
+  if (!t || !t.stream_url) return;
+  callNative('playstream?payload=' + encodeURIComponent(JSON.stringify({ url: t.stream_url, title: t.title + ' - ' + t.artist })));
+}
+window.onLegacyMusicAuth = function(ok, msg) {
+  var bar = document.getElementById('musicAuthBar');
+  if (!bar) return;
+  bar.style.borderColor = ok ? '#5ee394' : 'rgba(250,208,72,0.45)';
+  bar.innerHTML = ok
+    ? ('已开通怀旧版音乐白名单 · 有效期至：<b>' + msg + '</b>')
+    : (msg + '<br>群内指令：管理员发「授权 @你 怀旧版音乐 30天」，或自助发「兑换怀旧版音乐」');
+};
+window.onOnlinePlaylistResult = function(prov, ok, msg, list) {
+  var box = document.getElementById('onlineMusicList');
+  if (!ok) {
+    box.innerHTML = '<div style="font-size:11px;color:#ff9aa5;padding:8px;">' + msg + '</div>';
+    return;
+  }
+  onlineTracks = list || [];
+  if (onlineTracks.length === 0) {
+    box.innerHTML = '<div style="font-size:11px;color:#b8ae9c;padding:8px;">未找到可播曲目</div>';
+    return;
+  }
+  var h = '';
+  for (var i = 0; i < onlineTracks.length; i++) {
+    var t = onlineTracks[i];
+    h += '<div class="song-row" onclick="playTap();playOnlineTrack(' + i + ')">';
+    h += '<span class="song-tag imp">' + (prov === 'yt' ? 'YT' : '网易') + '</span>' + t.title + ' <span style="color:#a9b3be;font-size:10px;">(' + t.artist + ')</span></div>';
+  }
+  box.innerHTML = h;
 };
 
 // ==================== 5. 云端 AI 茶会 ====================

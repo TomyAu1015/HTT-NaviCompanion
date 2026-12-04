@@ -9,6 +9,8 @@
 @property (nonatomic, retain) UIWebView *webView;
 @property (nonatomic, retain) CLLocationManager *locManager;
 @property (nonatomic, retain) AVAudioPlayer *musicPlayer;
+@property (nonatomic, retain) AVPlayer *streamPlayer;
+@property (nonatomic, assign) BOOL isStreamPlaying;
 @property (nonatomic, retain) AVAudioPlayer *voicePlayer;
 @property (nonatomic, retain) AVAudioPlayer *sfxPlayer;
 @property (nonatomic, retain) NSData *tapWavData;
@@ -43,6 +45,8 @@
     [_locManager release];
     [_musicPlayer setDelegate:nil];
     [_musicPlayer release];
+    [_streamPlayer pause];
+    [_streamPlayer release];
     [_voicePlayer release];
     [_sfxPlayer release];
     [_tapWavData release];
@@ -529,6 +533,7 @@
         return;
     }
 
+    if (self.streamPlayer) { [self.streamPlayer pause]; self.streamPlayer = nil; self.isStreamPlaying = NO; }
     if (self.musicPlayer) {
         self.musicPlayer.delegate = nil;
         [self.musicPlayer stop];
@@ -550,6 +555,19 @@
 }
 
 - (void)toggleMusicPause {
+    if (self.streamPlayer) {
+        if (self.isStreamPlaying) {
+            [self.streamPlayer pause];
+            self.isStreamPlaying = NO;
+            [self evalJS:@"if(window.onMusicState){window.onMusicState(-2, false, 0, 0, null);}"];
+        } else {
+            [self activateAudioSession];
+            [self.streamPlayer play];
+            self.isStreamPlaying = YES;
+            [self evalJS:@"if(window.onMusicState){window.onMusicState(-2, true, 0, 0, null);}"];
+        }
+        return;
+    }
     if (!self.musicPlayer) return;
     if (self.musicPlayer.isPlaying) {
         [self.musicPlayer pause];
@@ -688,6 +706,85 @@
             });
         }];
     }
+}
+
+
+#pragma mark - iOS 6-9 VPS Online Music (YouTube Music / Netease + QQ Whitelist Auth)
+
+- (NSString *)urlEncodeString:(NSString *)str {
+    if (!str) return @"";
+    NSString *enc = (NSString *)CFURLCreateStringByAddingPercentEscapes(NULL, (CFStringRef)str, NULL, (CFStringRef)@"!*'();:@&=+$,/?%#[] ", kCFStringEncodingUTF8);
+    return [enc autorelease];
+}
+
+- (void)checkLegacyMusicAuth {
+    NSString *tok = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_qq_token"];
+    if (!tok || tok.length == 0) {
+        [self evalJS:@"if(window.onLegacyMusicAuth){window.onLegacyMusicAuth(false,'未绑定 QQ，请先绑定 QQ 账号');}"];
+        return;
+    }
+    NSString *urlStr = [NSString stringWithFormat:@"https://azusa.online/music/status?token=%@", [self urlEncodeString:tok]];
+    NSURLRequest *req = [NSURLRequest requestWithURL:[NSURL URLWithString:urlStr] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:12.0];
+    [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
+        if (err || !data) {
+            [self evalJS:@"if(window.onLegacyMusicAuth){window.onLegacyMusicAuth(false,'无法连接 VPS 音乐中转服务');}"];
+            return;
+        }
+        NSDictionary *obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        BOOL auth = ([obj isKindOfClass:[NSDictionary class]] && [[obj objectForKey:@"authorized"] boolValue]);
+        NSString *exp = ([obj isKindOfClass:[NSDictionary class]] && [obj objectForKey:@"expire_text"]) ? [obj objectForKey:@"expire_text"] : @"未授权";
+        [self evalJS:[NSString stringWithFormat:@"if(window.onLegacyMusicAuth){window.onLegacyMusicAuth(%@,'%@');}", auth ? @"true" : @"false", [self escapeJSString:exp]]];
+    }];
+}
+
+- (void)fetchOnlinePlaylist:(NSString *)provider query:(NSString *)q {
+    NSString *tok = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_qq_token"];
+    if (!tok || tok.length == 0) {
+        [self evalJS:[NSString stringWithFormat:@"if(window.onOnlinePlaylistResult){window.onOnlinePlaylistResult('%@',false,'请先绑定 QQ 并开通怀旧版音乐白名单',[]);}", provider]];
+        return;
+    }
+    NSString *path = [provider isEqualToString:@"netease"] ? @"netease_playlist" : @"yt_playlist";
+    NSString *paramKey = [provider isEqualToString:@"netease"] ? @"id" : @"q";
+    NSString *urlStr = [NSString stringWithFormat:@"https://azusa.online/music/%@?token=%@&%@=%@",
+                        path, [self urlEncodeString:tok], paramKey, [self urlEncodeString:q]];
+    NSURLRequest *req = [NSURLRequest requestWithURL:[NSURL URLWithString:urlStr] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:28.0];
+    [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
+        if (err || !data) {
+            [self evalJS:[NSString stringWithFormat:@"if(window.onOnlinePlaylistResult){window.onOnlinePlaylistResult('%@',false,'拉取失败，请检查网络或稍后重试',[]);}", provider]];
+            return;
+        }
+        NSDictionary *obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        BOOL ok = ([obj isKindOfClass:[NSDictionary class]] && [[obj objectForKey:@"ok"] boolValue]);
+        if (ok && [[obj objectForKey:@"tracks"] isKindOfClass:[NSArray class]]) {
+            NSData *td = [NSJSONSerialization dataWithJSONObject:[obj objectForKey:@"tracks"] options:0 error:nil];
+            NSString *tStr = td ? [[[NSString alloc] initWithData:td encoding:NSUTF8StringEncoding] autorelease] : @"[]";
+            [self evalJS:[NSString stringWithFormat:@"if(window.onOnlinePlaylistResult){window.onOnlinePlaylistResult('%@',true,'拉取成功',%@);}", provider, tStr]];
+        } else {
+            NSString *emsg = ([obj isKindOfClass:[NSDictionary class]] && [obj objectForKey:@"error"]) ? [obj objectForKey:@"error"] : @"未授权或歌单解析失败";
+            [self evalJS:[NSString stringWithFormat:@"if(window.onOnlinePlaylistResult){window.onOnlinePlaylistResult('%@',false,'%@',[]);}", provider, [self escapeJSString:emsg]]];
+        }
+    }];
+}
+
+- (void)playStreamURL:(NSString *)urlStr title:(NSString *)title {
+    if (!urlStr || urlStr.length == 0) return;
+    [self activateAudioSession];
+    if (self.musicPlayer) {
+        self.musicPlayer.delegate = nil;
+        [self.musicPlayer stop];
+        self.musicPlayer = nil;
+    }
+    if (self.streamPlayer) {
+        [self.streamPlayer pause];
+        self.streamPlayer = nil;
+    }
+    NSURL *u = [NSURL URLWithString:urlStr];
+    if (!u) return;
+    self.streamPlayer = [AVPlayer playerWithURL:u];
+    [self.streamPlayer play];
+    self.isStreamPlaying = YES;
+    NSString *safeTitle = title ? title : @"在线流媒体";
+    [self evalJS:[NSString stringWithFormat:@"if(window.onMusicState){window.onMusicState(-2, true, 0, 0, '%@');}", [self escapeJSString:safeTitle]]];
 }
 
 #pragma mark - Voices
@@ -1015,6 +1112,17 @@
             if (p) [self importMusicFromURL:[p objectForKey:@"url"] name:[p objectForKey:@"name"]];
         } else if ([host isEqualToString:@"pickipodmusic"]) {
             [self openIpodMusicPicker];
+        } else if ([host isEqualToString:@"musicauthcheck"]) {
+            [self checkLegacyMusicAuth];
+        } else if ([host isEqualToString:@"ytplaylist"]) {
+            NSDictionary *p = [self parseJSONPayloadFromQuery:query];
+            if (p) [self fetchOnlinePlaylist:@"yt" query:[p objectForKey:@"q"]];
+        } else if ([host isEqualToString:@"neplaylist"]) {
+            NSDictionary *p = [self parseJSONPayloadFromQuery:query];
+            if (p) [self fetchOnlinePlaylist:@"netease" query:[p objectForKey:@"q"]];
+        } else if ([host isEqualToString:@"playstream"]) {
+            NSDictionary *p = [self parseJSONPayloadFromQuery:query];
+            if (p) [self playStreamURL:[p objectForKey:@"url"] title:[p objectForKey:@"title"]];
         } else if ([host isEqualToString:@"deletemusic"]) {
             NSInteger idx = [[query stringByReplacingOccurrencesOfString:@"idx=" withString:@""] integerValue];
             [self deleteImportedMusicAtIndex:idx];
