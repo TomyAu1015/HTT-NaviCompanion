@@ -822,17 +822,20 @@ body {
     </table>
 
     <div id="musicOnlinePane" style="display:none;">
-      <div id="musicAuthBar" style="background:rgba(250,208,72,0.14);border:1px solid rgba(250,208,72,0.4);border-radius:9px;padding:7px;font-size:10px;color:#ffe291;margin-bottom:6px;">
-        正在检查 QQ 怀旧版音乐白名单状态...
-      </div>
-      <div style="margin-bottom:6px;">
-        <span class="act-btn blue" style="font-size:10px;padding:4px 8px;margin-right:4px;" onclick="playTap();callNative('musicauthcheck')">刷新授权</span>
-        <span class="act-btn gold" style="font-size:10px;padding:4px 8px;" onclick="playTap();openQQBindModal()">绑定 / 切换 QQ</span>
+      <div id="musicAuthWrap">
+        <div id="musicAuthBar" style="background:rgba(250,208,72,0.14);border:1px solid rgba(250,208,72,0.4);border-radius:9px;padding:7px;font-size:10px;color:#ffe291;margin-bottom:6px;">
+          正在检查 QQ 怀旧版音乐白名单状态...
+        </div>
+        <div style="margin-bottom:6px;">
+          <span class="act-btn blue" style="font-size:10px;padding:4px 8px;margin-right:4px;" onclick="playTap();callNative('musicauthcheck')">刷新授权</span>
+          <span class="act-btn gold" style="font-size:10px;padding:4px 8px;" onclick="playTap();openQQBindModal()">绑定 / 切换 QQ</span>
+        </div>
       </div>
       <table style="width:100%;border-collapse:separate;border-spacing:4px 0;margin:0 -4px 6px -4px;table-layout:fixed;">
         <tr>
-          <td class="act-btn" id="mProvYT" style="font-size:10px;padding:5px 2px;" onclick="playTap();setOnlineProv('yt')">YouTube Music (免代理)</td>
-          <td class="act-btn gray" id="mProvNE" style="font-size:10px;padding:5px 2px;" onclick="playTap();setOnlineProv('netease')">网易云歌单</td>
+          <td class="act-btn" id="mProvYT" style="font-size:10px;padding:5px 2px;" onclick="playTap();setOnlineProv('yt')">YT Music (VPS)</td>
+          <td class="act-btn gray" id="mProvNE" style="font-size:10px;padding:5px 2px;" onclick="playTap();setOnlineProv('netease')">网易云 (直连)</td>
+          <td class="act-btn gray" id="mProvKG" style="font-size:10px;padding:5px 2px;" onclick="playTap();setOnlineProv('kugou')">酷狗 (直连)</td>
         </tr>
       </table>
       <table style="width:100%;border-collapse:collapse;margin-bottom:6px;">
@@ -1851,20 +1854,29 @@ function setOnlineProv(p) {
   onlineProv = p;
   document.getElementById('mProvYT').className = 'act-btn' + (p === 'yt' ? '' : ' gray');
   document.getElementById('mProvNE').className = 'act-btn' + (p === 'netease' ? '' : ' gray');
-  document.getElementById('onlineMusicQuery').placeholder = (p === 'yt')
-    ? '粘贴 YouTube Music 歌单链接或输入歌名'
-    : '粘贴网易云歌单链接或歌单 ID';
+  document.getElementById('mProvKG').className = 'act-btn' + (p === 'kugou' ? '' : ' gray');
+  var aw = document.getElementById('musicAuthWrap');
+  if (aw) aw.style.display = (p === 'yt') ? 'block' : 'none';
+  if (p === 'yt') document.getElementById('onlineMusicQuery').placeholder = '粘贴 YT Music 歌单链接或输入歌名';
+  else if (p === 'netease') document.getElementById('onlineMusicQuery').placeholder = '搜网易云歌名 / 歌手 或 歌单ID (直连)';
+  else document.getElementById('onlineMusicQuery').placeholder = '搜酷狗歌名 / 歌手 (直连)';
 }
 function fetchOnlineMusic() {
   var q = (document.getElementById('onlineMusicQuery').value || '').replace(/^\s+|\s+$/g, '');
   if (!q) return;
-  document.getElementById('onlineMusicList').innerHTML = '<div style="font-size:11px;color:#ffe291;text-align:center;padding:10px;">正在通过新加坡 VPS 解析歌单...</div>';
-  var cmd = (onlineProv === 'netease') ? 'neplaylist' : 'ytplaylist';
+  var tip = (onlineProv === 'yt') ? '正在通过新加坡 VPS 解析 YT 歌单...' : '正在本机直连搜索...';
+  document.getElementById('onlineMusicList').innerHTML = '<div style="font-size:11px;color:#ffe291;text-align:center;padding:10px;">' + tip + '</div>';
+  var cmd = (onlineProv === 'netease') ? 'neplaylist' : (onlineProv === 'kugou' ? 'kgplaylist' : 'ytplaylist');
   callNative(cmd + '?payload=' + encodeURIComponent(JSON.stringify({ q: q })));
 }
 function playOnlineTrack(idx) {
   var t = onlineTracks[idx];
-  if (!t || !t.stream_url) return;
+  if (!t) return;
+  if (t.kg_hash) {
+    callNative('playkugou?payload=' + encodeURIComponent(JSON.stringify({ hash: t.kg_hash, album_id: t.kg_album_id || '', title: t.title + ' - ' + t.artist })));
+    return;
+  }
+  if (!t.stream_url) return;
   callNative('playstream?payload=' + encodeURIComponent(JSON.stringify({ url: t.stream_url, title: t.title + ' - ' + t.artist })));
 }
 window.onLegacyMusicAuth = function(ok, msg) {
@@ -1890,7 +1902,7 @@ window.onOnlinePlaylistResult = function(prov, ok, msg, list) {
   for (var i = 0; i < onlineTracks.length; i++) {
     var t = onlineTracks[i];
     h += '<div class="song-row" onclick="playTap();playOnlineTrack(' + i + ')">';
-    h += '<span class="song-tag imp">' + (prov === 'yt' ? 'YT' : '网易') + '</span>' + t.title + ' <span style="color:#a9b3be;font-size:10px;">(' + t.artist + ')</span></div>';
+    var tag = (prov === 'yt' ? 'YT' : (prov === 'kugou' ? '酷狗' : '网易')); h += '<span class="song-tag imp">' + tag + '</span>' + t.title + ' <span style="color:#a9b3be;font-size:10px;">(' + t.artist + ')</span></div>';
   }
   box.innerHTML = h;
 };

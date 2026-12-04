@@ -582,13 +582,30 @@
 }
 
 - (void)seekMusicToRatio:(double)ratio {
-    if (!self.musicPlayer || self.musicPlayer.duration <= 0) return;
     if (ratio < 0.0) ratio = 0.0;
     if (ratio > 0.99) ratio = 0.99;
+    if (self.streamPlayer && self.streamPlayer.currentItem) {
+        double dur = CMTimeGetSeconds(self.streamPlayer.currentItem.duration);
+        if (dur > 0.5 && !isnan(dur) && !isinf(dur)) {
+            CMTime target = CMTimeMakeWithSeconds(dur * ratio, 600);
+            [self.streamPlayer seekToTime:target];
+        }
+        return;
+    }
+    if (!self.musicPlayer || self.musicPlayer.duration <= 0) return;
     self.musicPlayer.currentTime = self.musicPlayer.duration * ratio;
 }
 
 - (void)tickMusicProgress {
+    if (self.streamPlayer && self.isStreamPlaying && self.streamPlayer.currentItem) {
+        double cur = CMTimeGetSeconds(self.streamPlayer.currentTime);
+        double dur = CMTimeGetSeconds(self.streamPlayer.currentItem.duration);
+        if (isnan(cur) || cur < 0.0) cur = 0.0;
+        if (isnan(dur) || isinf(dur) || dur <= 0.0) dur = 210.0;
+        NSString *js = [NSString stringWithFormat:@"if(window.onMusicTick){window.onMusicTick(%.1f, %.1f);}", cur, dur];
+        [self evalJS:js];
+        return;
+    }
     if (self.musicPlayer && self.musicPlayer.isPlaying) {
         NSString *js = [NSString stringWithFormat:@"if(window.onMusicTick){window.onMusicTick(%.1f, %.1f);}",
                         self.musicPlayer.currentTime, self.musicPlayer.duration];
@@ -738,19 +755,26 @@
 }
 
 - (void)fetchOnlinePlaylist:(NSString *)provider query:(NSString *)q {
-    NSString *tok = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_qq_token"];
-    if (!tok || tok.length == 0) {
-        [self evalJS:[NSString stringWithFormat:@"if(window.onOnlinePlaylistResult){window.onOnlinePlaylistResult('%@',false,'请先绑定 QQ 并开通怀旧版音乐白名单',[]);}", provider]];
+    if ([provider isEqualToString:@"netease"]) {
+        [self fetchDirectNetease:q];
         return;
     }
-    NSString *path = [provider isEqualToString:@"netease"] ? @"netease_playlist" : @"yt_playlist";
-    NSString *paramKey = [provider isEqualToString:@"netease"] ? @"id" : @"q";
-    NSString *urlStr = [NSString stringWithFormat:@"https://azusa.online/music/%@?token=%@&%@=%@",
-                        path, [self urlEncodeString:tok], paramKey, [self urlEncodeString:q]];
+    if ([provider isEqualToString:@"kugou"]) {
+        [self fetchDirectKugou:q];
+        return;
+    }
+    // YouTube Music uses VPS relay + QQ whitelist
+    NSString *tok = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_qq_token"];
+    if (!tok || tok.length == 0) {
+        [self evalJS:@"if(window.onOnlinePlaylistResult){window.onOnlinePlaylistResult('yt',false,'YT Music 需先绑定 QQ 并开通怀旧版音乐白名单（网易云/酷狗可直接免白名单直连）',[]);}"];
+        return;
+    }
+    NSString *urlStr = [NSString stringWithFormat:@"https://azusa.online/music/yt_playlist?token=%@&q=%@",
+                        [self urlEncodeString:tok], [self urlEncodeString:q]];
     NSURLRequest *req = [NSURLRequest requestWithURL:[NSURL URLWithString:urlStr] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:28.0];
     [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
         if (err || !data) {
-            [self evalJS:[NSString stringWithFormat:@"if(window.onOnlinePlaylistResult){window.onOnlinePlaylistResult('%@',false,'拉取失败，请检查网络或稍后重试',[]);}", provider]];
+            [self evalJS:@"if(window.onOnlinePlaylistResult){window.onOnlinePlaylistResult('yt',false,'拉取失败，请检查网络或稍后重试',[]);}"];
             return;
         }
         NSDictionary *obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
@@ -758,11 +782,173 @@
         if (ok && [[obj objectForKey:@"tracks"] isKindOfClass:[NSArray class]]) {
             NSData *td = [NSJSONSerialization dataWithJSONObject:[obj objectForKey:@"tracks"] options:0 error:nil];
             NSString *tStr = td ? [[[NSString alloc] initWithData:td encoding:NSUTF8StringEncoding] autorelease] : @"[]";
-            [self evalJS:[NSString stringWithFormat:@"if(window.onOnlinePlaylistResult){window.onOnlinePlaylistResult('%@',true,'拉取成功',%@);}", provider, tStr]];
+            [self evalJS:[NSString stringWithFormat:@"if(window.onOnlinePlaylistResult){window.onOnlinePlaylistResult('yt',true,'拉取成功',%@);}", tStr]];
         } else {
             NSString *emsg = ([obj isKindOfClass:[NSDictionary class]] && [obj objectForKey:@"error"]) ? [obj objectForKey:@"error"] : @"未授权或歌单解析失败";
-            [self evalJS:[NSString stringWithFormat:@"if(window.onOnlinePlaylistResult){window.onOnlinePlaylistResult('%@',false,'%@',[]);}", provider, [self escapeJSString:emsg]]];
+            [self evalJS:[NSString stringWithFormat:@"if(window.onOnlinePlaylistResult){window.onOnlinePlaylistResult('yt',false,'%@',[]);}", [self escapeJSString:emsg]]];
         }
+    }];
+}
+
+- (void)fetchDirectNetease:(NSString *)raw {
+    NSString *q = raw ? [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"";
+    if (q.length == 0) return;
+
+    // Detect playlist URL or pure numeric ID (>= 5 digits)
+    NSString *pid = nil;
+    NSRange plRange = [q rangeOfString:@"playlist"];
+    NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"\\d{5,15}" options:0 error:nil];
+    NSTextCheckingResult *m = [re firstMatchInString:q options:0 range:NSMakeRange(0, q.length)];
+    if (m && (plRange.location != NSNotFound || m.range.length == q.length)) {
+        pid = [q substringWithRange:m.range];
+    }
+
+    NSString *urlStr = pid
+        ? [NSString stringWithFormat:@"http://music.163.com/api/playlist/detail?id=%@", pid]
+        : [NSString stringWithFormat:@"http://music.163.com/api/search/get/web?s=%@&type=1&limit=40", [self urlEncodeString:q]];
+
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlStr] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:15.0];
+    [req setValue:@"Mozilla/5.0" forHTTPHeaderField:@"User-Agent"];
+    [req setValue:@"http://music.163.com/" forHTTPHeaderField:@"Referer"];
+    [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
+        if (err || !data) {
+            [self evalJS:@"if(window.onOnlinePlaylistResult){window.onOnlinePlaylistResult('netease',false,'网易云直连失败，请检查网络',[]);}"];
+            return;
+        }
+        NSDictionary *root = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        NSArray *rawTracks = nil;
+        if ([root isKindOfClass:[NSDictionary class]]) {
+            NSDictionary *res = [root objectForKey:@"result"];
+            NSDictionary *pl = [root objectForKey:@"playlist"];
+            if ([res isKindOfClass:[NSDictionary class]]) {
+                rawTracks = [res objectForKey:@"tracks"];
+                if (!rawTracks) rawTracks = [res objectForKey:@"songs"];
+            }
+            if (!rawTracks && [pl isKindOfClass:[NSDictionary class]]) {
+                rawTracks = [pl objectForKey:@"tracks"];
+            }
+        }
+        NSMutableArray *tracks = [NSMutableArray array];
+        if ([rawTracks isKindOfClass:[NSArray class]]) {
+            NSUInteger cnt = 0;
+            for (NSDictionary *item in rawTracks) {
+                if (![item isKindOfClass:[NSDictionary class]]) continue;
+                id sidObj = [item objectForKey:@"id"];
+                if (!sidObj) continue;
+                NSString *sid = [NSString stringWithFormat:@"%@", sidObj];
+                NSString *title = [item objectForKey:@"name"] ? [item objectForKey:@"name"] : @"Unknown";
+                NSArray *ars = [item objectForKey:@"artists"];
+                if (!ars) ars = [item objectForKey:@"ar"];
+                NSMutableArray *arNames = [NSMutableArray array];
+                if ([ars isKindOfClass:[NSArray class]]) {
+                    for (NSDictionary *a in ars) {
+                        if ([a isKindOfClass:[NSDictionary class]] && [a objectForKey:@"name"]) {
+                            [arNames addObject:[a objectForKey:@"name"]];
+                        }
+                    }
+                }
+                NSString *artist = arNames.count > 0 ? [arNames componentsJoinedByString:@"/"] : @"网易云音乐";
+                NSString *streamUrl = [NSString stringWithFormat:@"http://music.163.com/song/media/outer/url?id=%@.mp3", sid];
+                [tracks addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                                   title, @"title",
+                                   artist, @"artist",
+                                   streamUrl, @"stream_url",
+                                   nil]];
+                cnt++;
+                if (cnt >= 50) break;
+            }
+        }
+        NSData *td = [NSJSONSerialization dataWithJSONObject:tracks options:0 error:nil];
+        NSString *tStr = td ? [[[NSString alloc] initWithData:td encoding:NSUTF8StringEncoding] autorelease] : @"[]";
+        [self evalJS:[NSString stringWithFormat:@"if(window.onOnlinePlaylistResult){window.onOnlinePlaylistResult('netease',true,'拉取成功',%@);}", tStr]];
+    }];
+}
+
+- (void)fetchDirectKugou:(NSString *)raw {
+    NSString *q = raw ? [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"";
+    if (q.length == 0) return;
+    NSString *urlStr = [NSString stringWithFormat:@"http://mobilesearch.kugou.com/api/v3/search/song?format=json&keyword=%@&page=1&pagesize=40&showtype=1", [self urlEncodeString:q]];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlStr] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:15.0];
+    [req setValue:@"Mozilla/5.0 (iPhone; CPU iPhone OS 9_3_5 like Mac OS X)" forHTTPHeaderField:@"User-Agent"];
+    [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
+        if (err || !data) {
+            [self evalJS:@"if(window.onOnlinePlaylistResult){window.onOnlinePlaylistResult('kugou',false,'酷狗直连搜索失败，请检查网络',[]);}"];
+            return;
+        }
+        NSDictionary *root = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        NSDictionary *dataObj = [root isKindOfClass:[NSDictionary class]] ? [root objectForKey:@"data"] : nil;
+        NSArray *info = [dataObj isKindOfClass:[NSDictionary class]] ? [dataObj objectForKey:@"info"] : nil;
+        NSMutableArray *tracks = [NSMutableArray array];
+        if ([info isKindOfClass:[NSArray class]]) {
+            NSUInteger cnt = 0;
+            for (NSDictionary *item in info) {
+                if (![item isKindOfClass:[NSDictionary class]]) continue;
+                NSString *hash = [item objectForKey:@"hash"];
+                if (!hash || hash.length == 0) hash = [item objectForKey:@"320hash"];
+                if (!hash || hash.length == 0) continue;
+                NSString *title = [item objectForKey:@"songname"] ? [item objectForKey:@"songname"] : @"Unknown";
+                NSString *artist = [item objectForKey:@"singername"] ? [item objectForKey:@"singername"] : @"酷狗音乐";
+                NSString *albumId = [item objectForKey:@"album_id"] ? [NSString stringWithFormat:@"%@", [item objectForKey:@"album_id"]] : @"";
+                [tracks addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                                   title, @"title",
+                                   artist, @"artist",
+                                   hash, @"kg_hash",
+                                   albumId, @"kg_album_id",
+                                   nil]];
+                cnt++;
+                if (cnt >= 50) break;
+            }
+        }
+        NSData *td = [NSJSONSerialization dataWithJSONObject:tracks options:0 error:nil];
+        NSString *tStr = td ? [[[NSString alloc] initWithData:td encoding:NSUTF8StringEncoding] autorelease] : @"[]";
+        [self evalJS:[NSString stringWithFormat:@"if(window.onOnlinePlaylistResult){window.onOnlinePlaylistResult('kugou',true,'拉取成功',%@);}", tStr]];
+    }];
+}
+
+- (void)playKugouHash:(NSString *)hash albumId:(NSString *)albumId title:(NSString *)title {
+    if (!hash || hash.length == 0) return;
+    NSString *urlStr = [NSString stringWithFormat:@"http://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=%@", [self urlEncodeString:hash]];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlStr] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:12.0];
+    [req setValue:@"Mozilla/5.0 (iPhone; CPU iPhone OS 9_3_5 like Mac OS X)" forHTTPHeaderField:@"User-Agent"];
+    [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
+        NSString *playUrl = nil;
+        if (data) {
+            NSDictionary *obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            if ([obj isKindOfClass:[NSDictionary class]]) {
+                NSString *u = [obj objectForKey:@"url"];
+                if ([u isKindOfClass:[NSString class]] && u.length > 0) playUrl = u;
+                else if ([[obj objectForKey:@"backup_url"] isKindOfClass:[NSArray class]]) {
+                    for (id b in [obj objectForKey:@"backup_url"]) {
+                        if ([b isKindOfClass:[NSString class]] && [(NSString *)b length] > 0) { playUrl = b; break; }
+                    }
+                }
+            }
+        }
+        if (playUrl && playUrl.length > 0) {
+            [self playStreamURL:playUrl title:title];
+            return;
+        }
+        NSString *fb = [NSString stringWithFormat:@"http://wwwapi.kugou.com/yy/index.php?r=play/getdata&hash=%@&dfid=-&mid=12345678901234567890123456789012&platid=4&album_id=%@",
+                        [self urlEncodeString:hash], [self urlEncodeString:(albumId ? albumId : @"")]];
+        NSMutableURLRequest *req2 = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:fb] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:12.0];
+        [req2 setValue:@"Mozilla/5.0" forHTTPHeaderField:@"User-Agent"];
+        [req2 setValue:@"kg_mid=12345678901234567890123456789012" forHTTPHeaderField:@"Cookie"];
+        [NSURLConnection sendAsynchronousRequest:req2 queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *r2, NSData *d2, NSError *e2) {
+            NSString *u2 = nil;
+            if (d2) {
+                NSDictionary *o2 = [NSJSONSerialization JSONObjectWithData:d2 options:0 error:nil];
+                NSDictionary *do2 = [o2 isKindOfClass:[NSDictionary class]] ? [o2 objectForKey:@"data"] : nil;
+                if ([do2 isKindOfClass:[NSDictionary class]]) {
+                    NSString *pu = [do2 objectForKey:@"play_url"];
+                    if ([pu isKindOfClass:[NSString class]] && pu.length > 0) u2 = pu;
+                }
+            }
+            if (u2 && u2.length > 0) {
+                [self playStreamURL:u2 title:title];
+            } else {
+                [self evalJS:@"if(window.onMusicState){window.onMusicState(-1, false, 0, 0, '酷狗该曲目暂无免费音源');}"];
+            }
+        }];
     }];
 }
 
@@ -1120,6 +1306,12 @@
         } else if ([host isEqualToString:@"neplaylist"]) {
             NSDictionary *p = [self parseJSONPayloadFromQuery:query];
             if (p) [self fetchOnlinePlaylist:@"netease" query:[p objectForKey:@"q"]];
+        } else if ([host isEqualToString:@"kgplaylist"]) {
+            NSDictionary *p = [self parseJSONPayloadFromQuery:query];
+            if (p) [self fetchOnlinePlaylist:@"kugou" query:[p objectForKey:@"q"]];
+        } else if ([host isEqualToString:@"playkugou"]) {
+            NSDictionary *p = [self parseJSONPayloadFromQuery:query];
+            if (p) [self playKugouHash:[p objectForKey:@"hash"] albumId:[p objectForKey:@"album_id"] title:[p objectForKey:@"title"]];
         } else if ([host isEqualToString:@"playstream"]) {
             NSDictionary *p = [self parseJSONPayloadFromQuery:query];
             if (p) [self playStreamURL:[p objectForKey:@"url"] title:[p objectForKey:@"title"]];
