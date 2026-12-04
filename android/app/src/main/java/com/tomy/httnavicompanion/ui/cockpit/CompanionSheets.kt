@@ -363,11 +363,10 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                 }
             }
         }
-    }
-
-    if (showDirectOnlineMusic) {
+        if (showDirectOnlineMusic) {
         DirectOnlineMusicDialog(onDismiss = { showDirectOnlineMusic = false })
     }
+}
 }
 
 // 2. RM-500HTT Album & Outfit Sheet Dialog
