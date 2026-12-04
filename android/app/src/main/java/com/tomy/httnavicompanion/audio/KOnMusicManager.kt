@@ -21,10 +21,8 @@ enum class MusicCategoryFilter(val label: String) {
     IMPORTED("我导入"),
     YOUTUBE("YT歌单"),
     NETEASE("网易云"),
-    READY("已就绪"),
-    OPED("OP/ED"),
-    INSERT("剧中歌"),
-    CHARACTER("角色歌")
+    KUGOU("酷狗"),
+    READY("已就绪")
 }
 
 enum class MusicPlayMode(val label: String) {
@@ -49,10 +47,12 @@ data class KOnSongItem(
     var localFilePath: String? = null,
     var isCustomImport: Boolean = false,
     var youtubeVideoId: String? = null,
-    var neteaseSongId: String? = null
+    var neteaseSongId: String? = null,
+    var kugouHash: String? = null,
+    var kugouAlbumId: String? = null
 ) {
     val isAvailable: Boolean
-        get() = encryptedOffset >= 0 || localFilePath != null || youtubeVideoId != null || neteaseSongId != null
+        get() = encryptedOffset >= 0 || localFilePath != null || youtubeVideoId != null || neteaseSongId != null || kugouHash != null
 }
 
 class KOnMusicManager(private val context: Context) {
@@ -80,6 +80,13 @@ class KOnMusicManager(private val context: Context) {
     val ytSapisid: StateFlow<String> = _ytSapisid
     private val _ytPlaylists = MutableStateFlow<List<Pair<String, String>>>(emptyList())
     val ytPlaylists: StateFlow<List<Pair<String, String>>> = _ytPlaylists
+
+    private val _kugouCookie = MutableStateFlow(authPrefs.getString("kg_cookie", "") ?: "")
+    val kugouCookie: StateFlow<String> = _kugouCookie
+
+    @Volatile private var ytVisitorData: String = ""
+    private data class CachedYTStream(val url: String, val headers: Map<String, String>, val expiresAtMs: Long)
+    private val ytStreamCache = java.util.concurrent.ConcurrentHashMap<String, CachedYTStream>()
 
     private fun skipFullyExactly(stream: java.io.InputStream, bytesToSkip: Long) {
         var remaining = bytesToSkip
@@ -126,10 +133,111 @@ class KOnMusicManager(private val context: Context) {
     private var isDucked = false
 
     init {
+        loadCachedOnlineState()
+        if (_neteaseUid.value.isNotBlank() && _neteaseCookie.value.isNotBlank()) {
+            fetchMyNeteasePlaylists()
+        }
+        if (_ytSapisid.value.isNotBlank() && _ytCookie.value.isNotBlank()) {
+            fetchMyYouTubePlaylists()
+        }
         Thread {
             scanAndLoadLibrary()
         }.start()
         startProgressTimer()
+    }
+
+    private fun saveCachedPlaylists() {
+        val neArr = JSONArray().apply {
+            _neteasePlaylists.value.forEach { put(org.json.JSONObject().put("id", it.first).put("name", it.second)) }
+        }
+        val ytArr = JSONArray().apply {
+            _ytPlaylists.value.forEach { put(org.json.JSONObject().put("id", it.first).put("name", it.second)) }
+        }
+        authPrefs.edit()
+            .putString("ne_playlists_cache", neArr.toString())
+            .putString("yt_playlists_cache", ytArr.toString())
+            .apply()
+    }
+
+    private fun saveCachedTracks(cat: MusicCategoryFilter) {
+        val key = when (cat) {
+            MusicCategoryFilter.NETEASE -> "ne_last_tracks"
+            MusicCategoryFilter.KUGOU -> "kg_last_tracks"
+            else -> "yt_last_tracks"
+        }
+        val arr = JSONArray()
+        _playlist.value.filter { it.category == cat }.forEach { s ->
+            val id = when (cat) {
+                MusicCategoryFilter.NETEASE -> s.neteaseSongId
+                MusicCategoryFilter.KUGOU -> s.kugouHash
+                else -> s.youtubeVideoId
+            } ?: return@forEach
+            arr.put(
+                org.json.JSONObject()
+                    .put("id", id)
+                    .put("albumId", s.kugouAlbumId ?: "")
+                    .put("title", s.title)
+                    .put("artist", s.artist)
+                    .put("album", s.album)
+                    .put("durFmt", s.durationFormatted)
+                    .put("durSec", s.approxDurationSeconds)
+            )
+        }
+        authPrefs.edit().putString(key, arr.toString()).apply()
+    }
+
+    private fun loadCachedOnlineState() {
+        try {
+            authPrefs.getString("ne_playlists_cache", null)?.let { s ->
+                val a = JSONArray(s)
+                _neteasePlaylists.value = (0 until a.length()).mapNotNull { i ->
+                    val o = a.optJSONObject(i) ?: return@mapNotNull null
+                    val id = o.optString("id"); val nm = o.optString("name")
+                    if (id.isNotBlank() && nm.isNotBlank()) id to nm else null
+                }
+            }
+            authPrefs.getString("yt_playlists_cache", null)?.let { s ->
+                val a = JSONArray(s)
+                _ytPlaylists.value = (0 until a.length()).mapNotNull { i ->
+                    val o = a.optJSONObject(i) ?: return@mapNotNull null
+                    val id = o.optString("id"); val nm = o.optString("name")
+                    if (id.isNotBlank() && nm.isNotBlank()) id to nm else null
+                }
+            }
+            val restored = mutableListOf<KOnSongItem>()
+            fun restoreTracks(prefKey: String, cat: MusicCategoryFilter, vChar: String) {
+                val raw = authPrefs.getString(prefKey, null) ?: return
+                val a = JSONArray(raw)
+                for (i in 0 until a.length()) {
+                    val o = a.optJSONObject(i) ?: continue
+                    val id = o.optString("id"); val title = o.optString("title")
+                    if (id.isBlank() || title.isBlank()) continue
+                    restored.add(
+                        KOnSongItem(
+                            trackNumber = i + 1,
+                            title = title,
+                            titleRomaji = title,
+                            artist = o.optString("artist", vChar),
+                            album = o.optString("album", vChar),
+                            category = cat,
+                            vocalistChar = vChar,
+                            durationFormatted = o.optString("durFmt", "--:--"),
+                            approxDurationSeconds = o.optInt("durSec", 210),
+                            youtubeVideoId = if (cat == MusicCategoryFilter.YOUTUBE) id else null,
+                            neteaseSongId = if (cat == MusicCategoryFilter.NETEASE) id else null,
+                            kugouHash = if (cat == MusicCategoryFilter.KUGOU) id else null,
+                            kugouAlbumId = if (cat == MusicCategoryFilter.KUGOU) o.optString("albumId", "") else null
+                        )
+                    )
+                }
+            }
+            restoreTracks("ne_last_tracks", MusicCategoryFilter.NETEASE, "网易云")
+            restoreTracks("yt_last_tracks", MusicCategoryFilter.YOUTUBE, "YTM")
+            restoreTracks("kg_last_tracks", MusicCategoryFilter.KUGOU, "酷狗")
+            if (restored.isNotEmpty()) {
+                _playlist.value = _playlist.value + restored
+            }
+        } catch (_: Exception) {}
     }
 
     private fun startProgressTimer() {
@@ -244,7 +352,7 @@ class KOnMusicManager(private val context: Context) {
                     titleRomaji = cleanTitle,
                     artist = "放课后茶会 / 本地导入",
                     album = "轻音少女导入曲库",
-                    category = MusicCategoryFilter.INSERT,
+                    category = MusicCategoryFilter.ALL,
                     vocalistChar = "放课后茶会",
                     durationFormatted = durFmt,
                     approxDurationSeconds = durSecs,
@@ -256,7 +364,12 @@ class KOnMusicManager(private val context: Context) {
 
         matchedCount = updatedList.count { it.isAvailable }
         mainHandler.post {
-            _playlist.value = updatedList
+            val preservedOnline = _playlist.value.filter {
+            it.category == MusicCategoryFilter.NETEASE ||
+                it.category == MusicCategoryFilter.YOUTUBE ||
+                it.category == MusicCategoryFilter.KUGOU
+        }
+        _playlist.value = updatedList + preservedOnline
             val firstAvail = updatedList.firstOrNull { it.isAvailable } ?: updatedList.first()
             if (!_isPlaying.value) {
                 _currentTrack.value = firstAvail
@@ -310,7 +423,7 @@ class KOnMusicManager(private val context: Context) {
                         titleRomaji = cleanTitle,
                         artist = "放課後ティータイム",
                         album = "放课后茶会 独立音乐馆",
-                        category = MusicCategoryFilter.INSERT,
+                        category = MusicCategoryFilter.ALL,
                         vocalistChar = "放課後ティータイム",
                         durationFormatted = "04:00",
                         approxDurationSeconds = 240,
@@ -424,21 +537,33 @@ class KOnMusicManager(private val context: Context) {
         _currentTimeSec.value = 0
         _durationSec.value = song.approxDurationSeconds
 
-        // 0. Play online direct stream (Netease / YouTube Music) inside built-in MediaPlayer
+        // 0. Play online direct stream (Netease / Kugou / YouTube Music) inside built-in MediaPlayer
         val neId = song.neteaseSongId
         if (!neId.isNullOrBlank()) {
             playNeteaseTrackWithAuth(neId, song, mySeq)
             return
         }
+        val kgHash = song.kugouHash
+        if (!kgHash.isNullOrBlank()) {
+            playKugouTrack(kgHash, song.kugouAlbumId ?: "", song, mySeq)
+            return
+        }
         val ytId = song.youtubeVideoId
         if (!ytId.isNullOrBlank()) {
+            val cached = ytStreamCache[ytId]
+            if (cached != null && cached.expiresAtMs > System.currentTimeMillis()) {
+                playRemoteStreamUrl(cached.url, song, mySeq, cached.headers)
+                prefetchNextYouTubeStreams(song)
+                return
+            }
             _libraryStatusMessage.value = "正在直连解析 YT 音频流：${song.title}..."
             kotlin.concurrent.thread(isDaemon = true) {
                 val resolved = resolveYouTubeStreamUrl(ytId)
                 mainHandler.post {
                     if (mySeq != playSeq) return@post
                     if (resolved != null) {
-                        playRemoteStreamUrl(resolved, song, mySeq)
+                        playRemoteStreamUrl(resolved.first, song, mySeq, resolved.second)
+                        prefetchNextYouTubeStreams(song)
                     } else {
                         _isPlaying.value = false
                         _libraryStatusMessage.value = "⚠️ YT 音频解析失败（需确保当前网络可访问 YouTube）"
@@ -624,7 +749,29 @@ class KOnMusicManager(private val context: Context) {
     }
 
 
-    private fun playRemoteStreamUrl(url: String, song: KOnSongItem, mySeq: Long) {
+    fun removeSongCache(song: KOnSongItem) {
+        if (_currentTrack.value == song) {
+            playSeq++
+            try { mediaPlayer?.stop() } catch (_: Exception) {}
+            mediaPlayer?.release()
+            mediaPlayer = null
+            _isPlaying.value = false
+        }
+        song.localFilePath?.let { path ->
+            if (path.contains(context.filesDir.absolutePath)) {
+                try { File(path).delete() } catch (_: Exception) {}
+            }
+        }
+        _playlist.value = _playlist.value.mapNotNull { item ->
+            if (item == song) {
+                if (item.isCustomImport || item.youtubeVideoId != null || item.neteaseSongId != null || item.kugouHash != null) null
+                else item.copy(localFilePath = null, encryptedOffset = -1, encryptedLength = 0)
+            } else item
+        }
+        _libraryStatusMessage.value = "🗑️ 已删除缓存: ${song.title}"
+    }
+
+    private fun playRemoteStreamUrl(url: String, song: KOnSongItem, mySeq: Long, headers: Map<String, String>? = null) {
         try {
             try { mediaPlayer?.stop() } catch (_: Exception) {}
             mediaPlayer?.release()
@@ -639,7 +786,11 @@ class KOnMusicManager(private val context: Context) {
                         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                         .build()
                 )
-                setDataSource(url)
+                if (!headers.isNullOrEmpty()) {
+                    setDataSource(context, Uri.parse(url), headers)
+                } else {
+                    setDataSource(url)
+                }
                 setOnPreparedListener { mp ->
                     if (mySeq != playSeq) { mp.release(); return@setOnPreparedListener }
                     val v = if (isDucked) 0.16f else baseVolume
@@ -687,7 +838,7 @@ class KOnMusicManager(private val context: Context) {
                 } catch (_: Exception) {}
                 mainHandler.post {
                     if (mySeq != playSeq) return@post
-                    playRemoteStreamUrl(resolved ?: "https://music.163.com/song/media/outer/url?id=$sid.mp3", song, mySeq)
+                    playRemoteStreamUrl(resolved ?: "https://music.163.com/song/media/outer/url?id=$sid.mp3", song, mySeq, mapOf("Referer" to "https://music.163.com/", "User-Agent" to "Mozilla/5.0"))
                 }
             }
         } else {
@@ -725,7 +876,8 @@ class KOnMusicManager(private val context: Context) {
 
     fun logoutNetease() {
         _neteaseCookie.value = ""; _neteaseNick.value = ""; _neteaseUid.value = ""; _neteasePlaylists.value = emptyList()
-        authPrefs.edit().remove("ne_cookie").remove("ne_nick").remove("ne_uid").apply()
+        authPrefs.edit().remove("ne_cookie").remove("ne_nick").remove("ne_uid").remove("ne_playlists_cache").remove("ne_last_tracks").apply()
+        _playlist.value = _playlist.value.filter { it.category != MusicCategoryFilter.NETEASE }
         _libraryStatusMessage.value = "已退出网易云账号"
     }
 
@@ -751,7 +903,7 @@ class KOnMusicManager(private val context: Context) {
                         if (pid.isNotBlank()) res.add(pid to nm)
                     }
                 }
-                mainHandler.post { _neteasePlaylists.value = res }
+                mainHandler.post { _neteasePlaylists.value = res; saveCachedPlaylists() }
             } catch (_: Exception) {}
         }
     }
@@ -792,7 +944,7 @@ class KOnMusicManager(private val context: Context) {
         kotlin.concurrent.thread(isDaemon = true) {
             try {
                 val enc = java.net.URLEncoder.encode(keyword, "UTF-8")
-                val conn = (java.net.URL("https://music.163.com/api/search/get/web?s=$enc&type=1&limit=30").openConnection() as java.net.HttpURLConnection).apply {
+                val conn = (java.net.URL("https://music.163.com/api/search/get/web?s=$enc&type=1&limit=50").openConnection() as java.net.HttpURLConnection).apply {
                     connectTimeout = 10000; readTimeout = 10000
                     setRequestProperty("User-Agent", "Mozilla/5.0")
                     setRequestProperty("Referer", "https://music.163.com/")
@@ -845,6 +997,7 @@ class KOnMusicManager(private val context: Context) {
         mainHandler.post {
             val kept = _playlist.value.filter { it.category != MusicCategoryFilter.NETEASE }
             _playlist.value = kept + addedList
+            if (addedList.isNotEmpty()) saveCachedTracks(MusicCategoryFilter.NETEASE)
             _libraryStatusMessage.value = if (addedList.isEmpty()) "⚠️ 未找到可播放曲目" else "✅ ${sourceLabel}已加载 ${addedList.size} 首歌曲，点击即播"
         }
     }
@@ -855,20 +1008,32 @@ class KOnMusicManager(private val context: Context) {
         return bytes.joinToString("") { "%02x".format(it) }
     }
 
+    private val ytWebUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
     private fun applyYouTubeAuthHeaders(conn: java.net.HttpURLConnection) {
+        conn.setRequestProperty("User-Agent", ytWebUserAgent)
         conn.setRequestProperty("Origin", "https://music.youtube.com")
+        conn.setRequestProperty("Referer", "https://music.youtube.com/")
+        conn.setRequestProperty("X-Origin", "https://music.youtube.com")
+        conn.setRequestProperty("X-Youtube-Client-Name", "67")
+        conn.setRequestProperty("X-Youtube-Client-Version", "1.20241120.01.00")
         val ck = _ytCookie.value
         val sap = _ytSapisid.value
-        if (ck.isNotBlank()) conn.setRequestProperty("Cookie", ck)
-        if (sap.isNotBlank()) {
+        if (ck.isNotBlank() && sap.isNotBlank()) {
+            conn.setRequestProperty("Cookie", ck)
             val ts = System.currentTimeMillis() / 1000L
             val h = sha1Hex("$ts $sap https://music.youtube.com")
             conn.setRequestProperty("Authorization", "SAPISIDHASH ${ts}_$h")
-            conn.setRequestProperty("X-Origin", "https://music.youtube.com")
+            conn.setRequestProperty("X-Goog-AuthUser", "0")
+            conn.setRequestProperty("X-Youtube-Bootstrap-Logged-In", "true")
         }
     }
 
     fun saveYouTubeLogin(cookie: String, sapisid: String) {
+        if (sapisid.isBlank()) {
+            _libraryStatusMessage.value = "⚠️ 未检测到 Google 登录凭证，请完成登录后再同步"
+            return
+        }
         _ytCookie.value = cookie
         _ytSapisid.value = sapisid
         authPrefs.edit().putString("yt_cookie", cookie).putString("yt_sapisid", sapisid).apply()
@@ -878,50 +1043,205 @@ class KOnMusicManager(private val context: Context) {
 
     fun logoutYouTube() {
         _ytCookie.value = ""; _ytSapisid.value = ""; _ytPlaylists.value = emptyList()
-        authPrefs.edit().remove("yt_cookie").remove("yt_sapisid").apply()
+        authPrefs.edit().remove("yt_cookie").remove("yt_sapisid").remove("yt_playlists_cache").remove("yt_last_tracks").apply()
+        _playlist.value = _playlist.value.filter { it.category != MusicCategoryFilter.YOUTUBE }
         _libraryStatusMessage.value = "已退出 YouTube Music 账号"
     }
 
     fun fetchMyYouTubePlaylists() {
-        if (_ytCookie.value.isBlank()) return
+        if (_ytSapisid.value.isBlank() || _ytCookie.value.isBlank()) return
         kotlin.concurrent.thread(isDaemon = true) {
-            try {
-                val payload = org.json.JSONObject().apply {
-                    put("context", org.json.JSONObject().put("client", org.json.JSONObject().put("clientName", "WEB_REMIX").put("clientVersion", "1.20241120.01.00")))
-                    put("browseId", "FEmusic_liked_playlists")
+            val found = mutableListOf("LM" to "我点赞的音乐")
+            val seen = hashSetOf("LM")
+            fun runsText(obj: org.json.JSONObject?): String {
+                if (obj == null) return ""
+                val runs = obj.optJSONArray("runs")
+                if (runs != null) {
+                    return (0 until runs.length()).joinToString("") { runs.optJSONObject(it)?.optString("text", "") ?: "" }
                 }
-                val conn = (java.net.URL("https://music.youtube.com/youtubei/v1/browse").openConnection() as java.net.HttpURLConnection).apply {
-                    requestMethod = "POST"; doOutput = true; connectTimeout = 12000; readTimeout = 12000
-                    setRequestProperty("Content-Type", "application/json")
-                    applyYouTubeAuthHeaders(this)
-                }
-                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-                val root = org.json.JSONTokener(conn.inputStream.bufferedReader().readText()).nextValue()
-                val found = mutableListOf("LM" to "我点赞的音乐")
-                val seen = hashSetOf("LM")
-                fun walk(node: Any?) {
-                    when (node) {
-                        is org.json.JSONObject -> {
-                            val bid = node.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId", "") ?: node.optJSONObject("browseEndpoint")?.optString("browseId", "") ?: ""
-                            if ((bid.startsWith("VL") || bid.startsWith("PL")) && !seen.contains(bid)) {
-                                val runs = node.optJSONObject("title")?.optJSONArray("runs")
-                                val nm = if (runs != null) {
-                                    (0 until runs.length()).joinToString("") { runs.optJSONObject(it)?.optString("text", "") ?: "" }
-                                } else node.optString("text", "")
-                                if (nm.isNotBlank()) { seen.add(bid); found.add(bid to nm) }
+                return obj.optString("simpleText", "")
+            }
+            fun walk(node: Any?) {
+                when (node) {
+                    is org.json.JSONObject -> {
+                        val bid = node.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId", "")
+                            ?: node.optJSONObject("browseEndpoint")?.optString("browseId", "") ?: ""
+                        if ((bid.startsWith("VL") || bid.startsWith("PL")) && !seen.contains(bid)) {
+                            var nm = runsText(node.optJSONObject("title"))
+                            if (nm.isBlank()) {
+                                val fc0 = node.optJSONArray("flexColumns")?.optJSONObject(0)?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")?.optJSONObject("text")
+                                nm = runsText(fc0)
                             }
-                            val it = node.keys(); while (it.hasNext()) walk(node.opt(it.next()))
+                            if (nm.isBlank()) nm = node.optString("text", "")
+                            if (nm.isNotBlank()) { seen.add(bid); found.add(bid to nm) }
                         }
-                        is org.json.JSONArray -> for (i in 0 until node.length()) walk(node.opt(i))
+                        val it = node.keys(); while (it.hasNext()) walk(node.opt(it.next()))
+                    }
+                    is org.json.JSONArray -> for (i in 0 until node.length()) walk(node.opt(i))
+                }
+            }
+            for (browseId in listOf("FEmusic_liked_playlists", "FEmusic_library_landing")) {
+                try {
+                    val payload = org.json.JSONObject().apply {
+                        put("context", org.json.JSONObject().put("client", org.json.JSONObject()
+                            .put("clientName", "WEB_REMIX")
+                            .put("clientVersion", "1.20241120.01.00")
+                            .put("hl", "zh-TW")
+                            .put("gl", "HK")))
+                        put("browseId", browseId)
+                    }
+                    val conn = (java.net.URL("https://music.youtube.com/youtubei/v1/browse").openConnection() as java.net.HttpURLConnection).apply {
+                        requestMethod = "POST"; doOutput = true; connectTimeout = 12000; readTimeout = 12000
+                        setRequestProperty("Content-Type", "application/json")
+                        applyYouTubeAuthHeaders(this)
+                    }
+                    conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                    val root = org.json.JSONTokener(conn.inputStream.bufferedReader().readText()).nextValue()
+                    if (root is org.json.JSONObject) {
+                        val vd = root.optJSONObject("responseContext")?.optString("visitorData", "") ?: ""
+                        if (vd.isNotBlank()) ytVisitorData = vd
+                    }
+                    walk(root)
+                } catch (_: Exception) {}
+            }
+            mainHandler.post {
+                _ytPlaylists.value = found
+                saveCachedPlaylists()
+                _libraryStatusMessage.value = "✅ 已同步 ${found.size} 个 YT 个人歌单"
+            }
+        }
+    }
+
+    private fun extractYouTubeTracks(root: Any?, listMode: Boolean): List<KOnSongItem> {
+        val seen = HashSet<String>()
+        val addedList = mutableListOf<KOnSongItem>()
+
+        fun runsText(obj: org.json.JSONObject?): String {
+            if (obj == null) return ""
+            val runs = obj.optJSONArray("runs")
+            if (runs != null) {
+                return (0 until runs.length()).joinToString("") { runs.optJSONObject(it)?.optString("text", "") ?: "" }
+            }
+            return obj.optString("simpleText", "")
+        }
+
+        fun parseDuration(raw: String): Pair<String, Int>? {
+            val m = Regex("(?:(\d{1,2}):)?(\d{1,2}):(\d{2})").find(raw) ?: return null
+            val parts = m.value.split(":").mapNotNull { it.toIntOrNull() }
+            val sec = when (parts.size) {
+                2 -> parts[0] * 60 + parts[1]
+                3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+                else -> return null
+            }
+            val fmt = if (parts.size == 2) String.format("%02d:%02d", parts[0], parts[1]) else m.value
+            return fmt to maxOf(1, sec)
+        }
+
+        fun findWatchVideoId(node: Any?): String? {
+            when (node) {
+                is org.json.JSONObject -> {
+                    val v = node.optString("videoId", "")
+                    if (v.isNotBlank()) return v
+                    val it = node.keys(); while (it.hasNext()) {
+                        findWatchVideoId(node.opt(it.next()))?.let { return it }
                     }
                 }
-                walk(root)
-                mainHandler.post {
-                    _ytPlaylists.value = found
-                    _libraryStatusMessage.value = "✅ 已同步 ${found.size} 个 YT 个人歌单"
+                is org.json.JSONArray -> {
+                    for (i in 0 until node.length()) {
+                        findWatchVideoId(node.opt(i))?.let { return it }
+                    }
                 }
-            } catch (_: Exception) {}
+            }
+            return null
         }
+
+        fun addTrack(vid: String?, title: String, artist: String, rawDur: String = "") {
+            if (vid.isNullOrBlank() || seen.contains(vid)) return
+            val t = title.trim()
+            if (t.isBlank() || t == "[Deleted video]" || t == "[Private video]") return
+            seen.add(vid)
+            val parsed = parseDuration(rawDur) ?: parseDuration(artist)
+            addedList.add(
+                KOnSongItem(
+                    trackNumber = addedList.size + 1,
+                    title = t,
+                    titleRomaji = t,
+                    artist = artist.trim().ifBlank { "YouTube Music" },
+                    album = if (listMode) "YT 歌单" else "YT 搜索",
+                    category = MusicCategoryFilter.YOUTUBE,
+                    vocalistChar = "YTM",
+                    durationFormatted = parsed?.first ?: "--:--",
+                    approxDurationSeconds = parsed?.second ?: 210,
+                    youtubeVideoId = vid
+                )
+            )
+        }
+
+        fun walk(node: Any?) {
+            if (addedList.size >= 60) return
+            when (node) {
+                is org.json.JSONObject -> {
+                    val flex = node.optJSONArray("flexColumns")
+                    if (flex != null && flex.length() > 0) {
+                        val titleObj = flex.optJSONObject(0)?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")?.optJSONObject("text")
+                        val title = runsText(titleObj)
+                        val artistObj = if (flex.length() > 1) flex.optJSONObject(1)?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")?.optJSONObject("text") else null
+                        val artist = runsText(artistObj)
+                        var fixedDur = ""
+                        val fixed = node.optJSONArray("fixedColumns")
+                        if (fixed != null) {
+                            for (i in 0 until fixed.length()) {
+                                val ft = runsText(fixed.optJSONObject(i)?.optJSONObject("musicResponsiveListItemFixedColumnRenderer")?.optJSONObject("text"))
+                                if (parseDuration(ft) != null) { fixedDur = ft; break }
+                            }
+                        }
+                        val vid = node.optJSONObject("playlistItemData")?.optString("videoId", "")?.takeIf { it.isNotBlank() }
+                            ?: findWatchVideoId(node.opt("overlay"))
+                            ?: findWatchVideoId(titleObj)
+                        if (!vid.isNullOrBlank() && title.isNotBlank()) {
+                            addTrack(vid, title, artist, fixedDur)
+                        }
+                    }
+                    val watchVid = node.optJSONObject("navigationEndpoint")?.optJSONObject("watchEndpoint")?.optString("videoId", "")
+                    if (!watchVid.isNullOrBlank()) {
+                        val t = runsText(node.optJSONObject("title"))
+                        val ar = runsText(node.optJSONObject("subtitle"))
+                        if (t.isNotBlank()) addTrack(watchVid, t, ar)
+                    }
+                    val directVid = node.optString("videoId", "")
+                    if (directVid.isNotBlank() && node.has("title")) {
+                        val t = runsText(node.optJSONObject("title"))
+                        val ar = runsText(node.optJSONObject("ownerText") ?: node.optJSONObject("shortBylineText") ?: node.optJSONObject("longBylineText"))
+                        val len = runsText(node.optJSONObject("lengthText"))
+                        addTrack(directVid, t, ar, len)
+                    }
+                    val it = node.keys(); while (it.hasNext()) walk(node.opt(it.next()))
+                }
+                is org.json.JSONArray -> for (i in 0 until node.length()) walk(node.opt(i))
+            }
+        }
+        walk(root)
+        return addedList
+    }
+
+    private fun extractContinuationToken(node: Any?): String? {
+        when (node) {
+            is org.json.JSONObject -> {
+                val t1 = node.optJSONObject("nextContinuationData")?.optString("continuation", "")
+                if (!t1.isNullOrBlank()) return t1
+                val t2 = node.optJSONObject("continuationCommand")?.optString("token", "")
+                if (!t2.isNullOrBlank()) return t2
+                val it = node.keys(); while (it.hasNext()) {
+                    extractContinuationToken(node.opt(it.next()))?.let { return it }
+                }
+            }
+            is org.json.JSONArray -> {
+                for (i in 0 until node.length()) {
+                    extractContinuationToken(node.opt(i))?.let { return it }
+                }
+            }
+        }
+        return null
     }
 
     fun fetchEmbeddedYouTubePlaylist(rawInput: String) {
@@ -938,7 +1258,11 @@ class KOnMusicManager(private val context: Context) {
                 }
                 val endpoint = if (listId != null) "https://music.youtube.com/youtubei/v1/browse" else "https://music.youtube.com/youtubei/v1/search"
                 val payload = org.json.JSONObject().apply {
-                    put("context", org.json.JSONObject().put("client", org.json.JSONObject().put("clientName", "WEB_REMIX").put("clientVersion", "1.20241120.01.00")))
+                    put("context", org.json.JSONObject().put("client", org.json.JSONObject()
+                        .put("clientName", "WEB_REMIX")
+                        .put("clientVersion", "1.20241120.01.00")
+                        .put("hl", "zh-TW")
+                        .put("gl", "HK")))
                     if (listId != null) put("browseId", if (listId == "LM" || listId.startsWith("VL")) listId else "VL$listId")
                     else {
                         put("query", raw)
@@ -952,52 +1276,64 @@ class KOnMusicManager(private val context: Context) {
                 }
                 conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
                 val root = org.json.JSONTokener(conn.inputStream.bufferedReader().readText()).nextValue()
-                val seen = HashSet<String>()
-                val addedList = mutableListOf<KOnSongItem>()
-
-                fun walk(node: Any?) {
-                    if (addedList.size >= 60) return
-                    when (node) {
-                        is org.json.JSONObject -> {
-                            val vid = node.optString("videoId", "")
-                            if (vid.isNotBlank() && !seen.contains(vid)) {
-                                var title = ""
-                                val runs = node.optJSONObject("title")?.optJSONArray("runs")
-                                if (runs != null) {
-                                    title = (0 until runs.length()).joinToString("") { runs.optJSONObject(it)?.optString("text", "") ?: "" }
-                                } else {
-                                    val r2 = node.optJSONArray("flexColumns")?.optJSONObject(0)
-                                        ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")?.optJSONObject("text")?.optJSONArray("runs")
-                                    if (r2 != null) title = (0 until r2.length()).joinToString("") { r2.optJSONObject(it)?.optString("text", "") ?: "" }
-                                }
-                                if (title.isNotBlank() && title != "[Deleted video]" && title != "[Private video]") {
-                                    seen.add(vid)
-                                    addedList.add(
-                                        KOnSongItem(
-                                            trackNumber = addedList.size + 1,
-                                            title = title,
-                                            titleRomaji = title,
-                                            artist = "YouTube Music",
-                                            album = if (listId != null) "YT 歌单" else "YT 搜索",
-                                            category = MusicCategoryFilter.YOUTUBE,
-                                            vocalistChar = "YTM",
-                                            durationFormatted = "--:--",
-                                            approxDurationSeconds = 210,
-                                            youtubeVideoId = vid
-                                        )
-                                    )
-                                }
-                            }
-                            val it = node.keys(); while (it.hasNext()) walk(node.opt(it.next()))
-                        }
-                        is org.json.JSONArray -> for (i in 0 until node.length()) walk(node.opt(i))
-                    }
+                if (root is org.json.JSONObject) {
+                    val vd = root.optJSONObject("responseContext")?.optString("visitorData", "") ?: ""
+                    if (vd.isNotBlank()) ytVisitorData = vd
                 }
-                walk(root)
+                val merged = extractYouTubeTracks(root, listId != null).toMutableList()
+                val seenIds = merged.mapNotNull { it.youtubeVideoId }.toHashSet()
+                var nextTok = if (merged.size < 50) extractContinuationToken(root) else null
+                var pagesLeft = 2
+                while (!nextTok.isNullOrBlank() && merged.size < 60 && pagesLeft > 0) {
+                    pagesLeft--
+                    val cConn = (java.net.URL("$endpoint?continuation=$nextTok&ctoken=$nextTok&type=next").openConnection() as java.net.HttpURLConnection).apply {
+                        requestMethod = "POST"; doOutput = true; connectTimeout = 10000; readTimeout = 10000
+                        setRequestProperty("Content-Type", "application/json")
+                        applyYouTubeAuthHeaders(this)
+                    }
+                    val cPayload = org.json.JSONObject().apply {
+                        put("context", org.json.JSONObject().put("client", org.json.JSONObject()
+                            .put("clientName", "WEB_REMIX")
+                            .put("clientVersion", "1.20241120.01.00")
+                            .put("hl", "zh-TW")
+                            .put("gl", "HK")))
+                        put("continuation", nextTok)
+                    }
+                    cConn.outputStream.use { it.write(cPayload.toString().toByteArray(Charsets.UTF_8)) }
+                    val cRoot = org.json.JSONTokener(cConn.inputStream.bufferedReader().readText()).nextValue()
+                    for (t in extractYouTubeTracks(cRoot, listId != null)) {
+                        val vid = t.youtubeVideoId ?: continue
+                        if (!seenIds.contains(vid) && merged.size < 60) {
+                            seenIds.add(vid)
+                            merged.add(t.copy(trackNumber = merged.size + 1))
+                        }
+                    }
+                    nextTok = extractContinuationToken(cRoot)
+                }
+
+                // Fallback to standard YouTube WEB search if YTM search returned empty
+                if (merged.isEmpty() && listId == null) {
+                    val fbConn = (java.net.URL("https://www.youtube.com/youtubei/v1/search").openConnection() as java.net.HttpURLConnection).apply {
+                        requestMethod = "POST"; doOutput = true; connectTimeout = 12000; readTimeout = 12000
+                        setRequestProperty("Content-Type", "application/json")
+                        setRequestProperty("User-Agent", ytWebUserAgent)
+                        setRequestProperty("Origin", "https://www.youtube.com")
+                    }
+                    val fbPayload = org.json.JSONObject().apply {
+                        put("context", org.json.JSONObject().put("client", org.json.JSONObject()
+                            .put("clientName", "WEB").put("clientVersion", "2.20241120.01.00").put("hl", "zh-TW").put("gl", "HK")))
+                        put("query", raw)
+                    }
+                    fbConn.outputStream.use { it.write(fbPayload.toString().toByteArray(Charsets.UTF_8)) }
+                    val fbRoot = org.json.JSONTokener(fbConn.inputStream.bufferedReader().readText()).nextValue()
+                    merged.addAll(extractYouTubeTracks(fbRoot, false))
+                }
+
                 mainHandler.post {
                     val kept = _playlist.value.filter { it.category != MusicCategoryFilter.YOUTUBE }
-                    _playlist.value = kept + addedList
-                    _libraryStatusMessage.value = if (addedList.isEmpty()) "⚠️ 未找到可播放曲目" else "✅ 已加载 ${addedList.size} 首 YT Music 歌曲，点击即播"
+                    _playlist.value = kept + merged
+                    if (merged.isNotEmpty()) saveCachedTracks(MusicCategoryFilter.YOUTUBE)
+                    _libraryStatusMessage.value = if (merged.isEmpty()) "⚠️ 未找到可播放曲目" else "✅ 已加载 ${merged.size} 首 YT Music 歌曲，点击即播"
                 }
             } catch (e: Exception) {
                 mainHandler.post { _libraryStatusMessage.value = "⚠️ YT 解析失败：${e.localizedMessage ?: "请检查网络"}" }
@@ -1005,30 +1341,187 @@ class KOnMusicManager(private val context: Context) {
         }
     }
 
-    private fun resolveYouTubeStreamUrl(videoId: String): String? {
-        return try {
-            val payload = org.json.JSONObject().apply {
-                put("videoId", videoId)
-                put("context", org.json.JSONObject().put("client", org.json.JSONObject().put("clientName", "ANDROID").put("clientVersion", "19.29.37")))
+    private fun prefetchNextYouTubeStreams(song: KOnSongItem) {
+        val ytList = _playlist.value.filter { it.category == MusicCategoryFilter.YOUTUBE && !it.youtubeVideoId.isNullOrBlank() }
+        val idx = ytList.indexOfFirst { it.youtubeVideoId == song.youtubeVideoId }
+        if (idx < 0 || ytList.isEmpty()) return
+        for (offset in 1..2) {
+            val vid = ytList[(idx + offset) % ytList.size].youtubeVideoId ?: continue
+            val c = ytStreamCache[vid]
+            if (c == null || c.expiresAtMs <= System.currentTimeMillis()) {
+                kotlin.concurrent.thread(isDaemon = true) { resolveYouTubeStreamUrl(vid) }
             }
-            val conn = (java.net.URL("https://www.youtube.com/youtubei/v1/player").openConnection() as java.net.HttpURLConnection).apply {
-                requestMethod = "POST"; doOutput = true; connectTimeout = 10000; readTimeout = 10000
-                setRequestProperty("Content-Type", "application/json")
-                if (_ytCookie.value.isNotBlank()) setRequestProperty("Cookie", _ytCookie.value)
+        }
+    }
+
+    private fun resolveYouTubeStreamUrl(videoId: String): Pair<String, Map<String, String>>? {
+        ytStreamCache[videoId]?.let { if (it.expiresAtMs > System.currentTimeMillis()) return it.url to it.headers }
+        data class YtClient(val name: String, val ver: String, val cid: String, val ua: String, val extra: Map<String, Any>)
+        val clients = listOf(
+            YtClient("ANDROID_VR", "1.60.19", "28", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip", mapOf("deviceMake" to "Oculus", "deviceModel" to "Quest 3", "osName" to "Android", "osVersion" to "12L", "androidSdkVersion" to 32)),
+            YtClient("IOS", "19.45.4", "5", "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X)", mapOf("deviceMake" to "Apple", "deviceModel" to "iPhone16,2", "osName" to "iPhone", "osVersion" to "18.1.0.22B83")),
+            YtClient("ANDROID", "19.44.38", "3", "com.google.android.youtube/19.44.38 (Linux; U; Android 14) gzip", mapOf("androidSdkVersion" to 34))
+        )
+        for (c in clients) {
+            try {
+                val clientObj = org.json.JSONObject().apply {
+                    put("clientName", c.name); put("clientVersion", c.ver); put("hl", "zh-TW"); put("gl", "HK")
+                    c.extra.forEach { (k, v) -> put(k, v) }
+                    if (ytVisitorData.isNotBlank()) put("visitorData", ytVisitorData)
+                }
+                val payload = org.json.JSONObject().apply {
+                    put("videoId", videoId); put("contentCheckOk", true); put("racyCheckOk", true)
+                    put("context", org.json.JSONObject().put("client", clientObj))
+                }
+                val conn = (java.net.URL("https://www.youtube.com/youtubei/v1/player").openConnection() as java.net.HttpURLConnection).apply {
+                    requestMethod = "POST"; doOutput = true; connectTimeout = 10000; readTimeout = 10000
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("User-Agent", c.ua)
+                    setRequestProperty("X-Youtube-Client-Name", c.cid)
+                    setRequestProperty("X-Youtube-Client-Version", c.ver)
+                    if (ytVisitorData.isNotBlank()) setRequestProperty("X-Goog-Visitor-Id", ytVisitorData)
+                }
+                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                val root = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
+                val sd = root.optJSONObject("streamingData") ?: continue
+                val list = mutableListOf<org.json.JSONObject>()
+                sd.optJSONArray("adaptiveFormats")?.let { a -> for (i in 0 until a.length()) list.add(a.getJSONObject(i)) }
+                sd.optJSONArray("formats")?.let { a -> for (i in 0 until a.length()) list.add(a.getJSONObject(i)) }
+                var picked: String? = null
+                for (f in list) {
+                    val mime = f.optString("mimeType", "").lowercase()
+                    val u = f.optString("url", "")
+                    if (u.isNotBlank() && (mime.contains("audio/mp4") || mime.contains("audio/m4a"))) { picked = u; break }
+                }
+                if (picked == null) {
+                    picked = list.firstOrNull { it.optString("mimeType", "").lowercase().contains("mp4") && it.optString("url", "").isNotBlank() }?.optString("url")
+                }
+                if (picked == null) {
+                    picked = sd.optString("hlsManifestUrl", "").takeIf { it.isNotBlank() }
+                }
+                if (!picked.isNullOrBlank()) {
+                    val hdrs = mapOf("User-Agent" to c.ua)
+                    ytStreamCache[videoId] = CachedYTStream(picked, hdrs, System.currentTimeMillis() + 1500_000L)
+                    return picked to hdrs
+                }
+            } catch (_: Exception) {}
+        }
+        return null
+    }
+
+    // --- 酷狗音乐直连搜歌、播放与登录 ---
+    fun saveKugouLogin(cookie: String) {
+        _kugouCookie.value = cookie
+        authPrefs.edit().putString("kg_cookie", cookie).apply()
+        _libraryStatusMessage.value = "✅ 已同步酷狗音乐账号"
+    }
+
+    fun logoutKugou() {
+        _kugouCookie.value = ""
+        authPrefs.edit().remove("kg_cookie").remove("kg_last_tracks").apply()
+        _playlist.value = _playlist.value.filter { it.category != MusicCategoryFilter.KUGOU }
+        _libraryStatusMessage.value = "已退出酷狗账号"
+    }
+
+    fun searchKugouSongs(rawInput: String) {
+        val kw = rawInput.trim()
+        if (kw.isEmpty()) return
+        _libraryStatusMessage.value = "正在搜索酷狗音乐：$kw..."
+        kotlin.concurrent.thread(isDaemon = true) {
+            try {
+                val enc = java.net.URLEncoder.encode(kw, "UTF-8")
+                val conn = (java.net.URL("https://mobilesearch.kugou.com/api/v3/search/song?format=json&keyword=$enc&page=1&pagesize=50&showtype=1").openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 10000; readTimeout = 10000
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")
+                }
+                val root = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
+                val info = root.optJSONObject("data")?.optJSONArray("info")
+                val added = mutableListOf<KOnSongItem>()
+                if (info != null) {
+                    for (i in 0 until minOf(info.length(), 60)) {
+                        val obj = info.getJSONObject(i)
+                        val hash = obj.optString("hash", "").ifBlank { obj.optString("320hash", "") }
+                        if (hash.isBlank()) continue
+                        val title = obj.optString("songname", "Unknown")
+                        val singer = obj.optString("singername", "酷狗音乐")
+                        val album = obj.optString("album_name", "酷狗搜索").ifBlank { "酷狗搜索" }
+                        val albumId = obj.optString("album_id", "")
+                        val dur = maxOf(10, obj.optInt("duration", 210))
+                        added.add(
+                            KOnSongItem(
+                                trackNumber = added.size + 1,
+                                title = title,
+                                titleRomaji = title,
+                                artist = singer,
+                                album = album,
+                                category = MusicCategoryFilter.KUGOU,
+                                vocalistChar = "酷狗",
+                                durationFormatted = String.format("%02d:%02d", dur / 60, dur % 60),
+                                approxDurationSeconds = dur,
+                                kugouHash = hash,
+                                kugouAlbumId = albumId
+                            )
+                        )
+                    }
+                }
+                mainHandler.post {
+                    val kept = _playlist.value.filter { it.category != MusicCategoryFilter.KUGOU }
+                    _playlist.value = kept + added
+                    if (added.isNotEmpty()) saveCachedTracks(MusicCategoryFilter.KUGOU)
+                    _libraryStatusMessage.value = if (added.isEmpty()) "⚠️ 酷狗未找到相关歌曲" else "✅ 酷狗音乐已加载 ${added.size} 首歌曲，点击即播"
+                }
+            } catch (e: Exception) {
+                mainHandler.post { _libraryStatusMessage.value = "⚠️ 酷狗搜索失败：${e.localizedMessage ?: "请重试"}" }
             }
-            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-            val root = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
-            val sd = root.optJSONObject("streamingData") ?: return null
-            val list = mutableListOf<org.json.JSONObject>()
-            sd.optJSONArray("adaptiveFormats")?.let { a -> for (i in 0 until a.length()) list.add(a.getJSONObject(i)) }
-            sd.optJSONArray("formats")?.let { a -> for (i in 0 until a.length()) list.add(a.getJSONObject(i)) }
-            for (f in list) {
-                val mime = f.optString("mimeType", "")
-                val u = f.optString("url", "")
-                if (u.isNotBlank() && (mime.contains("audio/mp4") || mime.contains("audio/m4a"))) return u
+        }
+    }
+
+    private fun playKugouTrack(hash: String, albumId: String, song: KOnSongItem, mySeq: Long) {
+        _libraryStatusMessage.value = "正在直连酷狗音频：${song.title}..."
+        kotlin.concurrent.thread(isDaemon = true) {
+            var playUrl: String? = null
+            try {
+                val conn = (java.net.URL("https://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=$hash").openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 10000; readTimeout = 10000
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) Mobile Safari/537.36")
+                    if (_kugouCookie.value.isNotBlank()) setRequestProperty("Cookie", _kugouCookie.value)
+                }
+                val obj = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
+                val u = obj.optString("url", "")
+                if (u.isNotBlank()) playUrl = u
+                else {
+                    val bArr = obj.optJSONArray("backup_url")
+                    if (bArr != null) {
+                        for (i in 0 until bArr.length()) {
+                            val b = bArr.optString(i, "")
+                            if (b.isNotBlank()) { playUrl = b; break }
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+            if (playUrl.isNullOrBlank()) {
+                try {
+                    val conn2 = (java.net.URL("https://wwwapi.kugou.com/yy/index.php?r=play/getdata&hash=$hash&dfid=-&mid=12345678901234567890123456789012&platid=4&album_id=$albumId").openConnection() as java.net.HttpURLConnection).apply {
+                        connectTimeout = 10000; readTimeout = 10000
+                        setRequestProperty("User-Agent", "Mozilla/5.0")
+                        val ck = if (_kugouCookie.value.isNotBlank()) "${_kugouCookie.value}; kg_mid=12345678901234567890123456789012" else "kg_mid=12345678901234567890123456789012"
+                        setRequestProperty("Cookie", ck)
+                    }
+                    val obj2 = org.json.JSONObject(conn2.inputStream.bufferedReader().readText())
+                    val u2 = obj2.optJSONObject("data")?.optString("play_url", "") ?: ""
+                    if (u2.isNotBlank()) playUrl = u2
+                } catch (_: Exception) {}
             }
-            list.firstOrNull { it.optString("url", "").isNotBlank() }?.optString("url")
-        } catch (_: Exception) { null }
+            mainHandler.post {
+                if (mySeq != playSeq) return@post
+                if (!playUrl.isNullOrBlank()) {
+                    playRemoteStreamUrl(playUrl!!, song, mySeq)
+                } else {
+                    _isPlaying.value = false
+                    _libraryStatusMessage.value = "⚠️ 酷狗该曲目暂无免费音源（可能为VIP专享）"
+                }
+            }
+        }
     }
 
     fun duckForVoice(duck: Boolean) {
@@ -1041,33 +1534,33 @@ class KOnMusicManager(private val context: Context) {
 
     companion object {
         fun canonicalSongs(): List<KOnSongItem> = listOf(
-            KOnSongItem(1, "Cagayake! GIRLS", "Cagayake! GIRLS", "放课后茶会 / 平泽唯", "K-ON! 1st Season OP", MusicCategoryFilter.OPED, "平泽唯", "04:10", 250),
-            KOnSongItem(2, "Don't say \"lazy\"", "Don't say lazy", "放课后茶会 / 秋山澪", "K-ON! 1st Season ED", MusicCategoryFilter.OPED, "秋山澪", "04:24", 264),
-            KOnSongItem(3, "GO! GO! MANIAC", "GO! GO! MANIAC", "放课后茶会 / 平泽唯", "K-ON!! 2nd Season OP1", MusicCategoryFilter.OPED, "平泽唯", "04:11", 251),
-            KOnSongItem(4, "Listen!!", "Listen!!", "放课后茶会 / 秋山澪", "K-ON!! 2nd Season ED1", MusicCategoryFilter.OPED, "秋山澪", "03:47", 227),
-            KOnSongItem(5, "Utauyo!!MIRACLE", "Utauyo!! MIRACLE", "放课后茶会 / 平泽唯", "K-ON!! 2nd Season OP2", MusicCategoryFilter.OPED, "平泽唯", "04:02", 242),
-            KOnSongItem(6, "NO,Thank You!", "NO, Thank You!", "放课后茶会 / 秋山澪", "K-ON!! 2nd Season ED2", MusicCategoryFilter.OPED, "秋山澪", "04:17", 257),
-            KOnSongItem(7, "Singing!", "Singing!", "放课后茶会 / 秋山澪", "K-ON! 剧场版 ED", MusicCategoryFilter.OPED, "秋山澪", "03:54", 234),
-            KOnSongItem(8, "Unmei♪wa♪Endless!", "Unmei wa Endless!", "放课后茶会 / 平泽唯", "K-ON! 剧场版 OP", MusicCategoryFilter.OPED, "平泽唯", "03:52", 232),
-            KOnSongItem(9, "ふわふわ時間 (Fuwa Fuwa Time)", "Fuwa Fuwa Time", "放课后茶会 / 秋山澪·平泽唯", "放课后茶会 经典舞台曲", MusicCategoryFilter.INSERT, "放课后茶会", "03:59", 239),
-            KOnSongItem(10, "わたしの恋はホッチキス", "Watashi no Koi wa Hotchkiss", "放课后茶会 / 平泽唯·秋山澪", "放课后茶会 I", MusicCategoryFilter.INSERT, "平泽唯·秋山澪", "04:24", 264),
-            KOnSongItem(11, "ふでペン 〜ボールペン〜", "Fude Pen Ballpoint Pen", "放课后茶会 / 秋山澪·平泽唯", "放课后茶会 I", MusicCategoryFilter.INSERT, "秋山澪", "03:58", 238),
-            KOnSongItem(12, "ぴゅあぴゅあはーと (Pure Pure Heart)", "Pure Pure Heart", "放课后茶会 / 秋山澪", "放课后茶会 II", MusicCategoryFilter.INSERT, "秋山澪", "04:35", 275),
-            KOnSongItem(13, "ごはんはおかず (米饭是小菜)", "Gohan wa Okazu", "放课后茶会 / 平泽唯", "放课后茶会 II", MusicCategoryFilter.INSERT, "平泽唯", "03:12", 192),
-            KOnSongItem(14, "U&I", "U and I", "放课后茶会 / 平泽唯", "放课后茶会 II (献给忧)", MusicCategoryFilter.INSERT, "平泽唯", "04:36", 276),
-            KOnSongItem(15, "天使にふれたよ! (相遇天使)", "Tenshi ni Fureta yo!", "放课后茶会 (毕业赠歌)", "放课后茶会 II 最终话", MusicCategoryFilter.INSERT, "放课后茶会四人", "04:42", 282),
-            KOnSongItem(16, "カレーのちライス", "Curry Nochi Rice", "放课后茶会 / 平泽唯", "放课后茶会 I", MusicCategoryFilter.INSERT, "平泽唯", "03:16", 196),
-            KOnSongItem(17, "いちばんいっぱい", "Ichiban Ippai", "平泽唯", "K-ON! 剧场版 主题曲", MusicCategoryFilter.INSERT, "平泽唯", "03:10", 190),
-            KOnSongItem(18, "ギー太に首ったけ", "Giita ni Kubittake", "平泽唯 (CV: 丰崎爱生)", "平泽唯 Character Single", MusicCategoryFilter.CHARACTER, "平泽唯", "03:33", 213),
-            KOnSongItem(19, "Sunday Siesta", "Sunday Siesta", "平泽唯 (CV: 丰崎爱生)", "平泽唯 Character Single", MusicCategoryFilter.CHARACTER, "平泽唯", "03:38", 218),
-            KOnSongItem(20, "Heart Goes Boom!!", "Heart Goes Boom!!", "秋山澪 (CV: 日笠阳子)", "秋山澪 Character Single", MusicCategoryFilter.CHARACTER, "秋山澪", "03:56", 236),
-            KOnSongItem(21, "Hello Little Girl", "Hello Little Girl", "秋山澪 (CV: 日笠阳子)", "秋山澪 Character Single", MusicCategoryFilter.CHARACTER, "秋山澪", "04:42", 282),
-            KOnSongItem(22, "Girly Storm 疾走 Style", "Girly Storm Shissou Style", "田井中律 (CV: 佐藤聪美)", "田井中律 Character Single", MusicCategoryFilter.CHARACTER, "田井中律", "03:52", 232),
-            KOnSongItem(23, "目指せハッピー100%↑↑↑", "Mezase Happy 100%", "田井中律 (CV: 佐藤聪美)", "田井中律 Character Single", MusicCategoryFilter.CHARACTER, "田井中律", "03:17", 197),
-            KOnSongItem(24, "Dear My Keys 〜鍵盤の魔法〜", "Dear My Keys", "琴吹紬 (CV: 寿美菜子)", "琴吹紬 Character Single", MusicCategoryFilter.CHARACTER, "琴吹紬", "04:39", 279),
-            KOnSongItem(25, "Humming Bird", "Humming Bird", "琴吹紬 (CV: 寿美菜子)", "琴吹紬 Character Single", MusicCategoryFilter.CHARACTER, "琴吹紬", "03:48", 228),
-            KOnSongItem(26, "じゃじゃ馬Way To Go", "Jajauma Way To Go", "中野梓 (CV: 竹达彩奈)", "中野梓 Character Single", MusicCategoryFilter.CHARACTER, "中野梓", "04:29", 269),
-            KOnSongItem(27, "私は私の道を行く", "Watashi wa Watashi no Michi wo Yuku", "中野梓 (CV: 竹达彩奈)", "中野梓 Character Single", MusicCategoryFilter.CHARACTER, "中野梓", "03:18", 198)
+            KOnSongItem(1, "Cagayake! GIRLS", "Cagayake! GIRLS", "放课后茶会 / 平泽唯", "K-ON! 1st Season OP", MusicCategoryFilter.ALL, "平泽唯", "04:10", 250),
+            KOnSongItem(2, "Don't say \"lazy\"", "Don't say lazy", "放课后茶会 / 秋山澪", "K-ON! 1st Season ED", MusicCategoryFilter.ALL, "秋山澪", "04:24", 264),
+            KOnSongItem(3, "GO! GO! MANIAC", "GO! GO! MANIAC", "放课后茶会 / 平泽唯", "K-ON!! 2nd Season OP1", MusicCategoryFilter.ALL, "平泽唯", "04:11", 251),
+            KOnSongItem(4, "Listen!!", "Listen!!", "放课后茶会 / 秋山澪", "K-ON!! 2nd Season ED1", MusicCategoryFilter.ALL, "秋山澪", "03:47", 227),
+            KOnSongItem(5, "Utauyo!!MIRACLE", "Utauyo!! MIRACLE", "放课后茶会 / 平泽唯", "K-ON!! 2nd Season OP2", MusicCategoryFilter.ALL, "平泽唯", "04:02", 242),
+            KOnSongItem(6, "NO,Thank You!", "NO, Thank You!", "放课后茶会 / 秋山澪", "K-ON!! 2nd Season ED2", MusicCategoryFilter.ALL, "秋山澪", "04:17", 257),
+            KOnSongItem(7, "Singing!", "Singing!", "放课后茶会 / 秋山澪", "K-ON! 剧场版 ED", MusicCategoryFilter.ALL, "秋山澪", "03:54", 234),
+            KOnSongItem(8, "Unmei♪wa♪Endless!", "Unmei wa Endless!", "放课后茶会 / 平泽唯", "K-ON! 剧场版 OP", MusicCategoryFilter.ALL, "平泽唯", "03:52", 232),
+            KOnSongItem(9, "ふわふわ時間 (Fuwa Fuwa Time)", "Fuwa Fuwa Time", "放课后茶会 / 秋山澪·平泽唯", "放课后茶会 经典舞台曲", MusicCategoryFilter.ALL, "放课后茶会", "03:59", 239),
+            KOnSongItem(10, "わたしの恋はホッチキス", "Watashi no Koi wa Hotchkiss", "放课后茶会 / 平泽唯·秋山澪", "放课后茶会 I", MusicCategoryFilter.ALL, "平泽唯·秋山澪", "04:24", 264),
+            KOnSongItem(11, "ふでペン 〜ボールペン〜", "Fude Pen Ballpoint Pen", "放课后茶会 / 秋山澪·平泽唯", "放课后茶会 I", MusicCategoryFilter.ALL, "秋山澪", "03:58", 238),
+            KOnSongItem(12, "ぴゅあぴゅあはーと (Pure Pure Heart)", "Pure Pure Heart", "放课后茶会 / 秋山澪", "放课后茶会 II", MusicCategoryFilter.ALL, "秋山澪", "04:35", 275),
+            KOnSongItem(13, "ごはんはおかず (米饭是小菜)", "Gohan wa Okazu", "放课后茶会 / 平泽唯", "放课后茶会 II", MusicCategoryFilter.ALL, "平泽唯", "03:12", 192),
+            KOnSongItem(14, "U&I", "U and I", "放课后茶会 / 平泽唯", "放课后茶会 II (献给忧)", MusicCategoryFilter.ALL, "平泽唯", "04:36", 276),
+            KOnSongItem(15, "天使にふれたよ! (相遇天使)", "Tenshi ni Fureta yo!", "放课后茶会 (毕业赠歌)", "放课后茶会 II 最终话", MusicCategoryFilter.ALL, "放课后茶会四人", "04:42", 282),
+            KOnSongItem(16, "カレーのちライス", "Curry Nochi Rice", "放课后茶会 / 平泽唯", "放课后茶会 I", MusicCategoryFilter.ALL, "平泽唯", "03:16", 196),
+            KOnSongItem(17, "いちばんいっぱい", "Ichiban Ippai", "平泽唯", "K-ON! 剧场版 主题曲", MusicCategoryFilter.ALL, "平泽唯", "03:10", 190),
+            KOnSongItem(18, "ギー太に首ったけ", "Giita ni Kubittake", "平泽唯 (CV: 丰崎爱生)", "平泽唯 Character Single", MusicCategoryFilter.ALL, "平泽唯", "03:33", 213),
+            KOnSongItem(19, "Sunday Siesta", "Sunday Siesta", "平泽唯 (CV: 丰崎爱生)", "平泽唯 Character Single", MusicCategoryFilter.ALL, "平泽唯", "03:38", 218),
+            KOnSongItem(20, "Heart Goes Boom!!", "Heart Goes Boom!!", "秋山澪 (CV: 日笠阳子)", "秋山澪 Character Single", MusicCategoryFilter.ALL, "秋山澪", "03:56", 236),
+            KOnSongItem(21, "Hello Little Girl", "Hello Little Girl", "秋山澪 (CV: 日笠阳子)", "秋山澪 Character Single", MusicCategoryFilter.ALL, "秋山澪", "04:42", 282),
+            KOnSongItem(22, "Girly Storm 疾走 Style", "Girly Storm Shissou Style", "田井中律 (CV: 佐藤聪美)", "田井中律 Character Single", MusicCategoryFilter.ALL, "田井中律", "03:52", 232),
+            KOnSongItem(23, "目指せハッピー100%↑↑↑", "Mezase Happy 100%", "田井中律 (CV: 佐藤聪美)", "田井中律 Character Single", MusicCategoryFilter.ALL, "田井中律", "03:17", 197),
+            KOnSongItem(24, "Dear My Keys 〜鍵盤の魔法〜", "Dear My Keys", "琴吹紬 (CV: 寿美菜子)", "琴吹紬 Character Single", MusicCategoryFilter.ALL, "琴吹紬", "04:39", 279),
+            KOnSongItem(25, "Humming Bird", "Humming Bird", "琴吹紬 (CV: 寿美菜子)", "琴吹紬 Character Single", MusicCategoryFilter.ALL, "琴吹紬", "03:48", 228),
+            KOnSongItem(26, "じゃじゃ馬Way To Go", "Jajauma Way To Go", "中野梓 (CV: 竹达彩奈)", "中野梓 Character Single", MusicCategoryFilter.ALL, "中野梓", "04:29", 269),
+            KOnSongItem(27, "私は私の道を行く", "Watashi wa Watashi no Michi wo Yuku", "中野梓 (CV: 竹达彩奈)", "中野梓 Character Single", MusicCategoryFilter.ALL, "中野梓", "03:18", 198)
         )
     }
 }

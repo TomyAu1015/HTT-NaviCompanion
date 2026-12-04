@@ -292,12 +292,13 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                 // Track List
                 val neCookie by musicMgr.neteaseCookie.collectAsState()
                 val nePlaylists by musicMgr.neteasePlaylists.collectAsState()
-                val ytCookie by musicMgr.ytCookie.collectAsState()
+                val ytSapisid by musicMgr.ytSapisid.collectAsState()
                 val ytPlaylists by musicMgr.ytPlaylists.collectAsState()
+                val kgCookie by musicMgr.kugouCookie.collectAsState()
                 var onlineInput by remember { mutableStateOf("") }
-                var showAuthSyncType by remember { mutableStateOf<String?>(null) } // "ne" or "yt"
+                var showAuthSyncType by remember { mutableStateOf<String?>(null) } // "ne", "yt", "kg"
 
-                if (selectedCat == MusicCategoryFilter.YOUTUBE || selectedCat == MusicCategoryFilter.NETEASE) {
+                if (selectedCat == MusicCategoryFilter.YOUTUBE || selectedCat == MusicCategoryFilter.NETEASE || selectedCat == MusicCategoryFilter.KUGOU) {
                     Column(modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -308,7 +309,11 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                                 onValueChange = { onlineInput = it },
                                 placeholder = {
                                     Text(
-                                        if (selectedCat == MusicCategoryFilter.YOUTUBE) "搜歌名/歌手 或 粘贴YT歌单链接" else "搜歌名/歌手 或 粘贴网易云歌单ID",
+                                        when (selectedCat) {
+                                            MusicCategoryFilter.YOUTUBE -> "搜歌名/歌手 或 粘贴YT歌单链接"
+                                            MusicCategoryFilter.KUGOU -> "搜酷狗歌名 / 歌手..."
+                                            else -> "搜歌名/歌手 或 粘贴网易云歌单ID"
+                                        },
                                         fontSize = 11.sp
                                     )
                                 },
@@ -318,39 +323,55 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                             Spacer(modifier = Modifier.width(4.dp))
                             Button(
                                 onClick = {
-                                    if (selectedCat == MusicCategoryFilter.YOUTUBE) musicMgr.fetchEmbeddedYouTubePlaylist(onlineInput)
-                                    else musicMgr.fetchEmbeddedNetease(onlineInput)
+                                    when (selectedCat) {
+                                        MusicCategoryFilter.YOUTUBE -> musicMgr.fetchEmbeddedYouTubePlaylist(onlineInput)
+                                        MusicCategoryFilter.KUGOU -> musicMgr.searchKugouSongs(onlineInput)
+                                        else -> musicMgr.fetchEmbeddedNetease(onlineInput)
+                                    }
                                 },
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = SheetGold, contentColor = Color.Black)
                             ) { Text("搜歌/拉取", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
                             Spacer(modifier = Modifier.width(4.dp))
-                            if (selectedCat == MusicCategoryFilter.NETEASE) {
-                                Button(
-                                    onClick = {
-                                        if (neCookie.isBlank()) showAuthSyncType = "ne" else musicMgr.logoutNetease()
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (neCookie.isBlank()) Color(0xFFB82F42) else Color(0xFF238F54),
-                                        contentColor = Color.White
-                                    )
-                                ) { Text(if (neCookie.isBlank()) "登录" else "已登", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
-                            } else {
-                                Button(
-                                    onClick = {
-                                        if (ytCookie.isBlank()) showAuthSyncType = "yt" else musicMgr.logoutYouTube()
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (ytCookie.isBlank()) Color(0xFFB82F42) else Color(0xFF238F54),
-                                        contentColor = Color.White
-                                    )
-                                ) { Text(if (ytCookie.isBlank()) "登录" else "已登", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                            when (selectedCat) {
+                                MusicCategoryFilter.NETEASE -> {
+                                    Button(
+                                        onClick = { if (neCookie.isBlank()) showAuthSyncType = "ne" else musicMgr.logoutNetease() },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (neCookie.isBlank()) Color(0xFFB82F42) else Color(0xFF238F54),
+                                            contentColor = Color.White
+                                        )
+                                    ) { Text(if (neCookie.isBlank()) "登录" else "已登", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                                }
+                                MusicCategoryFilter.KUGOU -> {
+                                    Button(
+                                        onClick = { if (kgCookie.isBlank()) showAuthSyncType = "kg" else musicMgr.logoutKugou() },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (kgCookie.isBlank()) Color(0xFFB82F42) else Color(0xFF238F54),
+                                            contentColor = Color.White
+                                        )
+                                    ) { Text(if (kgCookie.isBlank()) "登录" else "已登", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                                }
+                                else -> {
+                                    Button(
+                                        onClick = { if (ytSapisid.isBlank()) showAuthSyncType = "yt" else musicMgr.logoutYouTube() },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (ytSapisid.isBlank()) Color(0xFFB82F42) else Color(0xFF238F54),
+                                            contentColor = Color.White
+                                        )
+                                    ) { Text(if (ytSapisid.isBlank()) "登录" else "已登", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                                }
                             }
                         }
 
-                        val activePls = if (selectedCat == MusicCategoryFilter.NETEASE) nePlaylists else ytPlaylists
+                        val activePls = when (selectedCat) {
+                            MusicCategoryFilter.NETEASE -> nePlaylists
+                            MusicCategoryFilter.YOUTUBE -> ytPlaylists
+                            else -> emptyList()
+                        }
                         if (activePls.isNotEmpty()) {
                             Spacer(modifier = Modifier.height(4.dp))
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -389,9 +410,27 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    TextButton(onClick = {
+                                        if (authMode == "ne") {
+                                            val ck = CookieManager.getInstance().getCookie("https://music.163.com") ?: ""
+                                            if (ck.isNotBlank()) musicMgr.saveNeteaseLogin(ck)
+                                        } else if (authMode == "kg") {
+                                            val ck = CookieManager.getInstance().getCookie("https://m.kugou.com") ?: ""
+                                            musicMgr.saveKugouLogin(ck)
+                                        } else {
+                                            val ck = CookieManager.getInstance().getCookie("https://music.youtube.com") ?: ""
+                                            val sap = Regex("(?:__Secure-3PAPISID|SAPISID)=([^;]+)").find(ck)?.groupValues?.get(1) ?: ""
+                                            musicMgr.saveYouTubeLogin(ck, sap)
+                                        }
+                                        showAuthSyncType = null
+                                    }) { Text("同步并返回", color = SheetGold, fontWeight = FontWeight.Bold) }
                                     Text(
-                                        if (authMode == "ne") "登录网易云（自动同步歌单后关闭）" else "登录 Google 同步 YT Music",
-                                        color = SheetGold, fontSize = 13.sp, fontWeight = FontWeight.Bold
+                                        when (authMode) {
+                                            "ne" -> "登录网易云"
+                                            "kg" -> "登录酷狗音乐"
+                                            else -> "登录 YT Music"
+                                        },
+                                        color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold
                                     )
                                     TextButton(onClick = { showAuthSyncType = null }) { Text("取消", color = Color.White) }
                                 }
@@ -401,6 +440,7 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                                         WebView(ctx).apply {
                                             settings.javaScriptEnabled = true
                                             settings.domStorageEnabled = true
+                                            settings.userAgentString = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
                                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                                             webViewClient = object : WebViewClient() {
                                                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -423,8 +463,11 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                                                 }
                                             }
                                             loadUrl(
-                                                if (authMode == "ne") "https://music.163.com/#/login"
-                                                else "https://accounts.google.com/ServiceLogin?continue=https://music.youtube.com"
+                                                when (authMode) {
+                                                    "ne" -> "https://music.163.com/#/login"
+                                                    "kg" -> "https://m.kugou.com/"
+                                                    else -> "https://music.youtube.com/"
+                                                }
                                             )
                                         }
                                     }
@@ -500,6 +543,18 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                                     ) {
                                         Icon(Icons.Default.Delete, contentDescription = "移除", tint = Color(0xFFFF5252), modifier = Modifier.size(15.dp))
                                     }
+                                } else if (selectedCat == MusicCategoryFilter.READY && song.isAvailable) {
+                                    Text(
+                                        text = "删除缓存",
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color(0xFFC62828))
+                                            .clickable { musicMgr.removeSongCache(song) }
+                                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                                    )
                                 }
                             }
                         }

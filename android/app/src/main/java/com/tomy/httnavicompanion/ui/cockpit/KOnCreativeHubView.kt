@@ -345,12 +345,18 @@ object KOnHomeWeatherManager {
     var tempText by mutableStateOf("--°C")
     var summaryText by mutableStateOf("点击获取定位天气")
     var tipText by mutableStateOf("出发前看看天气吧～")
+    var isRefreshing by mutableStateOf(false)
     private var lastFetchMs = 0L
+    private var tipIdx = 0
 
     fun refreshIfNeeded(coord: LatLng, force: Boolean = false) {
         val now = System.currentTimeMillis()
         if (!force && now - lastFetchMs < 600_000L) return
         lastFetchMs = now
+        if (force) {
+            isRefreshing = true
+            summaryText = "刷新天气中..."
+        }
         thread(isDaemon = true) {
             try {
                 val url = "https://api.open-meteo.com/v1/forecast?latitude=${coord.latitude}&longitude=${coord.longitude}&current_weather=true"
@@ -358,16 +364,44 @@ object KOnHomeWeatherManager {
                 val cw = JSONObject(conn.inputStream.bufferedReader().readText()).getJSONObject("current_weather")
                 val t = cw.getDouble("temperature").roundToInt()
                 val code = cw.getInt("weathercode")
+                val wind = cw.optDouble("windspeed", 0.0).roundToInt()
+                val windStr = if (wind > 0) " · 风速${wind}km/h" else ""
                 Handler(Looper.getMainLooper()).post {
+                    isRefreshing = false
+                    tipIdx++
                     tempText = "${t}°C"
                     when {
-                        code >= 51 -> { emoji = "🌧️"; summaryText = "有雨 $tempText"; tipText = "唯：下雨天记得带伞、减速慢行哦！" }
-                        t <= 14 -> { emoji = "🧣"; summaryText = "微凉 $tempText"; tipText = "澪：气温偏低，记得多穿件外套呀。" }
-                        t >= 28 -> { emoji = "☀️"; summaryText = "晴热 $tempText"; tipText = "律：热起来了！提前开空调补水哦～" }
-                        else -> { emoji = "🌤️"; summaryText = "舒适 $tempText"; tipText = "紬：天气超棒，一起放学后兜风吧！" }
+                        code >= 51 -> {
+                            emoji = "🌧️"; summaryText = "有雨 $tempText"
+                            val tips = listOf("唯：下雨天记得带伞、减速慢行哦！$windStr", "澪：路面湿滑，注意安全距离呀。$windStr", "梓：雨天听点轻音慢慢开吧！$windStr")
+                            tipText = tips[tipIdx % tips.size]
+                        }
+                        t <= 14 -> {
+                            emoji = "🧣"; summaryText = "微凉 $tempText"
+                            val tips = listOf("澪：气温偏低，记得多穿件外套呀。$windStr", "紬：我带了热红茶，出门暖暖身子吧！$windStr", "唯：好冷呀～记得戴好围巾再出发！$windStr")
+                            tipText = tips[tipIdx % tips.size]
+                        }
+                        t >= 28 -> {
+                            emoji = "☀️"; summaryText = "晴热 $tempText"
+                            val tips = listOf("律：热起来了！提前开空调补水哦～$windStr", "唯：想吃冰淇淋了！记得防晒呀～$windStr", "梓：太阳好大，开车注意防晒补水！$windStr")
+                            tipText = tips[tipIdx % tips.size]
+                        }
+                        else -> {
+                            emoji = "🌤️"; summaryText = "舒适 $tempText"
+                            val tips = listOf("紬：天气超棒，一起放学后兜风吧！$windStr", "唯：今天微风正好，放首歌出发吧！$windStr", "律：路况和气温都超赞，随时可以冲！$windStr", "梓：气温刚合适，今天也一起加油吧！$windStr", "澪：风和日丽，注意看路平安抵达哦～$windStr")
+                            tipText = tips[tipIdx % tips.size]
+                        }
                     }
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Handler(Looper.getMainLooper()).post {
+                    isRefreshing = false
+                    if (force) {
+                        summaryText = "天气刷新失败"
+                        tipText = e.localizedMessage ?: "请检查网络后重试"
+                    }
+                }
+            }
         }
     }
 }
