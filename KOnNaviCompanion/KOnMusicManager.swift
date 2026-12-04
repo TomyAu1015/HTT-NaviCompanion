@@ -12,6 +12,9 @@ import SwiftUI
 import Combine
 import UniformTypeIdentifiers
 import MediaPlayer
+import CoreImage
+import CommonCrypto
+import WebKit
 
 // MARK: - HTT Theme Colors
 private let httCrimson = Color(red: 0.65, green: 0.12, blue: 0.18)
@@ -134,6 +137,15 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var streamEndObserver: NSObjectProtocol?
     @Published var onlineInputText: String = ""
     @Published var isFetchingOnline: Bool = false
+    @Published var neteaseCookie: String = UserDefaults.standard.string(forKey: "htt_ne_cookie") ?? ""
+    @Published var neteaseNickname: String = UserDefaults.standard.string(forKey: "htt_ne_nick") ?? ""
+    @Published var neteaseUserId: String = UserDefaults.standard.string(forKey: "htt_ne_uid") ?? ""
+    @Published var neteaseUserPlaylists: [(id: String, name: String)] = []
+    @Published var ytCookie: String = UserDefaults.standard.string(forKey: "htt_yt_cookie") ?? ""
+    @Published var ytSapisid: String = UserDefaults.standard.string(forKey: "htt_yt_sapisid") ?? ""
+    @Published var ytUserPlaylists: [(id: String, name: String)] = []
+    @Published var showNeteaseLoginSheet: Bool = false
+    @Published var showYouTubeLoginSheet: Bool = false
     private var playbackTimer: Timer? = nil
     private var rotationTimer: Timer? = nil
     private var isDucked: Bool = false
@@ -494,9 +506,8 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         self.currentSong = song
         stopAllPlayers()
 
-        if let neId = song.neteaseSongId,
-           let url = URL(string: "https://music.163.com/song/media/outer/url?id=\(neId).mp3") {
-            playStreamURLInBuiltinPlayer(url, song: song)
+        if let neId = song.neteaseSongId {
+            playNeteaseTrackWithAuth(id: neId, song: song)
             return
         }
         if let ytId = song.youtubeVideoId {
@@ -740,11 +751,17 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
     
 
-    // MARK: - 嵌入式本地直连歌单（YouTube Music + 网易云，直接在内置播放器播放）
-    private func playStreamURLInBuiltinPlayer(_ url: URL, song: KOnSongItem) {
+    // MARK: - 嵌入式本地直连（网易云 + YouTube Music 登录、搜歌、私人歌单）
+    private func playStreamURLInBuiltinPlayer(_ url: URL, song: KOnSongItem, headers: [String: String]? = nil) {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
         try? AVAudioSession.sharedInstance().setActive(true)
-        let item = AVPlayerItem(url: url)
+        let item: AVPlayerItem
+        if let hdrs = headers, !hdrs.isEmpty {
+            let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": hdrs])
+            item = AVPlayerItem(asset: asset)
+        } else {
+            item = AVPlayerItem(url: url)
+        }
         let sp = AVPlayer(playerItem: item)
         sp.volume = isDucked ? duckVolume : volume
         self.streamPlayer = sp
@@ -766,20 +783,116 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         updateNowPlayingInfo()
     }
 
-    func fetchEmbeddedNeteasePlaylist(_ rawInput: String) {
-        let raw = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let range = raw.range(of: #"\d{5,15}"#, options: .regularExpression) else {
-            libraryStatusMessage = "⚠️ 请输入有效的网易云歌单 ID 或分享链接"
-            return
+    private func playNeteaseTrackWithAuth(id: String, song: KOnSongItem) {
+        if !neteaseCookie.isEmpty, let apiURL = URL(string: "https://music.163.com/api/song/enhance/player/url?ids=%5B\(id)%5D&br=320000") {
+            var req = URLRequest(url: apiURL, timeoutInterval: 10)
+            req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+            req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+            req.setValue(neteaseCookie, forHTTPHeaderField: "Cookie")
+            URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
+                var resolvedUrl: URL? = nil
+                if let d = data,
+                   let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                   let arr = obj["data"] as? [[String: Any]],
+                   let uStr = arr.first?["url"] as? String, !uStr.isEmpty {
+                    resolvedUrl = URL(string: uStr)
+                }
+                DispatchQueue.main.async {
+                    guard let self = self, self.currentSong?.id == song.id else { return }
+                    let finalURL = resolvedUrl ?? URL(string: "https://music.163.com/song/media/outer/url?id=\(id).mp3")!
+                    self.playStreamURLInBuiltinPlayer(finalURL, song: song, headers: ["Referer": "https://music.163.com/"])
+                }
+            }.resume()
+        } else if let fallback = URL(string: "https://music.163.com/song/media/outer/url?id=\(id).mp3") {
+            playStreamURLInBuiltinPlayer(fallback, song: song, headers: ["Referer": "https://music.163.com/"])
         }
-        let pid = String(raw[range])
-        UserDefaults.standard.set(pid, forKey: "htt_ne_playlist_id")
+    }
+
+    func saveNeteaseLogin(cookie: String) {
+        self.neteaseCookie = cookie
+        UserDefaults.standard.set(cookie, forKey: "htt_ne_cookie")
+        guard let url = URL(string: "https://music.163.com/api/nuser/account/get") else { return }
+        var req = URLRequest(url: url, timeoutInterval: 10)
+        req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        req.setValue(cookie, forHTTPHeaderField: "Cookie")
+        URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if let d = data,
+                   let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                   let prof = obj["profile"] as? [String: Any] {
+                    let nick = prof["nickname"] as? String ?? "网易云用户"
+                    let uid: String
+                    if let n = prof["userId"] as? Int { uid = String(n) }
+                    else { uid = "" }
+                    self.neteaseNickname = nick
+                    self.neteaseUserId = uid
+                    UserDefaults.standard.set(nick, forKey: "htt_ne_nick")
+                    UserDefaults.standard.set(uid, forKey: "htt_ne_uid")
+                    self.libraryStatusMessage = "✅ 已登录网易云：\(nick)"
+                    if !uid.isEmpty { self.fetchMyNeteasePlaylists() }
+                }
+            }
+        }.resume()
+    }
+
+    func logoutNetease() {
+        neteaseCookie = ""; neteaseNickname = ""; neteaseUserId = ""; neteaseUserPlaylists = []
+        UserDefaults.standard.removeObject(forKey: "htt_ne_cookie")
+        UserDefaults.standard.removeObject(forKey: "htt_ne_nick")
+        UserDefaults.standard.removeObject(forKey: "htt_ne_uid")
+        libraryStatusMessage = "已退出网易云账号"
+    }
+
+    func fetchMyNeteasePlaylists() {
+        guard !neteaseUserId.isEmpty,
+              let url = URL(string: "https://music.163.com/api/user/playlist?uid=\(neteaseUserId)&limit=30") else { return }
+        var req = URLRequest(url: url, timeoutInterval: 10)
+        req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        if !neteaseCookie.isEmpty { req.setValue(neteaseCookie, forHTTPHeaderField: "Cookie") }
+        URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
+            DispatchQueue.main.async {
+                guard let self = self,
+                      let d = data,
+                      let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                      let pls = obj["playlist"] as? [[String: Any]] else { return }
+                var res: [(id: String, name: String)] = []
+                for p in pls {
+                    let pid: String
+                    if let n = p["id"] as? Int { pid = String(n) }
+                    else if let s = p["id"] as? String { pid = s }
+                    else { continue }
+                    let nm = p["name"] as? String ?? "歌单"
+                    res.append((id: pid, name: nm))
+                }
+                self.neteaseUserPlaylists = res
+            }
+        }.resume()
+    }
+
+    func fetchEmbeddedNetease(_ rawInput: String) {
+        let raw = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return }
+        // If input is a playlist URL or pure numeric ID (>=5 digits), fetch playlist; otherwise search songs!
+        if raw.contains("playlist") || raw.range(of: #"^\d{5,15}$"#, options: .regularExpression) != nil,
+           let range = raw.range(of: #"\d{5,15}"#, options: .regularExpression) {
+            let pid = String(raw[range])
+            fetchNeteasePlaylistById(pid)
+        } else {
+            searchNeteaseSongs(raw)
+        }
+    }
+
+    func fetchNeteasePlaylistById(_ pid: String) {
         isFetchingOnline = true
-        libraryStatusMessage = "正在本机直连拉取网易云歌单 \(pid)..."
+        libraryStatusMessage = "正在拉取网易云歌单 \(pid)..."
         guard let url = URL(string: "https://music.163.com/api/playlist/detail?id=\(pid)") else { return }
         var req = URLRequest(url: url, timeoutInterval: 12)
         req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
         req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        if !neteaseCookie.isEmpty { req.setValue(neteaseCookie, forHTTPHeaderField: "Cookie") }
         URLSession.shared.dataTask(with: req) { [weak self] data, _, err in
             DispatchQueue.main.async {
                 guard let self = self else { return }
@@ -791,37 +904,149 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 }
                 let container = (root["result"] as? [String: Any]) ?? (root["playlist"] as? [String: Any]) ?? [:]
                 let rawTracks = container["tracks"] as? [[String: Any]] ?? []
-                self.playlist.removeAll { $0.category == .netease }
-                var added = 0
-                for item in rawTracks.prefix(80) {
-                    let sid: String
-                    if let n = item["id"] as? Int { sid = String(n) }
-                    else if let s = item["id"] as? String { sid = s }
-                    else { continue }
-                    let name = item["name"] as? String ?? "Unknown"
-                    let ars = (item["artists"] as? [[String: Any]]) ?? (item["ar"] as? [[String: Any]]) ?? []
-                    let artist = ars.compactMap { $0["name"] as? String }.joined(separator: "/")
-                    let durSec = Double((item["duration"] as? Int) ?? (item["dt"] as? Int) ?? 210000) / 1000.0
-                    let mm = Int(durSec) / 60, ss = Int(durSec) % 60
-                    var song = KOnSongItem(
-                        trackNumber: added + 1,
-                        title: name,
-                        titleRomaji: name,
-                        artist: artist.isEmpty ? "网易云音乐" : artist,
-                        album: "网易云歌单",
-                        category: .netease,
-                        vocalistChar: "网易云",
-                        durationFormatted: String(format: "%02d:%02d", mm, ss),
-                        approxDurationSeconds: max(30, durSec),
-                        fileURL: nil,
-                        isCustomImport: false,
-                        encryptedDataBlock: nil
-                    )
-                    song.neteaseSongId = sid
-                    self.playlist.append(song)
-                    added += 1
+                self.applyNeteaseTracks(rawTracks, sourceLabel: "网易云歌单")
+            }
+        }.resume()
+    }
+
+    private func searchNeteaseSongs(_ keyword: String) {
+        isFetchingOnline = true
+        libraryStatusMessage = "正在搜索网易云：\(keyword)..."
+        let enc = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? keyword
+        guard let url = URL(string: "https://music.163.com/api/search/get/web?s=\(enc)&type=1&limit=30") else { return }
+        var req = URLRequest(url: url, timeoutInterval: 12)
+        req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        if !neteaseCookie.isEmpty { req.setValue(neteaseCookie, forHTTPHeaderField: "Cookie") }
+        URLSession.shared.dataTask(with: req) { [weak self] data, _, err in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.isFetchingOnline = false
+                guard let data = data,
+                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let result = root["result"] as? [String: Any],
+                      let rawTracks = result["songs"] as? [[String: Any]] else {
+                    self.libraryStatusMessage = "⚠️ 搜索失败：\(err?.localizedDescription ?? "请重试")"
+                    return
                 }
-                self.libraryStatusMessage = added > 0 ? "✅ 已拉取 \(added) 首网易云歌单歌曲，点击即播" : "⚠️ 歌单为空或为私密歌单"
+                self.applyNeteaseTracks(rawTracks, sourceLabel: "网易云搜索")
+            }
+        }.resume()
+    }
+
+    private func applyNeteaseTracks(_ rawTracks: [[String: Any]], sourceLabel: String) {
+        self.playlist.removeAll { $0.category == .netease }
+        var added = 0
+        for item in rawTracks.prefix(80) {
+            let sid: String
+            if let n = item["id"] as? Int { sid = String(n) }
+            else if let s = item["id"] as? String { sid = s }
+            else { continue }
+            let name = item["name"] as? String ?? "Unknown"
+            let ars = (item["artists"] as? [[String: Any]]) ?? (item["ar"] as? [[String: Any]]) ?? []
+            let artist = ars.compactMap { $0["name"] as? String }.joined(separator: "/")
+            let durSec = Double((item["duration"] as? Int) ?? (item["dt"] as? Int) ?? 210000) / 1000.0
+            let mm = Int(durSec) / 60, ss = Int(durSec) % 60
+            var song = KOnSongItem(
+                trackNumber: added + 1,
+                title: name,
+                titleRomaji: name,
+                artist: artist.isEmpty ? "网易云音乐" : artist,
+                album: sourceLabel,
+                category: .netease,
+                vocalistChar: "网易云",
+                durationFormatted: String(format: "%02d:%02d", mm, ss),
+                approxDurationSeconds: max(30, durSec),
+                fileURL: nil,
+                isCustomImport: false,
+                encryptedDataBlock: nil
+            )
+            song.neteaseSongId = sid
+            self.playlist.append(song)
+            added += 1
+        }
+        self.libraryStatusMessage = added > 0 ? "✅ \(sourceLabel)加载了 \(added) 首歌曲，点击即播" : "⚠️ 未找到可播放曲目"
+    }
+
+    private func sha1Hex(_ str: String) -> String {
+        let data = Data(str.utf8)
+        var digest = [UInt8](repeating: 0, count: Int(CC_SHA1_DIGEST_LENGTH))
+        data.withUnsafeBytes { _ = CC_SHA1($0.baseAddress, CC_LONG(data.count), &digest) }
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func applyYouTubeAuthHeaders(_ req: inout URLRequest) {
+        req.setValue("https://music.youtube.com", forHTTPHeaderField: "Origin")
+        if !ytCookie.isEmpty {
+            req.setValue(ytCookie, forHTTPHeaderField: "Cookie")
+        }
+        if !ytSapisid.isEmpty {
+            let ts = Int(Date().timeIntervalSince1970)
+            let hash = sha1Hex("\(ts) \(ytSapisid) https://music.youtube.com")
+            req.setValue("SAPISIDHASH \(ts)_\(hash)", forHTTPHeaderField: "Authorization")
+            req.setValue("https://music.youtube.com", forHTTPHeaderField: "X-Origin")
+        }
+    }
+
+    func saveYouTubeLogin(cookieHeader: String, sapisid: String) {
+        self.ytCookie = cookieHeader
+        self.ytSapisid = sapisid
+        UserDefaults.standard.set(cookieHeader, forKey: "htt_yt_cookie")
+        UserDefaults.standard.set(sapisid, forKey: "htt_yt_sapisid")
+        self.libraryStatusMessage = "✅ 已同步 Google / YouTube Music 账号，正在拉取你的歌单..."
+        fetchMyYouTubePlaylists()
+    }
+
+    func logoutYouTube() {
+        ytCookie = ""; ytSapisid = ""; ytUserPlaylists = []
+        UserDefaults.standard.removeObject(forKey: "htt_yt_cookie")
+        UserDefaults.standard.removeObject(forKey: "htt_yt_sapisid")
+        libraryStatusMessage = "已退出 YouTube Music 账号"
+    }
+
+    func fetchMyYouTubePlaylists() {
+        guard !ytCookie.isEmpty,
+              let url = URL(string: "https://music.youtube.com/youtubei/v1/browse") else { return }
+        let bodyDict: [String: Any] = [
+            "context": ["client": ["clientName": "WEB_REMIX", "clientVersion": "1.20241120.01.00"]],
+            "browseId": "FEmusic_liked_playlists"
+        ]
+        var req = URLRequest(url: url, timeoutInterval: 15)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        applyYouTubeAuthHeaders(&req)
+        req.httpBody = try? JSONSerialization.data(withJSONObject: bodyDict)
+        URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
+            DispatchQueue.main.async {
+                guard let self = self,
+                      let d = data,
+                      let root = try? JSONSerialization.jsonObject(with: d) else { return }
+                var found: [(id: String, name: String)] = [("LM", "我点赞的音乐")]
+                var seen = Set<String>(["LM"])
+                func walk(_ node: Any) {
+                    if let dict = node as? [String: Any] {
+                        if let br = dict["browseEndpoint"] as? [String: Any],
+                           let bid = br["browseId"] as? String,
+                           (bid.hasPrefix("VL") || bid.hasPrefix("PL")), !seen.contains(bid) {
+                            var nm = ""
+                            if let runs = (dict["title"] as? [String: Any])?["runs"] as? [[String: Any]] {
+                                nm = runs.compactMap { $0["text"] as? String }.joined()
+                            } else if let t = dict["text"] as? String {
+                                nm = t
+                            }
+                            if !nm.isEmpty {
+                                seen.insert(bid)
+                                found.append((id: bid, name: nm))
+                            }
+                        }
+                        for (_, v) in dict { walk(v) }
+                    } else if let arr = node as? [Any] {
+                        for item in arr { walk(item) }
+                    }
+                }
+                walk(root)
+                self.ytUserPlaylists = found
+                self.libraryStatusMessage = "✅ 已同步 \(found.count) 个 YouTube 个人歌单"
             }
         }.resume()
     }
@@ -829,14 +1054,13 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func fetchEmbeddedYouTubePlaylist(_ rawInput: String) {
         let raw = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return }
-        UserDefaults.standard.set(raw, forKey: "htt_yt_playlist_input")
         isFetchingOnline = true
-        libraryStatusMessage = "正在本机直连解析 YouTube Music..."
+        libraryStatusMessage = "正在直连 YouTube Music..."
 
         var listId: String? = nil
         if let m = raw.range(of: #"list=([A-Za-z0-9_-]+)"#, options: .regularExpression) {
             listId = String(raw[m]).replacingOccurrences(of: "list=", with: "")
-        } else if raw.hasPrefix("PL") || raw.hasPrefix("VL") || raw.hasPrefix("OLAK") {
+        } else if raw == "LM" || raw.hasPrefix("PL") || raw.hasPrefix("VL") || raw.hasPrefix("OLAK") {
             listId = raw
         }
 
@@ -845,15 +1069,10 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             : "https://music.youtube.com/youtubei/v1/search"
         guard let url = URL(string: endpoint) else { return }
         var bodyDict: [String: Any] = [
-            "context": [
-                "client": [
-                    "clientName": "WEB_REMIX",
-                    "clientVersion": "1.20241120.01.00"
-                ]
-            ]
+            "context": ["client": ["clientName": "WEB_REMIX", "clientVersion": "1.20241120.01.00"]]
         ]
         if let lid = listId {
-            bodyDict["browseId"] = lid.hasPrefix("VL") ? lid : "VL\(lid)"
+            bodyDict["browseId"] = (lid == "LM" || lid.hasPrefix("VL")) ? lid : "VL\(lid)"
         } else {
             bodyDict["query"] = raw
             bodyDict["params"] = "EgWKAQIIAWoMEAMQBBAJEAoQBRAV"
@@ -862,7 +1081,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         var req = URLRequest(url: url, timeoutInterval: 15)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("https://music.youtube.com", forHTTPHeaderField: "Origin")
+        applyYouTubeAuthHeaders(&req)
         req.httpBody = try? JSONSerialization.data(withJSONObject: bodyDict)
 
         URLSession.shared.dataTask(with: req) { [weak self] data, _, err in
@@ -909,7 +1128,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         title: title,
                         titleRomaji: title,
                         artist: "YouTube Music",
-                        album: "YT Music 歌单",
+                        album: listId != nil ? "YT 歌单" : "YT 搜索",
                         category: .youtube,
                         vocalistChar: "YTM",
                         durationFormatted: "--:--",
@@ -922,7 +1141,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     self.playlist.append(song)
                     added += 1
                 }
-                self.libraryStatusMessage = added > 0 ? "✅ 已拉取 \(added) 首 YT Music 歌曲，点击即播" : "⚠️ 未解析到公开曲目（私密歌单请先设为不列出或公开）"
+                self.libraryStatusMessage = added > 0 ? "✅ 已加载 \(added) 首 YT Music 歌曲，点击即播" : "⚠️ 未找到可播放曲目"
             }
         }.resume()
     }
@@ -943,6 +1162,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         var req = URLRequest(url: url, timeoutInterval: 12)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !ytCookie.isEmpty { req.setValue(ytCookie, forHTTPHeaderField: "Cookie") }
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         URLSession.shared.dataTask(with: req) { data, _, _ in
             guard let data = data,
@@ -1437,27 +1657,92 @@ struct KOnMusicLibraryView: View {
                 .background(httDarkPanel)
                 
                 if musicManager.selectedCategory == .youtube || musicManager.selectedCategory == .netease {
-                    HStack(spacing: 6) {
-                        TextField(
-                            musicManager.selectedCategory == .youtube ? "粘贴 YT Music 歌单链接或搜歌名" : "粘贴网易云公开歌单链接或 ID",
-                            text: $musicManager.onlineInputText
-                        )
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12))
-                        Button(action: {
-                            if musicManager.selectedCategory == .youtube {
-                                musicManager.fetchEmbeddedYouTubePlaylist(musicManager.onlineInputText)
-                            } else {
-                                musicManager.fetchEmbeddedNeteasePlaylist(musicManager.onlineInputText)
+                    VStack(spacing: 6) {
+                        HStack(spacing: 6) {
+                            TextField(
+                                musicManager.selectedCategory == .youtube ? "搜歌名/歌手 或 粘贴YT歌单链接" : "搜歌名/歌手 或 粘贴网易云歌单ID",
+                                text: $musicManager.onlineInputText
+                            )
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12))
+                            Button(action: {
+                                if musicManager.selectedCategory == .youtube {
+                                    musicManager.fetchEmbeddedYouTubePlaylist(musicManager.onlineInputText)
+                                } else {
+                                    musicManager.fetchEmbeddedNetease(musicManager.onlineInputText)
+                                }
+                            }) {
+                                Text(musicManager.isFetchingOnline ? "搜索中" : "搜歌/拉取")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(.black)
+                                    .padding(.horizontal, 10).padding(.vertical, 7)
+                                    .background(httGold).cornerRadius(8)
                             }
-                        }) {
-                            Text(musicManager.isFetchingOnline ? "拉取中" : "拉取")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundColor(.black)
-                                .padding(.horizontal, 12).padding(.vertical, 7)
-                                .background(httGold).cornerRadius(8)
+                            .disabled(musicManager.isFetchingOnline)
+
+                            if musicManager.selectedCategory == .netease {
+                                Button(action: {
+                                    if musicManager.neteaseCookie.isEmpty { musicManager.showNeteaseLoginSheet = true }
+                                    else { musicManager.logoutNetease() }
+                                }) {
+                                    Text(musicManager.neteaseCookie.isEmpty ? "登录" : "已登")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 9).padding(.vertical, 7)
+                                        .background(musicManager.neteaseCookie.isEmpty ? Color.red.opacity(0.85) : Color.green.opacity(0.75))
+                                        .cornerRadius(8)
+                                }
+                                .sheet(isPresented: $musicManager.showNeteaseLoginSheet) {
+                                    KOnNeteaseQRLoginSheet(musicManager: musicManager)
+                                }
+                            } else {
+                                Button(action: {
+                                    if musicManager.ytCookie.isEmpty { musicManager.showYouTubeLoginSheet = true }
+                                    else { musicManager.logoutYouTube() }
+                                }) {
+                                    Text(musicManager.ytCookie.isEmpty ? "登录" : "已登")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 9).padding(.vertical, 7)
+                                        .background(musicManager.ytCookie.isEmpty ? Color.red.opacity(0.85) : Color.green.opacity(0.75))
+                                        .cornerRadius(8)
+                                }
+                                .sheet(isPresented: $musicManager.showYouTubeLoginSheet) {
+                                    KOnYouTubeAuthSyncSheet(musicManager: musicManager)
+                                }
+                            }
                         }
-                        .disabled(musicManager.isFetchingOnline)
+
+                        // Logged-in User Playlists Pills (tap to load directly into built-in player!)
+                        if musicManager.selectedCategory == .netease && !musicManager.neteaseUserPlaylists.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(musicManager.neteaseUserPlaylists, id: \.id) { pl in
+                                        Button(action: { musicManager.fetchNeteasePlaylistById(pl.id) }) {
+                                            Text("📁 \(pl.name)")
+                                                .font(.system(size: 10, weight: .bold))
+                                                .foregroundColor(httGold)
+                                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                                .background(Color.white.opacity(0.1)).cornerRadius(8)
+                                        }
+                                    }
+                                }
+                            }
+                        } else if musicManager.selectedCategory == .youtube && !musicManager.ytUserPlaylists.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(musicManager.ytUserPlaylists, id: \.id) { pl in
+                                        Button(action: { musicManager.fetchEmbeddedYouTubePlaylist(pl.id) }) {
+                                            Text("📁 \(pl.name)")
+                                                .font(.system(size: 10, weight: .bold))
+                                                .foregroundColor(httGold)
+                                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                                .background(Color.white.opacity(0.1)).cornerRadius(8)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                     .padding(.horizontal, 12)
                     .padding(.bottom, 6)
@@ -1662,5 +1947,157 @@ struct KOnMusicMiniPlayerBar: View {
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(httGold.opacity(0.8), lineWidth: 1.2))
                 .shadow(color: .black.opacity(0.5), radius: 6)
         )
+    }
+}
+
+
+// MARK: - 网易云扫码登录 & YouTube Google 账号同步弹窗（仅用于获取 Cookie，完成后自动关闭返回内置播放器）
+struct KOnNeteaseQRLoginSheet: View {
+    @ObservedObject var musicManager: KOnMusicManager
+    @Environment(\.presentationMode) var presentationMode
+    @State private var qrKey: String = ""
+    @State private var qrImage: UIImage? = nil
+    @State private var tipText: String = "正在生成网易云登录二维码..."
+    @State private var pollTimer: Timer? = nil
+
+    private func generateQRCode(from string: String) -> UIImage? {
+        let data = Data(string.utf8)
+        guard let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+        filter.setValue(data, forKey: "inputMessage")
+        let transform = CGAffineTransform(scaleX: 8, y: 8)
+        if let output = filter.outputImage?.transformed(by: transform) {
+            return UIImage(ciImage: output)
+        }
+        return nil
+    }
+
+    private func startQRLogin() {
+        guard let url = URL(string: "https://music.163.com/api/login/qrcode/unikey?type=1") else { return }
+        var req = URLRequest(url: url, timeoutInterval: 10)
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        URLSession.shared.dataTask(with: req) { data, _, _ in
+            guard let d = data,
+                  let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                  let key = obj["unikey"] as? String else {
+                DispatchQueue.main.async { tipText = "二维码获取失败，请关闭重试" }
+                return
+            }
+            DispatchQueue.main.async {
+                qrKey = key
+                qrImage = generateQRCode(from: "https://music.163.com/login?codekey=\(key)")
+                tipText = "请用手机【网易云音乐 App】扫码确认登录"
+                pollTimer?.invalidate()
+                pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
+                    checkQRStatus()
+                }
+            }
+        }.resume()
+    }
+
+    private func checkQRStatus() {
+        guard !qrKey.isEmpty,
+              let url = URL(string: "https://music.163.com/api/login/qrcode/client/login?key=\(qrKey)&type=1") else { return }
+        var req = URLRequest(url: url, timeoutInterval: 8)
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        URLSession.shared.dataTask(with: req) { data, resp, _ in
+            guard let d = data,
+                  let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return }
+            let code = obj["code"] as? Int ?? 0
+            if code == 803 {
+                var cookieStr = ""
+                if let http = resp as? HTTPURLResponse, let u = http.url {
+                    let fields = http.allHeaderFields as? [String: String] ?? [:]
+                    let cookies = HTTPCookie.cookies(withResponseHeaderFields: fields, for: u)
+                    cookieStr = cookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+                }
+                DispatchQueue.main.async {
+                    pollTimer?.invalidate()
+                    musicManager.saveNeteaseLogin(cookie: cookieStr)
+                    presentationMode.wrappedValue.dismiss()
+                }
+            } else if code == 802 {
+                DispatchQueue.main.async { tipText = "已扫码，请在手机网易云点【确认登录】" }
+            }
+        }.resume()
+    }
+
+    var body: some View {
+        ZStack {
+            Color(red: 0.08, green: 0.08, blue: 0.11).ignoresSafeArea()
+            VStack(spacing: 14) {
+                Text("网易云音乐账号登录").font(.headline).foregroundColor(.white)
+                if let img = qrImage {
+                    Image(uiImage: img)
+                        .interpolation(.none)
+                        .resizable()
+                        .frame(width: 200, height: 200)
+                        .background(Color.white)
+                        .cornerRadius(12)
+                } else {
+                    ProgressView().tint(.white)
+                }
+                Text(tipText).font(.caption).foregroundColor(.yellow).multilineTextAlignment(.center)
+                Button("取消") {
+                    pollTimer?.invalidate()
+                    presentationMode.wrappedValue.dismiss()
+                }
+                .foregroundColor(.white)
+                .padding(.horizontal, 20).padding(.vertical, 8)
+                .background(Color.white.opacity(0.15)).cornerRadius(10)
+            }
+            .padding()
+        }
+        .onAppear { startQRLogin() }
+        .onDisappear { pollTimer?.invalidate() }
+    }
+}
+
+struct KOnYouTubeAuthSyncSheet: View {
+    @ObservedObject var musicManager: KOnMusicManager
+    @Environment(\.presentationMode) var presentationMode
+
+    var body: some View {
+        NavigationView {
+            KOnYTAuthWebView { cookieStr, sapisid in
+                musicManager.saveYouTubeLogin(cookieHeader: cookieStr, sapisid: sapisid)
+                presentationMode.wrappedValue.dismiss()
+            }
+            .navigationBarTitle("登录 YouTube Music 同步歌单", displayMode: .inline)
+            .navigationBarItems(trailing: Button("取消") { presentationMode.wrappedValue.dismiss() })
+        }
+    }
+}
+
+struct KOnYTAuthWebView: UIViewRepresentable {
+    let onSynced: (String, String) -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(onSynced: onSynced) }
+    func makeUIView(context: Context) -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        cfg.websiteDataStore = .default()
+        let wv = WKWebView(frame: .zero, configuration: cfg)
+        wv.navigationDelegate = context.coordinator
+        if let u = URL(string: "https://accounts.google.com/ServiceLogin?continue=https://music.youtube.com") {
+            wv.load(URLRequest(url: u))
+        }
+        return wv
+    }
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+
+    class Coordinator: NSObject, WKNavigationDelegate {
+        let onSynced: (String, String) -> Void
+        var done = false
+        init(onSynced: @escaping (String, String) -> Void) { self.onSynced = onSynced }
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard !done, let host = webView.url?.host, host.contains("music.youtube.com") else { return }
+            webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+                let ytCookies = cookies.filter { $0.domain.contains("youtube.com") || $0.domain.contains("google.com") }
+                let sapisid = ytCookies.first(where: { $0.name == "SAPISID" || $0.name == "__Secure-3PAPISID" })?.value ?? ""
+                if !sapisid.isEmpty {
+                    self.done = true
+                    let header = ytCookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+                    DispatchQueue.main.async { self.onSynced(header, sapisid) }
+                }
+            }
+        }
     }
 }
