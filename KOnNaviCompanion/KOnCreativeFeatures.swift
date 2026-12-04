@@ -284,37 +284,81 @@ final class KOnHomeWeatherManager: ObservableObject {
     @Published var tempText: String = "--°C"
     @Published var summaryText: String = "点击获取定位天气"
     @Published var tipText: String = "出发前看看天气吧～"
+    @Published var isRefreshing: Bool = false
 
     private var lastFetchTime: Date = .distantPast
+    private var tipCycleIndex: Int = 0
 
     func refreshIfNeeded(coord: CLLocationCoordinate2D, force: Bool = false) {
         if !force && Date().timeIntervalSince(lastFetchTime) < 600 { return }
         lastFetchTime = Date()
-        guard let url = URL(string: "https://api.open-meteo.com/v1/forecast?latitude=\(coord.latitude)&longitude=\(coord.longitude)&current_weather=true") else { return }
-        URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-            guard let self = self, let d = data,
-                  let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-                  let cw = o["current_weather"] as? [String: Any],
-                  let t = cw["temperature"] as? Double,
-                  let code = cw["weathercode"] as? Int else { return }
+        if force {
             DispatchQueue.main.async {
+                self.isRefreshing = true
+                self.summaryText = "刷新天气中..."
+            }
+        }
+        guard let url = URL(string: "https://api.open-meteo.com/v1/forecast?latitude=\(coord.latitude)&longitude=\(coord.longitude)&current_weather=true") else {
+            DispatchQueue.main.async { self.isRefreshing = false }
+            return
+        }
+        URLSession.shared.dataTask(with: url) { [weak self] data, _, err in
+            guard let self = self else { return }
+            DispatchQueue.main.async {
+                self.isRefreshing = false
+                guard let d = data,
+                      let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                      let cw = o["current_weather"] as? [String: Any],
+                      let t = cw["temperature"] as? Double,
+                      let code = cw["weathercode"] as? Int else {
+                    if force {
+                        self.summaryText = "天气刷新失败"
+                        self.tipText = err?.localizedDescription ?? "请检查网络后重试"
+                    }
+                    return
+                }
+                self.tipCycleIndex += 1
+                let wind = cw["windspeed"] as? Double ?? 0
+                let windStr = wind > 0 ? " · 风速\(Int(round(wind)))km/h" : ""
                 self.tempText = "\(Int(round(t)))°C"
                 if code >= 51 {
                     self.emoji = "🌧️"
                     self.summaryText = "有雨 \(self.tempText)"
-                    self.tipText = "唯：下雨天记得带伞、减速慢行哦！"
+                    let tips = [
+                        "唯：下雨天记得带伞、减速慢行哦！\(windStr)",
+                        "澪：路面有点湿滑，注意安全距离呀。\(windStr)",
+                        "梓：雨天听点轻音慢慢开吧！\(windStr)"
+                    ]
+                    self.tipText = tips[self.tipCycleIndex % tips.count]
                 } else if t <= 14 {
                     self.emoji = "🧣"
                     self.summaryText = "微凉 \(self.tempText)"
-                    self.tipText = "澪：气温偏低，记得多穿件外套呀。"
+                    let tips = [
+                        "澪：气温偏低，记得多穿件外套呀。\(windStr)",
+                        "紬：我带了热红茶，出门暖暖身子吧！\(windStr)",
+                        "唯：好冷呀～记得戴好围巾再出发！\(windStr)"
+                    ]
+                    self.tipText = tips[self.tipCycleIndex % tips.count]
                 } else if t >= 28 {
                     self.emoji = "☀️"
                     self.summaryText = "晴热 \(self.tempText)"
-                    self.tipText = "律：热起来了！提前开空调补水哦～"
+                    let tips = [
+                        "律：热起来了！提前开空调补水哦～\(windStr)",
+                        "唯：想吃冰淇淋了！记得防晒呀～\(windStr)",
+                        "梓：太阳好大，开车注意防晒补水！\(windStr)"
+                    ]
+                    self.tipText = tips[self.tipCycleIndex % tips.count]
                 } else {
                     self.emoji = "🌤️"
                     self.summaryText = "舒适 \(self.tempText)"
-                    self.tipText = "紬：天气超棒，一起放学后兜风吧！"
+                    let tips = [
+                        "紬：天气超棒，一起放学后兜风吧！\(windStr)",
+                        "唯：今天微风正好，放首歌出发吧！\(windStr)",
+                        "律：路况和气温都超赞，随时可以冲！\(windStr)",
+                        "梓：气温刚合适，今天也一起加油吧！\(windStr)",
+                        "澪：风和日丽，注意看路平安抵达哦～\(windStr)"
+                    ]
+                    self.tipText = tips[self.tipCycleIndex % tips.count]
                 }
             }
         }.resume()

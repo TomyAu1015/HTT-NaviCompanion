@@ -3370,7 +3370,6 @@ struct ContentView: View {
             Divider().background(Color.white.opacity(0.15))
             Button(action: {
                 weatherMgr.refreshIfNeeded(coord: manager.userCoordinate, force: true)
-                KOnCreativeSpeechHelper.shared.speak("当前定位天气：\(weatherMgr.summaryText)。\(weatherMgr.tipText)")
             }) {
                 HStack(spacing: 6) {
                     Text(weatherMgr.emoji).font(.system(size: isCompact ? 13 : 15))
@@ -3382,11 +3381,20 @@ struct ContentView: View {
                         .foregroundColor(.white.opacity(0.85))
                         .lineLimit(1)
                     Spacer(minLength: 2)
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(httGold.opacity(0.8))
+                    if weatherMgr.isRefreshing {
+                        ProgressView()
+                            .scaleEffect(0.65)
+                            .tint(httGold)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundColor(httGold)
+                            .padding(4)
+                    }
                 }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(PlainButtonStyle())
             .onAppear {
                 weatherMgr.refreshIfNeeded(coord: manager.userCoordinate)
             }

@@ -161,10 +161,39 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         setupAudioSession()
         setupAudioInterruptionAndRouteObservers()
         setupRemoteCommandCenter()
+        self.loadCachedOnlinePlaylists()
+        if !self.neteaseUserId.isEmpty && !self.neteaseCookie.isEmpty {
+            self.fetchMyNeteasePlaylists()
+        }
+        if !self.ytSapisid.isEmpty && !self.ytCookie.isEmpty {
+            self.fetchMyYouTubePlaylists()
+        }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             self?.setupAndScanLibrary()
         }
         startRotationLoop()
+    }
+
+    private func saveCachedOnlinePlaylists() {
+        let neArr = neteaseUserPlaylists.map { ["id": $0.id, "name": $0.name] }
+        let ytArr = ytUserPlaylists.map { ["id": $0.id, "name": $0.name] }
+        UserDefaults.standard.set(neArr, forKey: "htt_ne_playlists_cache")
+        UserDefaults.standard.set(ytArr, forKey: "htt_yt_playlists_cache")
+    }
+
+    private func loadCachedOnlinePlaylists() {
+        if let neArr = UserDefaults.standard.array(forKey: "htt_ne_playlists_cache") as? [[String: String]] {
+            self.neteaseUserPlaylists = neArr.compactMap { d in
+                guard let id = d["id"], let name = d["name"] else { return nil }
+                return (id: id, name: name)
+            }
+        }
+        if let ytArr = UserDefaults.standard.array(forKey: "htt_yt_playlists_cache") as? [[String: String]] {
+            self.ytUserPlaylists = ytArr.compactMap { d in
+                guard let id = d["id"], let name = d["name"] else { return nil }
+                return (id: id, name: name)
+            }
+        }
     }
     
     // MARK: - Audio Session Configuration (Pure A2DP Stereo Playback - Never drops Bluetooth headphones on Notification!)
@@ -814,7 +843,10 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         } else {
             item = AVPlayerItem(url: url)
         }
+        item.preferredForwardBufferDuration = 20.0
+        item.preferredPeakBitRate = 192_000
         let sp = AVPlayer(playerItem: item)
+        sp.automaticallyWaitsToMinimizeStalling = true
         sp.volume = isDucked ? duckVolume : volume
         self.streamPlayer = sp
         self.duration = max(1.0, song.approxDurationSeconds)
@@ -894,6 +926,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         UserDefaults.standard.removeObject(forKey: "htt_ne_cookie")
         UserDefaults.standard.removeObject(forKey: "htt_ne_nick")
         UserDefaults.standard.removeObject(forKey: "htt_ne_uid")
+        UserDefaults.standard.removeObject(forKey: "htt_ne_playlists_cache")
         libraryStatusMessage = "已退出网易云账号"
     }
 
@@ -920,6 +953,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     res.append((id: pid, name: nm))
                 }
                 self.neteaseUserPlaylists = res
+                self.saveCachedOnlinePlaylists()
             }
         }.resume()
     }
@@ -965,7 +999,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         isFetchingOnline = true
         libraryStatusMessage = "正在搜索网易云：\(keyword)..."
         let enc = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? keyword
-        guard let url = URL(string: "https://music.163.com/api/search/get/web?s=\(enc)&type=1&limit=30") else { return }
+        guard let url = URL(string: "https://music.163.com/api/search/get/web?s=\(enc)&type=1&limit=50") else { return }
         var req = URLRequest(url: url, timeoutInterval: 12)
         req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
         req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
@@ -1029,6 +1063,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private let ytWebUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     private var ytVisitorData: String = ""
+    private var ytStreamCache: [String: (url: URL, expiresAt: Date)] = [:]
 
     private func applyYouTubeAuthHeaders(_ req: inout URLRequest) {
         req.setValue(ytWebUserAgent, forHTTPHeaderField: "User-Agent")
@@ -1064,6 +1099,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         ytCookie = ""; ytSapisid = ""; ytUserPlaylists = []
         UserDefaults.standard.removeObject(forKey: "htt_yt_cookie")
         UserDefaults.standard.removeObject(forKey: "htt_yt_sapisid")
+        UserDefaults.standard.removeObject(forKey: "htt_yt_playlists_cache")
         libraryStatusMessage = "已退出 YouTube Music 账号"
     }
 
@@ -1141,6 +1177,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         group.notify(queue: .main) { [weak self] in
             guard let self = self else { return }
             self.ytUserPlaylists = combined
+            self.saveCachedOnlinePlaylists()
             self.libraryStatusMessage = "✅ 已同步 \(combined.count) 个 YouTube 个人歌单"
         }
     }
@@ -1266,6 +1303,68 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         applyYouTubeAuthHeaders(&req)
         req.httpBody = try? JSONSerialization.data(withJSONObject: bodyDict)
 
+        func extractContinuation(_ node: Any) -> String? {
+            if let dict = node as? [String: Any] {
+                if let ncd = dict["nextContinuationData"] as? [String: Any],
+                   let tok = ncd["continuation"] as? String, !tok.isEmpty { return tok }
+                if let cc = dict["continuationCommand"] as? [String: Any],
+                   let tok = cc["token"] as? String, !tok.isEmpty { return tok }
+                for (_, v) in dict {
+                    if let found = extractContinuation(v) { return found }
+                }
+            } else if let arr = node as? [Any] {
+                for item in arr {
+                    if let found = extractContinuation(item) { return found }
+                }
+            }
+            return nil
+        }
+
+        func fetchContinuation(token: String, accumulated: [(videoId: String, title: String, artist: String)], pagesLeft: Int) {
+            guard pagesLeft > 0, accumulated.count < 60,
+                  let contURL = URL(string: "\(endpoint)?continuation=\(token)&ctoken=\(token)&type=next") else {
+                DispatchQueue.main.async {
+                    self.applyYouTubeTracks(accumulated, isPlaylist: listId != nil)
+                }
+                return
+            }
+            let cBody: [String: Any] = [
+                "context": ["client": [
+                    "clientName": "WEB_REMIX",
+                    "clientVersion": "1.20241120.01.00",
+                    "hl": "zh-TW",
+                    "gl": "HK"
+                ]],
+                "continuation": token
+            ]
+            var cReq = URLRequest(url: contURL, timeoutInterval: 12)
+            cReq.httpMethod = "POST"
+            cReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            self.applyYouTubeAuthHeaders(&cReq)
+            cReq.httpBody = try? JSONSerialization.data(withJSONObject: cBody)
+            URLSession.shared.dataTask(with: cReq) { [weak self] data, _, _ in
+                guard let self = self else { return }
+                var merged = accumulated
+                var seenIds = Set(merged.map { $0.videoId })
+                var nextTok: String? = nil
+                if let data = data, let root = try? JSONSerialization.jsonObject(with: data) {
+                    let more = self.extractYouTubeTracks(from: root)
+                    for t in more where !seenIds.contains(t.videoId) {
+                        seenIds.insert(t.videoId)
+                        merged.append(t)
+                    }
+                    nextTok = extractContinuation(root)
+                }
+                if let nt = nextTok, merged.count < 60 && pagesLeft > 1 {
+                    fetchContinuation(token: nt, accumulated: merged, pagesLeft: pagesLeft - 1)
+                } else {
+                    DispatchQueue.main.async {
+                        self.applyYouTubeTracks(merged, isPlaylist: listId != nil)
+                    }
+                }
+            }.resume()
+        }
+
         URLSession.shared.dataTask(with: req) { [weak self] data, _, err in
             guard let self = self else { return }
             if let data = data, let root = try? JSONSerialization.jsonObject(with: data) {
@@ -1276,8 +1375,12 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 }
                 let tracks = self.extractYouTubeTracks(from: root)
                 if !tracks.isEmpty {
-                    DispatchQueue.main.async {
-                        self.applyYouTubeTracks(tracks, isPlaylist: listId != nil)
+                    if tracks.count < 50, let nextTok = extractContinuation(root) {
+                        fetchContinuation(token: nextTok, accumulated: tracks, pagesLeft: 2)
+                    } else {
+                        DispatchQueue.main.async {
+                            self.applyYouTubeTracks(tracks, isPlaylist: listId != nil)
+                        }
                     }
                     return
                 }
@@ -1367,6 +1470,10 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func resolveYouTubeStreamURL(videoId: String, completion: @escaping (URL?) -> Void) {
+        if let cached = ytStreamCache[videoId], cached.expiresAt > Date() {
+            DispatchQueue.main.async { completion(cached.url) }
+            return
+        }
         let clients: [(clientName: String, clientVersion: String, clientId: String, ua: String, extra: [String: Any], useAuth: Bool)] = [
             ("ANDROID_VR", "1.60.19", "28", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip", ["deviceMake": "Oculus", "deviceModel": "Quest 3", "osName": "Android", "osVersion": "12L", "androidSdkVersion": 32], false),
             ("IOS", "19.45.4", "5", "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X)", ["deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.1.0.22B83"], false),
@@ -1401,7 +1508,12 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             guard index < clients.count,
                   let url = URL(string: "https://www.youtube.com/youtubei/v1/player") else {
                 DispatchQueue.main.async {
-                    KOnYTStreamWebResolver.shared.resolve(videoId: videoId, completion: completion)
+                    KOnYTStreamWebResolver.shared.resolve(videoId: videoId) { [weak self] url in
+                        if let u = url {
+                            self?.ytStreamCache[videoId] = (u, Date().addingTimeInterval(1500))
+                        }
+                        completion(url)
+                    }
                 }
                 return
             }
@@ -1445,7 +1557,10 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                    let sd = root["streamingData"] as? [String: Any],
                    let uStr = pickPlayableURL(from: sd),
                    let u = URL(string: uStr) {
-                    DispatchQueue.main.async { completion(u) }
+                    DispatchQueue.main.async {
+                        self.ytStreamCache[videoId] = (u, Date().addingTimeInterval(1500))
+                        completion(u)
+                    }
                     return
                 }
                 tryClient(index: index + 1)
