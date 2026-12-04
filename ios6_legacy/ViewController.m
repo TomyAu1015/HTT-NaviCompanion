@@ -581,13 +581,21 @@
     }
 }
 
+- (double)cmTimeToSeconds:(CMTime)t {
+    if ((t.flags & kCMTimeFlags_Valid) && !(t.flags & kCMTimeFlags_Indefinite) && t.timescale > 0) {
+        return (double)t.value / (double)t.timescale;
+    }
+    return 0.0;
+}
+
 - (void)seekMusicToRatio:(double)ratio {
     if (ratio < 0.0) ratio = 0.0;
     if (ratio > 0.99) ratio = 0.99;
     if (self.streamPlayer && self.streamPlayer.currentItem) {
-        double dur = CMTimeGetSeconds(self.streamPlayer.currentItem.duration);
-        if (dur > 0.5 && !isnan(dur) && !isinf(dur)) {
-            CMTime target = CMTimeMakeWithSeconds(dur * ratio, 600);
+        double dur = [self cmTimeToSeconds:self.streamPlayer.currentItem.duration];
+        if (dur > 0.5) {
+            int32_t sec32 = (int32_t)(dur * ratio);
+            CMTime target = { (CMTimeValue)sec32, 1, kCMTimeFlags_Valid, 0 };
             [self.streamPlayer seekToTime:target];
         }
         return;
@@ -598,10 +606,10 @@
 
 - (void)tickMusicProgress {
     if (self.streamPlayer && self.isStreamPlaying && self.streamPlayer.currentItem) {
-        double cur = CMTimeGetSeconds(self.streamPlayer.currentTime);
-        double dur = CMTimeGetSeconds(self.streamPlayer.currentItem.duration);
-        if (isnan(cur) || cur < 0.0) cur = 0.0;
-        if (isnan(dur) || isinf(dur) || dur <= 0.0) dur = 210.0;
+        double cur = [self cmTimeToSeconds:self.streamPlayer.currentTime];
+        double dur = [self cmTimeToSeconds:self.streamPlayer.currentItem.duration];
+        if (cur < 0.0) cur = 0.0;
+        if (dur <= 0.0) dur = 210.0;
         NSString *js = [NSString stringWithFormat:@"if(window.onMusicTick){window.onMusicTick(%.1f, %.1f);}", cur, dur];
         [self evalJS:js];
         return;
