@@ -28,6 +28,7 @@ enum MusicCategoryFilter: String, CaseIterable, Identifiable {
     case imported = "我导入"
     case youtube = "YT歌单"
     case netease = "网易云"
+    case kugou = "酷狗"
     case ready = "已就绪"
     
     var id: String { rawValue }
@@ -73,8 +74,10 @@ struct KOnSongItem: Identifiable, Equatable, Hashable {
     var encryptedDataBlock: Data?
     var youtubeVideoId: String? = nil
     var neteaseSongId: String? = nil
+    var kugouHash: String? = nil
+    var kugouAlbumId: String? = nil
     
-    var isAvailable: Bool { fileURL != nil || encryptedDataBlock != nil || youtubeVideoId != nil || neteaseSongId != nil }
+    var isAvailable: Bool { fileURL != nil || encryptedDataBlock != nil || youtubeVideoId != nil || neteaseSongId != nil || kugouHash != nil }
     
     init(
         id: UUID = UUID(),
@@ -141,8 +144,10 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var ytCookie: String = UserDefaults.standard.string(forKey: "htt_yt_cookie") ?? ""
     @Published var ytSapisid: String = UserDefaults.standard.string(forKey: "htt_yt_sapisid") ?? ""
     @Published var ytUserPlaylists: [(id: String, name: String)] = []
+    @Published var kugouCookie: String = UserDefaults.standard.string(forKey: "htt_kg_cookie") ?? ""
     @Published var showNeteaseLoginSheet: Bool = false
     @Published var showYouTubeLoginSheet: Bool = false
+    @Published var showKugouLoginSheet: Bool = false
     private var playbackTimer: Timer? = nil
     private var rotationTimer: Timer? = nil
     private var isDucked: Bool = false
@@ -220,15 +225,37 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 self.playlist.append(s)
             }
         }
+        if let kgTracks = UserDefaults.standard.array(forKey: "htt_kg_last_tracks") as? [[String: Any]] {
+            for (idx, item) in kgTracks.enumerated() {
+                guard let khash = item["id"] as? String,
+                      let title = item["title"] as? String else { continue }
+                let artist = item["artist"] as? String ?? "酷狗音乐"
+                let album = item["album"] as? String ?? "酷狗搜索"
+                let durFmt = item["durFmt"] as? String ?? "--:--"
+                let durSec = item["durSec"] as? Double ?? 210
+                let aid = item["albumId"] as? String ?? ""
+                var s = KOnSongItem(trackNumber: idx + 1, title: title, titleRomaji: title, artist: artist, album: album, category: .kugou, vocalistChar: "酷狗", durationFormatted: durFmt, approxDurationSeconds: durSec, fileURL: nil, isCustomImport: false, encryptedDataBlock: nil)
+                s.kugouHash = khash
+                s.kugouAlbumId = aid
+                self.playlist.append(s)
+            }
+        }
     }
 
     private func saveCachedTracks(for category: MusicCategoryFilter) {
-        let key = (category == .netease) ? "htt_ne_last_tracks" : "htt_yt_last_tracks"
+        let key: String
+        if category == .netease { key = "htt_ne_last_tracks" }
+        else if category == .kugou { key = "htt_kg_last_tracks" }
+        else { key = "htt_yt_last_tracks" }
         let items: [[String: Any]] = self.playlist.filter { $0.category == category }.compactMap { s in
-            let oid = (category == .netease) ? s.neteaseSongId : s.youtubeVideoId
+            let oid: String?
+            if category == .netease { oid = s.neteaseSongId }
+            else if category == .kugou { oid = s.kugouHash }
+            else { oid = s.youtubeVideoId }
             guard let id = oid else { return nil }
             return [
                 "id": id,
+                "albumId": s.kugouAlbumId ?? "",
                 "title": s.title,
                 "artist": s.artist,
                 "album": s.album,
@@ -596,7 +623,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let availableCount = finalList.filter { $0.isAvailable }.count
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
-            let preservedOnline = self.playlist.filter { $0.category == .netease || $0.category == .youtube }
+            let preservedOnline = self.playlist.filter { $0.category == .netease || $0.category == .youtube || $0.category == .kugou }
             self.playlist = finalList + preservedOnline
             if availableCount > 0 {
                 self.libraryStatusMessage = "轻音音乐库已载入 \(availableCount) 首可播放曲目"
@@ -633,6 +660,10 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
         if let neId = song.neteaseSongId {
             playNeteaseTrackWithAuth(id: neId, song: song)
+            return
+        }
+        if let kgHash = song.kugouHash {
+            playKugouTrack(hash: kgHash, albumId: song.kugouAlbumId ?? "", song: song)
             return
         }
         if let ytId = song.youtubeVideoId {
@@ -1680,6 +1711,137 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         tryClient(index: 0)
     }
 
+    // MARK: - 酷狗音乐直连搜歌、播放与登录
+    func saveKugouLogin(cookie: String) {
+        self.kugouCookie = cookie
+        UserDefaults.standard.set(cookie, forKey: "htt_kg_cookie")
+        self.libraryStatusMessage = "✅ 已同步酷狗音乐账号"
+    }
+
+    func logoutKugou() {
+        kugouCookie = ""
+        UserDefaults.standard.removeObject(forKey: "htt_kg_cookie")
+        UserDefaults.standard.removeObject(forKey: "htt_kg_last_tracks")
+        playlist.removeAll { $0.category == .kugou }
+        libraryStatusMessage = "已退出酷狗账号"
+    }
+
+    func searchKugouSongs(_ rawInput: String) {
+        let keyword = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty else { return }
+        isFetchingOnline = true
+        libraryStatusMessage = "正在搜索酷狗音乐：\(keyword)..."
+        let enc = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? keyword
+        guard let url = URL(string: "https://mobilesearch.kugou.com/api/v3/search/song?format=json&keyword=\(enc)&page=1&pagesize=50&showtype=1") else {
+            isFetchingOnline = false
+            return
+        }
+        var req = URLRequest(url: url, timeoutInterval: 12)
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148", forHTTPHeaderField: "User-Agent")
+        URLSession.shared.dataTask(with: req) { [weak self] data, _, err in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.isFetchingOnline = false
+                guard let data = data,
+                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let dataObj = root["data"] as? [String: Any],
+                      let info = dataObj["info"] as? [[String: Any]] else {
+                    self.libraryStatusMessage = "⚠️ 酷狗搜索失败：\(err?.localizedDescription ?? "请重试")"
+                    return
+                }
+                self.playlist.removeAll { $0.category == .kugou }
+                var added = 0
+                for item in info.prefix(60) {
+                    let hash = (item["hash"] as? String) ?? (item["320hash"] as? String) ?? ""
+                    guard !hash.isEmpty else { continue }
+                    let name = item["songname"] as? String ?? "Unknown"
+                    let singer = item["singername"] as? String ?? "酷狗音乐"
+                    let albumName = item["album_name"] as? String ?? "酷狗搜索"
+                    let albumId = item["album_id"] as? String ?? ((item["album_id"] as? Int).map { String($0) } ?? "")
+                    let durSec = Double((item["duration"] as? Int) ?? 210)
+                    let mm = Int(durSec) / 60, ss = Int(durSec) % 60
+                    var song = KOnSongItem(
+                        trackNumber: added + 1,
+                        title: name,
+                        titleRomaji: name,
+                        artist: singer,
+                        album: albumName.isEmpty ? "酷狗搜索" : albumName,
+                        category: .kugou,
+                        vocalistChar: "酷狗",
+                        durationFormatted: String(format: "%02d:%02d", mm, ss),
+                        approxDurationSeconds: max(10, durSec),
+                        fileURL: nil,
+                        isCustomImport: false,
+                        encryptedDataBlock: nil
+                    )
+                    song.kugouHash = hash
+                    song.kugouAlbumId = albumId
+                    self.playlist.append(song)
+                    added += 1
+                }
+                if added > 0 { self.saveCachedTracks(for: .kugou) }
+                self.libraryStatusMessage = added > 0 ? "✅ 酷狗音乐加载了 \(added) 首歌曲，点击即播" : "⚠️ 酷狗未找到相关歌曲"
+            }
+        }.resume()
+    }
+
+    private func playKugouTrack(hash: String, albumId: String, song: KOnSongItem) {
+        self.libraryStatusMessage = "正在直连酷狗音频：\(song.title)..."
+        guard let url = URL(string: "https://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=\(hash)") else { return }
+        var req = URLRequest(url: url, timeoutInterval: 10)
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148", forHTTPHeaderField: "User-Agent")
+        if !kugouCookie.isEmpty { req.setValue(kugouCookie, forHTTPHeaderField: "Cookie") }
+        URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
+            var playUrl: URL? = nil
+            if let d = data,
+               let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+                if let u = obj["url"] as? String, !u.isEmpty {
+                    playUrl = URL(string: u)
+                } else if let backups = obj["backup_url"] as? [String], let b = backups.first(where: { !$0.isEmpty }) {
+                    playUrl = URL(string: b)
+                }
+            }
+            if let u = playUrl {
+                DispatchQueue.main.async {
+                    guard let self = self, self.currentSong?.id == song.id else { return }
+                    self.playStreamURLInBuiltinPlayer(u, song: song)
+                }
+                return
+            }
+            // Fallback to wwwapi.kugou.com play/getdata
+            let fbStr = "https://wwwapi.kugou.com/yy/index.php?r=play/getdata&hash=\(hash)&dfid=-&mid=12345678901234567890123456789012&platid=4&album_id=\(albumId)"
+            guard let fbUrl = URL(string: fbStr) else {
+                DispatchQueue.main.async {
+                    self?.isPlaying = false
+                    self?.libraryStatusMessage = "⚠️ 酷狗该曲目暂无免费音源"
+                }
+                return
+            }
+            var fbReq = URLRequest(url: fbUrl, timeoutInterval: 10)
+            fbReq.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+            let cookieVal = (self?.kugouCookie.isEmpty == false) ? (self!.kugouCookie + "; kg_mid=12345678901234567890123456789012") : "kg_mid=12345678901234567890123456789012"
+            fbReq.setValue(cookieVal, forHTTPHeaderField: "Cookie")
+            URLSession.shared.dataTask(with: fbReq) { [weak self] d2, _, _ in
+                var fbPlay: URL? = nil
+                if let d2 = d2,
+                   let obj2 = try? JSONSerialization.jsonObject(with: d2) as? [String: Any],
+                   let dataObj = obj2["data"] as? [String: Any],
+                   let u2 = dataObj["play_url"] as? String, !u2.isEmpty {
+                    fbPlay = URL(string: u2)
+                }
+                DispatchQueue.main.async {
+                    guard let self = self, self.currentSong?.id == song.id else { return }
+                    if let u = fbPlay {
+                        self.playStreamURLInBuiltinPlayer(u, song: song)
+                    } else {
+                        self.isPlaying = false
+                        self.libraryStatusMessage = "⚠️ 酷狗该曲目暂无免费音源（可能为VIP专享）"
+                    }
+                }
+            }.resume()
+        }.resume()
+    }
+
     // MARK: - Timer Loops
     private func startProgressTimer() {
         playbackTimer?.invalidate()
@@ -1760,7 +1922,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             try? FileManager.default.removeItem(at: url)
         }
         if let idx = playlist.firstIndex(where: { $0.id == song.id }) {
-            if song.isCustomImport || song.youtubeVideoId != nil || song.neteaseSongId != nil {
+            if song.isCustomImport || song.youtubeVideoId != nil || song.neteaseSongId != nil || song.kugouHash != nil {
                 playlist.remove(at: idx)
             } else {
                 playlist[idx].fileURL = nil
@@ -2170,11 +2332,11 @@ struct KOnMusicLibraryView: View {
                 .padding(.vertical, 6)
                 .background(httDarkPanel)
                 
-                if musicManager.selectedCategory == .youtube || musicManager.selectedCategory == .netease {
+                if musicManager.selectedCategory == .youtube || musicManager.selectedCategory == .netease || musicManager.selectedCategory == .kugou {
                     VStack(spacing: 6) {
                         HStack(spacing: 6) {
                             TextField(
-                                musicManager.selectedCategory == .youtube ? "搜歌名/歌手 或 粘贴YT歌单链接" : "搜歌名/歌手 或 粘贴网易云歌单ID",
+                                musicManager.selectedCategory == .youtube ? "搜歌名/歌手 或 粘贴YT歌单链接" : (musicManager.selectedCategory == .kugou ? "搜酷狗歌名 / 歌手..." : "搜歌名/歌手 或 粘贴网易云歌单ID"),
                                 text: $musicManager.onlineInputText
                             )
                             .textFieldStyle(.roundedBorder)
@@ -2182,6 +2344,8 @@ struct KOnMusicLibraryView: View {
                             Button(action: {
                                 if musicManager.selectedCategory == .youtube {
                                     musicManager.fetchEmbeddedYouTubePlaylist(musicManager.onlineInputText)
+                                } else if musicManager.selectedCategory == .kugou {
+                                    musicManager.searchKugouSongs(musicManager.onlineInputText)
                                 } else {
                                     musicManager.fetchEmbeddedNetease(musicManager.onlineInputText)
                                 }
@@ -2208,6 +2372,21 @@ struct KOnMusicLibraryView: View {
                                 }
                                 .sheet(isPresented: $musicManager.showNeteaseLoginSheet) {
                                     KOnNeteaseQRLoginSheet(musicManager: musicManager)
+                                }
+                            } else if musicManager.selectedCategory == .kugou {
+                                Button(action: {
+                                    if musicManager.kugouCookie.isEmpty { musicManager.showKugouLoginSheet = true }
+                                    else { musicManager.logoutKugou() }
+                                }) {
+                                    Text(musicManager.kugouCookie.isEmpty ? "登录" : "已登")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 9).padding(.vertical, 7)
+                                        .background(musicManager.kugouCookie.isEmpty ? Color.red.opacity(0.85) : Color.green.opacity(0.75))
+                                        .cornerRadius(8)
+                                }
+                                .sheet(isPresented: $musicManager.showKugouLoginSheet) {
+                                    KOnKugouAuthSyncSheet(musicManager: musicManager)
                                 }
                             } else {
                                 Button(action: {
@@ -2340,7 +2519,7 @@ struct KOnMusicLibraryView: View {
                         }
                         
                         // 5. Help banner at bottom of list (local tabs only)
-                        if musicManager.selectedCategory != .youtube && musicManager.selectedCategory != .netease {
+                        if musicManager.selectedCategory != .youtube && musicManager.selectedCategory != .netease && musicManager.selectedCategory != .kugou {
                         VStack(alignment: .leading, spacing: 5) {
                             HStack(spacing: 4) {
                                 Image(systemName: "folder.fill")
@@ -2820,5 +2999,55 @@ final class KOnYTStreamWebResolver: NSObject, WKNavigationDelegate {
         webView?.stopLoading()
         webView?.removeFromSuperview()
         webView = nil
+    }
+}
+
+
+struct KOnKugouAuthSyncSheet: View {
+    @ObservedObject var musicManager: KOnMusicManager
+    @Environment(\.presentationMode) var presentationMode
+    @State private var syncTrigger: Bool = false
+
+    var body: some View {
+        NavigationView {
+            KOnKugouWebView(syncTrigger: $syncTrigger) { cookieStr in
+                musicManager.saveKugouLogin(cookie: cookieStr)
+                presentationMode.wrappedValue.dismiss()
+            }
+            .navigationBarTitle("登录酷狗音乐", displayMode: .inline)
+            .navigationBarItems(
+                leading: Button("同步并返回") { syncTrigger = true },
+                trailing: Button("取消") { presentationMode.wrappedValue.dismiss() }
+            )
+        }
+    }
+}
+
+struct KOnKugouWebView: UIViewRepresentable {
+    @Binding var syncTrigger: Bool
+    let onSynced: (String) -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(onSynced: onSynced) }
+    func makeUIView(context: Context) -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        cfg.websiteDataStore = .default()
+        let wv = WKWebView(frame: .zero, configuration: cfg)
+        wv.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+        if let u = URL(string: "https://m.kugou.com/") {
+            wv.load(URLRequest(url: u))
+        }
+        return wv
+    }
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        if syncTrigger {
+            uiView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+                let kg = cookies.filter { $0.domain.contains("kugou.com") }
+                let header = kg.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+                DispatchQueue.main.async { context.coordinator.onSynced(header) }
+            }
+        }
+    }
+    class Coordinator: NSObject {
+        let onSynced: (String) -> Void
+        init(onSynced: @escaping (String) -> Void) { self.onSynced = onSynced }
     }
 }
