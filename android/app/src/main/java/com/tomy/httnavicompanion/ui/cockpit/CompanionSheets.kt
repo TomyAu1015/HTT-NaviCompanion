@@ -130,6 +130,14 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(
+                            onClick = { showDirectOnlineMusic = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2463A8), contentColor = Color.White),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.height(30.dp)
+                        ) {
+                            Text("网易云/YT", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
                         // Gold "导入音乐" Button matching iOS KOnMusicLibraryView
                         Row(
                             modifier = Modifier
@@ -1272,16 +1280,7 @@ fun SoundboardSheetDialog(onDismiss: () -> Unit) {
             }
         }
     }
-}Button(
-                        onClick = { showDirectOnlineMusic = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2463A8), contentColor = Color.White),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        modifier = Modifier.height(30.dp)
-                    ) {
-                        Text("网易云/YT", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Spacer(modifier = Modifier.width(4.dp))
-                    
+}
 
 
 // =====================================================================
