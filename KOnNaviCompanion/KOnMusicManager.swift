@@ -1025,8 +1025,9 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 var seen = Set<String>(["LM"])
                 func walk(_ node: Any) {
                     if let dict = node as? [String: Any] {
-                        if let br = dict["browseEndpoint"] as? [String: Any],
-                           let bid = br["browseId"] as? String,
+                        let navBr = (dict["navigationEndpoint"] as? [String: Any])?["browseEndpoint"] as? [String: Any]
+                        let directBr = dict["browseEndpoint"] as? [String: Any]
+                        if let bid = (navBr?["browseId"] as? String) ?? (directBr?["browseId"] as? String),
                            (bid.hasPrefix("VL") || bid.hasPrefix("PL")), !seen.contains(bid) {
                             var nm = ""
                             if let runs = (dict["title"] as? [String: Any])?["runs"] as? [[String: Any]] {
@@ -1959,16 +1960,18 @@ struct KOnNeteaseQRLoginSheet: View {
     @State private var qrImage: UIImage? = nil
     @State private var tipText: String = "正在生成网易云登录二维码..."
     @State private var pollTimer: Timer? = nil
+    @State private var useWebLogin: Bool = false
 
     private func generateQRCode(from string: String) -> UIImage? {
         let data = Data(string.utf8)
         guard let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
         filter.setValue(data, forKey: "inputMessage")
-        let transform = CGAffineTransform(scaleX: 8, y: 8)
-        if let output = filter.outputImage?.transformed(by: transform) {
-            return UIImage(ciImage: output)
-        }
-        return nil
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        let transform = CGAffineTransform(scaleX: 10, y: 10)
+        guard let output = filter.outputImage?.transformed(by: transform) else { return nil }
+        let ctx = CIContext()
+        guard let cg = ctx.createCGImage(output, from: output.extent) else { return nil }
+        return UIImage(cgImage: cg)
     }
 
     private func startQRLogin() {
@@ -2026,6 +2029,16 @@ struct KOnNeteaseQRLoginSheet: View {
             Color(red: 0.08, green: 0.08, blue: 0.11).ignoresSafeArea()
             VStack(spacing: 14) {
                 Text("网易云音乐账号登录").font(.headline).foregroundColor(.white)
+                if useWebLogin {
+                    KOnNeteaseWebLoginView { cookieStr in
+                        musicManager.saveNeteaseLogin(cookie: cookieStr)
+                        presentationMode.wrappedValue.dismiss()
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: 420)
+                    .cornerRadius(12)
+                    Button("返回扫码登录") { useWebLogin = false; startQRLogin() }
+                        .foregroundColor(.yellow).font(.caption)
+                } else {
                 if let img = qrImage {
                     Image(uiImage: img)
                         .interpolation(.none)
@@ -2037,9 +2050,23 @@ struct KOnNeteaseQRLoginSheet: View {
                     ProgressView().tint(.white)
                 }
                 Text(tipText).font(.caption).foregroundColor(.yellow).multilineTextAlignment(.center)
-                Button("取消") {
-                    pollTimer?.invalidate()
-                    presentationMode.wrappedValue.dismiss()
+                }
+                HStack(spacing: 12) {
+                    Button("改用网页/验证码登录") {
+                        pollTimer?.invalidate()
+                        useWebLogin = true
+                    }
+                    .foregroundColor(.black)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(Color.yellow).cornerRadius(10)
+
+                    Button("取消") {
+                        pollTimer?.invalidate()
+                        presentationMode.wrappedValue.dismiss()
+                    }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 18).padding(.vertical, 8)
+                    .background(Color.white.opacity(0.15)).cornerRadius(10)
                 }
                 .foregroundColor(.white)
                 .padding(.horizontal, 20).padding(.vertical, 8)
@@ -2052,23 +2079,65 @@ struct KOnNeteaseQRLoginSheet: View {
     }
 }
 
+struct KOnNeteaseWebLoginView: UIViewRepresentable {
+    let onLoggedIn: (String) -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(onLoggedIn: onLoggedIn) }
+    func makeUIView(context: Context) -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        cfg.websiteDataStore = .default()
+        let wv = WKWebView(frame: .zero, configuration: cfg)
+        wv.navigationDelegate = context.coordinator
+        context.coordinator.startPolling(webView: wv)
+        if let u = URL(string: "https://music.163.com/#/login") { wv.load(URLRequest(url: u)) }
+        return wv
+    }
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+
+    class Coordinator: NSObject, WKNavigationDelegate {
+        let onLoggedIn: (String) -> Void
+        var done = false
+        var timer: Timer? = nil
+        init(onLoggedIn: @escaping (String) -> Void) { self.onLoggedIn = onLoggedIn }
+        deinit { timer?.invalidate() }
+        func startPolling(webView: WKWebView) {
+            timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self, weak webView] _ in
+                guard let self = self, !self.done, let wv = webView else { return }
+                wv.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+                    let ne = cookies.filter { $0.domain.contains("163.com") }
+                    if ne.contains(where: { $0.name == "MUSIC_U" && !$0.value.isEmpty }) {
+                        self.done = true
+                        self.timer?.invalidate()
+                        let header = ne.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+                        DispatchQueue.main.async { self.onLoggedIn(header) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct KOnYouTubeAuthSyncSheet: View {
     @ObservedObject var musicManager: KOnMusicManager
     @Environment(\.presentationMode) var presentationMode
+    @State private var syncTrigger: Bool = false
 
     var body: some View {
         NavigationView {
-            KOnYTAuthWebView { cookieStr, sapisid in
+            KOnYTAuthWebView(syncTrigger: $syncTrigger) { cookieStr, sapisid in
                 musicManager.saveYouTubeLogin(cookieHeader: cookieStr, sapisid: sapisid)
                 presentationMode.wrappedValue.dismiss()
             }
-            .navigationBarTitle("登录 YouTube Music 同步歌单", displayMode: .inline)
-            .navigationBarItems(trailing: Button("取消") { presentationMode.wrappedValue.dismiss() })
+            .navigationBarTitle("登录 YT Music 同步歌单", displayMode: .inline)
+            .navigationBarItems(
+                leading: Button("同步并返回") { syncTrigger = true },
+                trailing: Button("取消") { presentationMode.wrappedValue.dismiss() }
+            )
         }
     }
 }
 
 struct KOnYTAuthWebView: UIViewRepresentable {
+    @Binding var syncTrigger: Bool
     let onSynced: (String, String) -> Void
     func makeCoordinator() -> Coordinator { Coordinator(onSynced: onSynced) }
     func makeUIView(context: Context) -> WKWebView {
@@ -2076,24 +2145,51 @@ struct KOnYTAuthWebView: UIViewRepresentable {
         cfg.websiteDataStore = .default()
         let wv = WKWebView(frame: .zero, configuration: cfg)
         wv.navigationDelegate = context.coordinator
+        context.coordinator.startPolling(webView: wv)
         if let u = URL(string: "https://accounts.google.com/ServiceLogin?continue=https://music.youtube.com") {
             wv.load(URLRequest(url: u))
         }
         return wv
     }
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        if syncTrigger {
+            context.coordinator.extractCookies(from: uiView, force: true)
+        }
+    }
 
     class Coordinator: NSObject, WKNavigationDelegate {
         let onSynced: (String, String) -> Void
         var done = false
+        var timer: Timer? = nil
         init(onSynced: @escaping (String, String) -> Void) { self.onSynced = onSynced }
+        deinit { timer?.invalidate() }
+
+        func startPolling(webView: WKWebView) {
+            timer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: true) { [weak self, weak webView] _ in
+                guard let self = self, !self.done, let wv = webView else { return }
+                let host = wv.url?.host ?? ""
+                if host.contains("music.youtube.com") {
+                    self.extractCookies(from: wv, force: false)
+                }
+            }
+        }
+
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            guard !done, let host = webView.url?.host, host.contains("music.youtube.com") else { return }
+            if let host = webView.url?.host, host.contains("music.youtube.com") {
+                extractCookies(from: webView, force: false)
+            }
+        }
+
+        func extractCookies(from webView: WKWebView, force: Bool) {
+            guard !done else { return }
             webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
                 let ytCookies = cookies.filter { $0.domain.contains("youtube.com") || $0.domain.contains("google.com") }
-                let sapisid = ytCookies.first(where: { $0.name == "SAPISID" || $0.name == "__Secure-3PAPISID" })?.value ?? ""
-                if !sapisid.isEmpty {
+                let sapisid = ytCookies.first(where: {
+                    $0.name == "SAPISID" || $0.name == "__Secure-3PAPISID" || $0.name == "__Secure-1PAPISID"
+                })?.value ?? ""
+                if !sapisid.isEmpty || force {
                     self.done = true
+                    self.timer?.invalidate()
                     let header = ytCookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
                     DispatchQueue.main.async { self.onSynced(header, sapisid) }
                 }

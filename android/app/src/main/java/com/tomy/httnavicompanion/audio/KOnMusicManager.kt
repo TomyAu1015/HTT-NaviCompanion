@@ -902,7 +902,7 @@ class KOnMusicManager(private val context: Context) {
                 fun walk(node: Any?) {
                     when (node) {
                         is org.json.JSONObject -> {
-                            val bid = node.optJSONObject("browseEndpoint")?.optString("browseId", "") ?: ""
+                            val bid = node.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId", "") ?: node.optJSONObject("browseEndpoint")?.optString("browseId", "") ?: ""
                             if ((bid.startsWith("VL") || bid.startsWith("PL")) && !seen.contains(bid)) {
                                 val runs = node.optJSONObject("title")?.optJSONArray("runs")
                                 val nm = if (runs != null) {
