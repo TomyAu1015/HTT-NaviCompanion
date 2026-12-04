@@ -194,6 +194,49 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 return (id: id, name: name)
             }
         }
+        if let neTracks = UserDefaults.standard.array(forKey: "htt_ne_last_tracks") as? [[String: Any]] {
+            for (idx, item) in neTracks.enumerated() {
+                guard let sid = item["id"] as? String,
+                      let title = item["title"] as? String else { continue }
+                let artist = item["artist"] as? String ?? "网易云音乐"
+                let album = item["album"] as? String ?? "网易云歌单"
+                let durFmt = item["durFmt"] as? String ?? "--:--"
+                let durSec = item["durSec"] as? Double ?? 210
+                var s = KOnSongItem(trackNumber: idx + 1, title: title, titleRomaji: title, artist: artist, album: album, category: .netease, vocalistChar: "网易云", durationFormatted: durFmt, approxDurationSeconds: durSec, fileURL: nil, isCustomImport: false, encryptedDataBlock: nil)
+                s.neteaseSongId = sid
+                self.playlist.append(s)
+            }
+        }
+        if let ytTracks = UserDefaults.standard.array(forKey: "htt_yt_last_tracks") as? [[String: Any]] {
+            for (idx, item) in ytTracks.enumerated() {
+                guard let vid = item["id"] as? String,
+                      let title = item["title"] as? String else { continue }
+                let artist = item["artist"] as? String ?? "YouTube Music"
+                let album = item["album"] as? String ?? "YT 歌单"
+                let durFmt = item["durFmt"] as? String ?? "--:--"
+                let durSec = item["durSec"] as? Double ?? 210
+                var s = KOnSongItem(trackNumber: idx + 1, title: title, titleRomaji: title, artist: artist, album: album, category: .youtube, vocalistChar: "YTM", durationFormatted: durFmt, approxDurationSeconds: durSec, fileURL: nil, isCustomImport: false, encryptedDataBlock: nil)
+                s.youtubeVideoId = vid
+                self.playlist.append(s)
+            }
+        }
+    }
+
+    private func saveCachedTracks(for category: MusicCategoryFilter) {
+        let key = (category == .netease) ? "htt_ne_last_tracks" : "htt_yt_last_tracks"
+        let items: [[String: Any]] = self.playlist.filter { $0.category == category }.compactMap { s in
+            let oid = (category == .netease) ? s.neteaseSongId : s.youtubeVideoId
+            guard let id = oid else { return nil }
+            return [
+                "id": id,
+                "title": s.title,
+                "artist": s.artist,
+                "album": s.album,
+                "durFmt": s.durationFormatted,
+                "durSec": s.approxDurationSeconds
+            ]
+        }
+        UserDefaults.standard.set(items, forKey: key)
     }
     
     // MARK: - Audio Session Configuration (Pure A2DP Stereo Playback - Never drops Bluetooth headphones on Notification!)
@@ -553,7 +596,8 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let availableCount = finalList.filter { $0.isAvailable }.count
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
-            self.playlist = finalList
+            let preservedOnline = self.playlist.filter { $0.category == .netease || $0.category == .youtube }
+            self.playlist = finalList + preservedOnline
             if availableCount > 0 {
                 self.libraryStatusMessage = "轻音音乐库已载入 \(availableCount) 首可播放曲目"
             } else {
@@ -843,10 +887,10 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         } else {
             item = AVPlayerItem(url: url)
         }
-        item.preferredForwardBufferDuration = 20.0
+        item.preferredForwardBufferDuration = 2.0
         item.preferredPeakBitRate = 192_000
         let sp = AVPlayer(playerItem: item)
-        sp.automaticallyWaitsToMinimizeStalling = true
+        sp.automaticallyWaitsToMinimizeStalling = false
         sp.volume = isDucked ? duckVolume : volume
         self.streamPlayer = sp
         self.duration = max(1.0, song.approxDurationSeconds)
@@ -862,7 +906,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 self.nextTrack()
             }
         }
-        sp.play()
+        sp.playImmediately(atRate: 1.0)
         startProgressTimer()
         updateNowPlayingInfo()
     }
@@ -927,6 +971,8 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         UserDefaults.standard.removeObject(forKey: "htt_ne_nick")
         UserDefaults.standard.removeObject(forKey: "htt_ne_uid")
         UserDefaults.standard.removeObject(forKey: "htt_ne_playlists_cache")
+        UserDefaults.standard.removeObject(forKey: "htt_ne_last_tracks")
+        self.playlist.removeAll { $0.category == .netease }
         libraryStatusMessage = "已退出网易云账号"
     }
 
@@ -1051,6 +1097,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             self.playlist.append(song)
             added += 1
         }
+        if added > 0 { self.saveCachedTracks(for: .netease) }
         self.libraryStatusMessage = added > 0 ? "✅ \(sourceLabel)加载了 \(added) 首歌曲，点击即播" : "⚠️ 未找到可播放曲目"
     }
 
@@ -1100,6 +1147,8 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         UserDefaults.standard.removeObject(forKey: "htt_yt_cookie")
         UserDefaults.standard.removeObject(forKey: "htt_yt_sapisid")
         UserDefaults.standard.removeObject(forKey: "htt_yt_playlists_cache")
+        UserDefaults.standard.removeObject(forKey: "htt_yt_last_tracks")
+        self.playlist.removeAll { $0.category == .youtube }
         libraryStatusMessage = "已退出 YouTube Music 账号"
     }
 
@@ -1182,9 +1231,9 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
-    private func extractYouTubeTracks(from root: Any) -> [(videoId: String, title: String, artist: String)] {
+    private func extractYouTubeTracks(from root: Any) -> [(videoId: String, title: String, artist: String, durationText: String, durationSeconds: Double)] {
         var seen = Set<String>()
-        var extracted: [(videoId: String, title: String, artist: String)] = []
+        var extracted: [(videoId: String, title: String, artist: String, durationText: String, durationSeconds: Double)] = []
 
         func runsText(_ obj: Any?) -> String {
             guard let d = obj as? [String: Any] else { return "" }
@@ -1193,6 +1242,28 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }
             if let s = d["simpleText"] as? String { return s }
             return ""
+        }
+
+        func parseDuration(_ raw: String) -> (String, Double)? {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let m = trimmed.range(of: #"(\d{1,2}:)?\d{1,2}:\d{2}"#, options: .regularExpression) else { return nil }
+            let durStr = String(trimmed[m])
+            let parts = durStr.split(separator: ":").compactMap { Int($0) }
+            var total = 0
+            if parts.count == 2 {
+                total = parts[0] * 60 + parts[1]
+            } else if parts.count == 3 {
+                total = parts[0] * 3600 + parts[1] * 60 + parts[2]
+            } else {
+                return nil
+            }
+            let fmt: String
+            if parts.count == 2 {
+                fmt = String(format: "%02d:%02d", parts[0], parts[1])
+            } else {
+                fmt = durStr
+            }
+            return (fmt, Double(max(1, total)))
         }
 
         func findWatchVideoId(_ node: Any?) -> String? {
@@ -1210,15 +1281,21 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             return nil
         }
 
-        func addTrack(vid: String?, title: String, artist: String) {
+        func addTrack(vid: String?, title: String, artist: String, rawDuration: String = "") {
             guard let vid = vid, !vid.isEmpty, !seen.contains(vid) else { return }
             let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !cleanTitle.isEmpty,
                   cleanTitle != "[Deleted video]",
                   cleanTitle != "[Private video]" else { return }
             seen.insert(vid)
+            var durFmt = "--:--"
+            var durSec: Double = 210
+            if let parsed = parseDuration(rawDuration) ?? parseDuration(artist) {
+                durFmt = parsed.0
+                durSec = parsed.1
+            }
             let cleanArtist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
-            extracted.append((vid, cleanTitle, cleanArtist.isEmpty ? "YouTube Music" : cleanArtist))
+            extracted.append((vid, cleanTitle, cleanArtist.isEmpty ? "YouTube Music" : cleanArtist, durFmt, durSec))
         }
 
         func walk(_ node: Any) {
@@ -1232,11 +1309,19 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                        let subObj = (flex[1]["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any])?["text"] {
                         artist = runsText(subObj)
                     }
+                    var fixedDur = ""
+                    if let fixed = dict["fixedColumns"] as? [[String: Any]] {
+                        for fc in fixed {
+                            let fObj = (fc["musicResponsiveListItemFixedColumnRenderer"] as? [String: Any])?["text"]
+                            let ft = runsText(fObj)
+                            if parseDuration(ft) != nil { fixedDur = ft; break }
+                        }
+                    }
                     let vid = (dict["playlistItemData"] as? [String: Any])?["videoId"] as? String
                         ?? findWatchVideoId(dict["overlay"])
                         ?? findWatchVideoId(titleObj)
                     if let v = vid, !title.isEmpty {
-                        addTrack(vid: v, title: title, artist: artist)
+                        addTrack(vid: v, title: title, artist: artist, rawDuration: fixedDur)
                     }
                 }
                 // 2. musicTwoRowItemRenderer (YTM shelves / cards)
@@ -1253,7 +1338,8 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 if let vid = dict["videoId"] as? String, dict["title"] != nil {
                     let title = runsText(dict["title"])
                     let artist = runsText(dict["ownerText"] ?? dict["shortBylineText"] ?? dict["longBylineText"])
-                    addTrack(vid: vid, title: title, artist: artist)
+                    let lenStr = runsText(dict["lengthText"])
+                    addTrack(vid: vid, title: title, artist: artist, rawDuration: lenStr)
                 }
                 for (_, v) in dict { walk(v) }
             } else if let arr = node as? [Any] {
@@ -1320,7 +1406,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             return nil
         }
 
-        func fetchContinuation(token: String, accumulated: [(videoId: String, title: String, artist: String)], pagesLeft: Int) {
+        func fetchContinuation(token: String, accumulated: [(videoId: String, title: String, artist: String, durationText: String, durationSeconds: Double)], pagesLeft: Int) {
             guard pagesLeft > 0, accumulated.count < 60,
                   let contURL = URL(string: "\(endpoint)?continuation=\(token)&ctoken=\(token)&type=next") else {
                 DispatchQueue.main.async {
@@ -1443,7 +1529,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }.resume()
     }
 
-    private func applyYouTubeTracks(_ extracted: [(videoId: String, title: String, artist: String)], isPlaylist: Bool) {
+    private func applyYouTubeTracks(_ extracted: [(videoId: String, title: String, artist: String, durationText: String, durationSeconds: Double)], isPlaylist: Bool) {
         self.isFetchingOnline = false
         self.playlist.removeAll { $0.category == .youtube }
         var added = 0
@@ -1456,8 +1542,8 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 album: isPlaylist ? "YT 歌单" : "YT 搜索",
                 category: .youtube,
                 vocalistChar: "YTM",
-                durationFormatted: "--:--",
-                approxDurationSeconds: 210,
+                durationFormatted: item.durationText,
+                approxDurationSeconds: item.durationSeconds,
                 fileURL: nil,
                 isCustomImport: false,
                 encryptedDataBlock: nil
@@ -1466,6 +1552,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             self.playlist.append(song)
             added += 1
         }
+        if added > 0 { self.saveCachedTracks(for: .youtube) }
         self.libraryStatusMessage = added > 0 ? "✅ 已加载 \(added) 首 YT Music 歌曲，点击即播" : "⚠️ 未找到可播放曲目"
     }
 
