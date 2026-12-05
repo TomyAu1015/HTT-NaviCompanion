@@ -862,6 +862,18 @@ body {
     </div>
 
 
+    <!-- 原生扫码登录面板（内嵌于音乐馆内，零多层遮罩冲突） -->
+    <div id="qrLoginPane" style="display:none;text-align:center;padding:8px 4px;">
+      <div id="qrLoginTitle" style="font-size:13px;font-weight:bold;color:#fad048;margin-bottom:6px;">扫码登录</div>
+      <div style="display:inline-block;background:#fff;padding:8px;border-radius:10px;margin-bottom:8px;">
+        <img id="qrLoginImg" src="" style="width:166px;height:166px;display:block;" alt="二维码">
+      </div>
+      <div id="qrLoginStatus" style="font-size:11px;color:#ffe291;margin-bottom:10px;min-height:16px;">正在生成二维码...</div>
+      <div>
+        <span class="act-btn blue" style="font-size:11px;padding:6px 12px;margin-right:8px;" onclick="playTap();refreshQRCode()">刷新二维码</span>
+        <span class="act-btn gray" style="font-size:11px;padding:6px 12px;" onclick="playTap();closeQRLoginPane()">返回曲库</span>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -2008,38 +2020,38 @@ function updateMusicLoginBar() {
 }
 
 function openMusicLogin() {
-  if (onlineProv === 'netease') {
-    document.getElementById('neSmsStatus').innerHTML = '';
-    openModal('modalNELogin');
+  document.getElementById('musicOnlinePane').style.display = 'none';
+  document.getElementById('qrLoginPane').style.display = 'block';
+  document.getElementById('qrLoginTitle').innerHTML = (onlineProv === 'kugou') ? '酷狗音乐 · 扫码登录' : '网易云音乐 · 扫码登录';
+  document.getElementById('qrLoginStatus').innerHTML = '正在请求官方登录二维码...';
+  document.getElementById('qrLoginImg').src = '';
+  callNative('startqrlogin?payload=' + encodeURIComponent(JSON.stringify({ prov: onlineProv })));
+}
+function refreshQRCode() {
+  document.getElementById('qrLoginStatus').innerHTML = '正在刷新二维码...';
+  callNative('startqrlogin?payload=' + encodeURIComponent(JSON.stringify({ prov: onlineProv })));
+}
+function closeQRLoginPane() {
+  callNative('stopqrlogin');
+  document.getElementById('qrLoginPane').style.display = 'none';
+  document.getElementById('musicOnlinePane').style.display = 'block';
+}
+window.onLegacyQRCode = function(prov, ok, imgSrc, msg) {
+  var st = document.getElementById('qrLoginStatus');
+  var im = document.getElementById('qrLoginImg');
+  if (ok && imgSrc) {
+    if (im) im.src = imgSrc;
+    if (st) st.innerHTML = msg || '请用手机 App 扫码确认';
   } else {
-    callNative('loginmusic?payload=' + encodeURIComponent(JSON.stringify({ prov: onlineProv })));
+    if (st) st.innerHTML = '<span style="color:#ff9aa5;">' + (msg || '生成失败') + '</span>';
   }
-}
-function sendNeSms() {
-  var ph = (document.getElementById('nePhoneInp').value || '').replace(/\s+/g, '');
-  document.getElementById('neSmsStatus').innerHTML = '正在发送验证码...';
-  callNative('nesendsms?payload=' + encodeURIComponent(JSON.stringify({ phone: ph })));
-}
-function submitNePhoneLogin() {
-  var ph = (document.getElementById('nePhoneInp').value || '').replace(/\s+/g, '');
-  var cd = (document.getElementById('neCodeInp').value || '').replace(/\s+/g, '');
-  document.getElementById('neSmsStatus').innerHTML = '正在登录并同步歌单...';
-  callNative('neloginphone?payload=' + encodeURIComponent(JSON.stringify({ phone: ph, code: cd })));
-}
-window.onLegacySMSResult = function(ok, msg) {
-  var el = document.getElementById('neSmsStatus');
-  if (el) el.innerHTML = '<span style="color:' + (ok ? '#5ee394' : '#ff9aa5') + ';">' + msg + '</span>';
 };
-function logoutMusicAccount() {
-  callNative('logoutmusic?payload=' + encodeURIComponent(JSON.stringify({ prov: onlineProv })));
-}
-function loadNeUserPlaylist(pid) {
-  onlineIsSearchMode = false;
-  onlineSearchPage = 0;
-  document.getElementById('onlineMusicList').innerHTML = '<div style="font-size:11px;color:#ffe291;text-align:center;padding:10px;">正在加载网易云歌单...</div>';
-  callNative('neplaylist?payload=' + encodeURIComponent(JSON.stringify({ q: '' + pid })));
-}
+window.onLegacyQRStatus = function(prov, state, msg) {
+  var st = document.getElementById('qrLoginStatus');
+  if (st) st.innerHTML = '<span style="color:' + (state === 'scanned' ? '#5ee394' : '#ff9aa5') + ';font-weight:bold;">' + msg + '</span>';
+};
 window.onLegacyLoginSynced = function(prov, ok, msg, pls) {
+  if (ok) closeQRLoginPane();
   if (prov === 'kugou') {
     kgLoggedIn = !!ok;
   } else {
@@ -2907,6 +2919,7 @@ function openModal(id) {
   }
 }
 function closeModal(id) {
+  if (id === 'modalMusic') { callNative('stopqrlogin'); var qp=document.getElementById('qrLoginPane'); var op=document.getElementById('musicOnlinePane'); if(qp) qp.style.display='none'; if(op) op.style.display='block'; }
   document.getElementById(id).className = 'modal-mask';
   var anyOpen = document.querySelectorAll('.modal-mask.open').length > 0;
   if (!anyOpen) {

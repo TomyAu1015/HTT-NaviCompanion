@@ -35,6 +35,9 @@
 @property (nonatomic, retain) UIView *loginOverlay;
 @property (nonatomic, retain) UIWebView *loginWebView;
 @property (nonatomic, copy) NSString *loginProvider;
+@property (nonatomic, retain) NSTimer *qrPollTimer;
+@property (nonatomic, copy) NSString *qrActiveKey;
+@property (nonatomic, copy) NSString *qrActiveProv;
 @end
 
 @implementation ViewController
@@ -42,6 +45,10 @@
 - (void)dealloc {
     [self closeLoginOverlay];
     [_loginProvider release];
+    [_qrPollTimer invalidate];
+    [_qrPollTimer release];
+    [_qrActiveKey release];
+    [_qrActiveProv release];
     [self stopP2P];
     [_musicTimer invalidate];
     [_musicTimer release];
@@ -1556,6 +1563,158 @@ static double s_lastFetchedWeatherLon = 0.0;
     }];
 }
 
+
+#pragma mark - Native QR Code Login (NetEase & Kugou)
+
+- (void)stopQRPolling {
+    if (self.qrPollTimer) {
+        [self.qrPollTimer invalidate];
+        self.qrPollTimer = nil;
+    }
+    self.qrActiveKey = nil;
+    self.qrActiveProv = nil;
+}
+
+- (void)startQRLoginForProvider:(NSString *)prov {
+    [self stopQRPolling];
+    self.qrActiveProv = prov ? prov : @"netease";
+    if ([self.qrActiveProv isEqualToString:@"kugou"]) {
+        [self startKugouQRLogin];
+    } else {
+        [self startNeteaseQRLogin];
+    }
+}
+
+- (void)renderQRImageForText:(NSString *)qrText prov:(NSString *)prov statusMsg:(NSString *)msg {
+    NSString *imgUrl = [NSString stringWithFormat:@"http://api.qrserver.com/v1/create-qr-code/?size=180x180&data=%@", [self urlEncodeString:qrText]];
+    NSURLRequest *req = [NSURLRequest requestWithURL:[NSURL URLWithString:imgUrl] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10.0];
+    [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
+        if (!data || err || data.length < 100) {
+            [self evalJS:[NSString stringWithFormat:@"if(window.onLegacyQRCode){window.onLegacyQRCode('%@',false,'','二维码生成失败，请点击刷新重试');}", prov]];
+            return;
+        }
+        NSString *b64 = [data base64EncodedStringWithOptions:0];
+        NSString *dataUri = [NSString stringWithFormat:@"data:image/png;base64,%@", b64];
+        [self evalJS:[NSString stringWithFormat:@"if(window.onLegacyQRCode){window.onLegacyQRCode('%@',true,'%@','%@');}", prov, dataUri, [self escapeJSString:msg]]];
+    }];
+}
+
+- (void)startNeteaseQRLogin {
+    NSURL *u = [NSURL URLWithString:@"http://interface.music.163.com/api/login/qrcode/unikey?type=3"];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:u cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10.0];
+    [req setValue:@"NeteaseMusicDesktop/3.0.18" forHTTPHeaderField:@"User-Agent"];
+    [req setValue:@"http://music.163.com/" forHTTPHeaderField:@"Referer"];
+    [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
+        NSDictionary *obj = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        NSString *unikey = [obj isKindOfClass:[NSDictionary class]] ? [obj objectForKey:@"unikey"] : nil;
+        if (!unikey || unikey.length == 0) {
+            [self evalJS:@"if(window.onLegacyQRCode){window.onLegacyQRCode('netease',false,'','获取网易云二维码失败，请检查网络');}"];
+            return;
+        }
+        self.qrActiveKey = unikey;
+        NSString *qrContent = [NSString stringWithFormat:@"https://music.163.com/login?codekey=%@", unikey];
+        [self renderQRImageForText:qrContent prov:@"netease" statusMsg:@"请使用另一台手机的【网易云音乐 App】扫码确认"];
+        self.qrPollTimer = [NSTimer scheduledTimerWithTimeInterval:2.2 target:self selector:@selector(pollQRStatus) userInfo:nil repeats:YES];
+    }];
+}
+
+- (void)startKugouQRLogin {
+    NSString *uStr = @"https://login-user.kugou.com/v2/qrcode?appid=1014&plat=4&type=1&mid=12345678901234567890123456789012";
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:uStr] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10.0];
+    [req setValue:@"Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X)" forHTTPHeaderField:@"User-Agent"];
+    [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
+        NSDictionary *obj = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        NSDictionary *d = [obj isKindOfClass:[NSDictionary class]] ? [obj objectForKey:@"data"] : nil;
+        NSString *qkey = [d isKindOfClass:[NSDictionary class]] ? [d objectForKey:@"qrcode"] : nil;
+        NSString *qimg = [d isKindOfClass:[NSDictionary class]] ? [d objectForKey:@"qrcode_img"] : nil;
+        if (!qkey || qkey.length == 0) {
+            [self evalJS:@"if(window.onLegacyQRCode){window.onLegacyQRCode('kugou',false,'','获取酷狗二维码失败，请点击刷新重试');}"];
+            return;
+        }
+        self.qrActiveKey = qkey;
+        if ([qimg isKindOfClass:[NSString class]] && qimg.length > 30) {
+            NSString *src = [qimg hasPrefix:@"data:"] ? qimg : [NSString stringWithFormat:@"data:image/png;base64,%@", qimg];
+            [self evalJS:[NSString stringWithFormat:@"if(window.onLegacyQRCode){window.onLegacyQRCode('kugou',true,'%@','请使用手机【酷狗音乐 App】扫一扫确认');}", src]];
+        } else {
+            NSString *qrUrl = [NSString stringWithFormat:@"https://h5.kugou.com/apps/loginQRCode/html/index.html?qrcode=%@", qkey];
+            [self renderQRImageForText:qrUrl prov:@"kugou" statusMsg:@"请使用手机【酷狗音乐 App】扫一扫确认"];
+        }
+        self.qrPollTimer = [NSTimer scheduledTimerWithTimeInterval:2.2 target:self selector:@selector(pollQRStatus) userInfo:nil repeats:YES];
+    }];
+}
+
+- (void)pollQRStatus {
+    if (!self.qrActiveKey || !self.qrActiveProv) return;
+    NSString *key = [[self.qrActiveKey copy] autorelease];
+    NSString *prov = [[self.qrActiveProv copy] autorelease];
+    if ([prov isEqualToString:@"kugou"]) {
+        NSString *uStr = [NSString stringWithFormat:@"https://login-user.kugou.com/v2/get_userinfo_qrcode?appid=1014&plat=4&type=1&qrcode=%@", [self urlEncodeString:key]];
+        NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:uStr] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:8.0];
+        [req setValue:@"Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X)" forHTTPHeaderField:@"User-Agent"];
+        [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
+            if (!self.qrPollTimer || !data) return;
+            NSDictionary *obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            NSDictionary *d = [obj isKindOfClass:[NSDictionary class]] ? [obj objectForKey:@"data"] : nil;
+            NSInteger st = [d isKindOfClass:[NSDictionary class]] ? [[d objectForKey:@"status"] integerValue] : -1;
+            if (st == 0) {
+                [self stopQRPolling];
+                [self evalJS:@"if(window.onLegacyQRStatus){window.onLegacyQRStatus('kugou','expired','二维码已过期，请点击刷新');}"];
+            } else if (st == 2) {
+                [self evalJS:@"if(window.onLegacyQRStatus){window.onLegacyQRStatus('kugou','scanned','已扫码！请在手机酷狗 App 上点击确认登录');}"];
+            } else if (st == 4) {
+                [self stopQRPolling];
+                NSString *tok = [d objectForKey:@"token"] ?: @"";
+                NSString *uid = [d objectForKey:@"userid"] ? [NSString stringWithFormat:@"%@", [d objectForKey:@"userid"]] : @"";
+                NSString *nick = [d objectForKey:@"nickname"] ?: @"酷狗用户";
+                NSString *ck = [NSString stringWithFormat:@"t=%@; KugooID=%@; kg_mid=12345678901234567890123456789012", tok, uid];
+                [[NSUserDefaults standardUserDefaults] setObject:ck forKey:@"htt_kg_cookie"];
+                [[NSUserDefaults standardUserDefaults] setObject:nick forKey:@"htt_kg_nick"];
+                [[NSUserDefaults standardUserDefaults] synchronize];
+                [self evalJS:[NSString stringWithFormat:@"if(window.onLegacyLoginSynced){window.onLegacyLoginSynced('kugou',true,'%@',[]);}", [self escapeJSString:nick]]];
+            }
+        }];
+    } else {
+        NSString *uStr = [NSString stringWithFormat:@"http://interface.music.163.com/api/login/qrcode/client/login?key=%@&type=3", [self urlEncodeString:key]];
+        NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:uStr] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:8.0];
+        [req setValue:@"NeteaseMusicDesktop/3.0.18" forHTTPHeaderField:@"User-Agent"];
+        [req setValue:@"http://music.163.com/" forHTTPHeaderField:@"Referer"];
+        [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
+            if (!self.qrPollTimer || !data) return;
+            NSDictionary *obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            NSInteger code = [obj isKindOfClass:[NSDictionary class]] ? [[obj objectForKey:@"code"] integerValue] : -1;
+            if (code == 800) {
+                [self stopQRPolling];
+                [self evalJS:@"if(window.onLegacyQRStatus){window.onLegacyQRStatus('netease','expired','二维码已过期，请点击刷新');}"];
+            } else if (code == 802) {
+                NSString *nick = [obj objectForKey:@"nickname"] ?: @"";
+                NSString *msg = nick.length > 0 ? [NSString stringWithFormat:@"已扫码(%@)！请在手机网易云上确认", nick] : @"已扫码！请在手机网易云上点击确认";
+                [self evalJS:[NSString stringWithFormat:@"if(window.onLegacyQRStatus){window.onLegacyQRStatus('netease','scanned','%@');}", [self escapeJSString:msg]]];
+            } else if (code == 803) {
+                [self stopQRPolling];
+                NSMutableArray *pairs = [NSMutableArray array];
+                if ([resp isKindOfClass:[NSHTTPURLResponse class]]) {
+                    NSHTTPURLResponse *hr = (NSHTTPURLResponse *)resp;
+                    NSArray *cks = [NSHTTPCookie cookiesWithResponseHeaderFields:[hr allHeaderFields] forURL:resp.URL];
+                    for (NSHTTPCookie *ck in cks) {
+                        [pairs addObject:[NSString stringWithFormat:@"%@=%@", ck.name, ck.value]];
+                    }
+                }
+                NSString *cookieStr = [pairs componentsJoinedByString:@"; "];
+                if (cookieStr.length == 0 && [[obj objectForKey:@"cookie"] isKindOfClass:[NSString class]]) {
+                    cookieStr = [obj objectForKey:@"cookie"];
+                }
+                if (cookieStr.length > 0) {
+                    [[NSUserDefaults standardUserDefaults] setObject:cookieStr forKey:@"htt_ne_cookie"];
+                    [[NSUserDefaults standardUserDefaults] synchronize];
+                    [self fetchNeteaseAccountAndPlaylists:cookieStr];
+                } else {
+                    [self evalJS:@"if(window.onLegacyLoginSynced){window.onLegacyLoginSynced('netease',true,'网易云已登录',[]);}"];
+                }
+            }
+        }];
+    }
+}
+
 #pragma mark - UIWebViewDelegate Bridge
 
 - (void)webViewDidFinishLoad:(UIWebView *)webView {
@@ -1633,6 +1792,11 @@ static double s_lastFetchedWeatherLon = 0.0;
         } else if ([host isEqualToString:@"neloginphone"]) {
             NSDictionary *p = [self parseJSONPayloadFromQuery:query];
             [self loginNeteasePhone:(p ? [p objectForKey:@"phone"] : @"") code:(p ? [p objectForKey:@"code"] : @"")];
+        } else if ([host isEqualToString:@"startqrlogin"]) {
+            NSDictionary *p = [self parseJSONPayloadFromQuery:query];
+            [self startQRLoginForProvider:(p ? [p objectForKey:@"prov"] : @"netease")];
+        } else if ([host isEqualToString:@"stopqrlogin"]) {
+            [self stopQRPolling];
         } else if ([host isEqualToString:@"loginmusic"]) {
             NSDictionary *p = [self parseJSONPayloadFromQuery:query];
             NSString *prov = p ? [p objectForKey:@"prov"] : @"netease";
