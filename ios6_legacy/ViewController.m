@@ -1,6 +1,7 @@
 #import "ViewController.h"
 #import <AudioToolbox/AudioToolbox.h>
 #import <QuartzCore/QuartzCore.h>
+#import <CommonCrypto/CommonDigest.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <math.h>
@@ -1585,15 +1586,74 @@ static double s_lastFetchedWeatherLon = 0.0;
     }
 }
 
+- (NSString *)base64FromData:(NSData *)data {
+    if (!data || data.length == 0) return @"";
+    if ([data respondsToSelector:@selector(base64EncodedStringWithOptions:)]) {
+        return [data base64EncodedStringWithOptions:0];
+    }
+    static const char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const uint8_t *bytes = (const uint8_t *)[data bytes];
+    NSUInteger len = [data length];
+    NSMutableString *out = [NSMutableString stringWithCapacity:((len + 2) / 3) * 4];
+    for (NSUInteger i = 0; i < len; i += 3) {
+        uint32_t b0 = bytes[i];
+        uint32_t b1 = (i + 1 < len) ? bytes[i + 1] : 0;
+        uint32_t b2 = (i + 2 < len) ? bytes[i + 2] : 0;
+        uint32_t triple = (b0 << 16) | (b1 << 8) | b2;
+        [out appendFormat:@"%c%c%c%c",
+            tbl[(triple >> 18) & 0x3F],
+            tbl[(triple >> 12) & 0x3F],
+            (i + 1 < len) ? tbl[(triple >> 6) & 0x3F] : '=',
+            (i + 2 < len) ? tbl[triple & 0x3F] : '='];
+    }
+    return out;
+}
+
+- (NSString *)md5Hex:(NSString *)input {
+    const char *cStr = [input UTF8String];
+    unsigned char digest[CC_MD5_DIGEST_LENGTH];
+    CC_MD5(cStr, (CC_LONG)strlen(cStr), digest);
+    NSMutableString *ms = [NSMutableString stringWithCapacity:CC_MD5_DIGEST_LENGTH * 2];
+    for (int i = 0; i < CC_MD5_DIGEST_LENGTH; i++) {
+        [ms appendFormat:@"%02x", digest[i]];
+    }
+    return ms;
+}
+
+- (NSString *)signedKugouURL:(NSString *)basePath params:(NSDictionary *)params {
+    NSArray *keys = [[params allKeys] sortedArrayUsingSelector:@selector(compare:)];
+    NSMutableString *raw = [NSMutableString stringWithString:@"NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt"];
+    NSMutableArray *qParts = [NSMutableArray array];
+    for (NSString *k in keys) {
+        NSString *v = [NSString stringWithFormat:@"%@", [params objectForKey:k]];
+        [raw appendFormat:@"%@=%@", k, v];
+        [qParts addObject:[NSString stringWithFormat:@"%@=%@", k, [self urlEncodeString:v]]];
+    }
+    [raw appendString:@"NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt"];
+    NSString *sig = [self md5Hex:raw];
+    [qParts addObject:[NSString stringWithFormat:@"signature=%@", sig]];
+    return [NSString stringWithFormat:@"%@?%@", basePath, [qParts componentsJoinedByString:@"&"]];
+}
+
 - (void)renderQRImageForText:(NSString *)qrText prov:(NSString *)prov statusMsg:(NSString *)msg {
     NSString *imgUrl = [NSString stringWithFormat:@"http://api.qrserver.com/v1/create-qr-code/?size=180x180&data=%@", [self urlEncodeString:qrText]];
     NSURLRequest *req = [NSURLRequest requestWithURL:[NSURL URLWithString:imgUrl] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10.0];
     [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
         if (!data || err || data.length < 100) {
-            [self evalJS:[NSString stringWithFormat:@"if(window.onLegacyQRCode){window.onLegacyQRCode('%@',false,'','二维码生成失败，请点击刷新重试');}", prov]];
+            NSString *fbUrl = [NSString stringWithFormat:@"http://quickchart.io/qr?size=180&text=%@", [self urlEncodeString:qrText]];
+            NSURLRequest *req2 = [NSURLRequest requestWithURL:[NSURL URLWithString:fbUrl] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10.0];
+            [NSURLConnection sendAsynchronousRequest:req2 queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *r2, NSData *d2, NSError *e2) {
+                if (!d2 || e2 || d2.length < 100) {
+                    [self evalJS:[NSString stringWithFormat:@"if(window.onLegacyQRCode){window.onLegacyQRCode('%@',false,'','二维码图片生成失败，请点击刷新重试');}", prov]];
+                    return;
+                }
+                NSString *b64 = [self base64FromData:d2];
+                NSString *dataUri = [NSString stringWithFormat:@"data:image/png;base64,%@", b64];
+                [self evalJS:[NSString stringWithFormat:@"if(window.onLegacyQRCode){window.onLegacyQRCode('%@',true,'%@','%@');}", prov, dataUri, [self escapeJSString:msg]]];
+            }];
             return;
         }
-        NSString *b64 = [data base64EncodedStringWithOptions:0];
+        NSString *b64 = [self base64FromData:data];
         NSString *dataUri = [NSString stringWithFormat:@"data:image/png;base64,%@", b64];
         [self evalJS:[NSString stringWithFormat:@"if(window.onLegacyQRCode){window.onLegacyQRCode('%@',true,'%@','%@');}", prov, dataUri, [self escapeJSString:msg]]];
     }];
@@ -1619,10 +1679,21 @@ static double s_lastFetchedWeatherLon = 0.0;
 }
 
 - (void)startKugouQRLogin {
-    NSString *uStr = @"https://login-user.kugou.com/v2/qrcode?appid=1014&plat=4&type=1&mid=12345678901234567890123456789012";
-    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:uStr] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10.0];
-    [req setValue:@"Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X)" forHTTPHeaderField:@"User-Agent"];
-    [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
+    NSString *ts = [NSString stringWithFormat:@"%lld", (long long)([[NSDate date] timeIntervalSince1970] * 1000.0)];
+    NSDictionary *params = @{
+        @"appid": @"1014",
+        @"clienttime": ts,
+        @"clientver": @"8131",
+        @"dfid": @"-",
+        @"mid": @"12345678901234567890123456789012",
+        @"plat": @"4",
+        @"srcappid": @"2919",
+        @"type": @"1",
+        @"uuid": @"12345678901234567890123456789012"
+    };
+    NSString *httpUrl = [self signedKugouURL:@"http://login-user.kugou.com/v2/qrcode" params:params];
+    NSString *httpsUrl = [self signedKugouURL:@"https://login-user.kugou.com/v2/qrcode" params:params];
+    void (^handleResp)(NSData *) = ^(NSData *data) {
         NSDictionary *obj = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
         NSDictionary *d = [obj isKindOfClass:[NSDictionary class]] ? [obj objectForKey:@"data"] : nil;
         NSString *qkey = [d isKindOfClass:[NSDictionary class]] ? [d objectForKey:@"qrcode"] : nil;
@@ -1640,6 +1711,20 @@ static double s_lastFetchedWeatherLon = 0.0;
             [self renderQRImageForText:qrUrl prov:@"kugou" statusMsg:@"请使用手机【酷狗音乐 App】扫一扫确认"];
         }
         self.qrPollTimer = [NSTimer scheduledTimerWithTimeInterval:2.2 target:self selector:@selector(pollQRStatus) userInfo:nil repeats:YES];
+    };
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:httpUrl] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:8.0];
+    [req setValue:@"Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X)" forHTTPHeaderField:@"User-Agent"];
+    [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
+        NSDictionary *obj = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        if ([obj isKindOfClass:[NSDictionary class]] && [[obj objectForKey:@"data"] isKindOfClass:[NSDictionary class]]) {
+            handleResp(data);
+        } else {
+            NSMutableURLRequest *req2 = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:httpsUrl] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:8.0];
+            [req2 setValue:@"Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X)" forHTTPHeaderField:@"User-Agent"];
+            [NSURLConnection sendAsynchronousRequest:req2 queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *r2, NSData *d2, NSError *e2) {
+                handleResp(d2);
+            }];
+        }
     }];
 }
 
@@ -1648,7 +1733,20 @@ static double s_lastFetchedWeatherLon = 0.0;
     NSString *key = [[self.qrActiveKey copy] autorelease];
     NSString *prov = [[self.qrActiveProv copy] autorelease];
     if ([prov isEqualToString:@"kugou"]) {
-        NSString *uStr = [NSString stringWithFormat:@"https://login-user.kugou.com/v2/get_userinfo_qrcode?appid=1014&plat=4&type=1&qrcode=%@", [self urlEncodeString:key]];
+        NSString *ts = [NSString stringWithFormat:@"%lld", (long long)([[NSDate date] timeIntervalSince1970] * 1000.0)];
+        NSDictionary *params = @{
+            @"appid": @"1014",
+            @"clienttime": ts,
+            @"clientver": @"8131",
+            @"dfid": @"-",
+            @"mid": @"12345678901234567890123456789012",
+            @"plat": @"4",
+            @"qrcode": key,
+            @"srcappid": @"2919",
+            @"type": @"1",
+            @"uuid": @"12345678901234567890123456789012"
+        };
+        NSString *uStr = [self signedKugouURL:@"http://login-user.kugou.com/v2/get_userinfo_qrcode" params:params];
         NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:uStr] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:8.0];
         [req setValue:@"Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X)" forHTTPHeaderField:@"User-Agent"];
         [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
