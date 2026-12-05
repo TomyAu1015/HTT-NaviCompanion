@@ -151,29 +151,44 @@ class MainActivity : ComponentActivity() {
             }
             systemLocationListener = listener
             var bestCached: Location? = null
-            val providers = mutableListOf(
-                LocationManager.GPS_PROVIDER,
-                LocationManager.NETWORK_PROVIDER,
-                LocationManager.PASSIVE_PROVIDER
-            )
+            val providers = LinkedHashSet<String>()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                providers.add(0, LocationManager.FUSED_PROVIDER)
-            } else {
-                providers.add("fused")
+                providers.add(LocationManager.FUSED_PROVIDER)
             }
+            providers.add("fused")
+            providers.add(LocationManager.GPS_PROVIDER)
+            providers.add(LocationManager.NETWORK_PROVIDER)
+            providers.add(LocationManager.PASSIVE_PROVIDER)
+            try { providers.addAll(lm.allProviders) } catch (_: Throwable) {}
+
             for (prov in providers) {
                 try {
                     lm.getLastKnownLocation(prov)?.let { loc ->
-                        if (kotlin.math.abs(System.currentTimeMillis() - loc.time) < 86400_000L) {
+                        if (kotlin.math.abs(System.currentTimeMillis() - loc.time) < 7 * 86400_000L) {
                             if (bestCached == null || loc.time > bestCached!!.time) {
                                 bestCached = loc
                             }
                         }
                     }
-                    if (lm.allProviders.contains(prov) && lm.isProviderEnabled(prov)) {
-                        lm.requestLocationUpdates(prov, 1000L, 0.5f, listener, Looper.getMainLooper())
-                    }
+                    try {
+                        lm.requestLocationUpdates(prov, 1000L, 1.0f, listener, Looper.getMainLooper())
+                    } catch (_: Throwable) {}
                 } catch (_: Throwable) {}
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                for (prov in listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)) {
+                    try {
+                        lm.getCurrentLocation(prov, null, mainExecutor) { loc ->
+                            if (loc != null) {
+                                hasReceivedRealLocation = true
+                                val spd = if (loc.hasSpeed()) loc.speed else -1f
+                                HTTNaviApp.instance.audioPlayerManager.updateRealLocation(
+                                    loc.latitude, loc.longitude, spd, loc.bearing, if (loc.hasAccuracy()) loc.accuracy else 25f
+                                )
+                            }
+                        }
+                    } catch (_: Throwable) {}
+                }
             }
             bestCached?.let { loc ->
                 hasReceivedRealLocation = true
@@ -186,38 +201,29 @@ class MainActivity : ComponentActivity() {
             Log.w("MainActivity", "System LocationManager error", t)
         }
 
-        // 3. Indoor / HarmonyOS IP geolocation fallback (domestic accurate IP first; NEVER locks out real GPS/Fused fix!)
+        // 3. Indoor / HarmonyOS domestic IP geolocation fallback (Baidu Cloud IP Geo resolves Fujian/Henan accurately without HK/GZ proxy bias)
         Handler(Looper.getMainLooper()).postDelayed({
             if (!hasReceivedRealLocation) {
                 Thread {
-                    val urls = listOf(
-                        "https://azusa.online/api/ip_location",
-                        "https://ip.useragentinfo.com/json",
-                        "http://ip-api.com/json/?lang=zh-CN"
-                    )
-                    for (u in urls) {
-                        if (hasReceivedRealLocation) break
-                        try {
-                            val conn = (URL(u).openConnection() as HttpURLConnection).apply {
-                                connectTimeout = 4000; readTimeout = 4000
-                                setRequestProperty("User-Agent", "HTT-NaviCompanion-Android/2.15")
+                    try {
+                        val conn = (URL("https://qifu-api.baidubce.com/ip/local/geo/v1/district").openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 4500; readTimeout = 4500
+                            setRequestProperty("User-Agent", "HTT-NaviCompanion-Android/2.15.1")
+                        }
+                        val root = JSONObject(conn.inputStream.bufferedReader().readText())
+                        val data = root.optJSONObject("data")
+                        val la = data?.optString("lat")?.toDoubleOrNull() ?: Double.NaN
+                        val lo = data?.optString("lng")?.toDoubleOrNull() ?: Double.NaN
+                        if (!la.isNaN() && !lo.isNaN() && !hasReceivedRealLocation) {
+                            Handler(Looper.getMainLooper()).post {
+                                HTTNaviApp.instance.audioPlayerManager.updateRealLocation(la, lo, -1f, 0f, 2500f)
                             }
-                            val raw = conn.inputStream.bufferedReader().readText()
-                            val obj = JSONObject(raw)
-                            val la = obj.optDouble("latitude", obj.optDouble("lat", Double.NaN))
-                            val lo = obj.optDouble("longitude", obj.optDouble("lon", Double.NaN))
-                            if (!la.isNaN() && !lo.isNaN() && !hasReceivedRealLocation) {
-                                // Do NOT set hasReceivedRealLocation = true so real GPS/Network/Fused fix immediately overrides coarse IP!
-                                Handler(Looper.getMainLooper()).post {
-                                    HTTNaviApp.instance.audioPlayerManager.updateRealLocation(la, lo, -1f, 0f, 2000f)
-                                }
-                                break
-                            }
-                        } catch (_: Throwable) {}
-                    }
+                            return@Thread
+                        }
+                    } catch (_: Throwable) {}
                 }.start()
             }
-        }, 4000L)
+        }, 4500L)
     }
 
     override fun onStart() {

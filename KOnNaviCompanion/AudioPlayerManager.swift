@@ -3543,8 +3543,19 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             MKDirections(request: tReq).calculate { [weak self] resp, _ in
                 guard let self = self, let routes = resp?.routes, !routes.isEmpty else {
                     DispatchQueue.main.async {
-                        var noBusWalk = directWalkPlan
-                        noBusWalk.warningNotice = "💡 該短途（\(String(format: "%.1f", Double(directMeters)/1000.0)) 公里）暫無直達公交線路，建議直接步行(\(walkMins)分)或騎行(\(bikeMins)分)"
+                        let noBusWalk = TransitPlanOption(
+                            title: directWalkPlan.title,
+                            badge: directWalkPlan.badge,
+                            totalMinutes: directWalkPlan.totalMinutes,
+                            totalStations: directWalkPlan.totalStations,
+                            transferCount: directWalkPlan.transferCount,
+                            walkMeters: directWalkPlan.walkMeters,
+                            priceYuan: directWalkPlan.priceYuan,
+                            startExitDesc: directWalkPlan.startExitDesc,
+                            warningNotice: "💡 該短途（\(String(format: "%.1f", Double(directMeters)/1000.0)) 公里）暫無直達公交線路，建議直接步行(\(walkMins)分)或騎行(\(bikeMins)分)",
+                            realtimeArrivalText: directWalkPlan.realtimeArrivalText,
+                            steps: directWalkPlan.steps
+                        )
                         self.rawTransitPlans = [noBusWalk]
                         self.applyTransitFiltersAndSort()
                     }

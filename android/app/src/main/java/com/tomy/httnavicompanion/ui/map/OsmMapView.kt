@@ -361,12 +361,15 @@ fun OsmMapView(
             }
             if (trackingUser) {
                 val prev = lastAnimatedCoord[0]
-                val moved = prev == null || CoordinateConverter.distanceMeters(prev, dispUser) >= 2.5
-                if (moved && (prev == null || nowMs - lastCameraAnimMs[0] >= 550L)) {
+                val isMoving = manager.currentSpeedKmh.value >= 4 || manager.isDemoSimulating.value
+                val minMoveMeters = if (isMoving) 3.0 else 12.0
+                val minIntervalMs = if (isMoving) 700L else 1500L
+                val moved = prev == null || CoordinateConverter.distanceMeters(prev, dispUser) >= minMoveMeters
+                if (moved && (prev == null || nowMs - lastCameraAnimMs[0] >= minIntervalMs)) {
                     lastAnimatedCoord[0] = dispUser
                     lastCameraAnimMs[0] = nowMs
                     val targetZoom = userZoomOverride[0]
-                    mapView.controller.animateTo(userGeo, targetZoom, 480L)
+                    mapView.controller.animateTo(userGeo, targetZoom, 380L)
                     needsRedraw = true
                 }
             }

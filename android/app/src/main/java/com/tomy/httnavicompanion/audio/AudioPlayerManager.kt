@@ -385,7 +385,12 @@ class AudioPlayerManager(
     val drivingAvoidOptions: StateFlow<Set<DrivingAvoidanceOption>> = _drivingAvoidOptions
 
     // Speed, Real GPS Location & Telemetry (Defaults to Hong Kong / Shenzhen Bay)
-    private val _userCoordinate = MutableStateFlow(LatLng(22.3193, 114.1694))
+    private val _userCoordinate = MutableStateFlow(
+        LatLng(
+            cockpitPrefs.getFloat("last_real_lat", 22.3193f).toDouble(),
+            cockpitPrefs.getFloat("last_real_lon", 114.1694f).toDouble()
+        )
+    )
     val userCoordinate: StateFlow<LatLng> = _userCoordinate
 
     private val _mapTrackingUser = MutableStateFlow(true)
@@ -805,12 +810,21 @@ class AudioPlayerManager(
 
     fun updateRealLocation(lat: Double, lon: Double, speedMps: Float, bearingDeg: Float, accuracyMeters: Float = 15f) {
         val nowMs = System.currentTimeMillis()
-        if (accuracyMeters > 65f && (nowMs - lastGpsFixMillis) < 4000L && lastGpsAccuracyMeters <= 35f) {
-            return // Ignore coarse cell/network fix when a fresh high-accuracy GPS fix is active
+        if (accuracyMeters > 30f && (nowMs - lastGpsFixMillis) < 12000L && lastGpsAccuracyMeters <= 25f) {
+            return // Ignore coarse network/IP fix when a fresh high-accuracy GPS/Fused fix is active
+        }
+        if (accuracyMeters > 1000f && lastRealLoc != null && lastGpsAccuracyMeters <= 500f) {
+            return // Never let coarse IP overwrite an existing real GPS/Network fix
         }
         if (accuracyMeters in 0.1f..35f) {
             lastGpsFixMillis = nowMs
             lastGpsAccuracyMeters = accuracyMeters
+        }
+        if (accuracyMeters in 0.1f..300f) {
+            cockpitPrefs.edit()
+                .putFloat("last_real_lat", lat.toFloat())
+                .putFloat("last_real_lon", lon.toFloat())
+                .apply()
         }
         val newCoord = LatLng(lat, lon)
         if (!_isDemoSimulating.value) {
@@ -923,14 +937,15 @@ class AudioPlayerManager(
         }
 
         val offLimit = when (_travelMode.value) {
-            NavigationTravelMode.WALKING -> 22.0
-            NavigationTravelMode.EBIKE -> 26.0
-            else -> 30.0
+            NavigationTravelMode.WALKING -> 42.0
+            NavigationTravelMode.EBIKE -> 48.0
+            else -> 58.0
         }
-        if (minSegDist > offLimit && !_isRoutePreviewing.value && !isRecalculatingRoute) {
-            offRouteStrikeCount += if (minSegDist > 42.0) 2 else 1
+        val isActuallyMoving = (_currentSpeedKmh.value >= 4) || _isDemoSimulating.value || (minSegDist > 90.0)
+        if (minSegDist > offLimit && isActuallyMoving && !_isRoutePreviewing.value && !isRecalculatingRoute) {
+            offRouteStrikeCount += 1
             val now = System.currentTimeMillis()
-            if (offRouteStrikeCount >= 2 && dest != null && now - lastRerouteMillis > 3500L) {
+            if (offRouteStrikeCount >= 4 && dest != null && now - lastRerouteMillis > 12000L) {
                 offRouteStrikeCount = 0
                 lastRerouteMillis = now
                 playVoice(id = activeBaseId() + 43, customQuote = "🔄 你已偏离路线，正在为您重新规划路线...", clearQueue = true)
@@ -1070,6 +1085,7 @@ class AudioPlayerManager(
         _tappedCoord.value = null
         _destinationName.value = destName
         _destinationCoord.value = destCoord
+        _isRoutePreviewing.value = !isReroute
         _hasActiveNavigation.value = true
         _showMapMode.value = true
         _isMapEnlarged.value = true
