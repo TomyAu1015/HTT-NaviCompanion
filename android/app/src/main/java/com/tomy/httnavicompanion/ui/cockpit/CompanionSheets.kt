@@ -452,6 +452,8 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                                                             musicMgr.saveNeteaseLogin(ck)
                                                             showAuthSyncType = null
                                                         }
+                                                    } else if (authMode == "kg" && u.contains("kugou.com")) {
+                                                        view?.evaluateJavascript("setTimeout(function(){var els=document.querySelectorAll('a,button,span,div');for(var i=0;i<els.length;i++){var t=(els[i].innerText||'').trim();if(t==='登录'||t==='立即登录'){els[i].click();break;}}},600);", null)
                                                     } else if (authMode == "yt" && u.contains("music.youtube.com")) {
                                                         val ck = CookieManager.getInstance().getCookie("https://music.youtube.com") ?: ""
                                                         val sap = Regex("(?:__Secure-3PAPISID|SAPISID)=([^;]+)").find(ck)?.groupValues?.get(1) ?: ""
@@ -465,7 +467,7 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                                             loadUrl(
                                                 when (authMode) {
                                                     "ne" -> "https://music.163.com/#/login"
-                                                    "kg" -> "https://m.kugou.com/vip/v2/vippage.html"
+                                                    "kg" -> "https://m.kugou.com/"
                                                     else -> "https://music.youtube.com/"
                                                 }
                                             )

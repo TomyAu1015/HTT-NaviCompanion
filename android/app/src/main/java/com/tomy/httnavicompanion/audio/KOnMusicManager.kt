@@ -550,15 +550,27 @@ class KOnMusicManager(private val context: Context) {
         }
         val ytId = song.youtubeVideoId
         if (!ytId.isNullOrBlank()) {
-            val cached = ytStreamCache[ytId]
-            if (cached != null && cached.expiresAtMs > System.currentTimeMillis()) {
-                playRemoteStreamUrl(cached.url, song, mySeq, cached.headers)
+            val localFile = File(context.cacheDir, "yt_$ytId.m4a")
+            if (localFile.exists() && localFile.length() > 32_768L) {
+                playLocalAudioFile(localFile, song, mySeq)
                 prefetchNextYouTubeStreams(song)
                 return
             }
-            _libraryStatusMessage.value = "正在直连解析 YT 音频流：${song.title}..."
+            _libraryStatusMessage.value = "正在高速拉取 YT 音频：${song.title}..."
             kotlin.concurrent.thread(isDaemon = true) {
-                val resolved = resolveYouTubeStreamUrl(ytId)
+                val resolved = ytStreamCache[ytId]?.takeIf { it.expiresAtMs > System.currentTimeMillis() }?.let { it.url to it.headers }
+                    ?: resolveYouTubeStreamUrl(ytId)
+                if (resolved != null && !resolved.first.contains(".m3u8")) {
+                    val downloaded = downloadYouTubeToCache(ytId, resolved.first, resolved.second)
+                    if (downloaded != null) {
+                        mainHandler.post {
+                            if (mySeq != playSeq) return@post
+                            playLocalAudioFile(downloaded, song, mySeq)
+                            prefetchNextYouTubeStreams(song)
+                        }
+                        return@thread
+                    }
+                }
                 mainHandler.post {
                     if (mySeq != playSeq) return@post
                     if (resolved != null) {
@@ -769,6 +781,60 @@ class KOnMusicManager(private val context: Context) {
             } else item
         }
         _libraryStatusMessage.value = "🗑️ 已删除缓存: ${song.title}"
+    }
+
+    private fun downloadYouTubeToCache(videoId: String, url: String, headers: Map<String, String>): File? {
+        return try {
+            val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                connectTimeout = 10000; readTimeout = 15000
+                headers.forEach { (k, v) -> setRequestProperty(k, v) }
+            }
+            val len = conn.contentLengthLong
+            if (len > 18_000_000L) return null
+            val dest = File(context.cacheDir, "yt_$videoId.m4a")
+            val tmp = File(context.cacheDir, "yt_$videoId.tmp")
+            conn.inputStream.use { inp -> FileOutputStream(tmp).use { out -> inp.copyTo(out) } }
+            if (tmp.length() > 32_768L) {
+                if (dest.exists()) dest.delete()
+                tmp.renameTo(dest)
+                dest
+            } else {
+                tmp.delete()
+                null
+            }
+        } catch (_: Exception) { null }
+    }
+
+    private fun playLocalAudioFile(file: File, song: KOnSongItem, mySeq: Long) {
+        try {
+            try { mediaPlayer?.stop() } catch (_: Exception) {}
+            mediaPlayer?.release()
+            mediaPlayer = null
+            mediaPlayer = MediaPlayer().apply {
+                setDataSource(file.absolutePath)
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                val v = if (isDucked) 0.16f else baseVolume
+                setVolume(v, v)
+                setOnCompletionListener {
+                    if (mySeq != playSeq) return@setOnCompletionListener
+                    if (_playMode.value == MusicPlayMode.LOOP_SINGLE) playSong(song) else nextTrack()
+                }
+                prepare()
+                start()
+            }
+            _isPlaying.value = true
+            _durationSec.value = maxOf(1, (mediaPlayer?.duration ?: 0) / 1000)
+            _libraryStatusMessage.value = "正在播放: ${song.title}"
+            startProgressTimer()
+        } catch (e: Exception) {
+            _isPlaying.value = false
+            _libraryStatusMessage.value = "⚠️ 播放失败: ${song.title}"
+        }
     }
 
     private fun playRemoteStreamUrl(url: String, song: KOnSongItem, mySeq: Long, headers: Map<String, String>? = null) {
@@ -1281,6 +1347,14 @@ class KOnMusicManager(private val context: Context) {
                     if (vd.isNotBlank()) ytVisitorData = vd
                 }
                 val merged = extractYouTubeTracks(root, listId != null).toMutableList()
+                if (merged.isNotEmpty()) {
+                    mainHandler.post {
+                        val kept = _playlist.value.filter { it.category != MusicCategoryFilter.YOUTUBE }
+                        _playlist.value = kept + merged
+                        saveCachedTracks(MusicCategoryFilter.YOUTUBE)
+                        _libraryStatusMessage.value = "✅ 已加载 ${merged.size} 首 YT Music 歌曲，点击即播"
+                    }
+                }
                 val seenIds = merged.mapNotNull { it.youtubeVideoId }.toHashSet()
                 var nextTok = if (merged.size < 50) extractContinuationToken(root) else null
                 var pagesLeft = 2
@@ -1347,9 +1421,13 @@ class KOnMusicManager(private val context: Context) {
         if (idx < 0 || ytList.isEmpty()) return
         for (offset in 1..2) {
             val vid = ytList[(idx + offset) % ytList.size].youtubeVideoId ?: continue
-            val c = ytStreamCache[vid]
-            if (c == null || c.expiresAtMs <= System.currentTimeMillis()) {
-                kotlin.concurrent.thread(isDaemon = true) { resolveYouTubeStreamUrl(vid) }
+            val f = File(context.cacheDir, "yt_$vid.m4a")
+            if (f.exists() && f.length() > 32_768L) continue
+            kotlin.concurrent.thread(isDaemon = true) {
+                val res = resolveYouTubeStreamUrl(vid)
+                if (offset == 1 && res != null && !res.first.contains(".m3u8")) {
+                    downloadYouTubeToCache(vid, res.first, res.second)
+                }
             }
         }
     }
@@ -1430,20 +1508,31 @@ class KOnMusicManager(private val context: Context) {
         kotlin.concurrent.thread(isDaemon = true) {
             try {
                 val enc = java.net.URLEncoder.encode(kw, "UTF-8")
-                val conn = (java.net.URL("http://mobilesearch.kugou.com/api/v3/search/song?format=json&keyword=$enc&page=1&pagesize=50&showtype=1").openConnection() as java.net.HttpURLConnection).apply {
-                    connectTimeout = 10000; readTimeout = 10000
-                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")
+                val urls = listOf(
+                    "http://mobilesearch.kugou.com/api/v3/search/song?format=json&keyword=$enc&page=1&pagesize=50&showtype=1",
+                    "http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword=$enc&page=1&pagesize=50&showtype=1",
+                    "http://songsearch.kugou.com/song_search_v2?keyword=$enc&page=1&pagesize=50&platform=WebFilter"
+                )
+                var info: org.json.JSONArray? = null
+                for (u in urls) {
+                    try {
+                        val conn = (java.net.URL(u).openConnection() as java.net.HttpURLConnection).apply {
+                            connectTimeout = 8000; readTimeout = 8000
+                            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")
+                        }
+                        val d = org.json.JSONObject(conn.inputStream.bufferedReader().readText()).optJSONObject("data")
+                        val arr = d?.optJSONArray("info") ?: d?.optJSONArray("lists")
+                        if (arr != null && arr.length() > 0) { info = arr; break }
+                    } catch (_: Exception) {}
                 }
-                val root = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
-                val info = root.optJSONObject("data")?.optJSONArray("info")
                 val added = mutableListOf<KOnSongItem>()
                 if (info != null) {
                     for (i in 0 until minOf(info.length(), 60)) {
                         val obj = info.getJSONObject(i)
-                        val hash = obj.optString("hash", "").ifBlank { obj.optString("320hash", "") }
+                        val hash = obj.optString("hash", "").ifBlank { obj.optString("FileHash", "").ifBlank { obj.optString("320hash", "") } }
                         if (hash.isBlank()) continue
-                        val title = obj.optString("songname", "Unknown")
-                        val singer = obj.optString("singername", "酷狗音乐")
+                        val title = obj.optString("songname", "").ifBlank { obj.optString("SongName", "Unknown") }.replace("<em>", "").replace("</em>", "")
+                        val singer = obj.optString("singername", "").ifBlank { obj.optString("SingerName", "酷狗音乐") }.replace("<em>", "").replace("</em>", "")
                         val album = obj.optString("album_name", "酷狗搜索").ifBlank { "酷狗搜索" }
                         val albumId = obj.optString("album_id", "")
                         val dur = maxOf(10, obj.optInt("duration", 210))
