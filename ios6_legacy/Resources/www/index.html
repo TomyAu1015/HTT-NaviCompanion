@@ -257,11 +257,11 @@ body {
   display: none;
   position: fixed;
   top: 0; left: 0; right: 0; bottom: 0;
-  background: rgba(8,10,12,0.88);
-  z-index: 99;
+  background: #100f0d;
+  z-index: 9999;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding: 8px;
+  padding: 6px;
 }
 .modal-mask.open { display: block; }
 .modal-box {
@@ -333,7 +333,7 @@ body {
   border-radius: 8px; background: rgba(255,255,255,0.06);
   font-size: 12px;
 }
-.song-row.active { background: rgba(218,170,62,0.24); border: 1px solid rgba(218,170,62,0.55); }
+.song-row.active { background: rgba(186,38,68,0.34); border: 1px solid #fad048; color: #ffe5a3; font-weight: bold; }
 .song-tag {
   display: inline-block; font-size: 9px; padding: 1px 5px;
   border-radius: 5px; margin-right: 5px; background: #2d5a42; color: #a8f0c6;
@@ -678,7 +678,7 @@ body {
       </tr>
     </table>
     <div class="weather-strip" onclick="playTap();openWeatherDetailModal()">
-      <div class="weather-text" id="weatherQuote">🌤️ 定位天气获取中 · 点击查看今日天气详情</div>
+      <div class="weather-text" id="weatherQuote">定位天气获取中 · 点击查看今日天气详情</div>
       <div class="weather-btn">
         <span class="act-btn gray" style="padding:3px 7px;font-size:10px;">详情 ▾</span>
       </div>
@@ -784,12 +784,21 @@ body {
 <div class="modal-mask" id="modalMusic">
   <div class="modal-box">
     <div class="modal-hdr">
-      <div class="modal-title"><svg class="ico" viewBox="0 0 24 24"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></svg><span data-i18n="m_title">放课后点唱机 · 音乐库</span></div>
-      <div class="modal-right"><span class="close-btn" onclick="playTap();closeModal('modalMusic')" data-i18n="btn_close">关闭</span></div>
+      <div class="modal-title"><svg class="ico" viewBox="0 0 24 24"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></svg><span>放课后茶会 · 轻音音乐馆</span></div>
+      <div class="modal-right"><span class="close-btn" onclick="playTap();closeModal('modalMusic')">关闭</span></div>
     </div>
 
-    <div class="music-now">
-      <div id="musicTitle" style="font-size:12px;font-weight:bold;color:#ffe5a3;">未在播放</div>
+    <!-- 1:1 现代版同款：顶部正在播放信息卡 -->
+    <div class="music-now" style="border:1px solid rgba(250,208,72,0.45);background:rgba(40,22,26,0.92);">
+      <div style="display:table;width:100%;margin-bottom:4px;">
+        <div style="display:table-cell;vertical-align:middle;">
+          <div id="musicTitle" style="font-size:13px;font-weight:bold;color:#fad048;line-height:1.25;">未在播放</div>
+          <div id="musicArtistLine" style="font-size:10px;color:#d6ccb8;margin-top:2px;">点击下方曲目即可播放</div>
+        </div>
+        <div style="display:table-cell;width:64px;text-align:right;vertical-align:middle;">
+          <span id="musicStateBadge" style="display:inline-block;padding:2px 6px;border-radius:8px;font-size:9px;font-weight:bold;background:rgba(255,255,255,0.12);color:#b8ae9c;">待机</span>
+        </div>
+      </div>
       <div class="music-bar-bg" id="musicBarWrap" onclick="seekMusicClick(event)">
         <div class="music-bar-fg" id="musicBarFg"></div>
       </div>
@@ -813,58 +822,51 @@ body {
       </div>
     </div>
 
-        <!-- 本地曲库 / 在线歌单(VPS白名单) 切换 -->
-    <table style="width:100%;border-collapse:separate;border-spacing:4px 0;margin:0 -4px 7px -4px;table-layout:fixed;">
+    <!-- 1:1 现代版同款四分类标签：内置 / YT / 网易云 / 酷狗（已移除本地导入） -->
+    <table style="width:100%;border-collapse:separate;border-spacing:3px 0;margin:0 -3px 6px -3px;table-layout:fixed;">
       <tr>
-        <td class="act-btn" id="mTabLocal" style="font-size:11px;padding:6px 2px;" onclick="playTap();switchMusicTab('local')">本地 / 导入曲库</td>
-        <td class="act-btn gray" id="mTabOnline" style="font-size:11px;padding:6px 2px;" onclick="playTap();switchMusicTab('online')">在线歌单 (VPS白名单)</td>
+        <td class="act-btn" id="mTabLocal" style="font-size:10px;padding:5px 2px;" onclick="playTap();switchMusicTab('local')">内置曲库</td>
+        <td class="act-btn gray" id="mProvYT" style="font-size:10px;padding:5px 2px;" onclick="playTap();switchMusicTab('online');setOnlineProv('yt')">YT Music</td>
+        <td class="act-btn gray" id="mProvNE" style="font-size:10px;padding:5px 2px;" onclick="playTap();switchMusicTab('online');setOnlineProv('netease')">网易云</td>
+        <td class="act-btn gray" id="mProvKG" style="font-size:10px;padding:5px 2px;" onclick="playTap();switchMusicTab('online');setOnlineProv('kugou')">酷狗</td>
       </tr>
     </table>
 
     <div id="musicOnlinePane" style="display:none;">
+      <!-- YT 白名单条 -->
       <div id="musicAuthWrap">
-        <div id="musicAuthBar" style="background:rgba(250,208,72,0.14);border:1px solid rgba(250,208,72,0.4);border-radius:9px;padding:7px;font-size:10px;color:#ffe291;margin-bottom:6px;">
+        <div id="musicAuthBar" style="background:rgba(250,208,72,0.14);border:1px solid rgba(250,208,72,0.4);border-radius:8px;padding:6px;font-size:10px;color:#ffe291;margin-bottom:5px;">
           正在检查 QQ 怀旧版音乐白名单状态...
         </div>
-        <div style="margin-bottom:6px;">
+        <div style="margin-bottom:5px;">
           <span class="act-btn blue" style="font-size:10px;padding:4px 8px;margin-right:4px;" onclick="playTap();callNative('musicauthcheck')">刷新授权</span>
           <span class="act-btn gold" style="font-size:10px;padding:4px 8px;" onclick="playTap();openQQBindModal()">绑定 / 切换 QQ</span>
         </div>
       </div>
-      <table style="width:100%;border-collapse:separate;border-spacing:4px 0;margin:0 -4px 6px -4px;table-layout:fixed;">
-        <tr>
-          <td class="act-btn" id="mProvYT" style="font-size:10px;padding:5px 2px;" onclick="playTap();setOnlineProv('yt')">YT Music (VPS)</td>
-          <td class="act-btn gray" id="mProvNE" style="font-size:10px;padding:5px 2px;" onclick="playTap();setOnlineProv('netease')">网易云 (直连)</td>
-          <td class="act-btn gray" id="mProvKG" style="font-size:10px;padding:5px 2px;" onclick="playTap();setOnlineProv('kugou')">酷狗 (直连)</td>
-        </tr>
-      </table>
+
+      <!-- 网易云 / 酷狗 登录条（1:1 对齐现代版） -->
+      <div id="musicLoginWrap" style="display:none;margin-bottom:5px;">
+        <div style="display:table;width:100%;background:rgba(255,255,255,0.06);border-radius:8px;padding:5px 7px;">
+          <div id="musicLoginStatus" style="display:table-cell;font-size:10px;color:#d6ccb8;vertical-align:middle;">未登录账号</div>
+          <div style="display:table-cell;text-align:right;vertical-align:middle;white-space:nowrap;">
+            <span class="act-btn blue" id="btnMusicLogin" style="font-size:10px;padding:4px 8px;" onclick="playTap();openMusicLogin()">登录</span>
+            <span class="act-btn gray" id="btnMusicLogout" style="display:none;font-size:10px;padding:4px 8px;margin-left:4px;" onclick="playTap();logoutMusicAccount()">退出</span>
+          </div>
+        </div>
+        <div id="neUserPlaylistsBar" style="display:none;overflow-x:auto;white-space:nowrap;padding:5px 0 2px 0;"></div>
+      </div>
+
       <table style="width:100%;border-collapse:collapse;margin-bottom:6px;">
         <tr>
-          <td><input class="inp" id="onlineMusicQuery" placeholder="粘贴 YouTube Music 歌单链接或输入歌名"></td>
-          <td style="width:62px;padding-left:5px;"><span class="act-btn green" style="width:100%;padding:7px 4px;font-size:11px;" onclick="playTap();fetchOnlineMusic()">拉取</span></td>
+          <td><input class="inp" id="onlineMusicQuery" placeholder="搜歌名 / 歌手 或 歌单链接"></td>
+          <td style="width:56px;padding-left:5px;"><span class="act-btn green" style="width:100%;padding:7px 4px;font-size:11px;" onclick="playTap();fetchOnlineMusic()">搜索</span></td>
         </tr>
       </table>
-      <div id="onlineMusicList" style="max-height:175px;overflow-y:auto;"></div>
+      <div id="onlineMusicList" style="max-height:215px;overflow-y:auto;-webkit-overflow-scrolling:touch;"></div>
     </div>
 
     <div id="musicLocalPane">
-    <!-- 现代版同款：音乐导入区 -->
-    <div style="background:rgba(255,255,255,0.06);border-radius:10px;padding:8px;margin-bottom:8px;">
-      <div style="font-size:11px;font-weight:bold;color:#ffd87a;margin-bottom:6px;" data-i18n="m_import_hdr">导入本地 / 系统音乐（与现代端一致）</div>
-      <div style="margin-bottom:6px;">
-        <span class="act-btn blue" style="margin-right:4px;font-size:11px;padding:5px 9px;" onclick="playTap();callNative('pickipodmusic')" data-i18n="m_pick_ipod">从本机音乐库导入</span>
-        <span class="act-btn green" style="font-size:11px;padding:5px 9px;" onclick="playTap();callNative('refreshmusic')" data-i18n="m_scan_dir">刷新本地目录</span>
-      </div>
-      <table style="width:100%;border-collapse:collapse;">
-        <tr>
-          <td><input class="inp" id="musicUrlInp" placeholder="粘贴 MP3/M4A 链接 (http://...)"></td>
-          <td style="width:66px;padding-left:5px;"><span class="act-btn gold" style="width:100%;padding:7px 4px;font-size:11px;" onclick="playTap();importMusicUrl()" data-i18n="m_url_btn">导入</span></td>
-        </tr>
-      </table>
-      <div id="musicImportHint" style="font-size:10px;color:#b9c4cf;margin-top:4px;" data-i18n="m_import_tip">支持 iTunes 文件共享 / Filza 放入 Documents/Music 文件夹，或直接从系统音乐库导出。</div>
-    </div>
-
-    <div id="songList" style="max-height:190px;overflow-y:auto;"></div>
+      <div id="songList" style="max-height:245px;overflow-y:auto;-webkit-overflow-scrolling:touch;"></div>
     </div>
   </div>
 </div>
@@ -1742,19 +1744,28 @@ function toggleCruise() {
   }
 }
 
+function svgWeatherIcon(kind, sz) {
+  var s = sz || 16;
+  if (kind === 'sun') return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" style="vertical-align:middle;"><circle cx="12" cy="12" r="5" fill="#fad048"/><path d="M12 1v3M12 20v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M1 12h3M20 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" stroke="#fad048" stroke-width="2" stroke-linecap="round"/></svg>';
+  if (kind === 'rain') return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" style="vertical-align:middle;"><path d="M6 15h11a4 4 0 0 0 .5-7.9A5.5 5.5 0 0 0 7 8a4 4 0 0 0-1 7z" fill="#93c5fd"/><path d="M8 18l-1 3M12 18l-1 3M16 18l-1 3" stroke="#60a5fa" stroke-width="2" stroke-linecap="round"/></svg>';
+  if (kind === 'thunder') return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" style="vertical-align:middle;"><path d="M6 14h11a4 4 0 0 0 .5-7.9A5.5 5.5 0 0 0 7 7a4 4 0 0 0-1 7z" fill="#94a3b8"/><path d="M13 13l-3 5h3l-1 4 4-6h-3z" fill="#fad048"/></svg>';
+  if (kind === 'fog') return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" style="vertical-align:middle;"><path d="M4 9h16M3 13h18M5 17h14" stroke="#cbd5e1" stroke-width="2.2" stroke-linecap="round"/></svg>';
+  if (kind === 'snow') return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" style="vertical-align:middle;"><path d="M12 3v18M4.5 7.5l15 9M19.5 7.5l-15 9" stroke="#e0f2fe" stroke-width="2" stroke-linecap="round"/></svg>';
+  return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" style="vertical-align:middle;"><path d="M6 17h11a4 4 0 0 0 .5-7.9A5.5 5.5 0 0 0 7 10a4 4 0 0 0-1 7z" fill="#e2e8f0"/></svg>';
+}
 function mapWmoCode(c) {
-  if (c === 0) return { e: '☀️', l: '晴朗', r: false };
-  if (c === 1) return { e: '🌤️', l: '晴间少云', r: false };
-  if (c === 2) return { e: '⛅', l: '多云', r: false };
-  if (c === 3) return { e: '☁️', l: '阴天', r: false };
-  if (c === 45 || c === 48) return { e: '🌫️', l: '有雾', r: false };
-  if (c >= 51 && c <= 57) return { e: '🌦️', l: '毛毛雨', r: true };
-  if (c === 61 || c === 63 || c === 66) return { e: '🌧️', l: '小雨', r: true };
-  if (c === 65 || c === 67) return { e: '🌧️', l: '大雨', r: true };
-  if ((c >= 71 && c <= 77) || c === 85 || c === 86) return { e: '❄️', l: '降雪', r: true };
-  if (c >= 80 && c <= 82) return { e: '🌦️', l: '阵雨', r: true };
-  if (c >= 95) return { e: '⛈️', l: '雷阵雨', r: true };
-  return { e: '🌤️', l: '多云', r: false };
+  if (c === 0) return { k: 'sun', l: '晴朗', r: false };
+  if (c === 1) return { k: 'sun', l: '晴间少云', r: false };
+  if (c === 2) return { k: 'cloud', l: '多云', r: false };
+  if (c === 3) return { k: 'cloud', l: '阴天', r: false };
+  if (c === 45 || c === 48) return { k: 'fog', l: '有雾', r: false };
+  if (c >= 51 && c <= 57) return { k: 'rain', l: '毛毛雨', r: true };
+  if (c === 61 || c === 63 || c === 66) return { k: 'rain', l: '小雨', r: true };
+  if (c === 65 || c === 67) return { k: 'rain', l: '大雨', r: true };
+  if ((c >= 71 && c <= 77) || c === 85 || c === 86) return { k: 'snow', l: '降雪', r: true };
+  if (c >= 80 && c <= 82) return { k: 'rain', l: '阵雨', r: true };
+  if (c >= 95) return { k: 'thunder', l: '雷阵雨', r: true };
+  return { k: 'cloud', l: '多云', r: false };
 }
 window.onNativeWeather = function(o) {
   if (!o || !o.current) return;
@@ -1765,8 +1776,8 @@ window.onNativeWeather = function(o) {
   var wind = Math.round(cur.wind_speed_10m || 0);
   var m = mapWmoCode(cur.weather_code || 0);
   var tip = m.r ? '唯：下雨天记得带伞、减速慢行哦！' : (t <= 14 ? '澪：气温偏低，记得多穿件外套呀！' : (t >= 28 ? '律：热起来了！提前开空调补水哦～' : '紬：天气超棒，一起放学后兜风吧！'));
-  document.getElementById('weatherQuote').innerHTML = m.e + ' ' + m.l + ' ' + t + '°C · ' + tip;
-  document.getElementById('wdEmoji').innerHTML = m.e;
+  document.getElementById('weatherQuote').innerHTML = svgWeatherIcon(m.k, 14) + ' <b>' + m.l + ' ' + t + '°C</b> · ' + tip;
+  document.getElementById('wdIconSvg').innerHTML = svgWeatherIcon(m.k, 28);
   document.getElementById('wdTemp').innerHTML = t + '°C';
   var hiLo = '';
   var pp = '--';
@@ -1782,8 +1793,8 @@ window.onNativeWeather = function(o) {
   }
   document.getElementById('wdCond').innerHTML = m.l + hiLo;
   document.getElementById('wdFeels').innerHTML = '体感 ' + appT + '°C';
-  document.getElementById('wdTip').innerHTML = '🎀 ' + tip;
-  document.getElementById('wdMetrics').innerHTML = '💧 相对湿度：' + hum + '% &nbsp;|&nbsp; 🌬️ 风速：' + wind + ' km/h<br>☔ 降水概率：' + pp + '% &nbsp;|&nbsp; 🌅 日出/日落：' + sr + ' / ' + ss;
+  document.getElementById('wdTip').innerHTML = tip;
+  document.getElementById('wdMetrics').innerHTML = '湿度：' + hum + '% &nbsp;|&nbsp; 风速：' + wind + ' km/h<br>降水概率：' + pp + '% &nbsp;|&nbsp; 日出/日落：' + sr + ' / ' + ss;
   if (o.hourly && o.hourly.time && o.hourly.temperature_2m && o.hourly.weather_code) {
     var d = new Date();
     var pad = function(n) { return (n < 10 ? '0' : '') + n; };
@@ -1797,7 +1808,7 @@ window.onNativeWeather = function(o) {
       var hm = o.hourly.time[j].slice(-5);
       var wm = mapWmoCode(o.hourly.weather_code[j] || 0);
       var ht = Math.round(o.hourly.temperature_2m[j] || 0);
-      hHtml += '<span style="display:inline-block;text-align:center;background:rgba(255,255,255,0.08);padding:5px 8px;border-radius:8px;margin-right:6px;">' + hm + '<br>' + wm.e + '<br><b style="color:#fff;">' + ht + '°</b></span>';
+      hHtml += '<span style="display:inline-block;text-align:center;background:rgba(255,255,255,0.08);padding:4px 7px;border-radius:7px;margin-right:5px;">' + hm + '<br>' + svgWeatherIcon(wm.k, 14) + '<br><b style="color:#fff;">' + ht + '°</b></span>';
     }
     document.getElementById('wdHourly').innerHTML = hHtml;
   }
@@ -1910,7 +1921,16 @@ window.onMusicImportResult = function(ok, msg) {
 };
 window.onMusicState = function(idx, playing, cur, dur, title) {
   curSongIdx = idx; isPlaying = playing;
-  if (title) document.getElementById('musicTitle').innerHTML = title;
+  if (title) var parts = (title || '').split(' - ');
+  document.getElementById('musicTitle').innerHTML = parts[0] || title || '未在播放';
+  var artEl = document.getElementById('musicArtistLine');
+  if (artEl) artEl.innerHTML = parts.length > 1 ? parts.slice(1).join(' - ') : (playing ? '正在播放中' : '已暂停');
+  var bEl = document.getElementById('musicStateBadge');
+  if (bEl) {
+    bEl.innerHTML = playing ? '正在播放' : '已暂停';
+    bEl.style.background = playing ? 'rgba(94,227,148,0.22)' : 'rgba(255,255,255,0.12)';
+    bEl.style.color = playing ? '#5ee394' : '#b8ae9c';
+  }
   document.getElementById('btnPlayPause').innerHTML = playing
     ? '<svg class="ico ico-only" viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>'
     : '<svg class="ico ico-only" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
@@ -1932,40 +1952,125 @@ window.onMusicEnded = function() {
 // --- iOS 6-9 VPS 在线歌单 (YouTube Music / 网易云 + QQ白名单) ---
 var onlineProv = 'yt';
 var onlineTracks = [];
+var musicTabMode = 'local';
+var curOnlineIdx = -1;
+var curOnlineTitle = '';
+var neLoginNick = '';
+var nePlaylists = [];
+var kgLoggedIn = false;
+
 function switchMusicTab(tab) {
-  var isOn = (tab === 'online');
-  document.getElementById('musicLocalPane').style.display = isOn ? 'none' : 'block';
-  document.getElementById('musicOnlinePane').style.display = isOn ? 'block' : 'none';
-  document.getElementById('mTabLocal').className = 'act-btn' + (isOn ? ' gray' : '');
-  document.getElementById('mTabOnline').className = 'act-btn' + (isOn ? '' : ' gray');
-  if (isOn) callNative('musicauthcheck');
+  musicTabMode = tab;
+  document.getElementById('mTabLocal').className = 'act-btn' + (tab === 'local' ? '' : ' gray');
+  document.getElementById('musicLocalPane').style.display = (tab === 'local') ? 'block' : 'none';
+  document.getElementById('musicOnlinePane').style.display = (tab === 'online') ? 'block' : 'none';
+  if (tab === 'local') {
+    document.getElementById('mProvYT').className = 'act-btn gray';
+    document.getElementById('mProvNE').className = 'act-btn gray';
+    document.getElementById('mProvKG').className = 'act-btn gray';
+  }
+  if (tab === 'online' && onlineProv === 'yt') callNative('musicauthcheck');
 }
+
 function setOnlineProv(p) {
   onlineProv = p;
+  document.getElementById('mTabLocal').className = 'act-btn gray';
   document.getElementById('mProvYT').className = 'act-btn' + (p === 'yt' ? '' : ' gray');
   document.getElementById('mProvNE').className = 'act-btn' + (p === 'netease' ? '' : ' gray');
   document.getElementById('mProvKG').className = 'act-btn' + (p === 'kugou' ? '' : ' gray');
   var aw = document.getElementById('musicAuthWrap');
   if (aw) aw.style.display = (p === 'yt') ? 'block' : 'none';
+  var lw = document.getElementById('musicLoginWrap');
+  if (lw) lw.style.display = (p === 'netease' || p === 'kugou') ? 'block' : 'none';
+  updateMusicLoginBar();
   if (p === 'yt') document.getElementById('onlineMusicQuery').placeholder = '粘贴 YT Music 歌单链接或输入歌名';
   else if (p === 'netease') document.getElementById('onlineMusicQuery').placeholder = '搜网易云歌名 / 歌手 或 歌单ID (直连)';
   else document.getElementById('onlineMusicQuery').placeholder = '搜酷狗歌名 / 歌手 (直连)';
 }
+
+function updateMusicLoginBar() {
+  var st = document.getElementById('musicLoginStatus');
+  var btnIn = document.getElementById('btnMusicLogin');
+  var btnOut = document.getElementById('btnMusicLogout');
+  var plBar = document.getElementById('neUserPlaylistsBar');
+  if (!st) return;
+  if (onlineProv === 'netease') {
+    if (neLoginNick) {
+      st.innerHTML = '<b style="color:#5ee394;">已登录网易云：' + neLoginNick + '</b>';
+      btnIn.innerHTML = '切换账号';
+      btnOut.style.display = 'inline-block';
+      if (nePlaylists && nePlaylists.length > 0) {
+        var h = '';
+        for (var i = 0; i < nePlaylists.length; i++) {
+          h += '<span class="act-btn gray" style="font-size:10px;padding:3px 7px;margin-right:4px;" onclick="playTap();loadNeUserPlaylist(\'' + nePlaylists[i].id + '\')">' + nePlaylists[i].name + '</span>';
+        }
+        plBar.innerHTML = h;
+        plBar.style.display = 'block';
+      } else {
+        plBar.style.display = 'none';
+      }
+    } else {
+      st.innerHTML = '未登录网易云音乐（可登录同步歌单）';
+      btnIn.innerHTML = '登录网易云';
+      btnOut.style.display = 'none';
+      plBar.style.display = 'none';
+    }
+  } else if (onlineProv === 'kugou') {
+    plBar.style.display = 'none';
+    if (kgLoggedIn) {
+      st.innerHTML = '<b style="color:#5ee394;">酷狗音乐已登录</b>';
+      btnIn.innerHTML = '切换账号';
+      btnOut.style.display = 'inline-block';
+    } else {
+      st.innerHTML = '未登录酷狗音乐（可直连搜歌）';
+      btnIn.innerHTML = '登录酷狗';
+      btnOut.style.display = 'none';
+    }
+  }
+}
+
+function openMusicLogin() {
+  callNative('loginmusic?payload=' + encodeURIComponent(JSON.stringify({ prov: onlineProv })));
+}
+function logoutMusicAccount() {
+  callNative('logoutmusic?payload=' + encodeURIComponent(JSON.stringify({ prov: onlineProv })));
+}
+function loadNeUserPlaylist(pid) {
+  onlineIsSearchMode = false;
+  onlineSearchPage = 0;
+  document.getElementById('onlineMusicList').innerHTML = '<div style="font-size:11px;color:#ffe291;text-align:center;padding:10px;">正在加载网易云歌单...</div>';
+  callNative('neplaylist?payload=' + encodeURIComponent(JSON.stringify({ q: '' + pid })));
+}
+window.onLegacyLoginSynced = function(prov, ok, msg, pls) {
+  if (prov === 'kugou') {
+    kgLoggedIn = !!ok;
+  } else {
+    neLoginNick = ok ? (msg || '网易云用户') : '';
+    nePlaylists = ok ? (pls || []) : [];
+  }
+  updateMusicLoginBar();
+  if (!ok && msg) {
+    document.getElementById('musicLoginStatus').innerHTML = '<span style="color:#ff9aa5;">' + msg + '</span>';
+  }
+};
+
 var onlineSearchPage = 0;
 var onlineSearchPageSize = 15;
 var onlineIsSearchMode = true;
 var onlineLastProv = 'yt';
+
 function fetchOnlineMusic() {
   var q = (document.getElementById('onlineMusicQuery').value || '').replace(/^\s+|\s+$/g, '');
   if (!q) return;
   onlineSearchPage = 0;
-  var isPl = (q.indexOf('list=') >= 0 || q.indexOf('playlist') >= 0 || /^\d{6,}$/.test(q));
+  var isPl = (q.indexOf('list=') >= 0 || q.indexOf('playlist') >= 0 || /^\d{5,}$/.test(q));
   onlineIsSearchMode = !isPl;
   var tip = (onlineProv === 'yt') ? (isPl ? '正在通过新加坡 VPS 解析 YT 歌单...' : '正在搜索 YT Music...') : '正在本机直连搜索...';
   document.getElementById('onlineMusicList').innerHTML = '<div style="font-size:11px;color:#ffe291;text-align:center;padding:10px;">' + tip + '</div>';
   var cmd = (onlineProv === 'netease') ? 'neplaylist' : (onlineProv === 'kugou' ? 'kgplaylist' : 'ytplaylist');
   callNative(cmd + '?payload=' + encodeURIComponent(JSON.stringify({ q: q })));
 }
+
 function changeOnlinePage(delta) {
   var totalPages = Math.max(1, Math.ceil(onlineTracks.length / onlineSearchPageSize));
   var next = onlineSearchPage + delta;
@@ -1974,6 +2079,7 @@ function changeOnlinePage(delta) {
   onlineSearchPage = next;
   renderOnlineTracksList(onlineLastProv);
 }
+
 function renderOnlineTracksList(prov) {
   var box = document.getElementById('onlineMusicList');
   if (!onlineTracks || onlineTracks.length === 0) {
@@ -1989,8 +2095,13 @@ function renderOnlineTracksList(prov) {
   var h = '';
   for (var i = startIdx; i < endIdx; i++) {
     var t = onlineTracks[i];
-    h += '<div class="song-row" onclick="playTap();playOnlineTrack(' + i + ')">';
-    h += '<span class="song-tag imp">' + tag + '</span>' + t.title + ' <span style="color:#a9b3be;font-size:10px;">(' + t.artist + ')</span></div>';
+    var fullTitle = t.title + (t.artist ? (' - ' + t.artist) : '');
+    var isCur = (i === curOnlineIdx && curOnlineTitle === fullTitle);
+    h += '<div class="song-row' + (isCur ? ' active' : '') + '" onclick="playTap();playOnlineTrack(' + i + ')">';
+    h += '<span class="song-tag imp">' + tag + '</span>';
+    if (isCur) h += '<span style="color:#fad048;font-weight:bold;margin-right:4px;">[正在播放]</span>';
+    h += '<span style="color:' + (isCur ? '#fad048' : '#fff') + ';font-weight:' + (isCur ? 'bold' : 'normal') + ';">' + t.title + '</span>';
+    h += ' <span style="color:#a9b3be;font-size:10px;">(' + (t.artist || '') + ')</span></div>';
   }
   if (paginate) {
     h += '<div style="display:table;width:100%;margin-top:8px;padding:4px 0;">';
@@ -2001,16 +2112,24 @@ function renderOnlineTracksList(prov) {
   }
   box.innerHTML = h;
 }
+
 function playOnlineTrack(idx) {
   var t = onlineTracks[idx];
   if (!t) return;
+  curOnlineIdx = idx;
+  curOnlineTitle = t.title + (t.artist ? (' - ' + t.artist) : '');
+  document.getElementById('musicTitle').innerHTML = t.title;
+  document.getElementById('musicArtistLine').innerHTML = (t.artist || onlineLastProv) + ' · 正在缓冲';
+  document.getElementById('musicStateBadge').innerHTML = '缓冲中';
+  renderOnlineTracksList(onlineLastProv);
   if (t.kg_hash) {
-    callNative('playkugou?payload=' + encodeURIComponent(JSON.stringify({ hash: t.kg_hash, album_id: t.kg_album_id || '', title: t.title + ' - ' + t.artist })));
+    callNative('playkugou?payload=' + encodeURIComponent(JSON.stringify({ hash: t.kg_hash, album_id: t.kg_album_id || '', title: curOnlineTitle })));
     return;
   }
   if (!t.stream_url) return;
-  callNative('playstream?payload=' + encodeURIComponent(JSON.stringify({ url: t.stream_url, title: t.title + ' - ' + t.artist })));
+  callNative('playstream?payload=' + encodeURIComponent(JSON.stringify({ url: t.stream_url, title: curOnlineTitle })));
 }
+
 window.onLegacyMusicAuth = function(ok, msg) {
   var bar = document.getElementById('musicAuthBar');
   if (!bar) return;
@@ -2019,6 +2138,7 @@ window.onLegacyMusicAuth = function(ok, msg) {
     ? ('已开通怀旧版音乐白名单 · 有效期至：<b>' + msg + '</b>')
     : (msg + '<br>群内指令：管理员发「授权 @你 怀旧版音乐 30天」，或自助发「兑换怀旧版音乐」');
 };
+
 window.onOnlinePlaylistResult = function(prov, ok, msg, list) {
   var box = document.getElementById('onlineMusicList');
   if (!ok) {
@@ -2028,8 +2148,24 @@ window.onOnlinePlaylistResult = function(prov, ok, msg, list) {
   onlineLastProv = prov || onlineProv;
   onlineTracks = list || [];
   onlineSearchPage = 0;
+  curOnlineIdx = -1;
   renderOnlineTracksList(onlineLastProv);
 };
+
+function nextSong() {
+  if (musicTabMode === 'online' && onlineTracks.length > 0) {
+    playOnlineTrack((curOnlineIdx + 1) % onlineTracks.length);
+  } else if (songs.length > 0) {
+    playSong((curSongIdx + 1) % songs.length);
+  }
+}
+function prevSong() {
+  if (musicTabMode === 'online' && onlineTracks.length > 0) {
+    playOnlineTrack((curOnlineIdx - 1 + onlineTracks.length) % onlineTracks.length);
+  } else if (songs.length > 0) {
+    playSong((curSongIdx - 1 + songs.length) % songs.length);
+  }
+}
 
 // ==================== 5. 云端 AI 茶会 ====================
 function sendAIChat() {
@@ -2756,12 +2892,19 @@ function nextTrivia() {
 
 // ==================== 9. 弹窗与原生初始化 ====================
 function openModal(id) {
+  document.body.style.overflow = 'hidden';
+  document.documentElement.style.overflow = 'hidden';
   document.getElementById(id).className = 'modal-mask open';
+  document.getElementById(id).scrollTop = 0;
   if (id === 'modalAI' || id === 'modalParty' || id === 'modalCardRoom' || id === 'modalMusic') {
     playVoiceForKey(curChar === 'all' ? CHAR_ORDER[Math.floor(Math.random() * 5)] : curChar);
   }
 }
-function closeModal(id) { document.getElementById(id).className = 'modal-mask'; }
+function closeModal(id) {
+  document.getElementById(id).className = 'modal-mask';
+  document.body.style.overflow = '';
+  document.documentElement.style.overflow = '';
+}
 
 window.onNativeInit = function(songArr, cfg) {
   songs = songArr || [];
@@ -2792,26 +2935,24 @@ window.addEventListener('resize', renderStageCanvas, false);
 </script>
 
 <div class="modal-mask" id="modalWeatherDetail">
-  <div class="modal-card" style="max-width:340px;">
-    <div class="modal-head">
-      <div class="modal-title">🌤️ 今日天气详情</div>
-      <span class="modal-close" onclick="playTap();closeModal('modalWeatherDetail')">关闭</span>
+  <div class="modal-box" style="max-width:304px;padding:8px 10px;">
+    <div class="modal-hdr" style="padding-bottom:6px;margin-bottom:6px;">
+      <div class="modal-title" style="font-size:13px;">今日天气详情</div>
+      <div class="modal-right"><span class="close-btn" onclick="playTap();closeModal('modalWeatherDetail')">关闭</span></div>
     </div>
-    <div style="text-align:center;padding:10px;background:rgba(255,255,255,0.06);border-radius:10px;margin-bottom:8px;">
-      <div id="wdEmoji" style="font-size:34px;">🌤️</div>
-      <div id="wdTemp" style="font-size:30px;font-weight:900;color:#fff;">--°C</div>
-      <div id="wdCond" style="font-size:12px;color:#fad048;font-weight:bold;">正在获取实况...</div>
-      <div id="wdFeels" style="font-size:10px;color:#b8ae9c;margin-top:3px;">体感 --°C</div>
+    <div style="text-align:center;padding:8px;background:rgba(255,255,255,0.06);border-radius:10px;margin-bottom:6px;">
+      <div id="wdIconSvg" style="height:30px;margin-bottom:2px;"></div>
+      <div id="wdTemp" style="font-size:26px;font-weight:bold;color:#fff;line-height:1.1;">--°C</div>
+      <div id="wdCond" style="font-size:11px;color:#fad048;font-weight:bold;margin-top:2px;">正在获取实况...</div>
+      <div id="wdFeels" style="font-size:10px;color:#b8ae9c;margin-top:2px;">体感 --°C</div>
     </div>
-    <div id="wdTip" style="font-size:11px;color:#fff;background:rgba(150,70,180,0.28);padding:8px;border-radius:8px;margin-bottom:8px;">🎀 轻音部天气贴士加载中...</div>
-    <div id="wdMetrics" style="font-size:11px;color:#ddd;line-height:1.8;background:rgba(255,255,255,0.05);padding:8px 10px;border-radius:8px;margin-bottom:8px;">
-      💧 相对湿度：--% &nbsp;|&nbsp; 🌬️ 风速：-- km/h<br>
-      ☔ 降水概率：--% &nbsp;|&nbsp; 🌅 日出/日落：--:-- / --:--
+    <div id="wdTip" style="font-size:10.5px;color:#fff;background:rgba(150,70,180,0.28);padding:6px 8px;border-radius:8px;margin-bottom:6px;">轻音部天气贴士加载中...</div>
+    <div id="wdMetrics" style="font-size:10.5px;color:#ddd;line-height:1.65;background:rgba(255,255,255,0.05);padding:6px 8px;border-radius:8px;margin-bottom:6px;">
+      湿度：--% &nbsp;|&nbsp; 风速：-- km/h<br>
+      降水：--% &nbsp;|&nbsp; 日出/日落：--:-- / --:--
     </div>
-    <div id="wdHourly" style="font-size:10px;color:#fad048;overflow-x:auto;white-space:nowrap;padding:6px 0;margin-bottom:8px;"></div>
-    <span class="act-btn" style="width:100%;display:block;text-align:center;padding:8px 0;" onclick="playTap();refreshWeatherQuote()">🔄 立即刷新定位天气</span>
+    <div id="wdHourly" style="font-size:10px;color:#fad048;overflow-x:auto;-webkit-overflow-scrolling:touch;white-space:nowrap;padding:4px 0;margin-bottom:6px;"></div>
+    <span class="act-btn" style="width:100%;display:block;text-align:center;padding:7px 0;font-size:11px;" onclick="playTap();refreshWeatherQuote()">立即刷新定位天气</span>
   </div>
 </div>
 
-</body>
-</html>

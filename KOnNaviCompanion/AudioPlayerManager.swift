@@ -3541,7 +3541,8 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             tReq.transportType = .transit
             tReq.requestsAlternateRoutes = true
             MKDirections(request: tReq).calculate { [weak self] resp, _ in
-                guard let self = self, let routes = resp?.routes, !routes.isEmpty else {
+                guard let self = self else { return }
+                guard let routes = resp?.routes, !routes.isEmpty else {
                     DispatchQueue.main.async {
                         let noBusWalk = TransitPlanOption(
                             title: directWalkPlan.title,

@@ -36,6 +36,9 @@
 @implementation ViewController
 
 - (void)dealloc {
+    UIView *_loginOverlay;
+    UIWebView *_loginWebView;
+    NSString *_loginProvider;
     [self stopP2P];
     [_musicTimer invalidate];
     [_musicTimer release];
@@ -822,6 +825,8 @@
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlStr] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:15.0];
     [req setValue:@"Mozilla/5.0" forHTTPHeaderField:@"User-Agent"];
     [req setValue:@"http://music.163.com/" forHTTPHeaderField:@"Referer"];
+    NSString *neCookie = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_ne_cookie"];
+    if (neCookie && neCookie.length > 0) [req setValue:neCookie forHTTPHeaderField:@"Cookie"];
     [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
         if (err || !data) {
             [self evalJS:@"if(window.onOnlinePlaylistResult){window.onOnlinePlaylistResult('netease',false,'网易云直连失败，请检查网络',[]);}"];
@@ -944,7 +949,9 @@
                         [self urlEncodeString:hash], [self urlEncodeString:(albumId ? albumId : @"")]];
         NSMutableURLRequest *req2 = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:fb] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:12.0];
         [req2 setValue:@"Mozilla/5.0" forHTTPHeaderField:@"User-Agent"];
-        [req2 setValue:@"kg_mid=12345678901234567890123456789012" forHTTPHeaderField:@"Cookie"];
+        NSString *kgCookie = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_kg_cookie"];
+        if (kgCookie && kgCookie.length > 0) [req2 setValue:kgCookie forHTTPHeaderField:@"Cookie"];
+        else [req2 setValue:@"kg_mid=12345678901234567890123456789012" forHTTPHeaderField:@"Cookie"];
         [NSURLConnection sendAsynchronousRequest:req2 queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *r2, NSData *d2, NSError *e2) {
             NSString *u2 = nil;
             if (d2) {
@@ -1302,11 +1309,178 @@ static double s_lastFetchedWeatherLon = 0.0;
     [self fetchWeatherForLat:s_lastWeatherLat lon:s_lastWeatherLon force:NO];
 }
 
+
+#pragma mark - NetEase & Kugou In-App Login (iOS 6-9 UIWebView)
+
+- (void)openLoginOverlay:(NSString *)provider {
+    [self closeLoginOverlay];
+    _loginProvider = [provider copy];
+    CGRect bounds = self.view.bounds;
+    _loginOverlay = [[UIView alloc] initWithFrame:bounds];
+    _loginOverlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _loginOverlay.backgroundColor = [UIColor colorWithRed:0.08 green:0.08 blue:0.10 alpha:1.0];
+
+    UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 20, bounds.size.width, 42)];
+    bar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    bar.backgroundColor = [UIColor colorWithRed:0.14 green:0.12 blue:0.11 alpha:1.0];
+
+    UIButton *cancelBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+    cancelBtn.frame = CGRectMake(8, 6, 56, 30);
+    [cancelBtn setTitle:@"取消" forState:UIControlStateNormal];
+    cancelBtn.titleLabel.font = [UIFont boldSystemFontOfSize:13];
+    [cancelBtn setTitleColor:[UIColor lightGrayColor] forState:UIControlStateNormal];
+    [cancelBtn addTarget:self action:@selector(closeLoginOverlay) forControlEvents:UIControlEventTouchUpInside];
+    [bar addSubview:cancelBtn];
+
+    UILabel *lbl = [[UILabel alloc] initWithFrame:CGRectMake(68, 6, bounds.size.width - 172, 30)];
+    lbl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    lbl.backgroundColor = [UIColor clearColor];
+    lbl.textColor = [UIColor colorWithRed:0.98 green:0.82 blue:0.30 alpha:1.0];
+    lbl.font = [UIFont boldSystemFontOfSize:13];
+    lbl.textAlignment = NSTextAlignmentCenter;
+    lbl.text = [provider isEqualToString:@"kugou"] ? @"登录酷狗音乐" : @"登录网易云音乐";
+    [bar addSubview:lbl];
+    [lbl release];
+
+    UIButton *doneBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+    doneBtn.frame = CGRectMake(bounds.size.width - 102, 6, 94, 30);
+    doneBtn.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    doneBtn.backgroundColor = [UIColor colorWithRed:0.98 green:0.80 blue:0.28 alpha:1.0];
+    doneBtn.layer.cornerRadius = 6;
+    [doneBtn setTitle:@"完成并同步" forState:UIControlStateNormal];
+    [doneBtn setTitleColor:[UIColor blackColor] forState:UIControlStateNormal];
+    doneBtn.titleLabel.font = [UIFont boldSystemFontOfSize:12];
+    [doneBtn addTarget:self action:@selector(finishLoginAndSync) forControlEvents:UIControlEventTouchUpInside];
+    [bar addSubview:doneBtn];
+
+    [_loginOverlay addSubview:bar];
+    [bar release];
+
+    _loginWebView = [[UIWebView alloc] initWithFrame:CGRectMake(0, 62, bounds.size.width, bounds.size.height - 62)];
+    _loginWebView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _loginWebView.scalesPageToFit = YES;
+    _loginWebView.delegate = self;
+    _loginWebView.tag = 8899;
+    NSString *loginUrl = [provider isEqualToString:@"kugou"] ? @"https://m.kugou.com/" : @"https://music.163.com/#/login";
+    [_loginWebView loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:loginUrl]]];
+    [_loginOverlay addSubview:_loginWebView];
+
+    [self.view addSubview:_loginOverlay];
+}
+
+- (void)closeLoginOverlay {
+    if (_loginWebView) {
+        _loginWebView.delegate = nil;
+        [_loginWebView stopLoading];
+        [_loginWebView release];
+        _loginWebView = nil;
+    }
+    if (_loginOverlay) {
+        [_loginOverlay removeFromSuperview];
+        [_loginOverlay release];
+        _loginOverlay = nil;
+    }
+}
+
+- (void)finishLoginAndSync {
+    NSString *prov = _loginProvider ? [[_loginProvider copy] autorelease] : @"netease";
+    NSHTTPCookieStorage *storage = [NSHTTPCookieStorage sharedHTTPCookieStorage];
+    NSMutableArray *pairs = [NSMutableArray array];
+    for (NSHTTPCookie *c in [storage cookies]) {
+        NSString *dom = c.domain ? c.domain : @"";
+        if ([prov isEqualToString:@"kugou"]) {
+            if ([dom rangeOfString:@"kugou"].location != NSNotFound) {
+                [pairs addObject:[NSString stringWithFormat:@"%@=%@", c.name, c.value]];
+            }
+        } else {
+            if ([dom rangeOfString:@"163.com"].location != NSNotFound || [dom rangeOfString:@"netease"].location != NSNotFound) {
+                [pairs addObject:[NSString stringWithFormat:@"%@=%@", c.name, c.value]];
+            }
+        }
+    }
+    NSString *cookieStr = [pairs componentsJoinedByString:@"; "];
+    [self closeLoginOverlay];
+    if (cookieStr.length == 0) {
+        [self evalJS:[NSString stringWithFormat:@"if(window.onLegacyLoginSynced){window.onLegacyLoginSynced('%@',false,'未检测到登录Cookie，请先完成登录后再点完成',[]);}", prov]];
+        return;
+    }
+    if ([prov isEqualToString:@"kugou"]) {
+        [[NSUserDefaults standardUserDefaults] setObject:cookieStr forKey:@"htt_kg_cookie"];
+        [[NSUserDefaults standardUserDefaults] synchronize];
+        [self evalJS:@"if(window.onLegacyLoginSynced){window.onLegacyLoginSynced('kugou',true,'酷狗已登录',[]);}"];
+    } else {
+        [[NSUserDefaults standardUserDefaults] setObject:cookieStr forKey:@"htt_ne_cookie"];
+        [[NSUserDefaults standardUserDefaults] synchronize];
+        [self fetchNeteaseAccountAndPlaylists:cookieStr];
+    }
+}
+
+- (void)fetchNeteaseAccountAndPlaylists:(NSString *)cookie {
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"http://music.163.com/api/nuser/account/get"] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10.0];
+    [req setValue:@"Mozilla/5.0" forHTTPHeaderField:@"User-Agent"];
+    [req setValue:@"http://music.163.com/" forHTTPHeaderField:@"Referer"];
+    [req setValue:cookie forHTTPHeaderField:@"Cookie"];
+    [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
+        NSString *nick = @"网易云用户";
+        NSString *uid = @"";
+        if (data) {
+            NSDictionary *obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            NSDictionary *prof = [obj isKindOfClass:[NSDictionary class]] ? [obj objectForKey:@"profile"] : nil;
+            if ([prof isKindOfClass:[NSDictionary class]]) {
+                if ([prof objectForKey:@"nickname"]) nick = [NSString stringWithFormat:@"%@", [prof objectForKey:@"nickname"]];
+                if ([prof objectForKey:@"userId"]) uid = [NSString stringWithFormat:@"%@", [prof objectForKey:@"userId"]];
+            }
+        }
+        [[NSUserDefaults standardUserDefaults] setObject:nick forKey:@"htt_ne_nick"];
+        [[NSUserDefaults standardUserDefaults] setObject:uid forKey:@"htt_ne_uid"];
+        [[NSUserDefaults standardUserDefaults] synchronize];
+        if (uid.length == 0) {
+            [self evalJS:[NSString stringWithFormat:@"if(window.onLegacyLoginSynced){window.onLegacyLoginSynced('netease',true,'%@',[]);}", [self escapeJSString:nick]]];
+            return;
+        }
+        NSString *plUrl = [NSString stringWithFormat:@"http://music.163.com/api/user/playlist/?offset=0&limit=30&uid=%@", uid];
+        NSMutableURLRequest *pReq = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:plUrl] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10.0];
+        [pReq setValue:@"Mozilla/5.0" forHTTPHeaderField:@"User-Agent"];
+        [pReq setValue:@"http://music.163.com/" forHTTPHeaderField:@"Referer"];
+        [pReq setValue:cookie forHTTPHeaderField:@"Cookie"];
+        [NSURLConnection sendAsynchronousRequest:pReq queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *r2, NSData *d2, NSError *e2) {
+            NSMutableArray *pls = [NSMutableArray array];
+            if (d2) {
+                NSDictionary *o2 = [NSJSONSerialization JSONObjectWithData:d2 options:0 error:nil];
+                NSArray *arr = [o2 isKindOfClass:[NSDictionary class]] ? [o2 objectForKey:@"playlist"] : nil;
+                if ([arr isKindOfClass:[NSArray class]]) {
+                    for (NSDictionary *item in arr) {
+                        id pid = [item objectForKey:@"id"];
+                        NSString *pname = [item objectForKey:@"name"];
+                        if (pid && pname) {
+                            [pls addObject:@{@"id": [NSString stringWithFormat:@"%@", pid], @"name": pname}];
+                        }
+                    }
+                }
+            }
+            NSData *pd = [NSJSONSerialization dataWithJSONObject:pls options:0 error:nil];
+            NSString *pStr = pd ? [[[NSString alloc] initWithData:pd encoding:NSUTF8StringEncoding] autorelease] : @"[]";
+            [self evalJS:[NSString stringWithFormat:@"if(window.onLegacyLoginSynced){window.onLegacyLoginSynced('netease',true,'%@',%@);}", [self escapeJSString:nick], pStr]];
+        }];
+    }];
+}
+
 #pragma mark - UIWebViewDelegate Bridge
 
 - (void)webViewDidFinishLoad:(UIWebView *)webView {
+    if (webView.tag == 8899) {
+        NSString *u = webView.request.URL.absoluteString ?: @"";
+        if ([u rangeOfString:@"kugou.com"].location != NSNotFound) {
+            [webView stringByEvaluatingJavaScriptFromString:@"(function(){var els=document.querySelectorAll('a,button,span,div');for(var i=0;i<els.length;i++){var t=(els[i].innerText||'').trim();if(t==='登录'||t==='立即登录'){els[i].click();break;}}})();"];
+        }
+        return;
+    }
     [self pushInitStateToWeb];
     [self fetchWeatherForLat:s_lastWeatherLat lon:s_lastWeatherLon force:YES];
+    NSString *neC = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_ne_cookie"];
+    if (neC && neC.length > 0) [self fetchNeteaseAccountAndPlaylists:neC];
+    NSString *kgC = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_kg_cookie"];
+    if (kgC && kgC.length > 0) [self evalJS:@"if(window.onLegacyLoginSynced){window.onLegacyLoginSynced('kugou',true,'酷狗已登录',[]);}"];
 }
 
 - (NSDictionary *)parseJSONPayloadFromQuery:(NSString *)query {
@@ -1362,6 +1536,23 @@ static double s_lastFetchedWeatherLon = 0.0;
         } else if ([host isEqualToString:@"kgplaylist"]) {
             NSDictionary *p = [self parseJSONPayloadFromQuery:query];
             if (p) [self fetchOnlinePlaylist:@"kugou" query:[p objectForKey:@"q"]];
+        } else if ([host isEqualToString:@"loginmusic"]) {
+            NSDictionary *p = [self parseJSONPayloadFromQuery:query];
+            NSString *prov = p ? [p objectForKey:@"prov"] : @"netease";
+            [self openLoginOverlay:prov];
+        } else if ([host isEqualToString:@"logoutmusic"]) {
+            NSDictionary *p = [self parseJSONPayloadFromQuery:query];
+            NSString *prov = p ? [p objectForKey:@"prov"] : @"netease";
+            if ([prov isEqualToString:@"kugou"]) {
+                [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"htt_kg_cookie"];
+                [self evalJS:@"if(window.onLegacyLoginSynced){window.onLegacyLoginSynced('kugou',false,'已退出酷狗',[]);}"];
+            } else {
+                [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"htt_ne_cookie"];
+                [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"htt_ne_nick"];
+                [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"htt_ne_uid"];
+                [self evalJS:@"if(window.onLegacyLoginSynced){window.onLegacyLoginSynced('netease',false,'已退出网易云',[]);}"];
+            }
+            [[NSUserDefaults standardUserDefaults] synchronize];
         } else if ([host isEqualToString:@"playkugou"]) {
             NSDictionary *p = [self parseJSONPayloadFromQuery:query];
             if (p) [self playKugouHash:[p objectForKey:@"hash"] albumId:[p objectForKey:@"album_id"] title:[p objectForKey:@"title"]];
