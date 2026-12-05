@@ -1364,7 +1364,7 @@ static double s_lastFetchedWeatherLon = 0.0;
     _loginWebView.scalesPageToFit = YES;
     _loginWebView.delegate = self;
     _loginWebView.tag = 8899;
-    NSString *loginUrl = [provider isEqualToString:@"kugou"] ? @"https://m.kugou.com/" : @"https://music.163.com/#/login";
+    NSString *loginUrl = [provider isEqualToString:@"kugou"] ? @"https://passport.kugou.com/h5/login" : @"https://music.163.com/m/login";
     [_loginWebView loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:loginUrl]]];
     [_loginOverlay addSubview:_loginWebView];
 
@@ -1468,6 +1468,79 @@ static double s_lastFetchedWeatherLon = 0.0;
     }];
 }
 
+
+- (void)sendNeteaseSMS:(NSString *)phone {
+    NSString *clean = phone ? [phone stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"";
+    if (clean.length < 6) {
+        [self evalJS:@"if(window.onLegacySMSResult){window.onLegacySMSResult(false,'请输入正确的手机号');}"];
+        return;
+    }
+    NSString *u = [NSString stringWithFormat:@"http://music.163.com/api/sms/sent?cellphone=%@&ctcode=86", [self urlEncodeString:clean]];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:u] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10.0];
+    [req setValue:@"Mozilla/5.0" forHTTPHeaderField:@"User-Agent"];
+    [req setValue:@"http://music.163.com/" forHTTPHeaderField:@"Referer"];
+    [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
+        if (!data || err) {
+            [self evalJS:@"if(window.onLegacySMSResult){window.onLegacySMSResult(false,'验证码发送失败，请检查网络');}"];
+            return;
+        }
+        NSDictionary *obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        NSInteger code = [obj isKindOfClass:[NSDictionary class]] ? [[obj objectForKey:@"code"] integerValue] : -1;
+        if (code == 200) {
+            [self evalJS:@"if(window.onLegacySMSResult){window.onLegacySMSResult(true,'验证码已发送，请查收短信');}"];
+        } else {
+            NSString *msg = ([obj isKindOfClass:[NSDictionary class]] && [obj objectForKey:@"message"]) ? [obj objectForKey:@"message"] : @"发送失败，请稍后重试";
+            [self evalJS:[NSString stringWithFormat:@"if(window.onLegacySMSResult){window.onLegacySMSResult(false,'%@');}", [self escapeJSString:msg]]];
+        }
+    }];
+}
+
+- (void)loginNeteasePhone:(NSString *)phone code:(NSString *)smsCode {
+    NSString *p = phone ? [phone stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"";
+    NSString *c = smsCode ? [smsCode stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"";
+    if (p.length < 6 || c.length < 4) {
+        [self evalJS:@"if(window.onLegacyLoginSynced){window.onLegacyLoginSynced('netease',false,'请输入手机号和验证码',[]);}"];
+        return;
+    }
+    NSString *u = [NSString stringWithFormat:@"http://music.163.com/api/login/cellphone?phone=%@&captcha=%@&countrycode=86", [self urlEncodeString:p], [self urlEncodeString:c]];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:u] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:12.0];
+    [req setValue:@"Mozilla/5.0" forHTTPHeaderField:@"User-Agent"];
+    [req setValue:@"http://music.163.com/" forHTTPHeaderField:@"Referer"];
+    [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
+        if (!data || err) {
+            [self evalJS:@"if(window.onLegacyLoginSynced){window.onLegacyLoginSynced('netease',false,'登录请求失败，请检查网络',[]);}"];
+            return;
+        }
+        NSDictionary *obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        NSInteger code = [obj isKindOfClass:[NSDictionary class]] ? [[obj objectForKey:@"code"] integerValue] : -1;
+        if (code == 200) {
+            NSMutableArray *pairs = [NSMutableArray array];
+            if ([resp isKindOfClass:[NSHTTPURLResponse class]]) {
+                NSHTTPURLResponse *hr = (NSHTTPURLResponse *)resp;
+                NSArray *cks = [NSHTTPCookie cookiesWithResponseHeaderFields:[hr allHeaderFields] forURL:resp.URL];
+                for (NSHTTPCookie *ck in cks) {
+                    [pairs addObject:[NSString stringWithFormat:@"%@=%@", ck.name, ck.value]];
+                }
+            }
+            NSString *cookieStr = [pairs componentsJoinedByString:@"; "];
+            if (cookieStr.length == 0) {
+                NSString *tk = [obj objectForKey:@"cookie"];
+                if ([tk isKindOfClass:[NSString class]]) cookieStr = tk;
+            }
+            if (cookieStr.length > 0) {
+                [[NSUserDefaults standardUserDefaults] setObject:cookieStr forKey:@"htt_ne_cookie"];
+                [[NSUserDefaults standardUserDefaults] synchronize];
+                [self fetchNeteaseAccountAndPlaylists:cookieStr];
+            } else {
+                [self evalJS:@"if(window.onLegacyLoginSynced){window.onLegacyLoginSynced('netease',true,'网易云已登录',[]);}"];
+            }
+        } else {
+            NSString *msg = ([obj isKindOfClass:[NSDictionary class]] && [obj objectForKey:@"message"]) ? [obj objectForKey:@"message"] : @"验证码错误或登录受限";
+            [self evalJS:[NSString stringWithFormat:@"if(window.onLegacyLoginSynced){window.onLegacyLoginSynced('netease',false,'%@',[]);}", [self escapeJSString:msg]]];
+        }
+    }];
+}
+
 #pragma mark - UIWebViewDelegate Bridge
 
 - (void)webViewDidFinishLoad:(UIWebView *)webView {
@@ -1539,6 +1612,12 @@ static double s_lastFetchedWeatherLon = 0.0;
         } else if ([host isEqualToString:@"kgplaylist"]) {
             NSDictionary *p = [self parseJSONPayloadFromQuery:query];
             if (p) [self fetchOnlinePlaylist:@"kugou" query:[p objectForKey:@"q"]];
+        } else if ([host isEqualToString:@"nesendsms"]) {
+            NSDictionary *p = [self parseJSONPayloadFromQuery:query];
+            [self sendNeteaseSMS:(p ? [p objectForKey:@"phone"] : @"")];
+        } else if ([host isEqualToString:@"neloginphone"]) {
+            NSDictionary *p = [self parseJSONPayloadFromQuery:query];
+            [self loginNeteasePhone:(p ? [p objectForKey:@"phone"] : @"") code:(p ? [p objectForKey:@"code"] : @"")];
         } else if ([host isEqualToString:@"loginmusic"]) {
             NSDictionary *p = [self parseJSONPayloadFromQuery:query];
             NSString *prov = p ? [p objectForKey:@"prov"] : @"netease";

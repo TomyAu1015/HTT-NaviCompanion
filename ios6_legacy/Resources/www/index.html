@@ -100,10 +100,7 @@ body {
   display: table; width: 100%;
 }
 .weather-text { display: table-cell; vertical-align: middle; }
-.weather-btn {
-  display: table-cell; width: 26px; text-align: right; vertical-align: middle;
-  color: #f6d57a;
-}
+.weather-btn { display: table-cell; width: 54px; text-align: right; vertical-align: middle; white-space: nowrap; }
 
 /* Desktop Pet Stage */
 .stage-card {
@@ -678,9 +675,9 @@ body {
       </tr>
     </table>
     <div class="weather-strip" onclick="playTap();openWeatherDetailModal()">
-      <div class="weather-text" id="weatherQuote">定位天气获取中 · 点击查看今日天气详情</div>
+      <div class="weather-text" id="weatherQuote">定位天气获取中 · 点击查看详情</div>
       <div class="weather-btn">
-        <span class="act-btn gray" style="padding:3px 7px;font-size:10px;">详情 ▾</span>
+        <span class="act-btn gray" style="padding:3px 7px;font-size:10px;white-space:nowrap;display:inline-block;">详情 ▾</span>
       </div>
     </div>
   </div>
@@ -858,7 +855,7 @@ body {
 
       <table style="width:100%;border-collapse:collapse;margin-bottom:6px;">
         <tr>
-          <td><input class="inp" id="onlineMusicQuery" placeholder="搜歌名 / 歌手 或 歌单链接"></td>
+          <td><input class="inp" id="onlineMusicQuery" placeholder="搜歌名 / 歌手 或 歌单链接" onblur="window.scrollTo(0,0)"></td>
           <td style="width:56px;padding-left:5px;"><span class="act-btn green" style="width:100%;padding:7px 4px;font-size:11px;" onclick="playTap();fetchOnlineMusic()">搜索</span></td>
         </tr>
       </table>
@@ -2030,8 +2027,28 @@ function updateMusicLoginBar() {
 }
 
 function openMusicLogin() {
-  callNative('loginmusic?payload=' + encodeURIComponent(JSON.stringify({ prov: onlineProv })));
+  if (onlineProv === 'netease') {
+    document.getElementById('neSmsStatus').innerHTML = '';
+    openModal('modalNELogin');
+  } else {
+    callNative('loginmusic?payload=' + encodeURIComponent(JSON.stringify({ prov: onlineProv })));
+  }
 }
+function sendNeSms() {
+  var ph = (document.getElementById('nePhoneInp').value || '').replace(/\s+/g, '');
+  document.getElementById('neSmsStatus').innerHTML = '正在发送验证码...';
+  callNative('nesendsms?payload=' + encodeURIComponent(JSON.stringify({ phone: ph })));
+}
+function submitNePhoneLogin() {
+  var ph = (document.getElementById('nePhoneInp').value || '').replace(/\s+/g, '');
+  var cd = (document.getElementById('neCodeInp').value || '').replace(/\s+/g, '');
+  document.getElementById('neSmsStatus').innerHTML = '正在登录并同步歌单...';
+  callNative('neloginphone?payload=' + encodeURIComponent(JSON.stringify({ phone: ph, code: cd })));
+}
+window.onLegacySMSResult = function(ok, msg) {
+  var el = document.getElementById('neSmsStatus');
+  if (el) el.innerHTML = '<span style="color:' + (ok ? '#5ee394' : '#ff9aa5') + ';">' + msg + '</span>';
+};
 function logoutMusicAccount() {
   callNative('logoutmusic?payload=' + encodeURIComponent(JSON.stringify({ prov: onlineProv })));
 }
@@ -2046,6 +2063,7 @@ window.onLegacyLoginSynced = function(prov, ok, msg, pls) {
     kgLoggedIn = !!ok;
   } else {
     neLoginNick = ok ? (msg || '网易云用户') : '';
+    if (ok) closeModal('modalNELogin');
     nePlaylists = ok ? (pls || []) : [];
   }
   updateMusicLoginBar();
@@ -2892,18 +2910,28 @@ function nextTrivia() {
 
 // ==================== 9. 弹窗与原生初始化 ====================
 function openModal(id) {
+  window.scrollTo(0, 0);
+  var wrap = document.querySelector('.wrap');
+  if (wrap && id !== 'modalWeatherDetail') wrap.style.visibility = 'hidden';
   document.body.style.overflow = 'hidden';
   document.documentElement.style.overflow = 'hidden';
-  document.getElementById(id).className = 'modal-mask open';
-  document.getElementById(id).scrollTop = 0;
+  var m = document.getElementById(id);
+  m.className = 'modal-mask open';
+  m.scrollTop = 0;
   if (id === 'modalAI' || id === 'modalParty' || id === 'modalCardRoom' || id === 'modalMusic') {
     playVoiceForKey(curChar === 'all' ? CHAR_ORDER[Math.floor(Math.random() * 5)] : curChar);
   }
 }
 function closeModal(id) {
   document.getElementById(id).className = 'modal-mask';
-  document.body.style.overflow = '';
-  document.documentElement.style.overflow = '';
+  var anyOpen = document.querySelectorAll('.modal-mask.open').length > 0;
+  if (!anyOpen) {
+    var wrap = document.querySelector('.wrap');
+    if (wrap) wrap.style.visibility = 'visible';
+    document.body.style.overflow = '';
+    document.documentElement.style.overflow = '';
+    window.scrollTo(0, 0);
+  }
 }
 
 window.onNativeInit = function(songArr, cfg) {
