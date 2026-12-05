@@ -60,6 +60,7 @@ class KOnMusicManager(private val context: Context) {
     private val xorKey = "K-On!AfterSchoolTeaTimeNavi2026".toByteArray(Charsets.UTF_8)
 
     private var mediaPlayer: MediaPlayer? = null
+    private var activeYtProxy: YtLocalRangeProxy? = null
     private var currentTempFile: File? = null
     @Volatile private var playSeq: Long = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -556,16 +557,22 @@ class KOnMusicManager(private val context: Context) {
                 prefetchNextYouTubeStreams(song)
                 return
             }
-            _libraryStatusMessage.value = "正在高速拉取 YT 音频：${song.title}..."
+            _libraryStatusMessage.value = "正在极速连接 YT 音频：${song.title}..."
             kotlin.concurrent.thread(isDaemon = true) {
                 val resolved = ytStreamCache[ytId]?.takeIf { it.expiresAtMs > System.currentTimeMillis() }?.let { it.url to it.headers }
                     ?: resolveYouTubeStreamUrl(ytId)
                 if (resolved != null && !resolved.first.contains(".m3u8")) {
-                    val downloaded = downloadYouTubeToCache(ytId, resolved.first, resolved.second)
-                    if (downloaded != null) {
+                    val proxy = YtLocalRangeProxy(ytId, resolved.first, resolved.second, File(context.cacheDir, "yt_$ytId.m4a"))
+                    val localProxyUrl = proxy.start()
+                    if (localProxyUrl != null) {
                         mainHandler.post {
-                            if (mySeq != playSeq) return@post
-                            playLocalAudioFile(downloaded, song, mySeq)
+                            if (mySeq != playSeq) {
+                                proxy.stop()
+                                return@post
+                            }
+                            activeYtProxy?.stop()
+                            activeYtProxy = proxy
+                            playRemoteStreamUrl(localProxyUrl, song, mySeq, emptyMap())
                             prefetchNextYouTubeStreams(song)
                         }
                         return@thread
@@ -784,28 +791,11 @@ class KOnMusicManager(private val context: Context) {
     }
 
     private fun downloadYouTubeToCache(videoId: String, url: String, headers: Map<String, String>): File? {
-        return try {
-            val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
-                connectTimeout = 10000; readTimeout = 15000
-                headers.forEach { (k, v) -> setRequestProperty(k, v) }
-            }
-            val len = conn.contentLengthLong
-            if (len > 18_000_000L) return null
-            val dest = File(context.cacheDir, "yt_$videoId.m4a")
-            val tmp = File(context.cacheDir, "yt_$videoId.tmp")
-            conn.inputStream.use { inp -> FileOutputStream(tmp).use { out -> inp.copyTo(out) } }
-            if (tmp.length() > 32_768L) {
-                if (dest.exists()) dest.delete()
-                tmp.renameTo(dest)
-                dest
-            } else {
-                tmp.delete()
-                null
-            }
-        } catch (_: Exception) { null }
+        return YtLocalRangeProxy.downloadInRangeChunks(url, headers, File(context.cacheDir, "yt_$videoId.m4a"))
     }
 
     private fun playLocalAudioFile(file: File, song: KOnSongItem, mySeq: Long) {
+        activeYtProxy?.stop(); activeYtProxy = null
         try {
             try { mediaPlayer?.stop() } catch (_: Exception) {}
             mediaPlayer?.release()
@@ -892,7 +882,7 @@ class KOnMusicManager(private val context: Context) {
                 try {
                     val u = java.net.URL("https://music.163.com/api/song/enhance/player/url?ids=%5B$sid%5D&br=320000")
                     val conn = (u.openConnection() as java.net.HttpURLConnection).apply {
-                        connectTimeout = 10000; readTimeout = 10000
+                        connectTimeout = 4500; readTimeout = 4500
                         setRequestProperty("User-Agent", "Mozilla/5.0")
                         setRequestProperty("Referer", "https://music.163.com/")
                         setRequestProperty("Cookie", ck)
@@ -1465,12 +1455,12 @@ class KOnMusicManager(private val context: Context) {
                 val list = mutableListOf<org.json.JSONObject>()
                 sd.optJSONArray("adaptiveFormats")?.let { a -> for (i in 0 until a.length()) list.add(a.getJSONObject(i)) }
                 sd.optJSONArray("formats")?.let { a -> for (i in 0 until a.length()) list.add(a.getJSONObject(i)) }
-                var picked: String? = null
-                for (f in list) {
+                val audioMp4s = list.filter { f ->
                     val mime = f.optString("mimeType", "").lowercase()
-                    val u = f.optString("url", "")
-                    if (u.isNotBlank() && (mime.contains("audio/mp4") || mime.contains("audio/m4a"))) { picked = u; break }
+                    f.optString("url", "").isNotBlank() && (mime.contains("audio/mp4") || mime.contains("audio/m4a"))
                 }
+                var picked: String? = audioMp4s.firstOrNull { it.optInt("itag", 0) == 140 }?.optString("url")
+                    ?: audioMp4s.minByOrNull { it.optInt("bitrate", 999_999) }?.optString("url")
                 if (picked == null) {
                     picked = list.firstOrNull { it.optString("mimeType", "").lowercase().contains("mp4") && it.optString("url", "").isNotBlank() }?.optString("url")
                 }
@@ -1651,5 +1641,213 @@ class KOnMusicManager(private val context: Context) {
             KOnSongItem(26, "じゃじゃ馬Way To Go", "Jajauma Way To Go", "中野梓 (CV: 竹达彩奈)", "中野梓 Character Single", MusicCategoryFilter.ALL, "中野梓", "04:29", 269),
             KOnSongItem(27, "私は私の道を行く", "Watashi wa Watashi no Michi wo Yuku", "中野梓 (CV: 竹达彩奈)", "中野梓 Character Single", MusicCategoryFilter.ALL, "中野梓", "03:18", 198)
         )
+    }
+}
+
+
+private class YtLocalRangeProxy(
+    private val videoId: String,
+    private val remoteUrl: String,
+    private val headers: Map<String, String>,
+    private val cacheDest: File
+) {
+    private val chunkSize = 524_288
+    private var serverSocket: java.net.ServerSocket? = null
+    @Volatile private var stopped = false
+    @Volatile private var totalLength: Long = -1L
+    private val chunks = java.util.concurrent.ConcurrentHashMap<Int, ByteArray>()
+    private val inflight = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+
+    fun start(): String? {
+        return try {
+            val ss = java.net.ServerSocket(0, 8, java.net.InetAddress.getByName("127.0.0.1"))
+            serverSocket = ss
+            val port = ss.localPort
+            kotlin.concurrent.thread(isDaemon = true) { fetchChunk(0); fetchChunk(1) }
+            kotlin.concurrent.thread(isDaemon = true) {
+                while (!stopped) {
+                    try {
+                        val client = ss.accept()
+                        kotlin.concurrent.thread(isDaemon = true) { handleClient(client) }
+                    } catch (_: Exception) { break }
+                }
+            }
+            "http://127.0.0.1:$port/yt_$videoId.m4a"
+        } catch (_: Exception) { null }
+    }
+
+    fun stop() {
+        stopped = true
+        try { serverSocket?.close() } catch (_: Exception) {}
+        serverSocket = null
+    }
+
+    private fun handleClient(socket: java.net.Socket) {
+        try {
+            socket.soTimeout = 15000
+            val reader = java.io.BufferedReader(java.io.InputStreamReader(socket.getInputStream()))
+            val reqLine = reader.readLine() ?: return
+            var rangeHeader: String? = null
+            while (true) {
+                val line = reader.readLine() ?: break
+                if (line.isEmpty()) break
+                if (line.startsWith("Range:", ignoreCase = true)) {
+                    rangeHeader = line.substringAfter(":").trim()
+                }
+            }
+            // Wait up to 6s for chunk 0 so totalLength is known
+            val deadline = System.currentTimeMillis() + 6000L
+            while (totalLength <= 0 && !stopped && System.currentTimeMillis() < deadline) {
+                Thread.sleep(25)
+            }
+            val total = totalLength
+            if (total <= 0) { socket.close(); return }
+
+            var start = 0L
+            var end = total - 1L
+            var isPartial = false
+            if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
+                isPartial = true
+                val spec = rangeHeader.removePrefix("bytes=").split("-")
+                start = spec.getOrNull(0)?.toLongOrNull() ?: 0L
+                end = spec.getOrNull(1)?.takeIf { it.isNotBlank() }?.toLongOrNull() ?: (total - 1L)
+                if (end >= total) end = total - 1L
+            }
+            val contentLen = (end - start + 1L).coerceAtLeast(0L)
+            val out = socket.getOutputStream()
+            val headerStr = if (isPartial) {
+                "HTTP/1.1 206 Partial Content\r\nContent-Type: audio/mp4\r\nAccept-Ranges: bytes\r\nContent-Range: bytes $start-$end/$total\r\nContent-Length: $contentLen\r\nConnection: close\r\n\r\n"
+            } else {
+                "HTTP/1.1 200 OK\r\nContent-Type: audio/mp4\r\nAccept-Ranges: bytes\r\nContent-Length: $contentLen\r\nConnection: close\r\n\r\n"
+            }
+            out.write(headerStr.toByteArray(Charsets.US_ASCII))
+
+            var pos = start
+            while (pos <= end && !stopped) {
+                val idx = (pos / chunkSize).toInt()
+                val chunk = getOrWaitChunk(idx) ?: break
+                val chunkStart = idx.toLong() * chunkSize
+                val offsetInChunk = (pos - chunkStart).toInt()
+                if (offsetInChunk >= chunk.size) break
+                val toWrite = minOf((chunk.size - offsetInChunk).toLong(), end - pos + 1L).toInt()
+                out.write(chunk, offsetInChunk, toWrite)
+                pos += toWrite
+            }
+            out.flush()
+        } catch (_: Exception) {
+        } finally {
+            try { socket.close() } catch (_: Exception) {}
+        }
+    }
+
+    private fun getOrWaitChunk(idx: Int): ByteArray? {
+        chunks[idx]?.let { return it }
+        fetchChunk(idx)
+        val deadline = System.currentTimeMillis() + 8000L
+        while (!stopped && System.currentTimeMillis() < deadline) {
+            chunks[idx]?.let { return it }
+            Thread.sleep(25)
+        }
+        return null
+    }
+
+    private fun fetchChunk(idx: Int) {
+        if (stopped || chunks.containsKey(idx) || !inflight.add(idx)) return
+        val start = idx.toLong() * chunkSize
+        if (totalLength > 0 && start >= totalLength) { inflight.remove(idx); return }
+        kotlin.concurrent.thread(isDaemon = true) {
+            try {
+                val end = if (totalLength > 0) minOf(totalLength - 1L, start + chunkSize - 1L) else (start + chunkSize - 1L)
+                val conn = (java.net.URL(remoteUrl).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 6000; readTimeout = 8000
+                    headers.forEach { (k, v) -> setRequestProperty(k, v) }
+                    setRequestProperty("Range", "bytes=$start-$end")
+                }
+                val cr = conn.getHeaderField("Content-Range")
+                if (!cr.isNullOrBlank() && cr.contains("/")) {
+                    val parsed = cr.substringAfterLast("/").trim().toLongOrNull() ?: -1L
+                    if (parsed > 0) totalLength = parsed
+                } else if (conn.responseCode == 200 && idx == 0 && totalLength <= 0 && conn.contentLengthLong > 0) {
+                    totalLength = conn.contentLengthLong
+                }
+                val data = conn.inputStream.use { it.readBytes() }
+                if (data.isNotEmpty()) {
+                    chunks[idx] = data
+                    if (totalLength > 0) {
+                        val nextIdx = idx + 1
+                        if (nextIdx.toLong() * chunkSize < totalLength && inflight.size < 2) {
+                            fetchChunk(nextIdx)
+                        }
+                        saveIfComplete()
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                inflight.remove(idx)
+            }
+        }
+    }
+
+    private fun saveIfComplete() {
+        val total = totalLength
+        if (total <= 0 || total > 18_000_000L || cacheDest.exists()) return
+        val totalChunks = ((total + chunkSize - 1L) / chunkSize).toInt()
+        if (chunks.size < totalChunks) return
+        try {
+            val tmp = File(cacheDest.parentFile, "${cacheDest.name}.tmp")
+            FileOutputStream(tmp).use { out ->
+                for (i in 0 until totalChunks) {
+                    val c = chunks[i] ?: return
+                    out.write(c)
+                }
+            }
+            tmp.renameTo(cacheDest)
+        } catch (_: Exception) {}
+    }
+
+    companion object {
+        fun downloadInRangeChunks(url: String, headers: Map<String, String>, dest: File): File? {
+            if (dest.exists() && dest.length() > 32_768L) return dest
+            return try {
+                val chunkSize = 524_288L
+                val c0 = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 6000; readTimeout = 8000
+                    headers.forEach { (k, v) -> setRequestProperty(k, v) }
+                    setRequestProperty("Range", "bytes=0-${chunkSize - 1}")
+                }
+                val cr = c0.getHeaderField("Content-Range") ?: ""
+                val total = cr.substringAfterLast("/", "").trim().toLongOrNull() ?: c0.contentLengthLong
+                if (total <= 0 || total > 18_000_000L) return null
+                val d0 = c0.inputStream.use { it.readBytes() }
+                val totalChunks = ((total + chunkSize - 1L) / chunkSize).toInt()
+                val parts = arrayOfNulls<ByteArray>(totalChunks)
+                parts[0] = d0
+                val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+                val latch = java.util.concurrent.CountDownLatch((totalChunks - 1).coerceAtLeast(0))
+                for (i in 1 until totalChunks) {
+                    pool.execute {
+                        try {
+                            val s = i * chunkSize
+                            val e = minOf(total - 1L, s + chunkSize - 1L)
+                            val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                                connectTimeout = 6000; readTimeout = 8000
+                                headers.forEach { (k, v) -> setRequestProperty(k, v) }
+                                setRequestProperty("Range", "bytes=$s-$e")
+                            }
+                            parts[i] = conn.inputStream.use { it.readBytes() }
+                        } catch (_: Exception) {
+                        } finally { latch.countDown() }
+                    }
+                }
+                latch.await(20, java.util.concurrent.TimeUnit.SECONDS)
+                pool.shutdown()
+                if (parts.any { it == null || it.isEmpty() }) return null
+                val tmp = File(dest.parentFile, "${dest.name}.tmp")
+                FileOutputStream(tmp).use { out -> parts.forEach { out.write(it!!) } }
+                if (dest.exists()) dest.delete()
+                tmp.renameTo(dest)
+                dest
+            } catch (_: Exception) { null }
+        }
     }
 }
