@@ -135,6 +135,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var audioPlayer: AVAudioPlayer?
     private var streamPlayer: AVPlayer?
     private var streamEndObserver: NSObjectProtocol?
+    private var activeYTLoader: KOnYTResourceLoader?
     @Published var onlineInputText: String = ""
     @Published var isFetchingOnline: Bool = false
     @Published var neteaseCookie: String = UserDefaults.standard.string(forKey: "htt_ne_cookie") ?? ""
@@ -652,6 +653,8 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             NotificationCenter.default.removeObserver(obs)
             streamEndObserver = nil
         }
+        activeYTLoader?.cancel()
+        activeYTLoader = nil
     }
 
     func playSong(_ song: KOnSongItem) {
@@ -678,15 +681,15 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 return
             }
             if let cached = ytStreamCache[ytId], cached.expiresAt > Date() {
-                self.downloadAndPlayYouTubeStream(videoId: ytId, url: cached.url, headers: cached.headers, song: song)
+                self.streamAndCacheYouTube(videoId: ytId, url: cached.url, headers: cached.headers, contentLength: cached.contentLength, isVideoMP4: cached.isVideoMP4, song: song)
                 self.prefetchNextYouTubeStreams(after: song)
                 return
             }
-            self.libraryStatusMessage = "正在高速拉取 YT 音频：\(song.title)..."
+            self.libraryStatusMessage = "正在极速连接 YT 音频：\(song.title)..."
             resolveYouTubeStreamURL(videoId: ytId) { [weak self] result in
                 guard let self = self, self.currentSong?.id == song.id else { return }
                 if let res = result {
-                    self.downloadAndPlayYouTubeStream(videoId: ytId, url: res.url, headers: res.headers, song: song)
+                    self.streamAndCacheYouTube(videoId: ytId, url: res.url, headers: res.headers, contentLength: res.contentLength, isVideoMP4: res.isVideoMP4, song: song)
                     self.prefetchNextYouTubeStreams(after: song)
                 } else {
                     self.isPlaying = false
@@ -948,32 +951,42 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
-    private func downloadAndPlayYouTubeStream(videoId: String, url: URL, headers: [String: String], song: KOnSongItem) {
+    private func streamAndCacheYouTube(videoId: String, url: URL, headers: [String: String], contentLength: Int64, isVideoMP4: Bool, song: KOnSongItem) {
         if url.absoluteString.contains(".m3u8") {
             self.playStreamURLInBuiltinPlayer(url, song: song, headers: headers)
             return
         }
-        var req = URLRequest(url: url, timeoutInterval: 15)
-        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
-        URLSession.shared.downloadTask(with: req) { [weak self] tmpLoc, resp, _ in
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
+        try? AVAudioSession.sharedInstance().setActive(true)
+        let loader = KOnYTResourceLoader(videoId: videoId, remoteURL: url, headers: headers, knownLength: contentLength, isVideoMP4: isVideoMP4)
+        self.activeYTLoader = loader
+        let customURL = URL(string: "konyt://\(videoId).m4a")!
+        let asset = AVURLAsset(url: customURL)
+        asset.resourceLoader.setDelegate(loader, queue: loader.queue)
+        let item = AVPlayerItem(asset: asset)
+        item.preferredForwardBufferDuration = 0.5
+        let sp = AVPlayer(playerItem: item)
+        sp.automaticallyWaitsToMinimizeStalling = false
+        sp.volume = isDucked ? duckVolume : volume
+        self.streamPlayer = sp
+        self.duration = max(1.0, song.approxDurationSeconds)
+        self.currentTime = 0
+        self.progress = 0
+        self.isPlaying = true
+        self.libraryStatusMessage = "正在播放 YT 音乐：\(song.title)"
+        streamEndObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             guard let self = self else { return }
-            let cl = resp?.expectedContentLength ?? 0
-            if let tmpLoc = tmpLoc, cl <= 18_000_000 {
-                let dest = FileManager.default.temporaryDirectory.appendingPathComponent("yt_\(videoId).m4a")
-                try? FileManager.default.removeItem(at: dest)
-                if (try? FileManager.default.moveItem(at: tmpLoc, to: dest)) != nil {
-                    DispatchQueue.main.async {
-                        guard self.currentSong?.id == song.id else { return }
-                        self.playLocalAudioURL(dest, song: song)
-                    }
-                    return
-                }
+            if self.playMode == .loopSingle, let cur = self.currentSong {
+                self.playSong(cur)
+            } else {
+                self.nextTrack()
             }
-            DispatchQueue.main.async {
-                guard self.currentSong?.id == song.id else { return }
-                self.playStreamURLInBuiltinPlayer(url, song: song, headers: headers)
-            }
-        }.resume()
+        }
+        sp.playImmediately(atRate: 1.0)
+        self.beginBackgroundKeepAlive()
+        AudioPlayerManager.shared.ensureBackgroundKeepAliveRunning()
+        startProgressTimer()
+        updateNowPlayingInfo()
     }
 
     private func playStreamURLInBuiltinPlayer(_ url: URL, song: KOnSongItem, headers: [String: String]? = nil) {
@@ -1210,7 +1223,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private let ytWebUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     private var ytVisitorData: String = ""
-    private var ytStreamCache: [String: (url: URL, headers: [String: String], expiresAt: Date)] = [:]
+    private var ytStreamCache: [String: (url: URL, headers: [String: String], contentLength: Int64, isVideoMP4: Bool, expiresAt: Date)] = [:]
 
     private func applyYouTubeAuthHeaders(_ req: inout URLRequest) {
         req.setValue(ytWebUserAgent, forHTTPHeaderField: "User-Agent")
@@ -1664,23 +1677,16 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 let dest = FileManager.default.temporaryDirectory.appendingPathComponent("yt_\(vid).m4a")
                 if FileManager.default.fileExists(atPath: dest.path) { continue }
                 resolveYouTubeStreamURL(videoId: vid) { result in
-                    guard offset == 1, let res = result, !res.url.absoluteString.contains(".m3u8") else { return }
-                    var req = URLRequest(url: res.url, timeoutInterval: 15)
-                    for (k, v) in res.headers { req.setValue(v, forHTTPHeaderField: k) }
-                    URLSession.shared.downloadTask(with: req) { tmpLoc, resp, _ in
-                        if let tmpLoc = tmpLoc, (resp?.expectedContentLength ?? 0) <= 18_000_000 {
-                            try? FileManager.default.removeItem(at: dest)
-                            try? FileManager.default.moveItem(at: tmpLoc, to: dest)
-                        }
-                    }.resume()
+                    guard offset == 1, let res = result, !res.url.absoluteString.contains(".m3u8"), res.contentLength > 0, res.contentLength <= 18_000_000 else { return }
+                    KOnYTResourceLoader.prefetchFullFileInChunks(videoId: vid, url: res.url, headers: res.headers, totalLength: res.contentLength)
                 }
             }
         }
     }
 
-    private func resolveYouTubeStreamURL(videoId: String, completion: @escaping ((url: URL, headers: [String: String])?) -> Void) {
+    private func resolveYouTubeStreamURL(videoId: String, completion: @escaping ((url: URL, headers: [String: String], contentLength: Int64, isVideoMP4: Bool)?) -> Void) {
         if let cached = ytStreamCache[videoId], cached.expiresAt > Date() {
-            DispatchQueue.main.async { completion((cached.url, cached.headers)) }
+            DispatchQueue.main.async { completion((cached.url, cached.headers, cached.contentLength, cached.isVideoMP4)) }
             return
         }
         let clients: [(clientName: String, clientVersion: String, clientId: String, ua: String, extra: [String: Any], useAuth: Bool)] = [
@@ -1690,25 +1696,27 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             ("MWEB", "2.20241120.01.00", "2", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1", [:], true)
         ]
 
-        func pickPlayableURL(from sd: [String: Any]) -> String? {
+        func pickPlayableURL(from sd: [String: Any]) -> (url: String, contentLength: Int64, isVideoMP4: Bool)? {
             let formats = ((sd["adaptiveFormats"] as? [[String: Any]]) ?? []) + ((sd["formats"] as? [[String: Any]]) ?? [])
-            // 1. Prefer direct audio/mp4 (m4a) which AVPlayer plays natively without video overhead
-            for f in formats {
+            let audioMP4s = formats.filter { f in
                 let mime = (f["mimeType"] as? String ?? "").lowercased()
-                if (mime.contains("audio/mp4") || mime.contains("audio/m4a")), let u = f["url"] as? String, !u.isEmpty {
-                    return u
-                }
+                return (mime.contains("audio/mp4") || mime.contains("audio/m4a")) && ((f["url"] as? String)?.isEmpty == false)
             }
-            // 2. Fallback to muxed video/mp4 (AVPlayer plays audio seamlessly, skip webm/opus which AVPlayer rejects)
+            if let best = audioMP4s.first(where: { ($0["itag"] as? Int) == 140 }) ??
+                          audioMP4s.min(by: { ($0["bitrate"] as? Int ?? 999_999) < ($1["bitrate"] as? Int ?? 999_999) }),
+               let u = best["url"] as? String {
+                let cl = Int64(best["contentLength"] as? String ?? "") ?? Int64(best["contentLength"] as? Int ?? 0)
+                return (u, cl, false)
+            }
             for f in formats {
                 let mime = (f["mimeType"] as? String ?? "").lowercased()
                 if mime.contains("mp4"), let u = f["url"] as? String, !u.isEmpty {
-                    return u
+                    let cl = Int64(f["contentLength"] as? String ?? "") ?? Int64(f["contentLength"] as? Int ?? 0)
+                    return (u, cl, true)
                 }
             }
-            // 3. Fallback to HLS manifest
             if let hls = sd["hlsManifestUrl"] as? String, !hls.isEmpty {
-                return hls
+                return (hls, 0, false)
             }
             return nil
         }
@@ -1720,8 +1728,8 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     KOnYTStreamWebResolver.shared.resolve(videoId: videoId) { [weak self] url in
                         if let u = url {
                             let hdrs = ["User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"]
-                            self?.ytStreamCache[videoId] = (u, hdrs, Date().addingTimeInterval(1500))
-                            completion((u, hdrs))
+                            self?.ytStreamCache[videoId] = (u, hdrs, 0, false, Date().addingTimeInterval(1500))
+                            completion((u, hdrs, 0, false))
                         } else {
                             completion(nil)
                         }
@@ -1746,7 +1754,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 "racyCheckOk": true,
                 "context": ["client": clientDict]
             ]
-            var req = URLRequest(url: url, timeoutInterval: 10)
+            var req = URLRequest(url: url, timeoutInterval: 4.5)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue(c.ua, forHTTPHeaderField: "User-Agent")
@@ -1767,12 +1775,12 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 if let data = data,
                    let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                    let sd = root["streamingData"] as? [String: Any],
-                   let uStr = pickPlayableURL(from: sd),
-                   let u = URL(string: uStr) {
+                   let picked = pickPlayableURL(from: sd),
+                   let u = URL(string: picked.url) {
                     let hdrs = ["User-Agent": c.ua]
                     DispatchQueue.main.async {
-                        self.ytStreamCache[videoId] = (u, hdrs, Date().addingTimeInterval(1500))
-                        completion((u, hdrs))
+                        self.ytStreamCache[videoId] = (u, hdrs, picked.contentLength, picked.isVideoMP4, Date().addingTimeInterval(1500))
+                        completion((u, hdrs, picked.contentLength, picked.isVideoMP4))
                     }
                     return
                 }
@@ -3145,6 +3153,232 @@ struct KOnKugouWebView: UIViewRepresentable {
             clickedLogin = true
             let js = "setTimeout(function(){var els=document.querySelectorAll('a,button,span,div');for(var i=0;i<els.length;i++){var t=(els[i].innerText||'').trim();if(t==='登录'||t==='立即登录'){els[i].click();break;}}},600);"
             webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+}
+
+
+// MARK: - YouTube Range-Chunked Resource Loader (Unthrottled <1s Start + Background Cache)
+final class KOnYTResourceLoader: NSObject, AVAssetResourceLoaderDelegate {
+    let videoId: String
+    let remoteURL: URL
+    let headers: [String: String]
+    let isVideoMP4: Bool
+    let queue = DispatchQueue(label: "com.kon.yt.resourceloader")
+
+    private let chunkSize = 524_288
+    private var totalLength: Int64
+    private var chunks: [Int: Data] = [:]
+    private var inflightChunks: Set<Int> = []
+    private var pendingRequests: [AVAssetResourceLoadingRequest] = []
+    private var cancelled = false
+    private var savedToCache = false
+    private let session: URLSession
+
+    init(videoId: String, remoteURL: URL, headers: [String: String], knownLength: Int64, isVideoMP4: Bool) {
+        self.videoId = videoId
+        self.remoteURL = remoteURL
+        self.headers = headers
+        self.totalLength = knownLength
+        self.isVideoMP4 = isVideoMP4
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.httpMaximumConnectionsPerHost = 6
+        cfg.timeoutIntervalForRequest = 8
+        self.session = URLSession(configuration: cfg)
+        super.init()
+        queue.async { [weak self] in
+            self?.fetchChunk(0)
+            self?.fetchChunk(1)
+        }
+    }
+
+    func cancel() {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            self.cancelled = true
+            let err = NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)
+            for req in self.pendingRequests { req.finishLoading(with: err) }
+            self.pendingRequests.removeAll()
+            self.session.invalidateAndCancel()
+        }
+    }
+
+    func resourceLoader(_ resourceLoader: AVAssetResourceLoader, shouldWaitForLoadingOfRequestedResource loadingRequest: AVAssetResourceLoadingRequest) -> Bool {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            if self.cancelled {
+                loadingRequest.finishLoading(with: NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled))
+                return
+            }
+            self.pendingRequests.append(loadingRequest)
+            self.processPendingRequests()
+        }
+        return true
+    }
+
+    func resourceLoader(_ resourceLoader: AVAssetResourceLoader, didCancel loadingRequest: AVAssetResourceLoadingRequest) {
+        queue.async { [weak self] in
+            self?.pendingRequests.removeAll { $0 === loadingRequest }
+        }
+    }
+
+    private func processPendingRequests() {
+        var remaining: [AVAssetResourceLoadingRequest] = []
+        for req in pendingRequests {
+            if let info = req.contentInformationRequest, totalLength > 0 {
+                info.contentType = isVideoMP4 ? "public.mpeg-4" : "com.apple.m4a-audio"
+                info.isByteRangeAccessSupported = true
+                info.contentLength = totalLength
+            }
+            if let dataReq = req.dataRequest {
+                var cur = dataReq.currentOffset
+                let reqEnd: Int64 = dataReq.requestsAllDataToEndOfResource
+                    ? (totalLength > 0 ? totalLength : Int64.max)
+                    : (dataReq.requestedOffset + Int64(dataReq.requestedLength))
+                while cur < reqEnd {
+                    let idx = Int(cur / Int64(chunkSize))
+                    if let chunk = chunks[idx] {
+                        let chunkStart = Int64(idx) * Int64(chunkSize)
+                        let localStart = Int(cur - chunkStart)
+                        if localStart >= chunk.count { break }
+                        let available = Int64(chunk.count - localStart)
+                        let toSend = Int(min(available, reqEnd - cur))
+                        dataReq.respond(with: chunk.subdata(in: localStart..<(localStart + toSend)))
+                        cur += Int64(toSend)
+                        if totalLength > 0 && cur >= totalLength { break }
+                    } else {
+                        fetchChunk(idx)
+                        break
+                    }
+                }
+                let done = (totalLength > 0 && cur >= totalLength) || (!dataReq.requestsAllDataToEndOfResource && cur >= reqEnd)
+                if done && (req.contentInformationRequest == nil || totalLength > 0) {
+                    req.finishLoading()
+                } else {
+                    remaining.append(req)
+                }
+            } else {
+                if totalLength > 0 {
+                    req.finishLoading()
+                } else {
+                    fetchChunk(0)
+                    remaining.append(req)
+                }
+            }
+        }
+        pendingRequests = remaining
+    }
+
+    private func fetchChunk(_ idx: Int) {
+        guard !cancelled, chunks[idx] == nil, !inflightChunks.contains(idx) else { return }
+        let rangeStart = Int64(idx) * Int64(chunkSize)
+        if totalLength > 0 && rangeStart >= totalLength { return }
+        inflightChunks.insert(idx)
+        let rangeEnd = totalLength > 0 ? min(totalLength - 1, rangeStart + Int64(chunkSize) - 1) : (rangeStart + Int64(chunkSize) - 1)
+        var req = URLRequest(url: remoteURL, timeoutInterval: 8)
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        req.setValue("bytes=\(rangeStart)-\(rangeEnd)", forHTTPHeaderField: "Range")
+        session.dataTask(with: req) { [weak self] data, resp, err in
+            guard let self = self else { return }
+            self.queue.async {
+                self.inflightChunks.remove(idx)
+                guard !self.cancelled else { return }
+                if let http = resp as? HTTPURLResponse {
+                    if let cr = http.value(forHTTPHeaderField: "Content-Range") ?? http.value(forHTTPHeaderField: "content-range"),
+                       let slash = cr.split(separator: "/").last,
+                       let parsedTotal = Int64(slash.trimmingCharacters(in: .whitespaces)), parsedTotal > 0 {
+                        self.totalLength = parsedTotal
+                    } else if http.statusCode == 200, let d = data, idx == 0, self.totalLength == 0 {
+                        self.totalLength = Int64(d.count)
+                    }
+                }
+                if let d = data, !d.isEmpty {
+                    self.chunks[idx] = d
+                    self.processPendingRequests()
+                    if self.totalLength > 0 {
+                        let nextIdx = idx + 1
+                        if Int64(nextIdx) * Int64(self.chunkSize) < self.totalLength && self.inflightChunks.count < 2 {
+                            self.fetchChunk(nextIdx)
+                        }
+                        self.saveCompleteFileIfReady()
+                    }
+                } else if err != nil {
+                    let failErr = err ?? NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotLoadFromNetwork)
+                    let toFail = self.pendingRequests
+                    self.pendingRequests.removeAll()
+                    for r in toFail { r.finishLoading(with: failErr) }
+                }
+            }
+        }.resume()
+    }
+
+    private func saveCompleteFileIfReady() {
+        guard !savedToCache, totalLength > 0, totalLength <= 18_000_000 else { return }
+        let totalChunks = Int((totalLength + Int64(chunkSize) - 1) / Int64(chunkSize))
+        guard chunks.count >= totalChunks else { return }
+        savedToCache = true
+        var out = Data()
+        out.reserveCapacity(Int(totalLength))
+        for i in 0..<totalChunks {
+            guard let c = chunks[i] else { savedToCache = false; return }
+            out.append(c)
+        }
+        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("yt_\(videoId).m4a")
+        try? out.write(to: dest, options: .atomic)
+        Self.pruneOldCacheIfNeeded()
+    }
+
+    static func prefetchFullFileInChunks(videoId: String, url: URL, headers: [String: String], totalLength: Int64) {
+        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("yt_\(videoId).m4a")
+        if FileManager.default.fileExists(atPath: dest.path) { return }
+        let chunkSize = 524_288
+        let totalChunks = Int((totalLength + Int64(chunkSize) - 1) / Int64(chunkSize))
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var parts: [Int: Data] = [:]
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.httpMaximumConnectionsPerHost = 4
+        let sess = URLSession(configuration: cfg)
+        for idx in 0..<totalChunks {
+            group.enter()
+            let start = Int64(idx) * Int64(chunkSize)
+            let end = min(totalLength - 1, start + Int64(chunkSize) - 1)
+            var req = URLRequest(url: url, timeoutInterval: 10)
+            for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+            req.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
+            sess.dataTask(with: req) { data, _, _ in
+                if let d = data, !d.isEmpty {
+                    lock.lock(); parts[idx] = d; lock.unlock()
+                }
+                group.leave()
+            }.resume()
+        }
+        group.notify(queue: .global(qos: .utility)) {
+            sess.finishTasksAndInvalidate()
+            guard parts.count == totalChunks else { return }
+            var out = Data()
+            out.reserveCapacity(Int(totalLength))
+            for i in 0..<totalChunks {
+                if let d = parts[i] { out.append(d) }
+            }
+            try? out.write(to: dest, options: .atomic)
+            pruneOldCacheIfNeeded()
+        }
+    }
+
+    static func pruneOldCacheIfNeeded() {
+        let tmp = FileManager.default.temporaryDirectory
+        guard let files = try? FileManager.default.contentsOfDirectory(at: tmp, includingPropertiesForKeys: [.contentModificationDateKey], options: .skipsHiddenFiles) else { return }
+        let ytFiles = files.filter { $0.lastPathComponent.hasPrefix("yt_") && $0.pathExtension == "m4a" }
+        if ytFiles.count > 25 {
+            let sorted = ytFiles.sorted {
+                let d1 = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let d2 = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return d1 < d2
+            }
+            for f in sorted.prefix(ytFiles.count - 20) {
+                try? FileManager.default.removeItem(at: f)
+            }
         }
     }
 }
