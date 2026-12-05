@@ -296,6 +296,7 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                 val nePlaylists by musicMgr.neteasePlaylists.collectAsState()
                 val ytSapisid by musicMgr.ytSapisid.collectAsState()
                 val ytPlaylists by musicMgr.ytPlaylists.collectAsState()
+                    val kgPlaylists by musicMgr.kugouPlaylists.collectAsState()
                 val kgCookie by musicMgr.kugouCookie.collectAsState()
                 var onlineInput by remember { mutableStateOf("") }
                 var showAuthSyncType by remember { mutableStateOf<String?>(null) } // "ne", "yt", "kg"
@@ -372,6 +373,7 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                         val activePls = when (selectedCat) {
                             MusicCategoryFilter.NETEASE -> nePlaylists
                             MusicCategoryFilter.YOUTUBE -> ytPlaylists
+                            MusicCategoryFilter.KUGOU -> kgPlaylists
                             else -> emptyList()
                         }
                         if (activePls.isNotEmpty()) {
@@ -388,8 +390,11 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(Color.White.copy(alpha = 0.1f))
                                             .clickable {
-                                                if (selectedCat == MusicCategoryFilter.NETEASE) musicMgr.fetchEmbeddedNeteasePlaylist(pl.first)
-                                                else musicMgr.fetchEmbeddedYouTubePlaylist(pl.first)
+                                                when (selectedCat) {
+                                                    MusicCategoryFilter.NETEASE -> musicMgr.fetchEmbeddedNeteasePlaylist(pl.first)
+                                                    MusicCategoryFilter.KUGOU -> musicMgr.fetchKugouPlaylistById(pl.first)
+                                                    else -> musicMgr.fetchEmbeddedYouTubePlaylist(pl.first)
+                                                }
                                             }
                                             .padding(horizontal = 8.dp, vertical = 4.dp)
                                     )

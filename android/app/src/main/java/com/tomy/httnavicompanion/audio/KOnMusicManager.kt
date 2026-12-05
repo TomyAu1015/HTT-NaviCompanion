@@ -84,6 +84,8 @@ class KOnMusicManager(private val context: Context) {
 
     private val _kugouCookie = MutableStateFlow(authPrefs.getString("kg_cookie", "") ?: "")
     val kugouCookie: StateFlow<String> = _kugouCookie
+    private val _kugouPlaylists = MutableStateFlow<List<Pair<String, String>>>(emptyList())
+    val kugouPlaylists: StateFlow<List<Pair<String, String>>> = _kugouPlaylists
 
     @Volatile private var ytVisitorData: String = ""
     private data class CachedYTStream(val url: String, val headers: Map<String, String>, val expiresAtMs: Long)
@@ -890,7 +892,7 @@ class KOnMusicManager(private val context: Context) {
             kotlin.concurrent.thread(isDaemon = true) {
                 var resolved: String? = null
                 try {
-                    val u = java.net.URL("https://music.163.com/api/song/enhance/player/url?ids=%5B$sid%5D&br=320000")
+                    val u = java.net.URL("https://interface.music.163.com/api/song/enhance/player/url?ids=%5B$sid%5D&br=320000")
                     val conn = (u.openConnection() as java.net.HttpURLConnection).apply {
                         connectTimeout = 4500; readTimeout = 4500
                         setRequestProperty("User-Agent", "Mozilla/5.0")
@@ -956,7 +958,7 @@ class KOnMusicManager(private val context: Context) {
                     connectTimeout = 10000; readTimeout = 10000
                     setRequestProperty("User-Agent", "Mozilla/5.0")
                     setRequestProperty("Referer", "https://music.163.com/")
-                    if (_neteaseCookie.value.isNotBlank()) setRequestProperty("Cookie", _neteaseCookie.value)
+                    if (_neteaseCookie.value.isNotBlank()) setRequestProperty("Cookie", "${_neteaseCookie.value}; os=pc; appver=2.9.7")
                 }
                 val root = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
                 val arr = root.optJSONArray("playlist")
@@ -1489,17 +1491,138 @@ class KOnMusicManager(private val context: Context) {
     }
 
     // --- 酷狗音乐直连搜歌、播放与登录 ---
+    private fun extractKugouCookieParam(key: String): String {
+        for (part in _kugouCookie.value.split(";")) {
+            val tr = part.trim()
+            if (tr.startsWith("$key=")) return tr.substring(key.length + 1)
+        }
+        return ""
+    }
+
+    private fun signedKugouUrl(base: String, params: Map<String, String>): String {
+        val sorted = params.keys.sorted()
+        val raw = StringBuilder("NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt")
+        val qParts = mutableListOf<String>()
+        for (k in sorted) {
+            val v = params[k] ?: ""
+            raw.append(k).append("=").append(v)
+            qParts.add("$k=${java.net.URLEncoder.encode(v, "UTF-8")}")
+        }
+        raw.append("NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt")
+        val md = java.security.MessageDigest.getInstance("MD5").digest(raw.toString().toByteArray(Charsets.UTF_8))
+        val sig = md.joinToString("") { "%02x".format(it) }
+        qParts.add("signature=$sig")
+        return "$base?${qParts.joinToString("&")}"
+    }
+
     fun saveKugouLogin(cookie: String) {
         _kugouCookie.value = cookie
         authPrefs.edit().putString("kg_cookie", cookie).apply()
-        _libraryStatusMessage.value = "✅ 已同步酷狗音乐账号"
+        _libraryStatusMessage.value = "✅ 已同步酷狗音乐账号，正在获取歌单..."
+        fetchMyKugouPlaylists()
     }
 
     fun logoutKugou() {
         _kugouCookie.value = ""
+        _kugouPlaylists.value = emptyList()
         authPrefs.edit().remove("kg_cookie").remove("kg_last_tracks").apply()
         _playlist.value = _playlist.value.filter { it.category != MusicCategoryFilter.KUGOU }
         _libraryStatusMessage.value = "已退出酷狗账号"
+    }
+
+    fun fetchMyKugouPlaylists() {
+        val tok = extractKugouCookieParam("t")
+        val uid = extractKugouCookieParam("KugooID")
+        if (tok.isBlank() || uid.isBlank()) return
+        kotlin.concurrent.thread(isDaemon = true) {
+            try {
+                val ts = "${System.currentTimeMillis()}"
+                val url = signedKugouUrl(
+                    "http://cloudlist.service.kugou.com/v7/get_all_list",
+                    mapOf(
+                        "appid" to "1014", "clienttime" to ts, "clientver" to "8131", "dfid" to "-",
+                        "mid" to "12345678901234567890123456789012", "plat" to "4", "srcappid" to "2919",
+                        "token" to tok, "type" to "2", "userid" to uid, "uuid" to "12345678901234567890123456789012"
+                    )
+                )
+                val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 8000; readTimeout = 8000
+                    setRequestProperty("User-Agent", "Mozilla/5.0")
+                }
+                val root = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
+                val info = root.optJSONObject("data")?.optJSONArray("info") ?: return@thread
+                val list = mutableListOf<Pair<String, String>>()
+                for (i in 0 until info.length()) {
+                    val item = info.getJSONObject(i)
+                    val name = item.optString("name", "").ifBlank { item.optString("list_name", "") }
+                    val gid = item.optString("global_collection_id", "").ifBlank { item.optString("listid", "") }
+                    if (name.isNotBlank() && gid.isNotBlank()) list.add(gid to name)
+                }
+                mainHandler.post {
+                    _kugouPlaylists.value = list
+                    if (list.isNotEmpty()) _libraryStatusMessage.value = "✅ 已同步酷狗歌单（${list.size} 个）"
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun fetchKugouPlaylistById(gid: String) {
+        _isSearchPaginationActive.value = false; _searchResultPage.value = 0
+        _libraryStatusMessage.value = "正在加载酷狗歌单..."
+        val tok = extractKugouCookieParam("t")
+        val uid = extractKugouCookieParam("KugooID")
+        kotlin.concurrent.thread(isDaemon = true) {
+            try {
+                val ts = "${System.currentTimeMillis()}"
+                val url = signedKugouUrl(
+                    "http://pubsongs.kugou.com/v2/get_other_list_file_nofilt",
+                    mapOf(
+                        "appid" to "1014", "clienttime" to ts, "clientver" to "8131", "dfid" to "-",
+                        "global_collection_id" to gid, "mid" to "12345678901234567890123456789012",
+                        "page" to "1", "pagesize" to "50", "plat" to "4", "srcappid" to "2919",
+                        "token" to tok, "userid" to uid, "uuid" to "12345678901234567890123456789012"
+                    )
+                )
+                val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 10000; readTimeout = 10000
+                    setRequestProperty("User-Agent", "Mozilla/5.0")
+                }
+                val root = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
+                val info = root.optJSONObject("data")?.optJSONArray("info")
+                val songs = mutableListOf<KOnSongItem>()
+                if (info != null) {
+                    for (i in 0 until info.length()) {
+                        val item = info.getJSONObject(i)
+                        val hash = item.optString("hash", "")
+                        if (hash.isBlank()) continue
+                        val nm = item.optString("name", "酷狗音乐").trim()
+                        val singer = item.optString("singername", "酷狗").trim()
+                        val sec = (item.optInt("timelen", 240000) / 1000).let { if (it > 0) it else 240 }
+                        val aid = item.optString("album_id", "")
+                        songs.add(
+                            KOnSongItem(
+                                trackNumber = songs.size + 1, title = nm, titleRomaji = nm,
+                                artist = singer, album = "酷狗我的歌单",
+                                category = MusicCategoryFilter.KUGOU, vocalistChar = "酷狗",
+                                durationFormatted = String.format("%02d:%02d", sec / 60, sec % 60),
+                                approxDurationSeconds = sec, kugouHash = hash, kugouAlbumId = aid
+                            )
+                        )
+                    }
+                }
+                mainHandler.post {
+                    if (songs.isNotEmpty()) {
+                        _playlist.value = _playlist.value.filter { it.category != MusicCategoryFilter.KUGOU } + songs
+                        saveCachedTracks(MusicCategoryFilter.KUGOU)
+                        _libraryStatusMessage.value = "✅ 已加载 ${songs.size} 首酷狗歌单曲目"
+                    } else {
+                        _libraryStatusMessage.value = "⚠️ 酷狗歌单暂无曲目或登录已过期"
+                    }
+                }
+            } catch (_: Exception) {
+                mainHandler.post { _libraryStatusMessage.value = "⚠️ 酷狗歌单加载失败" }
+            }
+        }
     }
 
     fun searchKugouSongs(rawInput: String) {
@@ -1592,7 +1715,7 @@ class KOnMusicManager(private val context: Context) {
             } catch (_: Exception) {}
             if (playUrl.isNullOrBlank()) {
                 try {
-                    val conn2 = (java.net.URL("http://wwwapi.kugou.com/yy/index.php?r=play/getdata&hash=$hash&dfid=-&mid=12345678901234567890123456789012&platid=4&album_id=$albumId").openConnection() as java.net.HttpURLConnection).apply {
+                    val conn2 = (java.net.URL("http://wwwapi.kugou.com/yy/index.php?r=play/getdata&hash=$hash&dfid=-&mid=12345678901234567890123456789012&platid=4&album_id=$albumId${extractKugouCookieParam("t").let { t -> extractKugouCookieParam("KugooID").let { u -> if (t.isNotBlank() && u.isNotBlank()) "&token=$t&userid=$u" else "" } }}").openConnection() as java.net.HttpURLConnection).apply {
                         connectTimeout = 10000; readTimeout = 10000
                         setRequestProperty("User-Agent", "Mozilla/5.0")
                         val ck = if (_kugouCookie.value.isNotBlank()) "${_kugouCookie.value}; kg_mid=12345678901234567890123456789012" else "kg_mid=12345678901234567890123456789012"

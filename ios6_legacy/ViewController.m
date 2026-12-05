@@ -884,6 +884,7 @@
                 [tracks addObject:[NSDictionary dictionaryWithObjectsAndKeys:
                                    title, @"title",
                                    artist, @"artist",
+                                   sid, @"ne_id",
                                    streamUrl, @"stream_url",
                                    nil]];
                 cnt++;
@@ -894,6 +895,38 @@
         NSString *tStr = td ? [[[NSString alloc] initWithData:td encoding:NSUTF8StringEncoding] autorelease] : @"[]";
         [self evalJS:[NSString stringWithFormat:@"if(window.onOnlinePlaylistResult){window.onOnlinePlaylistResult('netease',true,'拉取成功',%@);}", tStr]];
     }];
+}
+
+- (void)playNeteaseId:(NSString *)sid title:(NSString *)title {
+    if (!sid || sid.length == 0) return;
+    NSString *neCookie = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_ne_cookie"];
+    if (neCookie && neCookie.length > 0) {
+        NSString *uStr = [NSString stringWithFormat:@"http://interface.music.163.com/api/song/enhance/player/url?ids=[%@]&br=320000", sid];
+        NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:uStr] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10.0];
+        [req setValue:@"NeteaseMusicDesktop/3.0.18" forHTTPHeaderField:@"User-Agent"];
+        [req setValue:@"http://music.163.com/" forHTTPHeaderField:@"Referer"];
+        [req setValue:[NSString stringWithFormat:@"%@; os=pc; appver=2.9.7", neCookie] forHTTPHeaderField:@"Cookie"];
+        [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
+            NSString *resolved = nil;
+            if (data) {
+                NSDictionary *obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+                NSArray *arr = [obj isKindOfClass:[NSDictionary class]] ? [obj objectForKey:@"data"] : nil;
+                NSDictionary *first = ([arr isKindOfClass:[NSArray class]] && arr.count > 0) ? [arr objectAtIndex:0] : nil;
+                NSString *u = [first isKindOfClass:[NSDictionary class]] ? [first objectForKey:@"url"] : nil;
+                if ([u isKindOfClass:[NSString class]] && u.length > 0) {
+                    if ([u hasPrefix:@"https://"]) u = [@"http://" stringByAppendingString:[u substringFromIndex:8]];
+                    resolved = u;
+                }
+            }
+            if (resolved && resolved.length > 0) {
+                [self playStreamURL:resolved title:title];
+            } else {
+                [self playStreamURL:[NSString stringWithFormat:@"http://music.163.com/song/media/outer/url?id=%@.mp3", sid] title:title];
+            }
+        }];
+    } else {
+        [self playStreamURL:[NSString stringWithFormat:@"http://music.163.com/song/media/outer/url?id=%@.mp3", sid] title:title];
+    }
 }
 
 - (void)fetchDirectKugou:(NSString *)raw {
@@ -937,8 +970,53 @@
     }];
 }
 
+- (NSString *)extractCookieParam:(NSString *)cookie name:(NSString *)key {
+    if (!cookie || !key) return @"";
+    NSArray *parts = [cookie componentsSeparatedByString:@";"];
+    for (NSString *p in parts) {
+        NSString *tr = [p stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        NSString *prefix = [key stringByAppendingString:@"="];
+        if ([tr hasPrefix:prefix]) {
+            return [tr substringFromIndex:prefix.length];
+        }
+    }
+    return @"";
+}
+
 - (void)playKugouHash:(NSString *)hash albumId:(NSString *)albumId title:(NSString *)title {
     if (!hash || hash.length == 0) return;
+    NSString *kgCookie = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_kg_cookie"];
+    NSString *kgTok = [self extractCookieParam:kgCookie name:@"t"];
+    NSString *kgUid = [self extractCookieParam:kgCookie name:@"KugooID"];
+    if (kgTok.length > 0 && kgUid.length > 0) {
+        NSString *vipUrl = [NSString stringWithFormat:@"http://wwwapi.kugou.com/yy/index.php?r=play/getdata&hash=%@&dfid=-&mid=12345678901234567890123456789012&platid=4&album_id=%@&token=%@&userid=%@",
+                            [self urlEncodeString:hash], [self urlEncodeString:(albumId ? albumId : @"")],
+                            [self urlEncodeString:kgTok], [self urlEncodeString:kgUid]];
+        NSMutableURLRequest *vReq = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:vipUrl] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10.0];
+        [vReq setValue:@"Mozilla/5.0" forHTTPHeaderField:@"User-Agent"];
+        [vReq setValue:kgCookie forHTTPHeaderField:@"Cookie"];
+        [NSURLConnection sendAsynchronousRequest:vReq queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *r, NSData *d, NSError *e) {
+            NSString *vu = nil;
+            if (d) {
+                NSDictionary *vo = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+                NSDictionary *vd = [vo isKindOfClass:[NSDictionary class]] ? [vo objectForKey:@"data"] : nil;
+                if ([vd isKindOfClass:[NSDictionary class]]) {
+                    NSString *pu = [vd objectForKey:@"play_url"];
+                    if ([pu isKindOfClass:[NSString class]] && pu.length > 0) vu = pu;
+                }
+            }
+            if (vu && vu.length > 0) {
+                [self playStreamURL:vu title:title];
+            } else {
+                [self playKugouAnonymousFallback:hash albumId:albumId title:title];
+            }
+        }];
+        return;
+    }
+    [self playKugouAnonymousFallback:hash albumId:albumId title:title];
+}
+
+- (void)playKugouAnonymousFallback:(NSString *)hash albumId:(NSString *)albumId title:(NSString *)title {
     NSString *urlStr = [NSString stringWithFormat:@"http://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=%@", [self urlEncodeString:hash]];
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlStr] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:12.0];
     [req setValue:@"Mozilla/5.0 (iPhone; CPU iPhone OS 9_3_5 like Mac OS X)" forHTTPHeaderField:@"User-Agent"];
@@ -1768,7 +1846,7 @@ static double s_lastFetchedWeatherLon = 0.0;
                 [[NSUserDefaults standardUserDefaults] setObject:ck forKey:@"htt_kg_cookie"];
                 [[NSUserDefaults standardUserDefaults] setObject:nick forKey:@"htt_kg_nick"];
                 [[NSUserDefaults standardUserDefaults] synchronize];
-                [self evalJS:[NSString stringWithFormat:@"if(window.onLegacyLoginSynced){window.onLegacyLoginSynced('kugou',true,'%@',[]);}", [self escapeJSString:nick]]];
+                [self fetchKugouAccountPlaylists:ck];
             }
         }];
     } else {
@@ -1813,6 +1891,101 @@ static double s_lastFetchedWeatherLon = 0.0;
     }
 }
 
+
+- (void)fetchKugouAccountPlaylists:(NSString *)cookie {
+    NSString *tok = [self extractCookieParam:cookie name:@"t"];
+    NSString *uid = [self extractCookieParam:cookie name:@"KugooID"];
+    NSString *nick = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_kg_nick"] ?: @"酷狗用户";
+    if (tok.length == 0 || uid.length == 0) {
+        [self evalJS:[NSString stringWithFormat:@"if(window.onLegacyLoginSynced){window.onLegacyLoginSynced('kugou',true,'%@',[]);}", [self escapeJSString:nick]]];
+        return;
+    }
+    NSString *ts = [NSString stringWithFormat:@"%ld000", (long)time(NULL)];
+    NSDictionary *params = @{
+        @"appid": @"1014",
+        @"clienttime": ts,
+        @"clientver": @"8131",
+        @"dfid": @"-",
+        @"mid": @"12345678901234567890123456789012",
+        @"plat": @"4",
+        @"srcappid": @"2919",
+        @"token": tok,
+        @"type": @"2",
+        @"userid": uid,
+        @"uuid": @"12345678901234567890123456789012"
+    };
+    NSString *uStr = [self signedKugouURL:@"http://cloudlist.service.kugou.com/v7/get_all_list" params:params];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:uStr] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10.0];
+    [req setValue:@"Mozilla/5.0" forHTTPHeaderField:@"User-Agent"];
+    [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
+        NSMutableArray *pls = [NSMutableArray array];
+        if (data) {
+            NSDictionary *obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            NSDictionary *d = [obj isKindOfClass:[NSDictionary class]] ? [obj objectForKey:@"data"] : nil;
+            NSArray *info = [d isKindOfClass:[NSDictionary class]] ? [d objectForKey:@"info"] : nil;
+            if ([info isKindOfClass:[NSArray class]]) {
+                for (NSDictionary *item in info) {
+                    NSString *name = [item objectForKey:@"name"] ?: [item objectForKey:@"list_name"];
+                    id gid = [item objectForKey:@"global_collection_id"] ?: [item objectForKey:@"listid"];
+                    if (name && gid) {
+                        [pls addObject:@{@"id": [NSString stringWithFormat:@"%@", gid], @"name": name}];
+                    }
+                }
+            }
+        }
+        NSData *pd = [NSJSONSerialization dataWithJSONObject:pls options:0 error:nil];
+        NSString *pStr = pd ? [[[NSString alloc] initWithData:pd encoding:NSUTF8StringEncoding] autorelease] : @"[]";
+        [self evalJS:[NSString stringWithFormat:@"if(window.onLegacyLoginSynced){window.onLegacyLoginSynced('kugou',true,'%@',%@);}", [self escapeJSString:nick], pStr]];
+    }];
+}
+
+- (void)fetchKugouPlaylistSongs:(NSString *)listId {
+    NSString *kgCookie = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_kg_cookie"] ?: @"";
+    NSString *tok = [self extractCookieParam:kgCookie name:@"t"];
+    NSString *uid = [self extractCookieParam:kgCookie name:@"KugooID"];
+    NSString *ts = [NSString stringWithFormat:@"%ld000", (long)time(NULL)];
+    NSDictionary *params = @{
+        @"appid": @"1014",
+        @"clienttime": ts,
+        @"clientver": @"8131",
+        @"dfid": @"-",
+        @"global_collection_id": listId ?: @"",
+        @"mid": @"12345678901234567890123456789012",
+        @"page": @"1",
+        @"pagesize": @"50",
+        @"plat": @"4",
+        @"srcappid": @"2919",
+        @"token": tok,
+        @"userid": uid,
+        @"uuid": @"12345678901234567890123456789012"
+    };
+    NSString *uStr = [self signedKugouURL:@"http://pubsongs.kugou.com/v2/get_other_list_file_nofilt" params:params];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:uStr] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:12.0];
+    [req setValue:@"Mozilla/5.0" forHTTPHeaderField:@"User-Agent"];
+    [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
+        NSMutableArray *tracks = [NSMutableArray array];
+        if (data) {
+            NSDictionary *obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            NSDictionary *d = [obj isKindOfClass:[NSDictionary class]] ? [obj objectForKey:@"data"] : nil;
+            NSArray *info = [d isKindOfClass:[NSDictionary class]] ? [d objectForKey:@"info"] : nil;
+            if ([info isKindOfClass:[NSArray class]]) {
+                for (NSDictionary *item in info) {
+                    NSString *h = [item objectForKey:@"hash"];
+                    NSString *nm = [item objectForKey:@"name"] ?: @"酷狗音乐";
+                    NSString *singer = [item objectForKey:@"singername"] ?: @"酷狗";
+                    NSString *aid = [item objectForKey:@"album_id"] ? [NSString stringWithFormat:@"%@", [item objectForKey:@"album_id"]] : @"";
+                    if (h && h.length > 0) {
+                        [tracks addObject:@{@"title": nm, @"artist": singer, @"kg_hash": h, @"kg_album_id": aid}];
+                    }
+                }
+            }
+        }
+        NSData *td = [NSJSONSerialization dataWithJSONObject:tracks options:0 error:nil];
+        NSString *tStr = td ? [[[NSString alloc] initWithData:td encoding:NSUTF8StringEncoding] autorelease] : @"[]";
+        [self evalJS:[NSString stringWithFormat:@"if(window.onOnlinePlaylistResult){window.onOnlinePlaylistResult('kugou',true,'拉取成功',%@);}", tStr]];
+    }];
+}
+
 #pragma mark - UIWebViewDelegate Bridge
 
 - (void)webViewDidFinishLoad:(UIWebView *)webView {
@@ -1828,7 +2001,7 @@ static double s_lastFetchedWeatherLon = 0.0;
     NSString *neC = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_ne_cookie"];
     if (neC && neC.length > 0) [self fetchNeteaseAccountAndPlaylists:neC];
     NSString *kgC = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_kg_cookie"];
-    if (kgC && kgC.length > 0) [self evalJS:@"if(window.onLegacyLoginSynced){window.onLegacyLoginSynced('kugou',true,'酷狗已登录',[]);}"];
+    if (kgC && kgC.length > 0) [self fetchKugouAccountPlaylists:kgC];
 }
 
 - (NSDictionary *)parseJSONPayloadFromQuery:(NSString *)query {
@@ -1912,6 +2085,12 @@ static double s_lastFetchedWeatherLon = 0.0;
                 [self evalJS:@"if(window.onLegacyLoginSynced){window.onLegacyLoginSynced('netease',false,'已退出网易云',[]);}"];
             }
             [[NSUserDefaults standardUserDefaults] synchronize];
+        } else if ([host isEqualToString:@"playne"]) {
+            NSDictionary *p = [self parseJSONPayloadFromQuery:query];
+            if (p) [self playNeteaseId:[p objectForKey:@"id"] title:[p objectForKey:@"title"]];
+        } else if ([host isEqualToString:@"kglistsongs"]) {
+            NSDictionary *p = [self parseJSONPayloadFromQuery:query];
+            if (p) [self fetchKugouPlaylistSongs:[p objectForKey:@"id"]];
         } else if ([host isEqualToString:@"playkugou"]) {
             NSDictionary *p = [self parseJSONPayloadFromQuery:query];
             if (p) [self playKugouHash:[p objectForKey:@"hash"] albumId:[p objectForKey:@"album_id"] title:[p objectForKey:@"title"]];

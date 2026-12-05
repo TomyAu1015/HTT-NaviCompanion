@@ -149,6 +149,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var ytSapisid: String = UserDefaults.standard.string(forKey: "htt_yt_sapisid") ?? ""
     @Published var ytUserPlaylists: [(id: String, name: String)] = []
     @Published var kugouCookie: String = UserDefaults.standard.string(forKey: "htt_kg_cookie") ?? ""
+    @Published var kugouUserPlaylists: [(id: String, name: String)] = []
     @Published var showNeteaseLoginSheet: Bool = false
     @Published var showYouTubeLoginSheet: Bool = false
     @Published var showKugouLoginSheet: Bool = false
@@ -1028,11 +1029,11 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func playNeteaseTrackWithAuth(id: String, song: KOnSongItem) {
-        if !neteaseCookie.isEmpty, let apiURL = URL(string: "https://music.163.com/api/song/enhance/player/url?ids=%5B\(id)%5D&br=320000") {
+        if !neteaseCookie.isEmpty, let apiURL = URL(string: "https://interface.music.163.com/api/song/enhance/player/url?ids=%5B\(id)%5D&br=320000") {
             var req = URLRequest(url: apiURL, timeoutInterval: 10)
-            req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+            req.setValue("NeteaseMusicDesktop/3.0.18", forHTTPHeaderField: "User-Agent")
             req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
-            req.setValue(neteaseCookie, forHTTPHeaderField: "Cookie")
+            req.setValue(neteaseCookie + "; os=pc; appver=2.9.7", forHTTPHeaderField: "Cookie")
             URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
                 var resolvedUrl: URL? = nil
                 if let d = data,
@@ -1797,18 +1798,147 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     // MARK: - 酷狗音乐直连搜歌、播放与登录
+    private func extractKugouCookieParam(_ key: String) -> String {
+        for part in kugouCookie.split(separator: ";") {
+            let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.hasPrefix(key + "=") {
+                return String(trimmed.dropFirst(key.count + 1))
+            }
+        }
+        return ""
+    }
+
+    private func signedKugouURL(_ base: String, params: [String: String]) -> URL? {
+        let sortedKeys = params.keys.sorted()
+        var raw = "NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt"
+        var qParts: [String] = []
+        for k in sortedKeys {
+            let v = params[k] ?? ""
+            raw += "\(k)=\(v)"
+            let enc = v.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? v
+            qParts.append("\(k)=\(enc)")
+        }
+        raw += "NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt"
+        let digest = Insecure.MD5.hash(data: Data(raw.utf8))
+        let sig = digest.map { String(format: "%02x", $0) }.joined()
+        qParts.append("signature=\(sig)")
+        return URL(string: "\(base)?\(qParts.joined(separator: "&"))")
+    }
+
     func saveKugouLogin(cookie: String) {
         self.kugouCookie = cookie
         UserDefaults.standard.set(cookie, forKey: "htt_kg_cookie")
-        self.libraryStatusMessage = "✅ 已同步酷狗音乐账号"
+        self.libraryStatusMessage = "✅ 已同步酷狗音乐账号，正在获取歌单..."
+        fetchMyKugouPlaylists()
     }
 
     func logoutKugou() {
         kugouCookie = ""
+        kugouUserPlaylists = []
         UserDefaults.standard.removeObject(forKey: "htt_kg_cookie")
         UserDefaults.standard.removeObject(forKey: "htt_kg_last_tracks")
         playlist.removeAll { $0.category == .kugou }
         libraryStatusMessage = "已退出酷狗账号"
+    }
+
+    func fetchMyKugouPlaylists() {
+        let tok = extractKugouCookieParam("t")
+        let uid = extractKugouCookieParam("KugooID")
+        guard !tok.isEmpty, !uid.isEmpty else { return }
+        let ts = "\(Int(Date().timeIntervalSince1970))000"
+        let params: [String: String] = [
+            "appid": "1014", "clienttime": ts, "clientver": "8131", "dfid": "-",
+            "mid": "12345678901234567890123456789012", "plat": "4", "srcappid": "2919",
+            "token": tok, "type": "2", "userid": uid, "uuid": "12345678901234567890123456789012"
+        ]
+        guard let url = signedKugouURL("http://cloudlist.service.kugou.com/v7/get_all_list", params: params) else { return }
+        var req = URLRequest(url: url, timeoutInterval: 10)
+        req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
+            guard let d = data,
+                  let root = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                  let dataObj = root["data"] as? [String: Any],
+                  let info = dataObj["info"] as? [[String: Any]] else { return }
+            var pls: [(id: String, name: String)] = []
+            for item in info {
+                let name = (item["name"] as? String) ?? (item["list_name"] as? String) ?? ""
+                let gid: String = {
+                    if let g = item["global_collection_id"] as? String, !g.isEmpty { return g }
+                    if let lid = item["listid"] { return "\(lid)" }
+                    return ""
+                }()
+                if !name.isEmpty && !gid.isEmpty {
+                    pls.append((gid, name))
+                }
+            }
+            DispatchQueue.main.async {
+                self?.kugouUserPlaylists = pls
+                if !pls.isEmpty {
+                    self?.libraryStatusMessage = "✅ 已同步酷狗歌单（\(pls.count) 个）"
+                }
+            }
+        }.resume()
+    }
+
+    func fetchKugouPlaylistById(_ gid: String) {
+        DispatchQueue.main.async { self.isSearchPaginationActive = false; self.searchResultPage = 0 }
+        self.libraryStatusMessage = "正在加载酷狗歌单..."
+        let tok = extractKugouCookieParam("t")
+        let uid = extractKugouCookieParam("KugooID")
+        let ts = "\(Int(Date().timeIntervalSince1970))000"
+        let params: [String: String] = [
+            "appid": "1014", "clienttime": ts, "clientver": "8131", "dfid": "-",
+            "global_collection_id": gid, "mid": "12345678901234567890123456789012",
+            "page": "1", "pagesize": "50", "plat": "4", "srcappid": "2919",
+            "token": tok, "userid": uid, "uuid": "12345678901234567890123456789012"
+        ]
+        guard let url = signedKugouURL("http://pubsongs.kugou.com/v2/get_other_list_file_nofilt", params: params) else { return }
+        var req = URLRequest(url: url, timeoutInterval: 12)
+        req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
+            guard let self = self else { return }
+            var songs: [KOnSongItem] = []
+            if let d = data,
+               let root = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+               let dataObj = root["data"] as? [String: Any],
+               let info = dataObj["info"] as? [[String: Any]] {
+                for item in info {
+                    guard let hash = item["hash"] as? String, !hash.isEmpty else { continue }
+                    let rawName = (item["name"] as? String ?? "酷狗音乐").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let singer = (item["singername"] as? String ?? "酷狗").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let durSec = (item["timelen"] as? Int ?? 240000) / 1000
+                    let sec = durSec > 0 ? durSec : 240
+                    let aid = item["album_id"].map { "\($0)" } ?? ""
+                    var s = KOnSongItem(
+                        trackNumber: songs.count + 1,
+                        title: rawName,
+                        titleRomaji: rawName,
+                        artist: singer,
+                        album: "酷狗我的歌单",
+                        category: .kugou,
+                        vocalistChar: "酷狗",
+                        durationFormatted: String(format: "%02d:%02d", sec / 60, sec % 60),
+                        approxDurationSeconds: TimeInterval(sec),
+                        fileURL: nil,
+                        isCustomImport: false,
+                        encryptedDataBlock: nil
+                    )
+                    s.kugouHash = hash
+                    s.kugouAlbumId = aid
+                    songs.append(s)
+                }
+            }
+            DispatchQueue.main.async {
+                if !songs.isEmpty {
+                    self.playlist.removeAll { $0.category == .kugou }
+                    self.playlist.append(contentsOf: songs)
+                    self.saveCachedTracks(for: .kugou)
+                    self.libraryStatusMessage = "✅ 已加载 \(songs.count) 首酷狗歌单曲目"
+                } else {
+                    self.libraryStatusMessage = "⚠️ 酷狗歌单暂无曲目或登录已过期"
+                }
+            }
+        }.resume()
     }
 
     func searchKugouSongs(_ rawInput: String) {
@@ -1912,7 +2042,10 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 return
             }
             // Fallback to wwwapi.kugou.com play/getdata
-            let fbStr = "http://wwwapi.kugou.com/yy/index.php?r=play/getdata&hash=\(hash)&dfid=-&mid=12345678901234567890123456789012&platid=4&album_id=\(albumId)"
+            let kgTok = self.extractKugouCookieParam("t")
+            let kgUid = self.extractKugouCookieParam("KugooID")
+            let vipParams = (!kgTok.isEmpty && !kgUid.isEmpty) ? "&token=\(kgTok)&userid=\(kgUid)" : ""
+            let fbStr = "http://wwwapi.kugou.com/yy/index.php?r=play/getdata&hash=\(hash)&dfid=-&mid=12345678901234567890123456789012&platid=4&album_id=\(albumId)\(vipParams)"
             guard let fbUrl = URL(string: fbStr) else {
                 DispatchQueue.main.async {
                     self?.isPlaying = false
@@ -2515,6 +2648,20 @@ struct KOnMusicLibraryView: View {
                                 HStack(spacing: 6) {
                                     ForEach(musicManager.neteaseUserPlaylists, id: \.id) { pl in
                                         Button(action: { musicManager.fetchNeteasePlaylistById(pl.id) }) {
+                                            Text("📁 \(pl.name)")
+                                                .font(.system(size: 10, weight: .bold))
+                                                .foregroundColor(httGold)
+                                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                                .background(Color.white.opacity(0.1)).cornerRadius(8)
+                                        }
+                                    }
+                                }
+                            }
+                        } else if musicManager.selectedCategory == .kugou && !musicManager.kugouUserPlaylists.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(musicManager.kugouUserPlaylists, id: \.id) { pl in
+                                        Button(action: { musicManager.fetchKugouPlaylistById(pl.id) }) {
                                             Text("📁 \(pl.name)")
                                                 .font(.system(size: 10, weight: .bold))
                                                 .foregroundColor(httGold)
