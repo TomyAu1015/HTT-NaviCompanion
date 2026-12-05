@@ -340,56 +340,132 @@ fun KOnPartyPunishmentWheelDialog(
 // ============================================================================
 // 3. 主页当前定位实时天气管理器 (替代限速播报条)
 // ============================================================================
+data class KOnHourlyWeatherItem(val time: String, val emoji: String, val tempText: String, val desc: String)
+
 object KOnHomeWeatherManager {
     var emoji by mutableStateOf("🌤️")
     var tempText by mutableStateOf("--°C")
+    var conditionLabel by mutableStateOf("定位天气")
     var summaryText by mutableStateOf("点击获取定位天气")
     var tipText by mutableStateOf("出发前看看天气吧～")
     var isRefreshing by mutableStateOf(false)
+    var showDetailDialog by mutableStateOf(false)
+
+    var feelsLikeText by mutableStateOf("--°C")
+    var highLowText by mutableStateOf("--° / --°")
+    var humidityText by mutableStateOf("--%")
+    var windText by mutableStateOf("-- km/h")
+    var precipProbText by mutableStateOf("--%")
+    var sunriseText by mutableStateOf("--:--")
+    var sunsetText by mutableStateOf("--:--")
+    var updateTimeText by mutableStateOf("--:--")
+    var hourlyForecast by mutableStateOf<List<KOnHourlyWeatherItem>>(emptyList())
+
     private var lastFetchMs = 0L
+    private var lastFetchedCoord: LatLng? = null
     private var tipIdx = 0
+
+    private fun mapWeatherCode(code: Int): Triple<String, String, Boolean> = when (code) {
+        0 -> Triple("☀️", "晴朗", false)
+        1 -> Triple("🌤️", "晴间少云", false)
+        2 -> Triple("⛅", "多云", false)
+        3 -> Triple("☁️", "阴天", false)
+        45, 48 -> Triple("🌫️", "有雾", false)
+        51, 53, 55, 56, 57 -> Triple("🌦️", "毛毛雨", true)
+        61, 63, 66 -> Triple("🌧️", "小雨", true)
+        65, 67 -> Triple("🌧️", "大雨", true)
+        71, 73, 75, 77, 85, 86 -> Triple("❄️", "降雪", true)
+        80, 81, 82 -> Triple("🌦️", "阵雨", true)
+        95, 96, 99 -> Triple("⛈️", "雷阵雨", true)
+        else -> Triple("🌤️", "多云", false)
+    }
 
     fun refreshIfNeeded(coord: LatLng, force: Boolean = false) {
         val now = System.currentTimeMillis()
-        if (!force && now - lastFetchMs < 600_000L) return
+        val movedDist = lastFetchedCoord?.let { CoordinateConverter.distanceMeters(it, coord) } ?: 99999.0
+        if (!force && movedDist < 2000.0 && now - lastFetchMs < 600_000L) return
         lastFetchMs = now
+        lastFetchedCoord = coord
         if (force) {
             isRefreshing = true
             summaryText = "刷新天气中..."
         }
         thread(isDaemon = true) {
             try {
-                val url = "https://api.open-meteo.com/v1/forecast?latitude=${coord.latitude}&longitude=${coord.longitude}&current_weather=true"
-                val conn = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 5000; readTimeout = 5000 }
-                val cw = JSONObject(conn.inputStream.bufferedReader().readText()).getJSONObject("current_weather")
-                val t = cw.getDouble("temperature").roundToInt()
-                val code = cw.getInt("weathercode")
-                val wind = cw.optDouble("windspeed", 0.0).roundToInt()
+                val url = "https://api.open-meteo.com/v1/forecast?latitude=${coord.latitude}&longitude=${coord.longitude}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset&timezone=auto&forecast_days=1"
+                val conn = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 5500; readTimeout = 5500 }
+                val root = JSONObject(conn.inputStream.bufferedReader().readText())
+                val cur = root.getJSONObject("current")
+                val t = cur.getDouble("temperature_2m").roundToInt()
+                val appT = cur.optDouble("apparent_temperature", t.toDouble()).roundToInt()
+                val hum = cur.optInt("relative_humidity_2m", 0)
+                val code = cur.getInt("weather_code")
+                val wind = cur.optDouble("wind_speed_10m", 0.0).roundToInt()
+                val mapped = mapWeatherCode(code)
                 val windStr = if (wind > 0) " · 风速${wind}km/h" else ""
+
+                val daily = root.optJSONObject("daily")
+                val mx = daily?.optJSONArray("temperature_2m_max")?.optDouble(0)?.roundToInt()
+                val mn = daily?.optJSONArray("temperature_2m_min")?.optDouble(0)?.roundToInt()
+                val pp = daily?.optJSONArray("precipitation_probability_max")?.optInt(0)
+                val sr = daily?.optJSONArray("sunrise")?.optString(0) ?: ""
+                val ss = daily?.optJSONArray("sunset")?.optString(0) ?: ""
+
+                val hItems = mutableListOf<KOnHourlyWeatherItem>()
+                val hourly = root.optJSONObject("hourly")
+                if (hourly != null) {
+                    val times = hourly.optJSONArray("time")
+                    val temps = hourly.optJSONArray("temperature_2m")
+                    val codes = hourly.optJSONArray("weather_code")
+                    if (times != null && temps != null && codes != null) {
+                        val nowPrefix = SimpleDateFormat("yyyy-MM-dd'T'HH:00", Locale.getDefault()).format(Date())
+                        var startIdx = 0
+                        for (i in 0 until times.length()) {
+                            if (times.getString(i) >= nowPrefix) { startIdx = i; break }
+                        }
+                        for (i in startIdx until minOf(times.length(), startIdx + 8)) {
+                            val hm = times.getString(i).takeLast(5)
+                            val m = mapWeatherCode(codes.getInt(i))
+                            hItems.add(KOnHourlyWeatherItem(hm, m.first, "${temps.getDouble(i).roundToInt()}°", m.second))
+                        }
+                    }
+                }
+                val nowHm = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+
                 Handler(Looper.getMainLooper()).post {
                     isRefreshing = false
                     tipIdx++
+                    emoji = mapped.first
+                    conditionLabel = mapped.second
                     tempText = "${t}°C"
-                    when {
-                        code >= 51 -> {
-                            emoji = "🌧️"; summaryText = "有雨 $tempText"
+                    feelsLikeText = "${appT}°C"
+                    humidityText = "${hum}%"
+                    windText = "$wind km/h"
+                    summaryText = "${mapped.second} $tempText"
+                    if (mx != null && mn != null) highLowText = "${mx}° / ${mn}°"
+                    if (pp != null) precipProbText = "${pp}%"
+                    if (sr.length >= 5) sunriseText = sr.takeLast(5)
+                    if (ss.length >= 5) sunsetText = ss.takeLast(5)
+                    hourlyForecast = hItems
+                    updateTimeText = nowHm
+
+                    tipText = when {
+                        mapped.third -> {
                             val tips = listOf("唯：下雨天记得带伞、减速慢行哦！$windStr", "澪：路面湿滑，注意安全距离呀。$windStr", "梓：雨天听点轻音慢慢开吧！$windStr")
-                            tipText = tips[tipIdx % tips.size]
+                            tips[tipIdx % tips.size]
                         }
+                        code == 45 || code == 48 -> "澪：今天有雾，能见度较低注意开启雾灯哦！$windStr"
                         t <= 14 -> {
-                            emoji = "🧣"; summaryText = "微凉 $tempText"
                             val tips = listOf("澪：气温偏低，记得多穿件外套呀。$windStr", "紬：我带了热红茶，出门暖暖身子吧！$windStr", "唯：好冷呀～记得戴好围巾再出发！$windStr")
-                            tipText = tips[tipIdx % tips.size]
+                            tips[tipIdx % tips.size]
                         }
                         t >= 28 -> {
-                            emoji = "☀️"; summaryText = "晴热 $tempText"
                             val tips = listOf("律：热起来了！提前开空调补水哦～$windStr", "唯：想吃冰淇淋了！记得防晒呀～$windStr", "梓：太阳好大，开车注意防晒补水！$windStr")
-                            tipText = tips[tipIdx % tips.size]
+                            tips[tipIdx % tips.size]
                         }
                         else -> {
-                            emoji = "🌤️"; summaryText = "舒适 $tempText"
                             val tips = listOf("紬：天气超棒，一起放学后兜风吧！$windStr", "唯：今天微风正好，放首歌出发吧！$windStr", "律：路况和气温都超赞，随时可以冲！$windStr", "梓：气温刚合适，今天也一起加油吧！$windStr", "澪：风和日丽，注意看路平安抵达哦～$windStr")
-                            tipText = tips[tipIdx % tips.size]
+                            tips[tipIdx % tips.size]
                         }
                     }
                 }
@@ -400,6 +476,96 @@ object KOnHomeWeatherManager {
                         summaryText = "天气刷新失败"
                         tipText = e.localizedMessage ?: "请检查网络后重试"
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun KOnTodayWeatherDetailDialog(coord: LatLng, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .clip(RoundedCornerShape(20.dp))
+                .border(2.dp, Color(0xFFFAD048), RoundedCornerShape(20.dp)),
+            color = Color(0xFF141826)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("🌤️ 今日天气详情", color = Color(0xFFFAD048), fontSize = 16.sp, fontWeight = FontWeight.Black)
+                    TextButton(onClick = onDismiss) { Text("关闭", color = Color(0xFFFAD048), fontWeight = FontWeight.Bold) }
+                }
+
+                Column(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.07f)).padding(14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(KOnHomeWeatherManager.emoji, fontSize = 40.sp)
+                    Text(KOnHomeWeatherManager.tempText, color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.Black)
+                    Text("${KOnHomeWeatherManager.conditionLabel} · 今日 ${KOnHomeWeatherManager.highLowText}", color = Color(0xFFFAD048), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text("体感 ${KOnHomeWeatherManager.feelsLikeText} · 更新于 ${KOnHomeWeatherManager.updateTimeText}", color = Color.White.copy(alpha = 0.72f), fontSize = 11.sp)
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF4A1D5E).copy(alpha = 0.45f)).padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("🎀", fontSize = 16.sp)
+                    Text(KOnHomeWeatherManager.tipText, color = Color.White, fontSize = 12.sp)
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.07f)).padding(10.dp)) {
+                        Text("💧 相对湿度", color = Color.White.copy(alpha = 0.7f), fontSize = 10.5.sp)
+                        Text(KOnHomeWeatherManager.humidityText, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Black)
+                    }
+                    Column(modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.07f)).padding(10.dp)) {
+                        Text("🌬️ 当前风速", color = Color.White.copy(alpha = 0.7f), fontSize = 10.5.sp)
+                        Text(KOnHomeWeatherManager.windText, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Black)
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.07f)).padding(10.dp)) {
+                        Text("☔ 降水概率", color = Color.White.copy(alpha = 0.7f), fontSize = 10.5.sp)
+                        Text(KOnHomeWeatherManager.precipProbText, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Black)
+                    }
+                    Column(modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.07f)).padding(10.dp)) {
+                        Text("🌅 日出 / 日落", color = Color.White.copy(alpha = 0.7f), fontSize = 10.5.sp)
+                        Text("${KOnHomeWeatherManager.sunriseText} / ${KOnHomeWeatherManager.sunsetText}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
+                    }
+                }
+
+                if (KOnHomeWeatherManager.hourlyForecast.isNotEmpty()) {
+                    Text("⏱️ 今日逐小时预报", color = Color(0xFFFAD048), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        KOnHomeWeatherManager.hourlyForecast.forEach { h ->
+                            Column(
+                                modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.08f)).padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(h.time, color = Color.White.copy(alpha = 0.75f), fontSize = 10.sp)
+                                Text(h.emoji, fontSize = 18.sp)
+                                Text(h.tempText, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                Text(h.desc, color = Color(0xFFFAD048), fontSize = 9.5.sp)
+                            }
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = { KOnHomeWeatherManager.refreshIfNeeded(coord, force = true) },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFAD048), contentColor = Color.Black),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (KOnHomeWeatherManager.isRefreshing) "正在同步最新实况..." else "🔄 立即刷新定位天气", fontWeight = FontWeight.Black)
                 }
             }
         }

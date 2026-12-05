@@ -63,8 +63,17 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        HTTNaviApp.instance.audioPlayerManager.onRequestRelocate = {
+            runOnUiThread {
+                if (hasLocationPermission()) {
+                    triggerDomesticIpFallbackIfNeeded()
+                }
+            }
+        }
         if (hasLocationPermission()) {
             startRealLocationUpdates()
+        } else {
+            triggerDomesticIpFallbackIfNeeded()
         }
 
         window.decorView.post {
@@ -191,7 +200,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
             bestCached?.let { loc ->
-                hasReceivedRealLocation = true
                 val spd = if (loc.hasSpeed()) loc.speed else -1f
                 HTTNaviApp.instance.audioPlayerManager.updateRealLocation(
                     loc.latitude, loc.longitude, spd, loc.bearing, if (loc.hasAccuracy()) loc.accuracy else 35f
@@ -201,29 +209,95 @@ class MainActivity : ComponentActivity() {
             Log.w("MainActivity", "System LocationManager error", t)
         }
 
-        // 3. Indoor / HarmonyOS domestic IP geolocation fallback (Baidu Cloud IP Geo resolves Fujian/Henan accurately without HK/GZ proxy bias)
+        // 3. Indoor / HarmonyOS fast domestic IP geolocation fallback (1.2s if no live GPS/Network fix yet)
         Handler(Looper.getMainLooper()).postDelayed({
-            if (!hasReceivedRealLocation) {
-                Thread {
-                    try {
-                        val conn = (URL("https://qifu-api.baidubce.com/ip/local/geo/v1/district").openConnection() as HttpURLConnection).apply {
-                            connectTimeout = 4500; readTimeout = 4500
-                            setRequestProperty("User-Agent", "HTT-NaviCompanion-Android/2.15.1")
-                        }
-                        val root = JSONObject(conn.inputStream.bufferedReader().readText())
-                        val data = root.optJSONObject("data")
-                        val la = data?.optString("lat")?.toDoubleOrNull() ?: Double.NaN
-                        val lo = data?.optString("lng")?.toDoubleOrNull() ?: Double.NaN
+            triggerDomesticIpFallbackIfNeeded()
+        }, 1200L)
+    }
+
+    private fun triggerDomesticIpFallbackIfNeeded() {
+        if (hasReceivedRealLocation) return
+        Thread {
+            if (hasReceivedRealLocation) return@Thread
+            // Source 1: Baidu Cloud IP Geo (returns exact lat/lng for domestic counties e.g. 尤溪县)
+            try {
+                val conn = (URL("https://qifu-api.baidubce.com/ip/local/geo/v1/district").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 3500; readTimeout = 3500
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36")
+                }
+                val root = JSONObject(conn.inputStream.bufferedReader().readText())
+                val data = root.optJSONObject("data")
+                val la = data?.optString("lat")?.toDoubleOrNull() ?: Double.NaN
+                val lo = data?.optString("lng")?.toDoubleOrNull() ?: Double.NaN
+                if (!la.isNaN() && !lo.isNaN() && kotlin.math.abs(la) > 1.0 && !hasReceivedRealLocation) {
+                    Handler(Looper.getMainLooper()).post {
+                        HTTNaviApp.instance.audioPlayerManager.updateRealLocation(la, lo, -1f, 0f, 1500f)
+                    }
+                    return@Thread
+                }
+            } catch (_: Throwable) {}
+
+            // Source 2: PConline IP -> City name -> Amap POI geocode
+            try {
+                val conn = (URL("https://whois.pconline.com.cn/ipJson.jsp?json=true").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 3500; readTimeout = 3500
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36")
+                }
+                val raw = conn.inputStream.readBytes().toString(java.nio.charset.Charset.forName("GBK"))
+                val obj = JSONObject(raw)
+                val city = obj.optString("city", "").ifBlank { obj.optString("pro", "") }.trim()
+                if (city.isNotBlank() && !hasReceivedRealLocation) {
+                    val enc = java.net.URLEncoder.encode(city, "UTF-8")
+                    val geoConn = (URL("https://azusa.online/api/poi/search?keywords=$enc").openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 3500; readTimeout = 3500
+                    }
+                    val gObj = JSONObject(geoConn.inputStream.bufferedReader().readText())
+                    val pois = gObj.optJSONArray("pois")
+                    val locStr = pois?.optJSONObject(0)?.optString("location", "") ?: ""
+                    val parts = locStr.split(",")
+                    if (parts.size == 2) {
+                        val lo = parts[0].toDoubleOrNull() ?: Double.NaN
+                        val la = parts[1].toDoubleOrNull() ?: Double.NaN
                         if (!la.isNaN() && !lo.isNaN() && !hasReceivedRealLocation) {
+                            val wgs = com.tomy.httnavicompanion.data.CoordinateConverter.gcj02ToWGS84(com.tomy.httnavicompanion.data.LatLng(la, lo))
                             Handler(Looper.getMainLooper()).post {
-                                HTTNaviApp.instance.audioPlayerManager.updateRealLocation(la, lo, -1f, 0f, 2500f)
+                                HTTNaviApp.instance.audioPlayerManager.updateRealLocation(wgs.latitude, wgs.longitude, -1f, 0f, 2000f)
                             }
                             return@Thread
                         }
-                    } catch (_: Throwable) {}
-                }.start()
-            }
-        }, 4500L)
+                    }
+                }
+            } catch (_: Throwable) {}
+
+            // Source 3: ip.useragentinfo.com
+            try {
+                val conn = (URL("https://ip.useragentinfo.com/json").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 3500; readTimeout = 3500
+                    setRequestProperty("User-Agent", "Mozilla/5.0")
+                }
+                val obj = JSONObject(conn.inputStream.bufferedReader().readText())
+                val city = obj.optString("city", "").ifBlank { obj.optString("province", "") }.trim()
+                if (city.isNotBlank() && !hasReceivedRealLocation) {
+                    val enc = java.net.URLEncoder.encode(city, "UTF-8")
+                    val geoConn = (URL("https://azusa.online/api/poi/search?keywords=$enc").openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 3500; readTimeout = 3500
+                    }
+                    val gObj = JSONObject(geoConn.inputStream.bufferedReader().readText())
+                    val locStr = gObj.optJSONArray("pois")?.optJSONObject(0)?.optString("location", "") ?: ""
+                    val parts = locStr.split(",")
+                    if (parts.size == 2) {
+                        val lo = parts[0].toDoubleOrNull() ?: Double.NaN
+                        val la = parts[1].toDoubleOrNull() ?: Double.NaN
+                        if (!la.isNaN() && !lo.isNaN() && !hasReceivedRealLocation) {
+                            val wgs = com.tomy.httnavicompanion.data.CoordinateConverter.gcj02ToWGS84(com.tomy.httnavicompanion.data.LatLng(la, lo))
+                            Handler(Looper.getMainLooper()).post {
+                                HTTNaviApp.instance.audioPlayerManager.updateRealLocation(wgs.latitude, wgs.longitude, -1f, 0f, 2000f)
+                            }
+                        }
+                    }
+                }
+            } catch (_: Throwable) {}
+        }.start()
     }
 
     override fun onStart() {

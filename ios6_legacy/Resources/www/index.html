@@ -677,10 +677,10 @@ body {
         </td>
       </tr>
     </table>
-    <div class="weather-strip">
-      <div class="weather-text" id="weatherQuote">舒适 22°C · 紬：天气超棒，一起放学后兜风吧！</div>
-      <div class="weather-btn" onclick="playTap();refreshWeatherQuote()">
-        <svg class="ico ico-only" viewBox="0 0 24 24"><path d="M17.65 6.35A7.95 7.95 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.1A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
+    <div class="weather-strip" onclick="playTap();openWeatherDetailModal()">
+      <div class="weather-text" id="weatherQuote">🌤️ 定位天气获取中 · 点击查看今日天气详情</div>
+      <div class="weather-btn">
+        <span class="act-btn gray" style="padding:3px 7px;font-size:10px;">详情 ▾</span>
       </div>
     </div>
   </div>
@@ -1742,15 +1742,73 @@ function toggleCruise() {
   }
 }
 
-var WEATHER_QUOTES = [
-  '舒适 22°C · 紬：天气超棒，一起放学后兜风吧！',
-  '晴朗 24°C · 唯：阳光暖洋洋的，好想吃蛋糕呀~',
-  '微风 21°C · 梓：大家认真一点，不要只顾着喝茶啦！'
-];
-var wIdx = 0;
+function mapWmoCode(c) {
+  if (c === 0) return { e: '☀️', l: '晴朗', r: false };
+  if (c === 1) return { e: '🌤️', l: '晴间少云', r: false };
+  if (c === 2) return { e: '⛅', l: '多云', r: false };
+  if (c === 3) return { e: '☁️', l: '阴天', r: false };
+  if (c === 45 || c === 48) return { e: '🌫️', l: '有雾', r: false };
+  if (c >= 51 && c <= 57) return { e: '🌦️', l: '毛毛雨', r: true };
+  if (c === 61 || c === 63 || c === 66) return { e: '🌧️', l: '小雨', r: true };
+  if (c === 65 || c === 67) return { e: '🌧️', l: '大雨', r: true };
+  if ((c >= 71 && c <= 77) || c === 85 || c === 86) return { e: '❄️', l: '降雪', r: true };
+  if (c >= 80 && c <= 82) return { e: '🌦️', l: '阵雨', r: true };
+  if (c >= 95) return { e: '⛈️', l: '雷阵雨', r: true };
+  return { e: '🌤️', l: '多云', r: false };
+}
+window.onNativeWeather = function(o) {
+  if (!o || !o.current) return;
+  var cur = o.current;
+  var t = Math.round(cur.temperature_2m || 0);
+  var appT = Math.round(cur.apparent_temperature != null ? cur.apparent_temperature : t);
+  var hum = cur.relative_humidity_2m != null ? cur.relative_humidity_2m : '--';
+  var wind = Math.round(cur.wind_speed_10m || 0);
+  var m = mapWmoCode(cur.weather_code || 0);
+  var tip = m.r ? '唯：下雨天记得带伞、减速慢行哦！' : (t <= 14 ? '澪：气温偏低，记得多穿件外套呀！' : (t >= 28 ? '律：热起来了！提前开空调补水哦～' : '紬：天气超棒，一起放学后兜风吧！'));
+  document.getElementById('weatherQuote').innerHTML = m.e + ' ' + m.l + ' ' + t + '°C · ' + tip;
+  document.getElementById('wdEmoji').innerHTML = m.e;
+  document.getElementById('wdTemp').innerHTML = t + '°C';
+  var hiLo = '';
+  var pp = '--';
+  var sr = '--:--';
+  var ss = '--:--';
+  if (o.daily) {
+    if (o.daily.temperature_2m_max && o.daily.temperature_2m_min) {
+      hiLo = ' · 今日 ' + Math.round(o.daily.temperature_2m_max[0]) + '° / ' + Math.round(o.daily.temperature_2m_min[0]) + '°';
+    }
+    if (o.daily.precipitation_probability_max) pp = o.daily.precipitation_probability_max[0];
+    if (o.daily.sunrise && o.daily.sunrise[0]) sr = o.daily.sunrise[0].slice(-5);
+    if (o.daily.sunset && o.daily.sunset[0]) ss = o.daily.sunset[0].slice(-5);
+  }
+  document.getElementById('wdCond').innerHTML = m.l + hiLo;
+  document.getElementById('wdFeels').innerHTML = '体感 ' + appT + '°C';
+  document.getElementById('wdTip').innerHTML = '🎀 ' + tip;
+  document.getElementById('wdMetrics').innerHTML = '💧 相对湿度：' + hum + '% &nbsp;|&nbsp; 🌬️ 风速：' + wind + ' km/h<br>☔ 降水概率：' + pp + '% &nbsp;|&nbsp; 🌅 日出/日落：' + sr + ' / ' + ss;
+  if (o.hourly && o.hourly.time && o.hourly.temperature_2m && o.hourly.weather_code) {
+    var d = new Date();
+    var pad = function(n) { return (n < 10 ? '0' : '') + n; };
+    var nowPrefix = d.getFullYear() + '-' + pad(d.getMonth()+1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':00';
+    var sIdx = 0;
+    for (var i = 0; i < o.hourly.time.length; i++) {
+      if (o.hourly.time[i] >= nowPrefix) { sIdx = i; break; }
+    }
+    var hHtml = '';
+    for (var j = sIdx; j < Math.min(o.hourly.time.length, sIdx + 8); j++) {
+      var hm = o.hourly.time[j].slice(-5);
+      var wm = mapWmoCode(o.hourly.weather_code[j] || 0);
+      var ht = Math.round(o.hourly.temperature_2m[j] || 0);
+      hHtml += '<span style="display:inline-block;text-align:center;background:rgba(255,255,255,0.08);padding:5px 8px;border-radius:8px;margin-right:6px;">' + hm + '<br>' + wm.e + '<br><b style="color:#fff;">' + ht + '°</b></span>';
+    }
+    document.getElementById('wdHourly').innerHTML = hHtml;
+  }
+};
+function openWeatherDetailModal() {
+  callNative('fetchweather');
+  openModal('modalWeatherDetail');
+}
 function refreshWeatherQuote() {
-  wIdx = (wIdx + 1) % WEATHER_QUOTES.length;
-  document.getElementById('weatherQuote').innerHTML = WEATHER_QUOTES[wIdx];
+  document.getElementById('wdCond').innerHTML = '正在同步最新实况...';
+  callNative('fetchweather');
   playVoiceForKey(curChar === 'all' ? 'mugi' : curChar);
 }
 
@@ -2732,5 +2790,28 @@ nextTrivia();
 renderStageCanvas();
 window.addEventListener('resize', renderStageCanvas, false);
 </script>
+
+<div class="modal-mask" id="modalWeatherDetail">
+  <div class="modal-card" style="max-width:340px;">
+    <div class="modal-head">
+      <div class="modal-title">🌤️ 今日天气详情</div>
+      <span class="modal-close" onclick="playTap();closeModal('modalWeatherDetail')">关闭</span>
+    </div>
+    <div style="text-align:center;padding:10px;background:rgba(255,255,255,0.06);border-radius:10px;margin-bottom:8px;">
+      <div id="wdEmoji" style="font-size:34px;">🌤️</div>
+      <div id="wdTemp" style="font-size:30px;font-weight:900;color:#fff;">--°C</div>
+      <div id="wdCond" style="font-size:12px;color:#fad048;font-weight:bold;">正在获取实况...</div>
+      <div id="wdFeels" style="font-size:10px;color:#b8ae9c;margin-top:3px;">体感 --°C</div>
+    </div>
+    <div id="wdTip" style="font-size:11px;color:#fff;background:rgba(150,70,180,0.28);padding:8px;border-radius:8px;margin-bottom:8px;">🎀 轻音部天气贴士加载中...</div>
+    <div id="wdMetrics" style="font-size:11px;color:#ddd;line-height:1.8;background:rgba(255,255,255,0.05);padding:8px 10px;border-radius:8px;margin-bottom:8px;">
+      💧 相对湿度：--% &nbsp;|&nbsp; 🌬️ 风速：-- km/h<br>
+      ☔ 降水概率：--% &nbsp;|&nbsp; 🌅 日出/日落：--:-- / --:--
+    </div>
+    <div id="wdHourly" style="font-size:10px;color:#fad048;overflow-x:auto;white-space:nowrap;padding:6px 0;margin-bottom:8px;"></div>
+    <span class="act-btn" style="width:100%;display:block;text-align:center;padding:8px 0;" onclick="playTap();refreshWeatherQuote()">🔄 立即刷新定位天气</span>
+  </div>
+</div>
+
 </body>
 </html>

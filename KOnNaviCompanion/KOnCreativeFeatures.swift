@@ -278,27 +278,69 @@ struct KOnPartyPunishmentWheelView: View {
 // ============================================================================
 // 3. 主页当前定位实时天气管理器 (替代限速播报条)
 // ============================================================================
+struct KOnHourlyWeatherItem: Identifiable {
+    let id = UUID()
+    let time: String
+    let emoji: String
+    let tempText: String
+    let desc: String
+}
+
 final class KOnHomeWeatherManager: ObservableObject {
     static let shared = KOnHomeWeatherManager()
     @Published var emoji: String = "🌤️"
     @Published var tempText: String = "--°C"
+    @Published var conditionLabel: String = "定位天气"
     @Published var summaryText: String = "点击获取定位天气"
     @Published var tipText: String = "出发前看看天气吧～"
     @Published var isRefreshing: Bool = false
+    @Published var showDetailSheet: Bool = false
+
+    // Today's Weather Details
+    @Published var feelsLikeText: String = "--°C"
+    @Published var highLowText: String = "--° / --°"
+    @Published var humidityText: String = "--%"
+    @Published var windText: String = "-- km/h"
+    @Published var precipProbText: String = "--%"
+    @Published var sunriseText: String = "--:--"
+    @Published var sunsetText: String = "--:--"
+    @Published var updateTimeText: String = "--:--"
+    @Published var hourlyForecast: [KOnHourlyWeatherItem] = []
 
     private var lastFetchTime: Date = .distantPast
+    private var lastFetchedCoord: CLLocationCoordinate2D? = nil
     private var tipCycleIndex: Int = 0
 
+    static func mapWeatherCode(_ code: Int) -> (emoji: String, label: String, isRain: Bool) {
+        switch code {
+        case 0: return ("☀️", "晴朗", false)
+        case 1: return ("🌤️", "晴间少云", false)
+        case 2: return ("⛅", "多云", false)
+        case 3: return ("☁️", "阴天", false)
+        case 45, 48: return ("🌫️", "有雾", false)
+        case 51, 53, 55, 56, 57: return ("🌦️", "毛毛雨", true)
+        case 61, 63, 66: return ("🌧️", "小雨", true)
+        case 65, 67: return ("🌧️", "大雨", true)
+        case 71, 73, 75, 77, 85, 86: return ("❄️", "降雪", true)
+        case 80, 81, 82: return ("🌦️", "阵雨", true)
+        case 95, 96, 99: return ("⛈️", "雷阵雨", true)
+        default: return ("🌤️", "多云", false)
+        }
+    }
+
     func refreshIfNeeded(coord: CLLocationCoordinate2D, force: Bool = false) {
-        if !force && Date().timeIntervalSince(lastFetchTime) < 600 { return }
+        let movedDist = lastFetchedCoord.map { konHaversineMeters($0.latitude, $0.longitude, coord.latitude, coord.longitude) } ?? 99999.0
+        if !force && movedDist < 2000.0 && Date().timeIntervalSince(lastFetchTime) < 600 { return }
         lastFetchTime = Date()
+        lastFetchedCoord = coord
         if force {
             DispatchQueue.main.async {
                 self.isRefreshing = true
                 self.summaryText = "刷新天气中..."
             }
         }
-        guard let url = URL(string: "https://api.open-meteo.com/v1/forecast?latitude=\(coord.latitude)&longitude=\(coord.longitude)&current_weather=true") else {
+        let urlStr = "https://api.open-meteo.com/v1/forecast?latitude=\(coord.latitude)&longitude=\(coord.longitude)&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset&timezone=auto&forecast_days=1"
+        guard let url = URL(string: urlStr) else {
             DispatchQueue.main.async { self.isRefreshing = false }
             return
         }
@@ -308,9 +350,9 @@ final class KOnHomeWeatherManager: ObservableObject {
                 self.isRefreshing = false
                 guard let d = data,
                       let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-                      let cw = o["current_weather"] as? [String: Any],
-                      let t = cw["temperature"] as? Double,
-                      let code = cw["weathercode"] as? Int else {
+                      let cur = o["current"] as? [String: Any],
+                      let t = cur["temperature_2m"] as? Double,
+                      let code = cur["weather_code"] as? Int else {
                     if force {
                         self.summaryText = "天气刷新失败"
                         self.tipText = err?.localizedDescription ?? "请检查网络后重试"
@@ -318,21 +360,70 @@ final class KOnHomeWeatherManager: ObservableObject {
                     return
                 }
                 self.tipCycleIndex += 1
-                let wind = cw["windspeed"] as? Double ?? 0
+                let mapped = Self.mapWeatherCode(code)
+                let wind = cur["wind_speed_10m"] as? Double ?? 0
+                let hum = cur["relative_humidity_2m"] as? Int ?? 0
+                let appT = cur["apparent_temperature"] as? Double ?? t
                 let windStr = wind > 0 ? " · 风速\(Int(round(wind)))km/h" : ""
+
+                self.emoji = mapped.emoji
+                self.conditionLabel = mapped.label
                 self.tempText = "\(Int(round(t)))°C"
-                if code >= 51 {
-                    self.emoji = "🌧️"
-                    self.summaryText = "有雨 \(self.tempText)"
+                self.feelsLikeText = "\(Int(round(appT)))°C"
+                self.humidityText = "\(hum)%"
+                self.windText = "\(Int(round(wind))) km/h"
+                self.summaryText = "\(mapped.label) \(self.tempText)"
+
+                if let daily = o["daily"] as? [String: Any] {
+                    let tMax = (daily["temperature_2m_max"] as? [Double])?.first
+                    let tMin = (daily["temperature_2m_min"] as? [Double])?.first
+                    if let mx = tMax, let mn = tMin {
+                        self.highLowText = "\(Int(round(mx)))° / \(Int(round(mn)))°"
+                    }
+                    if let pp = (daily["precipitation_probability_max"] as? [Int])?.first {
+                        self.precipProbText = "\(pp)%"
+                    }
+                    if let sr = (daily["sunrise"] as? [String])?.first, sr.count >= 5 {
+                        self.sunriseText = String(sr.suffix(5))
+                    }
+                    if let ss = (daily["sunset"] as? [String])?.first, ss.count >= 5 {
+                        self.sunsetText = String(ss.suffix(5))
+                    }
+                }
+
+                // Parse next 8 hours from hourly forecast
+                if let hourly = o["hourly"] as? [String: Any],
+                   let times = hourly["time"] as? [String],
+                   let temps = hourly["temperature_2m"] as? [Double],
+                   let codes = hourly["weather_code"] as? [Int] {
+                    let df = DateFormatter()
+                    df.dateFormat = "yyyy-MM-dd'T'HH:00"
+                    let nowPrefix = df.string(from: Date())
+                    let startIdx = times.firstIndex(where: { $0 >= nowPrefix }) ?? 0
+                    var items: [KOnHourlyWeatherItem] = []
+                    for i in startIdx..<min(times.count, startIdx + 8) {
+                        if i < temps.count && i < codes.count {
+                            let hm = String(times[i].suffix(5))
+                            let m = Self.mapWeatherCode(codes[i])
+                            items.append(KOnHourlyWeatherItem(time: hm, emoji: m.emoji, tempText: "\(Int(round(temps[i])))°", desc: m.label))
+                        }
+                    }
+                    self.hourlyForecast = items
+                }
+
+                let dfNow = DateFormatter(); dfNow.dateFormat = "HH:mm"
+                self.updateTimeText = dfNow.string(from: Date())
+
+                if mapped.isRain {
                     let tips = [
                         "唯：下雨天记得带伞、减速慢行哦！\(windStr)",
                         "澪：路面有点湿滑，注意安全距离呀。\(windStr)",
                         "梓：雨天听点轻音慢慢开吧！\(windStr)"
                     ]
                     self.tipText = tips[self.tipCycleIndex % tips.count]
+                } else if code == 45 || code == 48 {
+                    self.tipText = "澪：今天有雾，能见度较低注意开启雾灯哦！\(windStr)"
                 } else if t <= 14 {
-                    self.emoji = "🧣"
-                    self.summaryText = "微凉 \(self.tempText)"
                     let tips = [
                         "澪：气温偏低，记得多穿件外套呀。\(windStr)",
                         "紬：我带了热红茶，出门暖暖身子吧！\(windStr)",
@@ -340,8 +431,6 @@ final class KOnHomeWeatherManager: ObservableObject {
                     ]
                     self.tipText = tips[self.tipCycleIndex % tips.count]
                 } else if t >= 28 {
-                    self.emoji = "☀️"
-                    self.summaryText = "晴热 \(self.tempText)"
                     let tips = [
                         "律：热起来了！提前开空调补水哦～\(windStr)",
                         "唯：想吃冰淇淋了！记得防晒呀～\(windStr)",
@@ -349,8 +438,6 @@ final class KOnHomeWeatherManager: ObservableObject {
                     ]
                     self.tipText = tips[self.tipCycleIndex % tips.count]
                 } else {
-                    self.emoji = "🌤️"
-                    self.summaryText = "舒适 \(self.tempText)"
                     let tips = [
                         "紬：天气超棒，一起放学后兜风吧！\(windStr)",
                         "唯：今天微风正好，放首歌出发吧！\(windStr)",
@@ -362,6 +449,103 @@ final class KOnHomeWeatherManager: ObservableObject {
                 }
             }
         }.resume()
+    }
+}
+
+struct KOnTodayWeatherDetailSheet: View {
+    @ObservedObject var weatherMgr = KOnHomeWeatherManager.shared
+    let coord: CLLocationCoordinate2D
+    @Environment(\.dismiss) private var dismiss
+    private let httGold = Color(red: 0.98, green: 0.80, blue: 0.28)
+
+    var body: some View {
+        NavigationView {
+            ZStack {
+                LinearGradient(colors: [Color(red: 0.08, green: 0.09, blue: 0.16), Color(red: 0.15, green: 0.10, blue: 0.22)], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+                ScrollView {
+                    VStack(spacing: 14) {
+                        // 顶部实时温度卡
+                        VStack(spacing: 6) {
+                            Text(weatherMgr.emoji).font(.system(size: 48))
+                            Text(weatherMgr.tempText).font(.system(size: 44, weight: .black, design: .rounded)).foregroundColor(.white)
+                            Text("\(weatherMgr.conditionLabel) · 今日 \(weatherMgr.highLowText)")
+                                .font(.system(size: 14, weight: .bold)).foregroundColor(httGold)
+                            Text("体感 \(weatherMgr.feelsLikeText) · 更新于 \(weatherMgr.updateTimeText)")
+                                .font(.system(size: 11.5)).foregroundColor(.white.opacity(0.75))
+                        }
+                        .frame(maxWidth: .infinity).padding(16)
+                        .background(Color.white.opacity(0.07)).cornerRadius(18)
+                        .overlay(RoundedRectangle(cornerRadius: 18).stroke(httGold.opacity(0.45), lineWidth: 1.2))
+
+                        // 轻音部贴士
+                        HStack(spacing: 8) {
+                            Text("🎀").font(.system(size: 18))
+                            Text(weatherMgr.tipText).font(.system(size: 12.5, weight: .semibold)).foregroundColor(.white)
+                            Spacer()
+                        }
+                        .padding(12).background(Color.purple.opacity(0.24)).cornerRadius(12)
+
+                        // 四项指标网格
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                            weatherMetricCard("💧 相对湿度", weatherMgr.humidityText)
+                            weatherMetricCard("🌬️ 当前风速", weatherMgr.windText)
+                            weatherMetricCard("☔ 降水概率", weatherMgr.precipProbText)
+                            weatherMetricCard("🌅 日出 / 日落", "\(weatherMgr.sunriseText) / \(weatherMgr.sunsetText)")
+                        }
+
+                        // 今日逐小时预报
+                        if !weatherMgr.hourlyForecast.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("⏱️ 今日逐小时预报").font(.system(size: 13, weight: .heavy)).foregroundColor(httGold)
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 10) {
+                                        ForEach(weatherMgr.hourlyForecast) { item in
+                                            VStack(spacing: 5) {
+                                                Text(item.time).font(.system(size: 10.5, weight: .bold)).foregroundColor(.white.opacity(0.78))
+                                                Text(item.emoji).font(.system(size: 20))
+                                                Text(item.tempText).font(.system(size: 13, weight: .black)).foregroundColor(.white)
+                                                Text(item.desc).font(.system(size: 9.5)).foregroundColor(httGold)
+                                            }
+                                            .frame(width: 64, height: 92)
+                                            .background(Color.white.opacity(0.08)).cornerRadius(12)
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(12).background(Color.white.opacity(0.06)).cornerRadius(14)
+                        }
+
+                        Button(action: { weatherMgr.refreshIfNeeded(coord: coord, force: true) }) {
+                            HStack {
+                                if weatherMgr.isRefreshing { ProgressView().tint(.black) }
+                                Text(weatherMgr.isRefreshing ? "正在同步最新实况..." : "🔄 立即刷新定位天气")
+                                    .font(.system(size: 13.5, weight: .black))
+                            }
+                            .frame(maxWidth: .infinity).frame(height: 44)
+                            .background(httGold).foregroundColor(.black).cornerRadius(12)
+                        }
+                    }
+                    .padding(14)
+                }
+            }
+            .navigationTitle("今日天气详情")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("关闭") { dismiss() }.foregroundColor(httGold)
+                }
+            }
+        }
+        .navigationViewStyle(.stack)
+    }
+
+    private func weatherMetricCard(_ title: String, _ val: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.system(size: 11, weight: .bold)).foregroundColor(.white.opacity(0.7))
+            Text(val).font(.system(size: 15, weight: .black)).foregroundColor(.white)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+        .background(Color.white.opacity(0.07)).cornerRadius(12)
     }
 }
 

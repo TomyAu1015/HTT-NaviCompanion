@@ -657,7 +657,8 @@ fun SpeedometerCockpit(manager: AudioPlayerManager, isCompact: Boolean) {
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable {
-                    KOnHomeWeatherManager.refreshIfNeeded(curCoord, force = true)
+                    KOnHomeWeatherManager.refreshIfNeeded(curCoord)
+                    KOnHomeWeatherManager.showDetailDialog = true
                 },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -666,6 +667,9 @@ fun SpeedometerCockpit(manager: AudioPlayerManager, isCompact: Boolean) {
             Text(KOnHomeWeatherManager.summaryText, color = HTTGold, fontSize = 11.5.sp, fontWeight = FontWeight.Black)
             Text(KOnHomeWeatherManager.tipText, color = Color.White.copy(alpha = 0.85f), fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             if (KOnHomeWeatherManager.isRefreshing) CircularProgressIndicator(color = HTTGold, strokeWidth = 1.5.dp, modifier = Modifier.size(13.dp)) else Icon(Icons.Default.Refresh, contentDescription = null, tint = HTTGold, modifier = Modifier.size(14.dp))
+        }
+        if (KOnHomeWeatherManager.showDetailDialog) {
+            KOnTodayWeatherDetailDialog(coord = curCoord, onDismiss = { KOnHomeWeatherManager.showDetailDialog = false })
         }
     }
 }

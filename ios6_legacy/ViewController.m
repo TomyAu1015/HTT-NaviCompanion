@@ -1247,27 +1247,66 @@
     [self.locManager startUpdatingLocation];
 }
 
+static double s_lastWeatherLat = 22.3193;
+static double s_lastWeatherLon = 114.1694;
+static double s_lastFetchedWeatherLat = 0.0;
+static double s_lastFetchedWeatherLon = 0.0;
+
+- (void)fetchWeatherForLat:(double)lat lon:(double)lon force:(BOOL)force {
+    if (!force && fabs(lat - s_lastFetchedWeatherLat) < 0.02 && fabs(lon - s_lastFetchedWeatherLon) < 0.02) {
+        return;
+    }
+    s_lastFetchedWeatherLat = lat;
+    s_lastFetchedWeatherLon = lon;
+    NSString *uStr = [NSString stringWithFormat:@"https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset&timezone=auto&forecast_days=1", lat, lon];
+    NSURLRequest *req = [NSURLRequest requestWithURL:[NSURL URLWithString:uStr] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:8.0];
+    [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
+        if (!data || err) {
+            NSString *httpStr = [uStr stringByReplacingOccurrencesOfString:@"https://" withString:@"http://"];
+            NSURLRequest *hReq = [NSURLRequest requestWithURL:[NSURL URLWithString:httpStr] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:8.0];
+            [NSURLConnection sendAsynchronousRequest:hReq queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *r2, NSData *d2, NSError *e2) {
+                if (d2 && !e2) {
+                    NSString *raw = [[NSString alloc] initWithData:d2 encoding:NSUTF8StringEncoding];
+                    if (raw) [self evalJS:[NSString stringWithFormat:@"if(window.onNativeWeather){window.onNativeWeather(%@);}", raw]];
+                }
+            }];
+            return;
+        }
+        NSString *raw = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+        if (raw) {
+            [self evalJS:[NSString stringWithFormat:@"if(window.onNativeWeather){window.onNativeWeather(%@);}", raw]];
+        }
+    }];
+}
+
 - (void)locationManager:(CLLocationManager *)manager didUpdateLocations:(NSArray *)locations {
     CLLocation *loc = [locations lastObject];
     if (!loc) return;
+    s_lastWeatherLat = loc.coordinate.latitude;
+    s_lastWeatherLon = loc.coordinate.longitude;
     double speedKmh = (loc.speed >= 0) ? (loc.speed * 3.6) : 0.0;
     double course = loc.course;
     NSString *js = [NSString stringWithFormat:@"if(window.onNativeGPS){window.onNativeGPS(%.1f, %.1f);}", speedKmh, course];
     [self evalJS:js];
+    [self fetchWeatherForLat:s_lastWeatherLat lon:s_lastWeatherLon force:NO];
 }
 
 - (void)locationManager:(CLLocationManager *)manager didUpdateToLocation:(CLLocation *)newLocation fromLocation:(CLLocation *)oldLocation {
     if (!newLocation) return;
+    s_lastWeatherLat = newLocation.coordinate.latitude;
+    s_lastWeatherLon = newLocation.coordinate.longitude;
     double speedKmh = (newLocation.speed >= 0) ? (newLocation.speed * 3.6) : 0.0;
     double course = newLocation.course;
     NSString *js = [NSString stringWithFormat:@"if(window.onNativeGPS){window.onNativeGPS(%.1f, %.1f);}", speedKmh, course];
     [self evalJS:js];
+    [self fetchWeatherForLat:s_lastWeatherLat lon:s_lastWeatherLon force:NO];
 }
 
 #pragma mark - UIWebViewDelegate Bridge
 
 - (void)webViewDidFinishLoad:(UIWebView *)webView {
     [self pushInitStateToWeb];
+    [self fetchWeatherForLat:s_lastWeatherLat lon:s_lastWeatherLon force:YES];
 }
 
 - (NSDictionary *)parseJSONPayloadFromQuery:(NSString *)query {
@@ -1286,6 +1325,8 @@
         if ([host isEqualToString:@"orientation"]) {
             BOOL land = ([query rangeOfString:@"landscape"].location != NSNotFound);
             [self setForcedLandscape:land];
+        } else if ([host isEqualToString:@"fetchweather"]) {
+            [self fetchWeatherForLat:s_lastWeatherLat lon:s_lastWeatherLon force:YES];
         } else if ([host isEqualToString:@"beep"]) {
             [self playTapSound];
         } else if ([host isEqualToString:@"charvoice"]) {

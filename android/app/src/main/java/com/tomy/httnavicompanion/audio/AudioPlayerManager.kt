@@ -799,9 +799,12 @@ class AudioPlayerManager(
     private var consecutiveLowSpeedFixes: Int = 0
     private var lastValidSpeedMs: Long = 0L
 
+    var onRequestRelocate: (() -> Unit)? = null
+
     fun triggerRecenter() {
         _mapTrackingUser.value = true
         _recenterTrigger.value += 1
+        onRequestRelocate?.invoke()
     }
 
     fun setMapTracking(enabled: Boolean) {

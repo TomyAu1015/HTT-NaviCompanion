@@ -3369,7 +3369,8 @@ struct ContentView: View {
             
             Divider().background(Color.white.opacity(0.15))
             Button(action: {
-                weatherMgr.refreshIfNeeded(coord: manager.userCoordinate, force: true)
+                weatherMgr.refreshIfNeeded(coord: manager.userCoordinate)
+                weatherMgr.showDetailSheet = true
             }) {
                 HStack(spacing: 6) {
                     Text(weatherMgr.emoji).font(.system(size: isCompact ? 13 : 15))
@@ -3397,6 +3398,12 @@ struct ContentView: View {
             .buttonStyle(PlainButtonStyle())
             .onAppear {
                 weatherMgr.refreshIfNeeded(coord: manager.userCoordinate)
+            }
+            .onChange(of: manager.userCoordinate.latitude) { _ in
+                weatherMgr.refreshIfNeeded(coord: manager.userCoordinate)
+            }
+            .sheet(isPresented: $weatherMgr.showDetailSheet) {
+                KOnTodayWeatherDetailSheet(coord: manager.userCoordinate)
             }
         }
         .padding(isCompact ? 7 : 10)
