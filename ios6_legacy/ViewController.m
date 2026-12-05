@@ -583,7 +583,11 @@
 
 - (double)cmTimeToSeconds:(CMTime)t {
     if ((t.flags & kCMTimeFlags_Valid) && !(t.flags & kCMTimeFlags_Indefinite) && t.timescale > 0) {
-        return (double)t.value / (double)t.timescale;
+        int32_t hi = (int32_t)(t.value >> 32);
+        int32_t mid = (int32_t)((t.value >> 31) & 1);
+        int32_t lo = (int32_t)(t.value & 0x7FFFFFFF);
+        double val = (double)hi * 4294967296.0 + (double)mid * 2147483648.0 + (double)lo;
+        return val / (double)t.timescale;
     }
     return 0.0;
 }

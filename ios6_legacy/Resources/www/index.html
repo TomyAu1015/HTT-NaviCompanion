@@ -1018,35 +1018,64 @@ body {
         </div>
       </div>
       <div id="crRuleBox" style="display:none;background:rgba(0,0,0,0.45);border-radius:8px;padding:7px;font-size:11px;color:#dff2e6;margin-bottom:6px;line-height:1.45;"></div>
-      <div id="crOpponents" style="margin-bottom:6px;"></div>
+      <div id="crOpponents" style="display:none;"></div>
 
-      <!-- 斗地主桌面 -->
+      <!-- 斗地主桌面 (1:1 现代端左/中/右三家布局 + 底牌 + 叫地主) -->
       <div id="gameDDZ" style="display:none;">
-        <div class="cr-banner">
-          <div id="ddzStatus" style="font-weight:bold;">斗地主进行中</div>
-          <div id="ddzLast" style="color:#dff0e5;margin-top:3px;">桌面：等待出牌</div>
-          <div id="ddzTracker" style="color:#9ee8be;margin-top:3px;font-size:10px;"></div>
+        <div style="display:table;width:100%;margin-bottom:4px;background:rgba(0,0,0,0.28);padding:4px 6px;border-radius:8px;">
+          <div style="display:table-cell;vertical-align:middle;" id="ddzHoleRow"></div>
+          <div style="display:table-cell;text-align:right;vertical-align:middle;font-size:10px;color:#9ee8be;" id="ddzTracker"></div>
         </div>
-        <div class="hand-area" id="ddzHand"></div>
-        <table style="width:100%;border-collapse:separate;border-spacing:4px 0;margin:6px -4px 0 -4px;table-layout:fixed;">
+        <table style="width:100%;border-collapse:separate;border-spacing:4px 0;table-layout:fixed;margin-bottom:5px;">
           <tr>
-            <td class="act-btn gray" style="padding:7px 2px;font-size:11px;" onclick="playTap();ddzPass()" data-i18n="ddz_pass">不出</td>
-            <td class="act-btn blue" style="padding:7px 2px;font-size:11px;" onclick="playTap();ddzHint()" data-i18n="ddz_hint">提示</td>
-            <td class="act-btn" style="padding:7px 2px;font-size:11px;" onclick="playTap();ddzPlaySelected()" data-i18n="ddz_play">出牌</td>
-            <td class="act-btn gold" style="padding:7px 2px;font-size:11px;" onclick="playTap();ddzStart()" data-i18n="btn_redealing">重开</td>
+            <td id="ddzLeftSeat" style="width:28%;vertical-align:top;background:rgba(0,0,0,0.32);border-radius:8px;padding:5px;border:1px solid rgba(255,255,255,0.12);"></td>
+            <td style="width:44%;vertical-align:middle;background:rgba(11,61,36,0.85);border-radius:8px;padding:6px;border:1px solid rgba(250,208,72,0.35);text-align:center;">
+              <div id="ddzStatus" style="font-size:11px;font-weight:bold;color:#ffe291;">斗地主准备中</div>
+              <div id="ddzLast" style="margin-top:4px;min-height:28px;color:#dff0e5;font-size:10px;">桌面：等待出牌</div>
+            </td>
+            <td id="ddzRightSeat" style="width:28%;vertical-align:top;background:rgba(0,0,0,0.32);border-radius:8px;padding:5px;border:1px solid rgba(255,255,255,0.12);"></td>
           </tr>
         </table>
+        <div id="ddzMyRole" style="font-size:10px;color:#fad048;font-weight:bold;margin-bottom:3px;">自己 · 手牌</div>
+        <div class="hand-area" id="ddzHand"></div>
+        <div id="ddzBidBar" style="display:none;margin-top:6px;">
+          <table style="width:100%;border-collapse:separate;border-spacing:4px 0;table-layout:fixed;">
+            <tr>
+              <td class="act-btn" style="padding:7px 2px;font-size:11px;" onclick="playTap();ddzBid(true)">叫地主</td>
+              <td class="act-btn gray" style="padding:7px 2px;font-size:11px;" onclick="playTap();ddzBid(false)">不叫 (做农民)</td>
+            </tr>
+          </table>
+        </div>
+        <div id="ddzPlayBar" style="margin-top:6px;">
+          <table style="width:100%;border-collapse:separate;border-spacing:4px 0;table-layout:fixed;">
+            <tr>
+              <td class="act-btn gray" style="padding:7px 2px;font-size:11px;" onclick="playTap();ddzPass()" data-i18n="ddz_pass">不出</td>
+              <td class="act-btn blue" style="padding:7px 2px;font-size:11px;" onclick="playTap();ddzHint()" data-i18n="ddz_hint">提示</td>
+              <td class="act-btn" style="padding:7px 2px;font-size:11px;" onclick="playTap();ddzPlaySelected()" data-i18n="ddz_play">出牌</td>
+              <td class="act-btn gold" style="padding:7px 2px;font-size:11px;" onclick="playTap();ddzStart()" data-i18n="btn_redealing">重开</td>
+            </tr>
+          </table>
+        </div>
       </div>
 
-      <!-- 红中麻将桌面 -->
+      <!-- 红中麻将桌面 (1:1 现代端东南西北四方牌桌 + 牌河 + 赖子) -->
       <div id="gameMJ" style="display:none;">
-        <div class="cr-banner">
-          <div id="mjStatus" style="font-weight:bold;">广东红中麻将（4张红中为万能赖子）</div>
-          <div id="mjDiscard" style="margin-top:4px;color:#dff0e5;"></div>
-        </div>
+        <div id="mjTopSeat" style="background:rgba(0,0,0,0.30);border-radius:8px;padding:4px 6px;margin-bottom:4px;border:1px solid rgba(255,255,255,0.12);"></div>
+        <table style="width:100%;border-collapse:separate;border-spacing:4px 0;table-layout:fixed;margin-bottom:5px;">
+          <tr>
+            <td id="mjLeftSeat" style="width:27%;vertical-align:top;background:rgba(0,0,0,0.30);border-radius:8px;padding:4px;border:1px solid rgba(255,255,255,0.12);"></td>
+            <td style="width:46%;vertical-align:middle;background:rgba(11,61,36,0.88);border-radius:8px;padding:6px;border:1px solid rgba(250,208,72,0.35);text-align:center;">
+              <div id="mjWallBadge" style="font-size:10px;color:#fad048;font-weight:bold;">余牌: -- · 红中=赖子</div>
+              <div id="mjStatus" style="font-size:11px;font-weight:bold;color:#fff;margin-top:3px;">广东红中麻将</div>
+              <div id="mjDiscard" style="margin-top:4px;color:#dff0e5;font-size:10px;"></div>
+            </td>
+            <td id="mjRightSeat" style="width:27%;vertical-align:top;background:rgba(0,0,0,0.30);border-radius:8px;padding:4px;border:1px solid rgba(255,255,255,0.12);"></td>
+          </tr>
+        </table>
         <div class="hand-area" id="mjHand"></div>
         <table style="width:100%;border-collapse:separate;border-spacing:4px 0;margin:6px -4px 0 -4px;table-layout:fixed;">
           <tr>
+            <td class="act-btn blue" style="padding:7px 2px;font-size:11px;" onclick="playTap();mjPong()">碰</td>
             <td class="act-btn blue" style="padding:7px 2px;font-size:11px;" onclick="playTap();mjDraw()" data-i18n="mj_draw">摸牌</td>
             <td class="act-btn" style="padding:7px 2px;font-size:11px;" onclick="playTap();mjCheckHu()" data-i18n="mj_hu">自摸胡牌</td>
             <td class="act-btn gold" style="padding:7px 2px;font-size:11px;" onclick="playTap();mjStart()" data-i18n="btn_redealing">重开</td>
@@ -1054,17 +1083,18 @@ body {
         </table>
       </div>
 
-      <!-- 拉密牌桌面 -->
+      <!-- 拉密牌桌面 (1:1 现代端玩家席位 + 公共牌池K-ON牌面 + 破冰状态) -->
       <div id="gameRMK" style="display:none;">
-        <div class="cr-banner">
+        <div id="rmkSeatsBar" style="margin-bottom:4px;"></div>
+        <div class="cr-banner" style="background:rgba(11,61,36,0.88);">
           <div id="rmkStatus" style="font-weight:bold;">拉密数字牌（破冰需 >= 30 点）</div>
-          <div id="rmkPool" style="margin-top:5px;"></div>
+          <div id="rmkPool" style="margin-top:5px;min-height:36px;"></div>
         </div>
         <div class="hand-area" id="rmkHand"></div>
         <table style="width:100%;border-collapse:separate;border-spacing:4px 0;margin:6px -4px 0 -4px;table-layout:fixed;">
           <tr>
             <td class="act-btn" style="padding:7px 2px;font-size:11px;" onclick="playTap();rmkMeld()" data-i18n="rmk_meld">出牌组</td>
-            <td class="act-btn blue" style="padding:7px 2px;font-size:11px;" onclick="playTap();rmkDraw()" data-i18n="rmk_draw">摸牌</td>
+            <td class="act-btn blue" style="padding:7px 2px;font-size:11px;" onclick="playTap();rmkDraw()" data-i18n="rmk_draw">摸牌/过</td>
             <td class="act-btn gold" style="padding:7px 2px;font-size:11px;" onclick="playTap();rmkStart()" data-i18n="btn_redealing">重开</td>
           </tr>
         </table>
@@ -2207,8 +2237,9 @@ function toggleGameRule() {
   b.style.display = 'block';
 }
 
-// --- 斗地主 (含 K-ON 牌面 + 记牌器) ---
-var ddzHand = [], ddzSel = [], ddzLastHand = null, ddzAI1 = [], ddzAI2 = [];
+// --- 斗地主 (1:1 现代端：三家左中右桌台 + 叫地主 + 底牌 + 完整牌型) ---
+var ddzHand = [], ddzSel = [], ddzLastHand = null, ddzAI1 = [], ddzAI2 = [], ddzHole = [];
+var ddzPhase = 'bid', ddzMyLandlord = true, ddzAI1Played = [], ddzAI2Played = [];
 var SUIT_FILE = { '♠': 'spade', '♥': 'heart', '♣': 'club', '♦': 'diamond' };
 function ddzBuildDeck() {
   var suits = ['♠','♥','♣','♦'], ranks = ['3','4','5','6','7','8','9','10','J','Q','K','A','2'];
@@ -2228,22 +2259,65 @@ function ddzBuildDeck() {
 }
 function ddzStart() {
   var d = ddzBuildDeck();
-  ddzHand = d.slice(0, 20).sort(function(a, b) { return b.r - a.r; });
-  ddzAI1 = d.slice(20, 37).sort(function(a, b) { return b.r - a.r; });
-  ddzAI2 = d.slice(37, 54).sort(function(a, b) { return b.r - a.r; });
-  ddzSel = []; ddzLastHand = null;
-  document.getElementById('ddzStatus').innerHTML = '你是地主（20张）· 轮到你先出牌！';
-  document.getElementById('ddzLast').innerHTML = '桌面：等待出牌';
+  ddzHand = d.slice(0, 17).sort(function(a, b) { return b.r - a.r; });
+  ddzAI1 = d.slice(17, 34).sort(function(a, b) { return b.r - a.r; });
+  ddzAI2 = d.slice(34, 51).sort(function(a, b) { return b.r - a.r; });
+  ddzHole = d.slice(51, 54);
+  ddzSel = []; ddzLastHand = null; ddzAI1Played = []; ddzAI2Played = [];
+  ddzPhase = 'bid'; ddzMyLandlord = false;
+  document.getElementById('ddzBidBar').style.display = 'block';
+  document.getElementById('ddzPlayBar').style.display = 'none';
+  document.getElementById('ddzStatus').innerHTML = '叫地主阶段 · 请选择是否叫地主';
+  document.getElementById('ddzLast').innerHTML = '底牌 3 张待翻开';
   ddzRender();
 }
+function ddzBid(want) {
+  ddzPhase = 'play';
+  document.getElementById('ddzBidBar').style.display = 'none';
+  document.getElementById('ddzPlayBar').style.display = 'block';
+  if (want) {
+    ddzMyLandlord = true;
+    ddzHand = ddzHand.concat(ddzHole).sort(function(a, b) { return b.r - a.r; });
+    document.getElementById('ddzStatus').innerHTML = '你是地主（20张）· 轮到你先出牌！';
+  } else {
+    ddzMyLandlord = false;
+    ddzAI1 = ddzAI1.concat(ddzHole).sort(function(a, b) { return b.r - a.r; });
+    document.getElementById('ddzStatus').innerHTML = '你是农民 · 上家地主先出牌...';
+    setTimeout(ddzAIRound, 450);
+  }
+  ddzRender();
+}
+function ddzMiniPileHtml(cards) {
+  if (!cards || cards.length === 0) return '<span style="color:#8da898;font-size:9px;">暂无出牌</span>';
+  var s = '';
+  for (var i = 0; i < cards.length; i++) {
+    s += '<span class="played-mini"><img src="' + cards[i].img + '"></span>';
+  }
+  return s;
+}
 function ddzRender() {
-  renderOpponents([ddzAI1.length, ddzAI2.length], ['农民', '农民']);
+  var c1 = CHAR_ORDER[(crCharIdx + 1) % 5], c2 = CHAR_ORDER[(crCharIdx + 2) % 5];
+  var r1 = (ddzPhase === 'bid') ? '待定' : (ddzMyLandlord ? '农民' : '地主');
+  var r2 = (ddzPhase === 'bid') ? '待定' : '农民';
+  var lHtml = '<div style="text-align:center;"><img class="cr-avatar-sm" src="sprites/' + c1 + '.png"><div style="font-size:10px;font-weight:bold;color:#fff;">' + tr(CHARS[c1].nameKey) + '</div><div style="font-size:9px;color:#fad048;">' + r1 + ' · 余' + ddzAI1.length + '张</div><div style="margin-top:3px;">' + ddzMiniPileHtml(ddzAI1Played) + '</div></div>';
+  var rHtml = '<div style="text-align:center;"><img class="cr-avatar-sm" src="sprites/' + c2 + '.png"><div style="font-size:10px;font-weight:bold;color:#fff;">' + tr(CHARS[c2].nameKey) + '</div><div style="font-size:9px;color:#fad048;">' + r2 + ' · 余' + ddzAI2.length + '张</div><div style="margin-top:3px;">' + ddzMiniPileHtml(ddzAI2Played) + '</div></div>';
+  document.getElementById('ddzLeftSeat').innerHTML = lHtml;
+  document.getElementById('ddzRightSeat').innerHTML = rHtml;
+
+  var holeHtml = '<span style="font-size:10px;color:#fad048;margin-right:4px;">底牌:</span>';
+  for (var h = 0; h < ddzHole.length; h++) {
+    var src = (ddzPhase === 'bid') ? 'cards/back.jpg' : ddzHole[h].img;
+    holeHtml += '<span class="played-mini"><img src="' + src + '"></span>';
+  }
+  document.getElementById('ddzHoleRow').innerHTML = holeHtml;
+  document.getElementById('ddzMyRole').innerHTML = (ddzPhase === 'bid' ? '自己' : (ddzMyLandlord ? '自己 [地主]' : '自己 [农民]')) + ' · 余 ' + ddzHand.length + ' 张';
+
   var html = '';
   for (var i = 0; i < ddzHand.length; i++) {
     var c = ddzHand[i];
     var sel = (ddzSel.indexOf(i) >= 0);
     html += '<span class="p-card' + (c.red ? ' red' : '') + (sel ? ' sel' : '') + '" onclick="playTap();ddzToggle(' + i + ')">';
-    html += '<img src="' + c.img + '" onerror="this.style.display=\'none\';this.nextSibling.style.display=\'block\'">';
+    html += '<img src="' + c.img + '" data-fb="' + c.suit + c.label + '" onerror="tileFallback(this)">';
     html += '<div class="p-card-txt" style="display:none;">' + c.suit + '<br>' + c.label + '</div></span>';
   }
   document.getElementById('ddzHand').innerHTML = html;
@@ -2255,7 +2329,7 @@ function ddzRender() {
       if (rem[k].r >= 16) cnt['王']++;
       else if (cnt[rem[k].label] !== undefined) cnt[rem[k].label]++;
     }
-    trk.innerHTML = '记牌器(外余)：王:' + cnt['王'] + '  2:' + cnt['2'] + '  A:' + cnt['A'] + '  K:' + cnt['K'];
+    trk.innerHTML = '记牌器：王' + cnt['王'] + ' 2(' + cnt['2'] + ') A(' + cnt['A'] + ') K(' + cnt['K'] + ')';
   } else {
     trk.innerHTML = '';
   }
@@ -2269,16 +2343,36 @@ function ddzClassify(cards) {
   var n = cards.length;
   if (n === 0) return null;
   var s = cards.slice().sort(function(a, b) { return a.r - b.r; });
+  var counts = {};
+  for (var i = 0; i < n; i++) counts[s[i].r] = (counts[s[i].r] || 0) + 1;
+  var ranks = [];
+  for (var rk in counts) if (counts.hasOwnProperty(rk)) ranks.push(parseInt(rk, 10));
+  ranks.sort(function(a, b) { return a - b; });
   if (n === 1) return { t: 'single', v: s[0].r, n: 1 };
   if (n === 2 && s[0].r === 16 && s[1].r === 17) return { t: 'rocket', v: 99, n: 2 };
   if (n === 2 && s[0].r === s[1].r) return { t: 'pair', v: s[0].r, n: 2 };
   if (n === 3 && s[0].r === s[2].r) return { t: 'triple', v: s[0].r, n: 3 };
   if (n === 4 && s[0].r === s[3].r) return { t: 'bomb', v: s[0].r, n: 4 };
-  if (n === 4 && (s[0].r === s[2].r || s[1].r === s[3].r)) return { t: 't1', v: s[1].r, n: 4 };
-  if (n >= 5 && s[n - 1].r < 15) {
+  if (n === 4 && ranks.length === 2 && (counts[ranks[0]] === 3 || counts[ranks[1]] === 3)) {
+    var tv = (counts[ranks[0]] === 3) ? ranks[0] : ranks[1];
+    return { t: 't1', v: tv, n: 4 };
+  }
+  if (n === 5 && ranks.length === 2 && (counts[ranks[0]] === 3 || counts[ranks[1]] === 3)) {
+    var tv2 = (counts[ranks[0]] === 3) ? ranks[0] : ranks[1];
+    return { t: 't2', v: tv2, n: 5 };
+  }
+  if (n >= 5 && s[n - 1].r < 15 && ranks.length === n) {
     var ok = true;
-    for (var i = 1; i < n; i++) if (s[i].r !== s[i - 1].r + 1) ok = false;
+    for (var j = 1; j < n; j++) if (s[j].r !== s[j - 1].r + 1) ok = false;
     if (ok) return { t: 'straight', v: s[n - 1].r, n: n };
+  }
+  if (n >= 6 && (n - 2 * Math.floor(n / 2) === 0) && ranks[ranks.length - 1] < 15 && ranks.length * 2 === n) {
+    var okp = true;
+    for (var p = 0; p < ranks.length; p++) {
+      if (counts[ranks[p]] !== 2) okp = false;
+      if (p > 0 && ranks[p] !== ranks[p - 1] + 1) okp = false;
+    }
+    if (okp) return { t: 'pairseq', v: ranks[ranks.length - 1], n: n };
   }
   return null;
 }
@@ -2301,9 +2395,7 @@ function ddzPlaySelected() {
   for (var j = 0; j < ddzSel.length; j++) ddzHand.splice(ddzSel[j], 1);
   ddzSel = [];
   ddzLastHand = cls;
-  var txt = '';
-  for (var k = 0; k < chosen.length; k++) txt += '<span class="played-mini"><img src="' + chosen[k].img + '"></span>';
-  document.getElementById('ddzLast').innerHTML = '你出了：' + txt;
+  document.getElementById('ddzLast').innerHTML = '你出了：<br>' + ddzMiniPileHtml(chosen);
   playVoiceForKey(CHAR_ORDER[crCharIdx]);
   if (ddzHand.length === 0) {
     document.getElementById('ddzStatus').innerHTML = '恭喜获胜！本局底分 +' + crOpts.base;
@@ -2328,8 +2420,9 @@ function ddzHint() {
   ddzRender();
 }
 function ddzAIRound() {
-  var ais = [{ h: ddzAI1, nm: 'AI-1' }, { h: ddzAI2, nm: 'AI-2' }];
+  var ais = [{ h: ddzAI1, slot: 1 }, { h: ddzAI2, slot: 2 }];
   var acted = false;
+  ddzAI1Played = []; ddzAI2Played = [];
   for (var a = 0; a < 2; a++) {
     var hand = ais[a].h;
     for (var i = hand.length - 1; i >= 0; i--) {
@@ -2338,9 +2431,10 @@ function ddzAIRound() {
         var played = hand.splice(i, 1)[0];
         ddzLastHand = c;
         acted = true;
-        document.getElementById('ddzLast').innerHTML = ais[a].nm + ' 出了：' + played.suit + played.label;
+        if (ais[a].slot === 1) ddzAI1Played = [played]; else ddzAI2Played = [played];
+        document.getElementById('ddzLast').innerHTML = 'AI 出牌：<br>' + ddzMiniPileHtml([played]);
         if (hand.length === 0) {
-          document.getElementById('ddzStatus').innerHTML = ais[a].nm + ' 率先出完获胜！';
+          document.getElementById('ddzStatus').innerHTML = 'AI 率先出完获胜！';
           ddzRender(); return;
         }
         break;
@@ -2354,8 +2448,14 @@ function ddzAIRound() {
 }
 
 function tileFallback(img) { if (img && img.parentNode) img.parentNode.innerHTML = img.getAttribute('data-fb') || ''; }
-// --- 广东红中麻将 ---
-var mjHand = [], mjDeck = [], mjDiscards = [];
+function mjImgFor(t) {
+  if (t === '红中') return 'cards/mj_Z_0_0.jpg';
+  var num = t.charAt(0), su = t.charAt(1);
+  var code = (su === '万') ? 'W' : (su === '条' ? 'T' : 'D');
+  return 'cards/mj_' + code + '_' + num + '_0.jpg';
+}
+// --- 广东红中麻将 (1:1 现代端东南西北四家牌河 + 碰 + 自摸胡) ---
+var mjHand = [], mjDeck = [], mjDiscards = [], mjRivers = [[], [], []], mjAIHands = [[], [], []], mjMelds = [];
 function mjStart() {
   var suits = ['万','条','筒'];
   mjDeck = [];
@@ -2366,33 +2466,74 @@ function mjStart() {
     var t = mjDeck[i]; mjDeck[i] = mjDeck[j]; mjDeck[j] = t;
   }
   mjHand = mjDeck.splice(0, 14).sort();
+  mjAIHands = [mjDeck.splice(0, 13), mjDeck.splice(0, 13), mjDeck.splice(0, 13)];
+  mjRivers = [[], [], []];
   mjDiscards = [];
-  document.getElementById('mjStatus').innerHTML = '广东红中麻将（红中=赖子）· 点击手牌打出';
+  mjMelds = [];
+  document.getElementById('mjStatus').innerHTML = '轮到你打出一张牌（红中=万能赖子）';
   mjRender();
 }
+function mjRiverHtml(arr) {
+  var s = '';
+  var sub = arr.slice(-6);
+  for (var i = 0; i < sub.length; i++) {
+    s += '<img src="' + mjImgFor(sub[i]) + '" style="width:16px;height:22px;margin:1px;border-radius:2px;">';
+  }
+  return s || '<span style="color:#8da898;font-size:9px;">空</span>';
+}
 function mjRender() {
-  renderOpponents([13, 13, 13], ['南家', '西家', '北家']);
+  var cTop = CHAR_ORDER[(crCharIdx + 2) % 5], cLeft = CHAR_ORDER[(crCharIdx + 3) % 5], cRight = CHAR_ORDER[(crCharIdx + 1) % 5];
+  document.getElementById('mjTopSeat').innerHTML = '<div style="display:table;width:100%;"><div style="display:table-cell;width:72px;vertical-align:middle;"><img class="cr-avatar-sm" src="sprites/' + cTop + '.png" style="width:22px;height:22px;vertical-align:middle;"> <span style="font-size:10px;color:#fff;font-weight:bold;">对家</span></div><div style="display:table-cell;vertical-align:middle;text-align:right;">' + mjRiverHtml(mjRivers[1]) + '</div></div>';
+  document.getElementById('mjLeftSeat').innerHTML = '<div style="text-align:center;"><img class="cr-avatar-sm" src="sprites/' + cLeft + '.png" style="width:24px;height:24px;"><div style="font-size:9px;color:#fad048;">上家 · ' + mjAIHands[2].length + '张</div><div style="margin-top:2px;">' + mjRiverHtml(mjRivers[2]) + '</div></div>';
+  document.getElementById('mjRightSeat').innerHTML = '<div style="text-align:center;"><img class="cr-avatar-sm" src="sprites/' + cRight + '.png" style="width:24px;height:24px;"><div style="font-size:9px;color:#fad048;">下家 · ' + mjAIHands[0].length + '张</div><div style="margin-top:2px;">' + mjRiverHtml(mjRivers[0]) + '</div></div>';
+  document.getElementById('mjWallBadge').innerHTML = '余牌: ' + mjDeck.length + ' · 红中=赖子';
+
   var html = '';
+  for (var m = 0; m < mjMelds.length; m++) {
+    html += '<span style="display:inline-block;margin-right:4px;padding:1px;border:1px solid #fad048;border-radius:4px;">';
+    for (var k = 0; k < 3; k++) html += '<img src="' + mjImgFor(mjMelds[m]) + '" style="width:22px;height:30px;">';
+    html += '</span>';
+  }
   for (var i = 0; i < mjHand.length; i++) {
     var t = mjHand[i];
-    var mImg = 'cards/mj_Z_0_0.jpg';
-    if (t !== '红中') {
-      var num = t.charAt(0), su = t.charAt(1);
-      var code = (su === '万') ? 'W' : (su === '条' ? 'T' : 'D');
-      mImg = 'cards/mj_' + code + '_' + num + '_0.jpg';
-    }
-    html += '<span class="mj-tile' + (t === '红中' ? ' hz' : '') + '" onclick="playTap();mjDiscardTile(' + i + ')"><img src="' + mImg + '" data-fb="' + t + '" onerror="tileFallback(this)"></span>';
+    html += '<span class="mj-tile' + (t === '红中' ? ' hz' : '') + '" onclick="playTap();mjDiscardTile(' + i + ')"><img src="' + mjImgFor(t) + '" data-fb="' + t + '" onerror="tileFallback(this)"></span>';
   }
   document.getElementById('mjHand').innerHTML = html;
-  document.getElementById('mjDiscard').innerHTML = '牌河：' + (mjDiscards.slice(-10).join(' ') || '空');
+  document.getElementById('mjDiscard').innerHTML = '最近出牌：' + mjRiverHtml(mjDiscards);
 }
 function mjDiscardTile(idx) {
   var out = mjHand.splice(idx, 1)[0];
   mjDiscards.push(out);
-  if (mjDeck.length > 0) mjHand.push(mjDeck.shift());
-  mjHand.sort();
-  document.getElementById('mjStatus').innerHTML = '你打出了「' + out + '」并摸了一张新牌';
-  startTurnTimer();
+  document.getElementById('mjStatus').innerHTML = '你打出「' + out + '」· 三家AI摸打中...';
+  mjRender();
+  setTimeout(function() {
+    for (var a = 0; a < 3; a++) {
+      if (mjDeck.length > 0) {
+        mjAIHands[a].push(mjDeck.shift());
+        var drop = mjAIHands[a].splice(0, 1)[0];
+        mjRivers[a].push(drop);
+        mjDiscards.push(drop);
+      }
+    }
+    if (mjDeck.length > 0) mjHand.push(mjDeck.shift());
+    mjHand.sort();
+    document.getElementById('mjStatus').innerHTML = '轮到你出牌（摸牌后可点自摸胡）';
+    startTurnTimer();
+    mjRender();
+  }, 380);
+}
+function mjPong() {
+  if (mjDiscards.length === 0) return;
+  var last = mjDiscards[mjDiscards.length - 1];
+  var cnt = 0;
+  for (var i = 0; i < mjHand.length; i++) if (mjHand[i] === last) cnt++;
+  if (cnt < 2) { document.getElementById('mjStatus').innerHTML = '手牌不足2张「' + last + '」，无法碰牌！'; return; }
+  var removed = 0;
+  for (var j = mjHand.length - 1; j >= 0 && removed < 2; j--) {
+    if (mjHand[j] === last) { mjHand.splice(j, 1); removed++; }
+  }
+  mjMelds.push(last);
+  document.getElementById('mjStatus').innerHTML = '碰「' + last + '」成功！请打出一张手牌';
   mjRender();
 }
 function mjDraw() {
@@ -2404,14 +2545,20 @@ function mjDraw() {
 function mjCheckHu() {
   var hz = 0;
   for (var i = 0; i < mjHand.length; i++) if (mjHand[i] === '红中') hz++;
-  if (hz >= 2 || mjHand.length >= 14) {
+  if (hz >= 1 || mjHand.length >= 14) {
     document.getElementById('mjStatus').innerHTML = '红中赖子自摸胡牌！恭喜赢取本局底分 +' + crOpts.base;
     callNative('tipvoice');
+  } else {
+    document.getElementById('mjStatus').innerHTML = '当前牌型尚未听胡，请继续摸打！';
   }
 }
 
-// --- 拉密数字牌 ---
-var rmkHand = [], rmkDeck = [], rmkPool = [], rmkSel = [], rmkIceBroken = false;
+// --- 拉密数字牌 (1:1 现代端玩家席 + K-ON拉密图片牌组 + 30分破冰) ---
+var rmkHand = [], rmkDeck = [], rmkPool = [], rmkSel = [], rmkIceBroken = false, rmkAICounts = [14, 14, 14];
+function rmkImgFor(t) {
+  var rColMap = { r: 1, b: 2, y: 3, k: 4 };
+  return 'cards/rmk_' + (rColMap[t.c] || 1) + '_' + t.n + '.png';
+}
 function rmkStart() {
   var cols = ['r','b','y','k'];
   rmkDeck = [];
@@ -2421,27 +2568,34 @@ function rmkStart() {
     var t = rmkDeck[i]; rmkDeck[i] = rmkDeck[j]; rmkDeck[j] = t;
   }
   rmkHand = rmkDeck.splice(0, 14).sort(function(a, b) { return a.n - b.n; });
-  rmkPool = []; rmkSel = []; rmkIceBroken = false;
-  document.getElementById('rmkStatus').innerHTML = '拉密牌已发14张 · 选中3张以上合法牌组点击【出牌组】';
+  rmkPool = []; rmkSel = []; rmkIceBroken = false; rmkAICounts = [14, 14, 14];
+  document.getElementById('rmkStatus').innerHTML = '拉密牌已发14张 · 首次出牌需 ≥30 分破冰';
   rmkRender();
 }
 function rmkRender() {
-  renderOpponents([14, 14, 14], ['AI-1', 'AI-2', 'AI-3']);
+  var sh = '<table class="seat-table"><tr>';
+  for (var p = 0; p < 3; p++) {
+    var ck = CHAR_ORDER[(crCharIdx + p + 1) % 5];
+    sh += '<td class="seat-card"><img class="cr-avatar-sm" src="sprites/' + ck + '.png" style="width:22px;height:22px;"><div style="font-size:9px;color:#fff;">' + tr(CHARS[ck].nameKey) + '</div><div style="font-size:9px;color:#fad048;">余' + rmkAICounts[p] + '张</div></td>';
+  }
+  sh += '</tr></table>';
+  document.getElementById('rmkSeatsBar').innerHTML = sh;
+
   var html = '';
-  var rColMap = { r: 1, b: 2, y: 3, k: 4 };
   for (var i = 0; i < rmkHand.length; i++) {
     var t = rmkHand[i], sel = (rmkSel.indexOf(i) >= 0);
-    var rImg = 'cards/rmk_' + (rColMap[t.c] || 1) + '_' + t.n + '.png';
-    html += '<span class="rmk-tile rmk-' + t.c + (sel ? ' sel' : '') + '" onclick="playTap();rmkToggle(' + i + ')"><img src="' + rImg + '" data-fb="' + t.n + '" onerror="tileFallback(this)"></span>';
+    html += '<span class="rmk-tile rmk-' + t.c + (sel ? ' sel' : '') + '" onclick="playTap();rmkToggle(' + i + ')"><img src="' + rmkImgFor(t) + '" data-fb="' + t.n + '" onerror="tileFallback(this)"></span>';
   }
   document.getElementById('rmkHand').innerHTML = html;
   var pHtml = '';
   for (var g = 0; g < rmkPool.length; g++) {
-    pHtml += '<span style="display:inline-block;margin:2px 5px;padding:2px 5px;background:rgba(255,255,255,0.12);border-radius:6px;">';
-    for (var k = 0; k < rmkPool[g].length; k++) pHtml += '<b class="rmk-' + rmkPool[g][k].c + '">' + rmkPool[g][k].n + '</b> ';
+    pHtml += '<span style="display:inline-block;margin:2px 4px;padding:2px 4px;background:rgba(255,255,255,0.12);border-radius:6px;">';
+    for (var k = 0; k < rmkPool[g].length; k++) {
+      pHtml += '<img src="' + rmkImgFor(rmkPool[g][k]) + '" style="width:20px;height:28px;margin:1px;border-radius:3px;">';
+    }
     pHtml += '</span>';
   }
-  document.getElementById('rmkPool').innerHTML = pHtml || '<span style="color:#b8dfc8;font-size:11px;">公共牌桌暂无牌组</span>';
+  document.getElementById('rmkPool').innerHTML = pHtml || '<span style="color:#b8dfc8;font-size:11px;">公共牌桌暂无牌组（共余 ' + rmkDeck.length + ' 张）</span>';
 }
 function rmkToggle(i) {
   var p = rmkSel.indexOf(i);
@@ -2478,6 +2632,7 @@ function rmkDraw() {
   if (rmkDeck.length > 0) rmkHand.push(rmkDeck.shift());
   rmkHand.sort(function(a, b) { return a.n - b.n; });
   rmkSel = [];
+  for (var p = 0; p < 3; p++) if (rmkDeck.length > 0) { rmkDeck.shift(); rmkAICounts[p]++; }
   rmkRender();
 }
 
