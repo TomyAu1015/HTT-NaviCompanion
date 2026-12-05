@@ -126,6 +126,13 @@ class KOnMusicManager(private val context: Context) {
 
     private val _selectedCategory = MutableStateFlow(MusicCategoryFilter.ALL)
     val selectedCategory: StateFlow<MusicCategoryFilter> = _selectedCategory
+    private val _isSearchPaginationActive = MutableStateFlow(false)
+    val isSearchPaginationActive: StateFlow<Boolean> = _isSearchPaginationActive
+    private val _searchResultPage = MutableStateFlow(0)
+    val searchResultPage: StateFlow<Int> = _searchResultPage
+    val searchPageSize: Int = 15
+
+    fun setSearchResultPage(page: Int) { _searchResultPage.value = page.coerceAtLeast(0) }
 
     private val _libraryStatusMessage = MutableStateFlow("轻音音乐馆 · 支持内置曲库与本地导入音乐")
     val libraryStatusMessage: StateFlow<String> = _libraryStatusMessage
@@ -602,7 +609,7 @@ class KOnMusicManager(private val context: Context) {
                 currentTempFile?.delete()
                 currentTempFile = null
                 mediaPlayer = MediaPlayer().apply {
-                    setDataSource(localPath)
+                    FileInputStream(localPath).use { fis -> setDataSource(fis.fd) }
                     setAudioAttributes(
                         AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -629,6 +636,9 @@ class KOnMusicManager(private val context: Context) {
                 return
             } catch (e: Exception) {
                 Log.e(TAG, "Error playing local file $localPath", e)
+                _isPlaying.value = false
+                _libraryStatusMessage.value = "⚠️ 无法解码本地音频：${song.title}（${e.localizedMessage ?: "格式不支持"}）"
+                return
             }
         }
 
@@ -692,7 +702,7 @@ class KOnMusicManager(private val context: Context) {
                             currentTempFile = tempFile
 
                             mediaPlayer = MediaPlayer().apply {
-                                setDataSource(tempFile.absolutePath)
+                                FileInputStream(tempFile).use { fis -> setDataSource(fis.fd) }
                                 setAudioAttributes(
                                     AudioAttributes.Builder()
                                         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -801,7 +811,7 @@ class KOnMusicManager(private val context: Context) {
             mediaPlayer?.release()
             mediaPlayer = null
             mediaPlayer = MediaPlayer().apply {
-                setDataSource(file.absolutePath)
+                FileInputStream(file).use { fis -> setDataSource(fis.fd) }
                 setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -996,6 +1006,7 @@ class KOnMusicManager(private val context: Context) {
     }
 
     private fun searchNeteaseSongs(keyword: String) {
+        _isSearchPaginationActive.value = true; _searchResultPage.value = 0
         _libraryStatusMessage.value = "正在搜索网易云：$keyword..."
         kotlin.concurrent.thread(isDaemon = true) {
             try {
@@ -1492,6 +1503,7 @@ class KOnMusicManager(private val context: Context) {
     }
 
     fun searchKugouSongs(rawInput: String) {
+        _isSearchPaginationActive.value = true; _searchResultPage.value = 0
         val kw = rawInput.trim()
         if (kw.isEmpty()) return
         _libraryStatusMessage.value = "正在搜索酷狗音乐：$kw..."

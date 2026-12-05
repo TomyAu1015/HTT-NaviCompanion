@@ -723,47 +723,122 @@ fun KOnCreativeHubDialog(manager: AudioPlayerManager, onDismiss: () -> Unit) {
 @Composable
 private fun KOnPilgrimageTab(manager: AudioPlayerManager, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val spots = remember {
+    val prefs = remember { context.getSharedPreferences("htt_pilgrimage_v1", Context.MODE_PRIVATE) }
+    val builtIn = remember {
         listOf(
-            Triple("丰乡小学旧校舍（樱丘高中原型）", "唯：这就是轻音部的部室大楼！", LatLng(35.2072, 136.2298)),
-            Triple("京都出町柳站（鸭川跳乌龟）", "澪：大家一起跳乌龟过鸭川吧！", LatLng(35.0297, 135.7725)),
-            Triple("京都修学院站（放学后通勤路）", "梓：放学后一起去吃甜点吗？", LatLng(35.0488, 135.7926)),
-            Triple("京都市役所前（Live 宣传路）", "律：下次 Live 一定要座无虚席！", LatLng(35.0112, 135.7681)),
-            Triple("白川通南禅寺（OP 取景水路阁）", "紬：这里非常适合野餐喝红茶呢～", LatLng(35.0117, 135.7942))
+            listOf("toyosato", "丰乡小学校旧校舍群", "樱丘高中原型 · 轻音部室 & 乌龟楼梯", "35.2028", "136.2297", "平泽唯", "哇！终于来到樱丘高中部室啦，快喝一口小紬泡的红茶吧！"),
+            listOf("demachiyanagi", "京都 · 出町柳站 / 鸭川跳乌龟", "第1季OP & 放学散步经典取景地", "35.0297", "135.7725", "秋山澪", "这里就是鸭川三角洲哦，小心别滑进水里啦！"),
+            listOf("shugakuin", "京都 · 修学院站", "轻音五人每天放学必经路线", "35.0493", "135.7908", "中野梓", "前辈，修学院站附近可是我们每天放学必经之路呢！"),
+            listOf("nanzenji", "京都 · 南禅寺水路阁", "《Cagayake! GIRLS》红砖拱门取景地", "35.0113", "135.7937", "琴吹紬", "红砖水路阁拍照太有氛围了，大家一起比个剪刀手吧～"),
+            listOf("shirakawa", "京都 · 白川南通", "片尾散步与京都夜色圣地", "35.0055", "135.7753", "田井中律", "白川夜景超棒的！打卡盖章留念！"),
+            listOf("jeugia", "京都 · JEUGIA 三条本店", "平泽唯邂逅吉太乐器店", "35.0086", "135.7681", "平泽唯", "就是在这里遇见吉太的！一见钟情的感觉到现在还记得呢！"),
+            listOf("kyoto_art", "京都艺术大学 · 大台阶", "OP 开头五人跳跃定格名场面", "35.0339", "135.7885", "秋山澪", "一口气跑上大台阶的感觉，就像轻音部排练一样充满元气！"),
+            listOf("budokan", "东京 · 日本武道馆", "放课后茶会梦想的终极舞台", "35.6933", "139.7498", "五人同台", "有一天我们五个人一定要站上武道馆的舞台，大声喊出 One Two Three Four！")
         )
     }
-    val prefs = remember { context.getSharedPreferences("htt_pilgrimage", Context.MODE_PRIVATE) }
-    var checkedSet by remember { mutableStateOf(prefs.getStringSet("checked", emptySet())?.toSet() ?: emptySet()) }
+    var stamped by remember { mutableStateOf(prefs.getStringSet("stamped", emptySet())?.toSet() ?: emptySet()) }
+    var newSpotName by remember { mutableStateOf("") }
+    var customSpots by remember { mutableStateOf(listOf<List<String>>()) }
+    var statusText by remember { mutableStateOf("轻音圣地声纳已启动 · 实时追踪全球 8 大圣地与自建地标") }
     val userCoord by manager.userCoordinate.collectAsState()
+    val allSpots = builtIn + customSpots
+    val progress = if (allSpots.isEmpty()) 0f else stamped.size.toFloat() / allSpots.size.toFloat()
 
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("⛩️ 轻音圣地巡礼雷达（已点亮 ${checkedSet.size}/${spots.size} 枚电子印章）", color = Color(0xFFFAD048), fontSize = 14.sp, fontWeight = FontWeight.Bold)
-        spots.forEach { (title, quote, coord) ->
-            val dist = konHaversineMeters(userCoord.latitude, userCoord.longitude, coord.latitude, coord.longitude)
-            val distStr = if (dist < 1000) "${dist.toInt()}m" else String.format("%.1fkm", dist / 1000.0)
-            val lit = checkedSet.contains(title)
-            Column(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.08f))
-                    .border(1.dp, if (lit) Color(0xFFFAD048) else Color.White.copy(alpha = 0.15f), RoundedCornerShape(12.dp)).padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text((if (lit) "🏅 " else "📍 ") + title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Text(distStr, color = Color(0xFFFAD048), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        // 顶部华丽雷达扫描卡片
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0xFF1F1133))
+                .border(1.5.dp, Color(0xFFFAD048), RoundedCornerShape(16.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("🎸", fontSize = 26.sp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("⛩️ HTT 圣地巡礼雷达", color = Color(0xFFFAD048), fontSize = 15.sp, fontWeight = FontWeight.Black)
+                    Text("已收集纪念章：${stamped.size} / ${allSpots.size} 枚", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
-                Text(quote, color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp)
+            }
+            LinearProgressIndicator(
+                progress = progress,
+                color = Color(0xFFF88FB8),
+                trackColor = Color.White.copy(alpha = 0.14f),
+                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp))
+            )
+            Text(statusText, color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp)
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = newSpotName,
+                onValueChange = { newSpotName = it },
+                placeholder = { Text("将当前位置收录为专属轻音地标", fontSize = 11.sp) },
+                modifier = Modifier.weight(1f),
+                singleLine = true
+            )
+            Button(
+                onClick = {
+                    val n = newSpotName.trim()
+                    if (n.isNotEmpty()) {
+                        customSpots = customSpots + listOf(listOf("c_${System.currentTimeMillis()}", n, "我的专属二次元巡礼地标", "${userCoord.latitude}", "${userCoord.longitude}", "平泽唯", "已抵达你的专属地标「$n」，巡礼打卡成功！"))
+                        newSpotName = ""
+                        statusText = "✅ 已收录当前位置为新巡礼地标：$n"
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFAD048), contentColor = Color.Black)
+            ) { Text("✨ 收录", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+        }
+
+        allSpots.forEach { sp ->
+            val id = sp[0]; val name = sp[1]; val sub = sp[2]
+            val la = sp[3].toDoubleOrNull() ?: 35.0; val lo = sp[4].toDoubleOrNull() ?: 135.0
+            val charName = sp[5]; val line = sp[6]
+            val distM = CoordinateConverter.distanceMeters(userCoord, LatLng(la, lo))
+            val distStr = if (distM < 1000) "${distM.toInt()} m" else String.format("%.1f km", distM / 1000.0)
+            val isSt = stamped.contains(id)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.White.copy(alpha = if (isSt) 0.13f else 0.07f))
+                    .border(1.dp, if (isSt) Color(0xFFFAD048) else Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("${if (isSt) "💮" else "🌸"} $name", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                        Text(sub, color = Color(0xFFF88FB8), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(distStr, color = Color(0xFFFAD048), fontWeight = FontWeight.Black, fontSize = 12.sp)
+                        Text("🎀 $charName", color = Color.White.copy(alpha = 0.85f), fontSize = 9.5.sp)
+                    }
+                }
+                Text("「$line」", color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { manager.startRouteToPlace(title, coord); onDismiss() }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32))) {
-                        Text("🧭 一键巡礼", fontSize = 12.sp)
-                    }
-                    Button(onClick = {
-                        val next = checkedSet + title
-                        checkedSet = next
-                        prefs.edit().putStringSet("checked", next).apply()
-                        KOnCreativeSpeechHelper.speak(context, "圣地巡礼打卡成功！$quote")
-                    }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFAD048), contentColor = Color.Black)) {
-                        Text(if (lit) "✅ 已盖章" else "💮 语音打卡", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
+                    Button(
+                        onClick = {
+                            val next = stamped + id
+                            stamped = next
+                            prefs.edit().putStringSet("stamped", next).apply()
+                            statusText = "💮 已点亮「$name」轻音圣地纪念章！"
+                            KOnCreativeSpeechHelper.speak(context, line)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = if (isSt) Color(0xFF2E7D32) else Color(0xFFB83E8F)),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) { Text(if (isSt) "💮 已盖章 · 重温语音" else "📸 巡礼盖章领印章", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                    Button(
+                        onClick = {
+                            manager.startRouteToPlace(name, LatLng(la, lo))
+                            onDismiss()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFAD048), contentColor = Color.Black),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) { Text("🧭 一键导航", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                 }
             }
         }
@@ -910,58 +985,159 @@ private fun KOnRehearsalTab() {
 @Composable
 private fun KOnJournalTab(manager: AudioPlayerManager) {
     val context = LocalContext.current
+    val themes = listOf("樱丘茶会", "武道馆Live", "丰乡红砖", "伦敦旅行")
+    val stickers = listOf("平泽唯 🎸", "秋山澪 🎸", "田井中律 🥁", "琴吹紬 🎹", "中野梓 🐱")
+    var selectedTheme by remember { mutableStateOf("樱丘茶会") }
+    var selectedSticker by remember { mutableStateOf("平泽唯 🎸") }
     var favoriteSong by remember { mutableStateOf("ふわふわ時間 (轻飘飘时间)") }
     var noteText by remember { mutableStateOf("放学后和轻音部一起去喝大吉岭红茶，今天的心情像草莓蛋糕一样甜！") }
-    var statusMsg by remember { mutableStateOf("将手绘轻音五线谱+角色伴侣+茶会印章生成长图并保存到相册") }
+    var statusMsg by remember { mutableStateOf("支持 4 套轻音华丽主题 + 人物等比不压扁立绘 + 烫金五线谱印章") }
+
+    fun aspectFitRect(srcW: Int, srcH: Int, box: RectF): RectF {
+        if (srcW <= 0 || srcH <= 0) return box
+        val scale = minOf(box.width() / srcW.toFloat(), box.height() / srcH.toFloat())
+        val w = srcW * scale
+        val h = srcH * scale
+        val cx = box.centerX()
+        val cy = box.centerY()
+        return RectF(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f)
+    }
 
     fun renderAndSave() {
-        val bmp = Bitmap.createBitmap(900, 1280, Bitmap.Config.ARGB_8888)
+        val isDark = selectedTheme == "武道馆Live"
+        val bgColor = when (selectedTheme) {
+            "武道馆Live" -> android.graphics.Color.rgb(24, 20, 46)
+            "丰乡红砖" -> android.graphics.Color.rgb(248, 238, 218)
+            "伦敦旅行" -> android.graphics.Color.rgb(244, 248, 253)
+            else -> android.graphics.Color.rgb(255, 245, 240)
+        }
+        val bannerColor = when (selectedTheme) {
+            "武道馆Live" -> android.graphics.Color.rgb(64, 28, 112)
+            "丰乡红砖" -> android.graphics.Color.rgb(142, 46, 38)
+            "伦敦旅行" -> android.graphics.Color.rgb(28, 52, 108)
+            else -> android.graphics.Color.rgb(36, 76, 58)
+        }
+        val accentColor = when (selectedTheme) {
+            "武道馆Live" -> android.graphics.Color.rgb(250, 204, 72)
+            "丰乡红砖" -> android.graphics.Color.rgb(198, 122, 56)
+            "伦敦旅行" -> android.graphics.Color.rgb(204, 46, 62)
+            else -> android.graphics.Color.rgb(235, 112, 148)
+        }
+        val subtitleJp = when (selectedTheme) {
+            "武道馆Live" -> "LIVE AT BUDOKAN · 放課後ティータイム"
+            "丰乡红砖" -> "豊郷小学校旧校舎群 · 聖地巡礼記録"
+            "伦敦旅行" -> "K-ON! THE MOVIE · LONDON TRIP"
+            else -> "桜が丘高校 軽音部 · 放課後ティータイム"
+        }
+        val dessert = when (selectedTheme) {
+            "武道馆Live" -> "Live 后台能量棒 & 冰柠檬茶"
+            "丰乡红砖" -> "部室小圆饼干 & 绸缎红茶"
+            "伦敦旅行" -> "英式司康饼 & 伯爵下午茶"
+            else -> "草莓奶油蛋糕 & 大吉岭红茶"
+        }
+
+        val bmp = Bitmap.createBitmap(960, 1420, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        c.drawColor(android.graphics.Color.rgb(255, 248, 240))
+        c.drawColor(bgColor)
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        // Staff lines
-        p.color = android.graphics.Color.argb(40, 210, 145, 165)
-        p.strokeWidth = 2f
-        for (row in listOf(900f, 1080f)) {
-            for (i in 0 until 5) c.drawLine(40f, row + i * 16f, 860f, row + i * 16f, p)
-        }
-        // Chalkboard header
-        p.color = android.graphics.Color.rgb(38, 72, 54)
-        c.drawRoundRect(RectF(24f, 24f, 876f, 214f), 24f, 24f, p)
-        p.style = Paint.Style.STROKE; p.strokeWidth = 8f; p.color = android.graphics.Color.rgb(166, 112, 64)
-        c.drawRoundRect(RectF(24f, 24f, 876f, 214f), 24f, 24f, p)
-        p.style = Paint.Style.FILL; p.color = android.graphics.Color.rgb(255, 220, 102); p.textSize = 40f; p.isFakeBoldText = true
-        c.drawText("🎸 放課後ティータイム · 出行手账 ♪", 54f, 96f, p)
+        val gold = android.graphics.Color.rgb(225, 174, 60)
+
+        // 手账方格底纹
+        p.color = if (isDark) android.graphics.Color.argb(18, 255, 255, 255) else android.graphics.Color.argb(26, 210, 120, 145)
+        p.strokeWidth = 1.5f
+        var gx = 36f
+        while (gx <= 924f) { c.drawLine(gx, 24f, gx, 1396f, p); gx += 36f }
+        var gy = 36f
+        while (gy <= 1384f) { c.drawLine(24f, gy, 936f, gy, p); gy += 36f }
+
+        // 双层烫金外框
+        p.style = Paint.Style.STROKE; p.strokeWidth = 5f; p.color = gold
+        c.drawRoundRect(RectF(18f, 18f, 942f, 1402f), 30f, 30f, p)
+        p.strokeWidth = 2.5f; p.color = accentColor
+        c.drawRoundRect(RectF(30f, 30f, 930f, 1390f), 24f, 24f, p)
+
+        // 顶部主题横幅
+        p.style = Paint.Style.FILL; p.color = bannerColor
+        c.drawRoundRect(RectF(46f, 48f, 914f, 260f), 24f, 24f, p)
+        p.style = Paint.Style.STROKE; p.strokeWidth = 5f; p.color = gold
+        c.drawRoundRect(RectF(46f, 48f, 914f, 260f), 24f, 24f, p)
+
+        p.style = Paint.Style.FILL; p.color = android.graphics.Color.rgb(255, 218, 114); p.textSize = 22f; p.isFakeBoldText = true
+        c.drawText("🌸 $subtitleJp 🌸", 74f, 92f, p)
+        p.color = android.graphics.Color.WHITE; p.textSize = 42f
+        c.drawText("🎸 放課後ティータイム · 珍藏手账 ♪", 72f, 152f, p)
         val df = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
-        p.color = android.graphics.Color.WHITE; p.textSize = 24f; p.isFakeBoldText = false
-        c.drawText("📅 ${df.format(Date())}   |   🎀 伴侣：${manager.selectedCharacter.value.name}", 56f, 160f, p)
-        // Polaroid card
-        p.color = android.graphics.Color.WHITE
-        c.drawRoundRect(RectF(46f, 245f, 854f, 585f), 24f, 24f, p)
-        p.style = Paint.Style.STROKE; p.strokeWidth = 4f; p.color = android.graphics.Color.rgb(245, 184, 199)
-        c.drawRoundRect(RectF(46f, 245f, 854f, 585f), 24f, 24f, p)
+        p.color = android.graphics.Color.rgb(255, 238, 208); p.textSize = 23f; p.isFakeBoldText = false
+        c.drawText("📅 ${df.format(Date())}   |   🎀 伴侣：${manager.selectedCharacter.value.name}   |   ✨ $selectedTheme", 74f, 212f, p)
+
+        // 拍立得精装卡片 + 严格等比角色立绘（绝不压扁！）
+        p.color = if (isDark) android.graphics.Color.rgb(40, 35, 72) else android.graphics.Color.WHITE
+        c.drawRoundRect(RectF(48f, 290f, 912f, 710f), 26f, 26f, p)
+        p.style = Paint.Style.STROKE; p.strokeWidth = 3.5f; p.color = accentColor
+        c.drawRoundRect(RectF(48f, 290f, 912f, 710f), 26f, 26f, p)
+
+        val photoFrame = RectF(74f, 316f, 352f, 684f)
+        p.style = Paint.Style.FILL; p.color = if (isDark) android.graphics.Color.rgb(60, 46, 98) else android.graphics.Color.rgb(255, 240, 245)
+        c.drawRoundRect(photoFrame, 18f, 18f, p)
+        p.style = Paint.Style.STROKE; p.strokeWidth = 2.5f; p.color = gold
+        c.drawRoundRect(photoFrame, 18f, 18f, p)
         p.style = Paint.Style.FILL
+
         manager.currentSpriteFrame.value?.let { mBmp ->
-            c.drawBitmap(mBmp, null, RectF(68f, 285f, 288f, 505f), p)
+            val targetBox = RectF(photoFrame.left + 14f, photoFrame.top + 14f, photoFrame.right - 14f, photoFrame.bottom - 56f)
+            val fitRect = aspectFitRect(mBmp.width, mBmp.height, targetBox)
+            c.drawBitmap(mBmp, null, fitRect, p)
         }
-        p.color = android.graphics.Color.rgb(72, 36, 78); p.textSize = 26f; p.isFakeBoldText = true
-        c.drawText("🎵 BGM：$favoriteSong", 315f, 330f, p)
-        c.drawText("📍 坐标：${String.format("%.4f, %.4f", manager.userCoordinate.value.latitude, manager.userCoordinate.value.longitude)}", 315f, 395f, p)
-        c.drawText("🍰 茶会甜点：草莓蛋糕 & 大吉岭红茶", 315f, 460f, p)
-        c.drawText("🏫 樱丘高中轻音部 · 认证出行", 315f, 525f, p)
-        // Memo pad
-        p.color = android.graphics.Color.rgb(255, 252, 224)
-        c.drawRoundRect(RectF(46f, 615f, 854f, 850f), 20f, 20f, p)
-        p.color = android.graphics.Color.rgb(64, 52, 46); p.textSize = 28f; p.isFakeBoldText = false
-        c.drawText("📝 放课后手记：$noteText", 74f, 680f, p)
-        // Quote
-        p.color = android.graphics.Color.rgb(140, 56, 108); p.textSize = 26f
-        c.drawText("♪ ♫ 「大切なのは、楽しんで演奏すること！」 ♬ ♩", 70f, 960f, p)
-        // Seal
-        p.style = Paint.Style.STROKE; p.strokeWidth = 6f; p.color = android.graphics.Color.RED
-        c.drawOval(RectF(635f, 1030f, 825f, 1220f), p)
-        p.style = Paint.Style.FILL; p.textSize = 30f; p.isFakeBoldText = true
-        c.drawText("HTT茶会印", 662f, 1135f, p)
+        p.color = if (isDark) android.graphics.Color.rgb(255, 218, 114) else bannerColor
+        p.textSize = 22f; p.isFakeBoldText = true
+        c.drawText("★ $selectedSticker ★", photoFrame.left + 50f, photoFrame.bottom - 18f, p)
+
+        val primaryText = if (isDark) android.graphics.Color.WHITE else android.graphics.Color.rgb(62, 34, 68)
+        val rows = listOf(
+            "🎵 今日主打 BGM" to favoriteSong,
+            "📍 巡礼坐标" to String.format("%.4f, %.4f", manager.userCoordinate.value.latitude, manager.userCoordinate.value.longitude),
+            "🍰 茶会限定甜点" to dessert,
+            "🎼 成员打卡签章" to "$selectedSticker · 樱丘轻音部认证"
+        )
+        rows.forEachIndexed { idx, (k, v) ->
+            val ry = 324f + idx * 92f
+            p.color = if (isDark) android.graphics.Color.argb(24, 255, 255, 255) else android.graphics.Color.rgb(253, 245, 236)
+            c.drawRoundRect(RectF(376f, ry, 886f, ry + 78f), 14f, 14f, p)
+            p.color = accentColor; p.textSize = 20f; p.isFakeBoldText = true
+            c.drawText(k, 394f, ry + 30f, p)
+            p.color = primaryText; p.textSize = 23f
+            c.drawText(v, 394f, ry + 64f, p)
+        }
+
+        // 手记便签区
+        p.color = if (isDark) android.graphics.Color.rgb(38, 35, 62) else android.graphics.Color.rgb(255, 252, 230)
+        c.drawRoundRect(RectF(48f, 744f, 912f, 1014f), 22f, 22f, p)
+        p.style = Paint.Style.STROKE; p.strokeWidth = 3f; p.color = gold
+        c.drawRoundRect(RectF(48f, 744f, 912f, 1014f), 22f, 22f, p)
+        p.style = Paint.Style.FILL; p.color = accentColor; p.textSize = 25f; p.isFakeBoldText = true
+        c.drawText("📝 放课后茶会手记 · After School Diary", 78f, 792f, p)
+        p.color = primaryText; p.textSize = 28f; p.isFakeBoldText = false
+        c.drawText(noteText, 78f, 854f, p)
+
+        // 五线谱 & 日文名言
+        p.color = accentColor; p.strokeWidth = 2f
+        for (i in 0 until 5) c.drawLine(56f, 1058f + i * 18f, 904f, 1058f + i * 18f, p)
+        p.color = if (isDark) android.graphics.Color.rgb(255, 218, 114) else bannerColor
+        p.textSize = 28f; p.isFakeBoldText = true
+        c.drawText("♪ ♫ 「大切なのは、楽しんで演奏すること！」 ♬ ♩", 78f, 1106f, p)
+
+        // 双圈朱红茶会印章
+        val sealRed = android.graphics.Color.rgb(224, 46, 56)
+        p.style = Paint.Style.STROKE; p.strokeWidth = 6f; p.color = sealRed
+        c.drawOval(RectF(688f, 1170f, 884f, 1366f), p)
+        p.strokeWidth = 2.5f
+        c.drawOval(RectF(702f, 1184f, 870f, 1352f), p)
+        p.style = Paint.Style.FILL; p.textSize = 22f; p.isFakeBoldText = true
+        c.drawText("放課後茶会", 730f, 1234f, p)
+        p.textSize = 34f
+        c.drawText("HTT", 750f, 1280f, p)
+        p.textSize = 22f
+        c.drawText("認証済 ♪", 742f, 1318f, p)
 
         val fileName = "kon_journal_${System.currentTimeMillis()}.png"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -977,17 +1153,46 @@ private fun KOnJournalTab(manager: AudioPlayerManager) {
             val out = File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), fileName)
             FileOutputStream(out).use { bmp.compress(Bitmap.CompressFormat.PNG, 95, it) }
         }
-        statusMsg = "✅ 轻音手账长图已保存到系统相册！"
-        KOnCreativeSpeechHelper.speak(context, "放课后出行手账已经画好并保存到相册啦！")
+        statusMsg = "✅ 华丽轻音手账长图已保存到系统相册！"
+        KOnCreativeSpeechHelper.speak(context, "放课后珍藏出行手账已经画好并保存到相册啦！")
     }
 
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("📒 轻音少女 · 放课后出行手账", color = Color(0xFFFAD048), fontSize = 14.sp, fontWeight = FontWeight.Bold)
-        Text(statusMsg, color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
+        Text("📒 轻音少女 · 放课后珍藏手账", color = Color(0xFFFAD048), fontSize = 15.sp, fontWeight = FontWeight.Black)
+        Text(statusMsg, color = Color.White.copy(alpha = 0.85f), fontSize = 11.5.sp)
+
+        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            themes.forEach { t ->
+                val sel = selectedTheme == t
+                Button(
+                    onClick = { selectedTheme = t },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (sel) Color(0xFFFAD048) else Color.White.copy(alpha = 0.12f),
+                        contentColor = if (sel) Color.Black else Color.White
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                ) { Text("✨ $t", fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
+            }
+        }
+
+        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            stickers.forEach { st ->
+                val sel = selectedSticker == st
+                Button(
+                    onClick = { selectedSticker = st },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (sel) Color(0xFFE91E63) else Color.White.copy(alpha = 0.08f),
+                        contentColor = Color.White
+                    ),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) { Text(st, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+            }
+        }
+
         OutlinedTextField(value = favoriteSong, onValueChange = { favoriteSong = it }, label = { Text("今日主打轻音歌曲") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(value = noteText, onValueChange = { noteText = it }, label = { Text("手账寄语") }, modifier = Modifier.fillMaxWidth())
         Button(onClick = { renderAndSave() }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFAD048), contentColor = Color.Black), modifier = Modifier.fillMaxWidth()) {
-            Text("🖼️ 生成轻音手账并保存相册", fontWeight = FontWeight.Black)
+            Text("🖼️ 生成华丽轻音手账并保存相册", fontWeight = FontWeight.Black)
         }
     }
 }

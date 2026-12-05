@@ -138,6 +138,9 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var activeYTLoader: KOnYTResourceLoader?
     @Published var onlineInputText: String = ""
     @Published var isFetchingOnline: Bool = false
+    @Published var isSearchPaginationActive: Bool = false
+    @Published var searchResultPage: Int = 0
+    let searchPageSize: Int = 15
     @Published var neteaseCookie: String = UserDefaults.standard.string(forKey: "htt_ne_cookie") ?? ""
     @Published var neteaseNickname: String = UserDefaults.standard.string(forKey: "htt_ne_nick") ?? ""
     @Published var neteaseUserId: String = UserDefaults.standard.string(forKey: "htt_ne_uid") ?? ""
@@ -1131,6 +1134,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func fetchNeteasePlaylistById(_ pid: String) {
+        DispatchQueue.main.async { self.isSearchPaginationActive = false; self.searchResultPage = 0 }
         isFetchingOnline = true
         libraryStatusMessage = "正在拉取网易云歌单 \(pid)..."
         guard let url = URL(string: "https://music.163.com/api/playlist/detail?id=\(pid)") else { return }
@@ -1155,6 +1159,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func searchNeteaseSongs(_ keyword: String) {
+        DispatchQueue.main.async { self.isSearchPaginationActive = true; self.searchResultPage = 0 }
         isFetchingOnline = true
         libraryStatusMessage = "正在搜索网易云：\(keyword)..."
         let enc = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? keyword
@@ -1807,6 +1812,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func searchKugouSongs(_ rawInput: String) {
+        DispatchQueue.main.async { self.isSearchPaginationActive = true; self.searchResultPage = 0 }
         let keyword = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !keyword.isEmpty else { return }
         isFetchingOnline = true
@@ -2411,7 +2417,7 @@ struct KOnMusicLibraryView: View {
                     HStack(spacing: 6) {
                         ForEach(MusicCategoryFilter.allCases) { cat in
                             Button(action: {
-                                musicManager.selectedCategory = cat
+                                musicManager.selectedCategory = cat; musicManager.searchResultPage = 0; if cat == .all || cat == .ready || cat == .imported { musicManager.isSearchPaginationActive = false }
                             }) {
                                 Text(cat.rawValue)
                                     .font(.system(size: 11, weight: .bold))
@@ -2538,10 +2544,18 @@ struct KOnMusicLibraryView: View {
                     .padding(.bottom, 6)
                 }
 
-                // 4. Playlist
+                // 4. Playlist (Search results paginated at 15/page; My Playlists stay full unpaginated)
+                let isPaginating = musicManager.isSearchPaginationActive &&
+                    (musicManager.selectedCategory == .youtube || musicManager.selectedCategory == .netease || musicManager.selectedCategory == .kugou) &&
+                    filteredPlaylist.count > musicManager.searchPageSize
+                let totalPages = max(1, (filteredPlaylist.count + musicManager.searchPageSize - 1) / musicManager.searchPageSize)
+                let safePage = min(max(0, musicManager.searchResultPage), totalPages - 1)
+                let displayedPlaylist: [KOnSongItem] = isPaginating
+                    ? Array(filteredPlaylist[(safePage * musicManager.searchPageSize)..<min(filteredPlaylist.count, (safePage + 1) * musicManager.searchPageSize)])
+                    : filteredPlaylist
                 ScrollView {
                     LazyVStack(spacing: 4) {
-                        ForEach(filteredPlaylist) { song in
+                        ForEach(displayedPlaylist) { song in
                             HStack(spacing: 10) {
                                 Text(String(format: "%02d", song.trackNumber))
                                     .font(.system(size: 11, weight: .bold, design: .monospaced))
@@ -2613,6 +2627,42 @@ struct KOnMusicLibraryView: View {
                                     musicManager.libraryStatusMessage = "【\(song.title)】请先放入音频文件"
                                 }
                             }
+                        }
+                        
+                        if isPaginating {
+                            HStack(spacing: 12) {
+                                Button(action: {
+                                    if safePage > 0 { musicManager.searchResultPage = safePage - 1 }
+                                }) {
+                                    Text("◀ 上一页")
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundColor(safePage > 0 ? .black : .gray)
+                                        .padding(.horizontal, 14).padding(.vertical, 7)
+                                        .background(safePage > 0 ? httGold : Color.white.opacity(0.08))
+                                        .cornerRadius(8)
+                                }
+                                .disabled(safePage == 0)
+
+                                Spacer()
+                                Text("第 \(safePage + 1) / \(totalPages) 页（共 \(filteredPlaylist.count) 首）")
+                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                    .foregroundColor(httGold)
+                                Spacer()
+
+                                Button(action: {
+                                    if safePage + 1 < totalPages { musicManager.searchResultPage = safePage + 1 }
+                                }) {
+                                    Text("下一页 ▶")
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundColor(safePage + 1 < totalPages ? .black : .gray)
+                                        .padding(.horizontal, 14).padding(.vertical, 7)
+                                        .background(safePage + 1 < totalPages ? httGold : Color.white.opacity(0.08))
+                                        .cornerRadius(8)
+                                }
+                                .disabled(safePage + 1 >= totalPages)
+                            }
+                            .padding(.top, 10)
+                            .padding(.horizontal, 4)
                         }
                         
                         // 5. Help banner at bottom of list (local tabs only)

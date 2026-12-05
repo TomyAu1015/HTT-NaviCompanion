@@ -79,6 +79,8 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
     val playMode by musicMgr.playMode.collectAsState()
     val selectedCat by musicMgr.selectedCategory.collectAsState()
     val statusMsg by musicMgr.libraryStatusMessage.collectAsState()
+    val isSearchPaginating by musicMgr.isSearchPaginationActive.collectAsState()
+    val searchPage by musicMgr.searchResultPage.collectAsState()
 
     val importMusicLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
@@ -479,11 +481,22 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                     }
                 }
 
+                val paginating = isSearchPaginating &&
+                    (selectedCat == MusicCategoryFilter.YOUTUBE || selectedCat == MusicCategoryFilter.NETEASE || selectedCat == MusicCategoryFilter.KUGOU) &&
+                    filteredList.size > musicMgr.searchPageSize
+                val totalPages = if (paginating) ((filteredList.size + musicMgr.searchPageSize - 1) / musicMgr.searchPageSize).coerceAtLeast(1) else 1
+                val safePage = searchPage.coerceIn(0, (totalPages - 1).coerceAtLeast(0))
+                val displayedList = if (paginating) {
+                    val startIdx = safePage * musicMgr.searchPageSize
+                    val endIdx = minOf(filteredList.size, startIdx + musicMgr.searchPageSize)
+                    filteredList.subList(startIdx, endIdx)
+                } else filteredList
+
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    items(filteredList) { song ->
+                    items(displayedList) { song ->
                         val isCur = song.trackNumber == currentTrack.trackNumber
                         Row(
                             modifier = Modifier
@@ -557,6 +570,36 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                                             .clickable { musicMgr.removeSongCache(song) }
                                             .padding(horizontal = 6.dp, vertical = 3.dp)
                                     )
+                                }
+                            }
+                        }
+                    }
+                    if (paginating) {
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 8.dp, bottom = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(
+                                    onClick = { if (safePage > 0) musicMgr.setSearchResultPage(safePage - 1) },
+                                    enabled = safePage > 0
+                                ) {
+                                    Text("◀ 上一页", color = if (safePage > 0) SheetGold else Color.Gray, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                                Text(
+                                    "第 ${safePage + 1} / $totalPages 页（共 ${filteredList.size} 首）",
+                                    color = SheetGold,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                TextButton(
+                                    onClick = { if (safePage + 1 < totalPages) musicMgr.setSearchResultPage(safePage + 1) },
+                                    enabled = safePage + 1 < totalPages
+                                ) {
+                                    Text("下一页 ▶", color = if (safePage + 1 < totalPages) SheetGold else Color.Gray, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                 }
                             }
                         }

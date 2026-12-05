@@ -1751,6 +1751,7 @@ var wIdx = 0;
 function refreshWeatherQuote() {
   wIdx = (wIdx + 1) % WEATHER_QUOTES.length;
   document.getElementById('weatherQuote').innerHTML = WEATHER_QUOTES[wIdx];
+  playVoiceForKey(curChar === 'all' ? 'mugi' : curChar);
 }
 
 // GPS & Demo Speedometer
@@ -1758,6 +1759,7 @@ var simOn = false, simTimer = null, tripKm = 0, tripSec = 0;
 function toggleSimSpeed() {
   simOn = !simOn;
   if (simOn) {
+    playVoiceForKey(curChar === 'all' ? 'yui' : curChar);
     simTimer = setInterval(function() {
       var spd = 42 + Math.floor(Math.random() * 24);
       window.onNativeGPS(spd, 180);
@@ -1891,13 +1893,55 @@ function setOnlineProv(p) {
   else if (p === 'netease') document.getElementById('onlineMusicQuery').placeholder = '搜网易云歌名 / 歌手 或 歌单ID (直连)';
   else document.getElementById('onlineMusicQuery').placeholder = '搜酷狗歌名 / 歌手 (直连)';
 }
+var onlineSearchPage = 0;
+var onlineSearchPageSize = 15;
+var onlineIsSearchMode = true;
+var onlineLastProv = 'yt';
 function fetchOnlineMusic() {
   var q = (document.getElementById('onlineMusicQuery').value || '').replace(/^\s+|\s+$/g, '');
   if (!q) return;
-  var tip = (onlineProv === 'yt') ? '正在通过新加坡 VPS 解析 YT 歌单...' : '正在本机直连搜索...';
+  onlineSearchPage = 0;
+  var isPl = (q.indexOf('list=') >= 0 || q.indexOf('playlist') >= 0 || /^\d{6,}$/.test(q));
+  onlineIsSearchMode = !isPl;
+  var tip = (onlineProv === 'yt') ? (isPl ? '正在通过新加坡 VPS 解析 YT 歌单...' : '正在搜索 YT Music...') : '正在本机直连搜索...';
   document.getElementById('onlineMusicList').innerHTML = '<div style="font-size:11px;color:#ffe291;text-align:center;padding:10px;">' + tip + '</div>';
   var cmd = (onlineProv === 'netease') ? 'neplaylist' : (onlineProv === 'kugou' ? 'kgplaylist' : 'ytplaylist');
   callNative(cmd + '?payload=' + encodeURIComponent(JSON.stringify({ q: q })));
+}
+function changeOnlinePage(delta) {
+  var totalPages = Math.max(1, Math.ceil(onlineTracks.length / onlineSearchPageSize));
+  var next = onlineSearchPage + delta;
+  if (next < 0) next = 0;
+  if (next >= totalPages) next = totalPages - 1;
+  onlineSearchPage = next;
+  renderOnlineTracksList(onlineLastProv);
+}
+function renderOnlineTracksList(prov) {
+  var box = document.getElementById('onlineMusicList');
+  if (!onlineTracks || onlineTracks.length === 0) {
+    box.innerHTML = '<div style="font-size:11px;color:#b8ae9c;padding:8px;">未找到可播曲目</div>';
+    return;
+  }
+  var paginate = onlineIsSearchMode && onlineTracks.length > onlineSearchPageSize;
+  var totalPages = paginate ? Math.ceil(onlineTracks.length / onlineSearchPageSize) : 1;
+  if (onlineSearchPage >= totalPages) onlineSearchPage = totalPages - 1;
+  var startIdx = paginate ? (onlineSearchPage * onlineSearchPageSize) : 0;
+  var endIdx = paginate ? Math.min(onlineTracks.length, startIdx + onlineSearchPageSize) : onlineTracks.length;
+  var tag = (prov === 'yt' ? 'YT' : (prov === 'kugou' ? '酷狗' : '网易'));
+  var h = '';
+  for (var i = startIdx; i < endIdx; i++) {
+    var t = onlineTracks[i];
+    h += '<div class="song-row" onclick="playTap();playOnlineTrack(' + i + ')">';
+    h += '<span class="song-tag imp">' + tag + '</span>' + t.title + ' <span style="color:#a9b3be;font-size:10px;">(' + t.artist + ')</span></div>';
+  }
+  if (paginate) {
+    h += '<div style="display:table;width:100%;margin-top:8px;padding:4px 0;">';
+    h += '<div style="display:table-cell;width:30%;text-align:left;"><span class="act-btn' + (onlineSearchPage > 0 ? '' : ' gray') + '" style="padding:5px 10px;font-size:11px;" onclick="playTap();changeOnlinePage(-1)">◀ 上一页</span></div>';
+    h += '<div style="display:table-cell;width:40%;text-align:center;font-size:11px;color:#fad048;font-weight:bold;vertical-align:middle;">第 ' + (onlineSearchPage + 1) + ' / ' + totalPages + ' 页（共' + onlineTracks.length + '首）</div>';
+    h += '<div style="display:table-cell;width:30%;text-align:right;"><span class="act-btn' + (onlineSearchPage + 1 < totalPages ? '' : ' gray') + '" style="padding:5px 10px;font-size:11px;" onclick="playTap();changeOnlinePage(1)">下一页 ▶</span></div>';
+    h += '</div>';
+  }
+  box.innerHTML = h;
 }
 function playOnlineTrack(idx) {
   var t = onlineTracks[idx];
@@ -1923,18 +1967,10 @@ window.onOnlinePlaylistResult = function(prov, ok, msg, list) {
     box.innerHTML = '<div style="font-size:11px;color:#ff9aa5;padding:8px;">' + msg + '</div>';
     return;
   }
+  onlineLastProv = prov || onlineProv;
   onlineTracks = list || [];
-  if (onlineTracks.length === 0) {
-    box.innerHTML = '<div style="font-size:11px;color:#b8ae9c;padding:8px;">未找到可播曲目</div>';
-    return;
-  }
-  var h = '';
-  for (var i = 0; i < onlineTracks.length; i++) {
-    var t = onlineTracks[i];
-    h += '<div class="song-row" onclick="playTap();playOnlineTrack(' + i + ')">';
-    var tag = (prov === 'yt' ? 'YT' : (prov === 'kugou' ? '酷狗' : '网易')); h += '<span class="song-tag imp">' + tag + '</span>' + t.title + ' <span style="color:#a9b3be;font-size:10px;">(' + t.artist + ')</span></div>';
-  }
-  box.innerHTML = h;
+  onlineSearchPage = 0;
+  renderOnlineTracksList(onlineLastProv);
 };
 
 // ==================== 5. 云端 AI 茶会 ====================
@@ -2661,7 +2697,12 @@ function nextTrivia() {
 }
 
 // ==================== 9. 弹窗与原生初始化 ====================
-function openModal(id) { document.getElementById(id).className = 'modal-mask open'; }
+function openModal(id) {
+  document.getElementById(id).className = 'modal-mask open';
+  if (id === 'modalAI' || id === 'modalParty' || id === 'modalCardRoom' || id === 'modalMusic') {
+    playVoiceForKey(curChar === 'all' ? CHAR_ORDER[Math.floor(Math.random() * 5)] : curChar);
+  }
+}
 function closeModal(id) { document.getElementById(id).className = 'modal-mask'; }
 
 window.onNativeInit = function(songArr, cfg) {

@@ -713,40 +713,102 @@ struct KOnCreativeHubSheetView: View {
     }
 }
 
-// --- 巡礼雷达 ---
+// --- 华丽轻音圣地巡礼雷达 ---
 private struct KOnPilgrimageSpot: Identifiable, Codable {
-    let id: String; let name: String; let lat: Double; let lon: Double; let character: String; let voiceLine: String
+    let id: String
+    let name: String
+    let subtitle: String
+    let lat: Double
+    let lon: Double
+    let character: String
+    let accentHex: String
+    let voiceLine: String
 }
 
 private struct KOnPilgrimageRadarSubView: View {
     @ObservedObject var manager: AudioPlayerManager
     let onDismiss: () -> Void
     private let httGold = Color(red: 0.98, green: 0.80, blue: 0.28)
+    private let httPink = Color(red: 0.98, green: 0.56, blue: 0.72)
     private let builtIn: [KOnPilgrimageSpot] = [
-        KOnPilgrimageSpot(id: "toyosato", name: "丰乡小学旧校舍（樱丘高中原型）", lat: 35.2028, lon: 136.2297, character: "平泽唯", voiceLine: "哇！终于来到樱丘高中部室啦，快喝一口小紬泡的红茶吧！"),
-        KOnPilgrimageSpot(id: "demachiyanagi", name: "京都 · 出町柳站 / 鸭川跳乌龟", lat: 35.0297, lon: 135.7725, character: "秋山澪", voiceLine: "这里就是鸭川三角洲哦，小心别滑进水里啦！"),
-        KOnPilgrimageSpot(id: "shugakuin", name: "京都 · 修学院站（放学常走路线）", lat: 35.0493, lon: 135.7908, character: "中野梓", voiceLine: "前辈，修学院站附近可是我们每天放学必经之路呢！"),
-        KOnPilgrimageSpot(id: "nanzenji", name: "京都 · 南禅寺水路阁（OP取景地）", lat: 35.0113, lon: 135.7937, character: "琴吹紬", voiceLine: "红砖水路阁拍照太有氛围了，大家一起比个剪刀手吧～"),
-        KOnPilgrimageSpot(id: "shirakawa", name: "京都 · 白川南通（片尾散步地）", lat: 35.0055, lon: 135.7753, character: "田井中律", voiceLine: "白川夜景超棒的！打卡盖章留念！")
+        KOnPilgrimageSpot(id: "toyosato", name: "丰乡小学校旧校舍群", subtitle: "樱丘高中原型 · 轻音部室 & 乌龟楼梯", lat: 35.2028, lon: 136.2297, character: "平泽唯", accentHex: "#F59E0B", voiceLine: "哇！终于来到樱丘高中部室啦，快喝一口小紬泡的红茶吧！"),
+        KOnPilgrimageSpot(id: "demachiyanagi", name: "京都 · 出町柳站 / 鸭川跳乌龟", subtitle: "第1季OP & 放学散步经典取景地", lat: 35.0297, lon: 135.7725, character: "秋山澪", accentHex: "#3B82F6", voiceLine: "这里就是鸭川三角洲哦，小心别滑进水里啦！"),
+        KOnPilgrimageSpot(id: "shugakuin", name: "京都 · 修学院站", subtitle: "轻音五人每天放学必经路线", lat: 35.0493, lon: 135.7908, character: "中野梓", accentHex: "#EC4899", voiceLine: "前辈，修学院站附近可是我们每天放学必经之路呢！"),
+        KOnPilgrimageSpot(id: "nanzenji", name: "京都 · 南禅寺水路阁", subtitle: "《Cagayake! GIRLS》红砖拱门取景地", lat: 35.0113, lon: 135.7937, character: "琴吹紬", accentHex: "#FACC15", voiceLine: "红砖水路阁拍照太有氛围了，大家一起比个剪刀手吧～"),
+        KOnPilgrimageSpot(id: "shirakawa", name: "京都 · 白川南通", subtitle: "片尾散步与京都夜色圣地", lat: 35.0055, lon: 135.7753, character: "田井中律", accentHex: "#F97316", voiceLine: "白川夜景超棒的！打卡盖章留念！"),
+        KOnPilgrimageSpot(id: "jeugia", name: "京都 · JEUGIA 三条本店", subtitle: "平泽唯邂逅吉太(Gibson Les Paul)乐器店", lat: 35.0086, lon: 135.7681, character: "平泽唯", accentHex: "#EF4444", voiceLine: "就是在这里遇见吉太的！一见钟情的感觉到现在还记得呢！"),
+        KOnPilgrimageSpot(id: "kyoto_art", name: "京都艺术大学 · 大台阶", subtitle: "OP 开头五人跳跃定格名场面", lat: 35.0339, lon: 135.7885, character: "秋山澪", accentHex: "#6366F1", voiceLine: "一口气跑上大台阶的感觉，就像轻音部排练一样充满元气！"),
+        KOnPilgrimageSpot(id: "budokan", name: "东京 · 日本武道馆", subtitle: "放课后茶会梦想的终极舞台", lat: 35.6933, lon: 139.7498, character: "五人同台", accentHex: "#A855F7", voiceLine: "有一天我们五个人一定要站上武道馆的舞台，大声喊出 One Two Three Four！")
     ]
     @State private var customSpots: [KOnPilgrimageSpot] = []
     @State private var stampedIds: Set<String> = []
     @State private var newSpotName: String = ""
-    @State private var statusBanner: String = "实时监测附近 500m 内轻音圣地与自建地标"
+    @State private var statusBanner: String = "轻音圣地声纳已启动 · 实时追踪全球 8 大圣地与自建地标"
+    @State private var sweepAngle: Double = 0
 
     var body: some View {
         let allSpots = builtIn + customSpots
+        let progress = allSpots.isEmpty ? 0.0 : Double(stampedIds.count) / Double(allSpots.count)
         ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("⛩️ 轻音圣地巡礼雷达 · 已点亮 \(stampedIds.count)/\(allSpots.count) 枚电子印章").font(.system(size: 14, weight: .heavy)).foregroundColor(httGold)
-                Text(statusBanner).font(.system(size: 12)).foregroundColor(.white.opacity(0.8))
+            VStack(alignment: .leading, spacing: 12) {
+                // 顶部华丽动态雷达扫描仪卡片
+                ZStack {
+                    RoundedRectangle(cornerRadius: 18)
+                        .fill(LinearGradient(colors: [Color(red: 0.12, green: 0.06, blue: 0.22), Color(red: 0.22, green: 0.08, blue: 0.28), Color(red: 0.09, green: 0.05, blue: 0.16)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .overlay(RoundedRectangle(cornerRadius: 18).stroke(LinearGradient(colors: [httGold, httPink.opacity(0.75), httGold], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.5))
 
+                    HStack(spacing: 14) {
+                        // 动态同心圆雷达盘
+                        ZStack {
+                            Circle().stroke(httGold.opacity(0.25), lineWidth: 1).frame(width: 96, height: 96)
+                            Circle().stroke(httGold.opacity(0.35), lineWidth: 1).frame(width: 66, height: 66)
+                            Circle().stroke(httPink.opacity(0.45), lineWidth: 1).frame(width: 34, height: 34)
+                            // 扫描光束
+                            Circle()
+                                .trim(from: 0.0, to: 0.22)
+                                .stroke(AngularGradient(colors: [httGold.opacity(0.0), httGold.opacity(0.85)], center: .center), lineWidth: 46)
+                                .frame(width: 48, height: 48)
+                                .rotationEffect(.degrees(sweepAngle))
+                            // 圣地发光点
+                            ForEach(Array(allSpots.prefix(6).enumerated()), id: \.offset) { idx, sp in
+                                let ang = Double(idx) * 60.0 * .pi / 180.0
+                                let rad: CGFloat = idx % 2 == 0 ? 34 : 20
+                                Circle()
+                                    .fill(stampedIds.contains(sp.id) ? Color.green : httPink)
+                                    .frame(width: 6, height: 6)
+                                    .shadow(color: stampedIds.contains(sp.id) ? .green : httPink, radius: 4)
+                                    .offset(x: CGFloat(cos(ang)) * rad, y: CGFloat(sin(ang)) * rad)
+                            }
+                            Text("🎸").font(.system(size: 16))
+                        }
+                        .frame(width: 102, height: 102)
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("⛩️ HTT 圣地巡礼雷达")
+                                .font(.system(size: 15, weight: .black))
+                                .foregroundColor(httGold)
+                            Text("已收集纪念章：\(stampedIds.count) / \(allSpots.count) 枚")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(.white)
+                            ProgressView(value: progress)
+                                .tint(httPink)
+                            Text(statusBanner)
+                                .font(.system(size: 10.5))
+                                .foregroundColor(.white.opacity(0.78))
+                                .lineLimit(2)
+                        }
+                    }
+                    .padding(14)
+                }
+
+                // 自定义二次元地标收录栏
                 HStack(spacing: 8) {
-                    TextField("将当前位置存为二次元地标", text: $newSpotName).textFieldStyle(RoundedBorderTextFieldStyle())
-                    Button("添加") {
+                    TextField("将当前位置收录为专属轻音地标", text: $newSpotName)
+                        .textFieldStyle(RoundedBorderTextFieldStyle())
+                    Button("✨ 收录") {
                         let n = newSpotName.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !n.isEmpty else { return }
-                        let sp = KOnPilgrimageSpot(id: UUID().uuidString, name: n, lat: manager.userCoordinate.latitude, lon: manager.userCoordinate.longitude, character: "平泽唯", voiceLine: "已抵达你的专属地标「\(n)」，巡礼打卡成功！")
+                        let sp = KOnPilgrimageSpot(id: UUID().uuidString, name: n, subtitle: "我的专属二次元巡礼地标", lat: manager.userCoordinate.latitude, lon: manager.userCoordinate.longitude, character: "平泽唯", accentHex: "#F59E0B", voiceLine: "已抵达你的专属地标「\(n)」，巡礼打卡成功！")
                         customSpots.append(sp)
                         if let d = try? JSONEncoder().encode(customSpots) { UserDefaults.standard.set(d, forKey: "htt_custom_pilgrimage_v1") }
                         newSpotName = ""
@@ -755,34 +817,69 @@ private struct KOnPilgrimageRadarSubView: View {
                     .padding(.horizontal, 12).padding(.vertical, 8).background(httGold).foregroundColor(.black).cornerRadius(8).font(.system(size: 12, weight: .bold))
                 }
 
+                // 圣地卡片列表
                 ForEach(allSpots) { spot in
                     let distM = konHaversineMeters(manager.userCoordinate.latitude, manager.userCoordinate.longitude, spot.lat, spot.lon)
-                    let distStr = distM < 1000 ? "\(Int(distM))m" : String(format: "%.1fkm", distM / 1000.0)
+                    let distStr = distM < 1000 ? "\(Int(distM)) m" : String(format: "%.1f km", distM / 1000.0)
                     let stamped = stampedIds.contains(spot.id)
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("\(stamped ? "💮 " : "📍 ")\(spot.name)").font(.system(size: 13, weight: .bold)).foregroundColor(.white)
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(stamped ? "💮" : "🌸")
+                                    Text(spot.name)
+                                        .font(.system(size: 13.5, weight: .heavy))
+                                        .foregroundColor(.white)
+                                }
+                                Text(spot.subtitle)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundColor(httPink.opacity(0.95))
+                            }
                             Spacer()
-                            Text(distStr).font(.system(size: 12, weight: .bold)).foregroundColor(httGold)
+                            VStack(alignment: .trailing, spacing: 3) {
+                                Text(distStr)
+                                    .font(.system(size: 12, weight: .black, design: .monospaced))
+                                    .foregroundColor(httGold)
+                                Text("🎀 \(spot.character)")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundColor(.white.opacity(0.85))
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(Color.white.opacity(0.12)).cornerRadius(6)
+                            }
                         }
-                        Text("限定剧情语音（\(spot.character)）：\(spot.voiceLine)").font(.system(size: 11)).foregroundColor(.white.opacity(0.72))
+
+                        Text("「\(spot.voiceLine)」")
+                            .font(.system(size: 11, design: .serif))
+                            .foregroundColor(.white.opacity(0.76))
+
                         HStack(spacing: 8) {
-                            Button(stamped ? "💮 重温打卡语音" : "📸 打卡领印章") {
+                            Button(stamped ? "💮 已盖章 · 重温语音" : "📸 巡礼盖章领印章") {
                                 stampedIds.insert(spot.id)
                                 UserDefaults.standard.set(Array(stampedIds), forKey: "htt_stamped_pilgrimage_v1")
-                                statusBanner = "💮 已盖章点亮「\(spot.name)」电子印章！"
+                                statusBanner = "💮 已点亮「\(spot.name)」轻音圣地纪念章！"
                                 KOnCreativeSpeechHelper.shared.speak(spot.voiceLine)
                             }
-                            .padding(.horizontal, 10).padding(.vertical, 6).background(stamped ? Color.green.opacity(0.75) : Color.purple.opacity(0.8)).foregroundColor(.white).cornerRadius(8).font(.system(size: 11, weight: .bold))
+                            .padding(.horizontal, 11).padding(.vertical, 6)
+                            .background(stamped ? Color.green.opacity(0.8) : Color(red: 0.72, green: 0.25, blue: 0.56))
+                            .foregroundColor(.white).cornerRadius(8).font(.system(size: 11, weight: .bold))
 
                             Button("🧭 一键导航") {
                                 manager.calculateAndStartRoute(to: CLLocationCoordinate2D(latitude: spot.lat, longitude: spot.lon), title: spot.name)
                                 onDismiss()
                             }
-                            .padding(.horizontal, 10).padding(.vertical, 6).background(httGold).foregroundColor(.black).cornerRadius(8).font(.system(size: 11, weight: .bold))
+                            .padding(.horizontal, 11).padding(.vertical, 6)
+                            .background(httGold).foregroundColor(.black).cornerRadius(8).font(.system(size: 11, weight: .bold))
                         }
                     }
-                    .padding(12).background(Color.white.opacity(0.08)).cornerRadius(12)
+                    .padding(13)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14)
+                            .fill(LinearGradient(colors: [Color.white.opacity(stamped ? 0.13 : 0.08), Color.purple.opacity(0.14)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14)
+                            .stroke(stamped ? httGold.opacity(0.75) : Color.white.opacity(0.14), lineWidth: stamped ? 1.5 : 1)
+                    )
                 }
             }
             .padding(14)
@@ -791,6 +888,9 @@ private struct KOnPilgrimageRadarSubView: View {
             if let d = UserDefaults.standard.data(forKey: "htt_custom_pilgrimage_v1"),
                let arr = try? JSONDecoder().decode([KOnPilgrimageSpot].self, from: d) { customSpots = arr }
             stampedIds = Set(UserDefaults.standard.stringArray(forKey: "htt_stamped_pilgrimage_v1") ?? [])
+            withAnimation(.linear(duration: 3.6).repeatForever(autoreverses: false)) {
+                sweepAngle = 360
+            }
         }
     }
 }
@@ -970,109 +1070,308 @@ private struct KOnRehearsalStudioSubView: View {
     }
 }
 
-// --- 轻音少女风格出行手账 ---
+// --- 华丽轻音少女 · 放课后珍藏出行手账 ---
+private enum KOnJournalTheme: String, CaseIterable, Identifiable {
+    case sakura = "樱丘茶会"
+    case budokan = "武道馆Live"
+    case toyosato = "丰乡红砖"
+    case london = "伦敦旅行"
+    var id: String { rawValue }
+    var bgColor: UIColor {
+        switch self {
+        case .sakura: return UIColor(red: 1.0, green: 0.96, blue: 0.94, alpha: 1.0)
+        case .budokan: return UIColor(red: 0.09, green: 0.08, blue: 0.18, alpha: 1.0)
+        case .toyosato: return UIColor(red: 0.97, green: 0.93, blue: 0.85, alpha: 1.0)
+        case .london: return UIColor(red: 0.96, green: 0.97, blue: 0.99, alpha: 1.0)
+        }
+    }
+    var bannerColor: UIColor {
+        switch self {
+        case .sakura: return UIColor(red: 0.14, green: 0.30, blue: 0.23, alpha: 1.0)
+        case .budokan: return UIColor(red: 0.25, green: 0.11, blue: 0.44, alpha: 1.0)
+        case .toyosato: return UIColor(red: 0.56, green: 0.18, blue: 0.15, alpha: 1.0)
+        case .london: return UIColor(red: 0.11, green: 0.20, blue: 0.42, alpha: 1.0)
+        }
+    }
+    var accentColor: UIColor {
+        switch self {
+        case .sakura: return UIColor(red: 0.92, green: 0.44, blue: 0.58, alpha: 1.0)
+        case .budokan: return UIColor(red: 0.98, green: 0.80, blue: 0.28, alpha: 1.0)
+        case .toyosato: return UIColor(red: 0.78, green: 0.48, blue: 0.22, alpha: 1.0)
+        case .london: return UIColor(red: 0.80, green: 0.18, blue: 0.24, alpha: 1.0)
+        }
+    }
+    var isDark: Bool { self == .budokan }
+    var subtitleJP: String {
+        switch self {
+        case .sakura: return "桜が丘高校 軽音部 · 放課後ティータイム"
+        case .budokan: return "LIVE AT BUDOKAN · 放課後ティータイム"
+        case .toyosato: return "豊郷小学校旧校舎群 · 聖地巡礼記録"
+        case .london: return "K-ON! THE MOVIE · LONDON TRIP"
+        }
+    }
+    var dessertText: String {
+        switch self {
+        case .sakura: return "草莓奶油蛋糕 & 大吉岭红茶"
+        case .budokan: return "Live 后台能量棒 & 冰柠檬茶"
+        case .toyosato: return "部室小圆饼干 & 绸缎红茶"
+        case .london: return "英式司康饼 & 伯爵下午茶"
+        }
+    }
+    var quoteJP: String {
+        switch self {
+        case .sakura: return "「大切なのは、楽しんで演奏すること！」"
+        case .budokan: return "「うちらは一生、放課後ティータイムだよ！」"
+        case .toyosato: return "「またみんなで、この部室でお茶しようね♪」"
+        case .london: return "「音楽があれば、どこへだって行けるよ！」"
+        }
+    }
+}
+
 private struct KOnTravelJournalSubView: View {
     @ObservedObject var manager: AudioPlayerManager
     private let httGold = Color(red: 0.98, green: 0.80, blue: 0.28)
+    @State private var selectedTheme: KOnJournalTheme = .sakura
+    @State private var selectedMemberSticker: String = "平泽唯 🎸"
     @State private var favoriteSong: String = "Don't say \"lazy\""
     @State private var noteText: String = "放学后一起喝红茶、弹吉他，今天也是闪闪发光的一天！"
     @State private var previewImage: UIImage? = nil
-    @State private var statusMsg: String = "绘制带樱花五线谱、角色立绘与轻音茶会印章的手账长图"
+    @State private var statusMsg: String = "支持 4 套轻音华丽主题 + 人物等比不压扁立绘 + 烫金五线谱印章"
+    private let memberStickers = ["平泽唯 🎸", "秋山澪 🎸", "田井中律 🥁", "琴吹紬 🎹", "中野梓 🐱"]
+
+    private func aspectFitRect(imageSize: CGSize, in box: CGRect) -> CGRect {
+        guard imageSize.width > 0 && imageSize.height > 0 else { return box }
+        let scale = min(box.width / imageSize.width, box.height / imageSize.height)
+        let w = imageSize.width * scale
+        let h = imageSize.height * scale
+        return CGRect(x: box.midX - w / 2.0, y: box.midY - h / 2.0, width: w, height: h)
+    }
 
     private func renderJournal() -> UIImage {
-        let size = CGSize(width: 900, height: 1280)
+        let size = CGSize(width: 960, height: 1420)
         let renderer = UIGraphicsImageRenderer(size: size)
+        let theme = selectedTheme
         return renderer.image { ctx in
-            // 1. 樱花奶油手账纸底色
-            UIColor(red: 1.0, green: 0.96, blue: 0.93, alpha: 1.0).setFill()
+            let cg = ctx.cgContext
+            // 1. 背景纸张底色
+            theme.bgColor.setFill()
             ctx.fill(CGRect(origin: .zero, size: size))
 
-            // 2. 手账格子纹理 & 五线谱线条
-            UIColor(red: 0.95, green: 0.85, blue: 0.88, alpha: 0.7).setStroke()
+            // 2. 细腻手账方格底纹
+            (theme.isDark ? UIColor.white.withAlphaComponent(0.05) : theme.accentColor.withAlphaComponent(0.09)).setStroke()
+            let grid = UIBezierPath()
+            for x in stride(from: 36, through: 924, by: 36) {
+                grid.move(to: CGPoint(x: x, y: 24)); grid.addLine(to: CGPoint(x: x, y: 1396))
+            }
+            for y in stride(from: 36, through: 1384, by: 36) {
+                grid.move(to: CGPoint(x: 24, y: y)); grid.addLine(to: CGPoint(x: 936, y: y))
+            }
+            grid.lineWidth = 1.0
+            grid.stroke()
+
+            // 3. 华丽双层烫金外框
+            let goldColor = UIColor(red: 0.88, green: 0.68, blue: 0.24, alpha: 1.0)
+            goldColor.setStroke()
+            let outerFrame = UIBezierPath(roundedRect: CGRect(x: 18, y: 18, width: 924, height: 1384), cornerRadius: 30)
+            outerFrame.lineWidth = 4
+            outerFrame.stroke()
+            theme.accentColor.withAlphaComponent(0.65).setStroke()
+            let innerFrame = UIBezierPath(roundedRect: CGRect(x: 30, y: 30, width: 900, height: 1360), cornerRadius: 24)
+            innerFrame.lineWidth = 2
+            innerFrame.stroke()
+
+            // 4. 顶部放课后茶会黑板 / 舞台横幅
+            theme.bannerColor.setFill()
+            let bannerRect = CGRect(x: 46, y: 48, width: 868, height: 215)
+            UIBezierPath(roundedRect: bannerRect, cornerRadius: 24).fill()
+            goldColor.setStroke()
+            let bannerStroke = UIBezierPath(roundedRect: bannerRect, cornerRadius: 24)
+            bannerStroke.lineWidth = 5
+            bannerStroke.stroke()
+
+            let jpAttr: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 22), .foregroundColor: UIColor(red: 1.0, green: 0.85, blue: 0.45, alpha: 0.92)]
+            "🌸 \(theme.subtitleJP) 🌸".draw(at: CGPoint(x: 74, y: 68), withAttributes: jpAttr)
+
+            let titleAttr: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 44), .foregroundColor: UIColor.white]
+            "🎸 放課後ティータイム · 珍藏手账 ♪".draw(at: CGPoint(x: 72, y: 108), withAttributes: titleAttr)
+
+            let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd HH:mm"
+            let subAttr: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 24, weight: .semibold), .foregroundColor: UIColor(red: 1.0, green: 0.93, blue: 0.82, alpha: 0.95)]
+            "📅 \(df.string(from: Date()))   |   🎀 伴侣：\(manager.selectedCharacter.displayName(.zhHans))   |   ✨ \(theme.rawValue)".draw(at: CGPoint(x: 74, y: 184), withAttributes: subAttr)
+
+            // 5. 拍立得精装卡片（严格等比立绘，绝不压扁！）
+            let cardBg = theme.isDark ? UIColor(red: 0.16, green: 0.14, blue: 0.28, alpha: 1.0) : UIColor.white
+            cardBg.setFill()
+            let cardRect = CGRect(x: 48, y: 292, width: 864, height: 420)
+            UIBezierPath(roundedRect: cardRect, cornerRadius: 26).fill()
+            theme.accentColor.setStroke()
+            let cardStroke = UIBezierPath(roundedRect: cardRect, cornerRadius: 26)
+            cardStroke.lineWidth = 3.5
+            cardStroke.stroke()
+
+            // 拍立得内框 + 柔和光晕底
+            let photoFrame = CGRect(x: 74, y: 318, width: 278, height: 368)
+            (theme.isDark ? UIColor(red: 0.24, green: 0.18, blue: 0.38, alpha: 1.0) : UIColor(red: 1.0, green: 0.94, blue: 0.96, alpha: 1.0)).setFill()
+            UIBezierPath(roundedRect: photoFrame, cornerRadius: 18).fill()
+            goldColor.withAlphaComponent(0.8).setStroke()
+            let pfStroke = UIBezierPath(roundedRect: photoFrame, cornerRadius: 18)
+            pfStroke.lineWidth = 2.5
+            pfStroke.stroke()
+
+            if let mascot = manager.currentSpriteFrame {
+                let targetBox = CGRect(x: photoFrame.minX + 14, y: photoFrame.minY + 14, width: photoFrame.width - 28, height: photoFrame.height - 64)
+                let drawRect = aspectFitRect(imageSize: mascot.size, in: targetBox)
+                mascot.draw(in: drawRect)
+            }
+            let capAttr: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 22), .foregroundColor: theme.isDark ? UIColor(red: 1.0, green: 0.85, blue: 0.45, alpha: 1.0) : theme.bannerColor]
+            "★ \(selectedMemberSticker) ★".draw(at: CGPoint(x: photoFrame.minX + 54, y: photoFrame.maxY - 40), withAttributes: capAttr)
+
+            // 右侧四维数据徽章
+            let primaryText = theme.isDark ? UIColor.white : UIColor(red: 0.24, green: 0.13, blue: 0.26, alpha: 1.0)
+            let secondaryText = theme.isDark ? UIColor(red: 1.0, green: 0.86, blue: 0.48, alpha: 1.0) : theme.accentColor
+            let infoItems: [(String, String)] = [
+                ("🎵 今日主打 BGM", favoriteSong),
+                ("📍 巡礼坐标", String(format: "%.4f, %.4f", manager.userCoordinate.latitude, manager.userCoordinate.longitude)),
+                ("🍰 茶会限定甜点", theme.dessertText),
+                ("🎼 成员打卡签章", "\(selectedMemberSticker) · 樱丘轻音部认证")
+            ]
+            for (idx, item) in infoItems.enumerated() {
+                let rowY = CGFloat(326 + idx * 92)
+                let rowRect = CGRect(x: 376, y: rowY, width: 508, height: 78)
+                (theme.isDark ? UIColor.white.withAlphaComponent(0.08) : UIColor(red: 0.99, green: 0.96, blue: 0.92, alpha: 1.0)).setFill()
+                UIBezierPath(roundedRect: rowRect, cornerRadius: 14).fill()
+                let kAttr: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 20), .foregroundColor: secondaryText]
+                let vAttr: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 24), .foregroundColor: primaryText]
+                item.0.draw(at: CGPoint(x: 394, y: rowY + 10), withAttributes: kAttr)
+                item.1.draw(in: CGRect(x: 394, y: rowY + 38, width: 476, height: 34), withAttributes: vAttr)
+            }
+
+            // 6. 放课后手记便签区（虚线边框 + 胶带装饰）
+            let noteBg = theme.isDark ? UIColor(red: 0.15, green: 0.14, blue: 0.24, alpha: 1.0) : UIColor(red: 1.0, green: 0.99, blue: 0.90, alpha: 1.0)
+            noteBg.setFill()
+            let noteRect = CGRect(x: 48, y: 744, width: 864, height: 270)
+            UIBezierPath(roundedRect: noteRect, cornerRadius: 22).fill()
+            cg.saveGState()
+            goldColor.setStroke()
+            let dashPath = UIBezierPath(roundedRect: noteRect, cornerRadius: 22)
+            dashPath.lineWidth = 3
+            dashPath.setLineDash([10, 8], count: 2, phase: 0)
+            dashPath.stroke()
+            cg.restoreGState()
+
+            let noteHeaderAttr: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 26), .foregroundColor: secondaryText]
+            "📝 放课后茶会手记 · After School Diary".draw(at: CGPoint(x: 78, y: 768), withAttributes: noteHeaderAttr)
+            let noteBodyAttr: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 30), .foregroundColor: primaryText]
+            noteText.draw(in: CGRect(x: 78, y: 816, width: 804, height: 180), withAttributes: noteBodyAttr)
+
+            // 7. 精致五线谱 & 轻音日文金句
+            theme.accentColor.withAlphaComponent(0.45).setStroke()
             let staffPath = UIBezierPath()
             for row in 0..<5 {
-                let y = CGFloat(920 + row * 18)
-                staffPath.move(to: CGPoint(x: 40, y: y))
-                staffPath.addLine(to: CGPoint(x: 860, y: y))
+                let y = CGFloat(1058 + row * 18)
+                staffPath.move(to: CGPoint(x: 56, y: y)); staffPath.addLine(to: CGPoint(x: 904, y: y))
             }
             staffPath.lineWidth = 2.0
             staffPath.stroke()
 
-            // 3. 顶部放课后茶会黑板横幅
-            UIColor(red: 0.14, green: 0.28, blue: 0.22, alpha: 1.0).setFill()
-            UIBezierPath(roundedRect: CGRect(x: 24, y: 24, width: 852, height: 190), cornerRadius: 24).fill()
-            UIColor(red: 0.65, green: 0.44, blue: 0.25, alpha: 1.0).setStroke()
-            let boardBorder = UIBezierPath(roundedRect: CGRect(x: 24, y: 24, width: 852, height: 190), cornerRadius: 24)
-            boardBorder.lineWidth = 8
-            boardBorder.stroke()
+            let quoteAttr: [NSAttributedString.Key: Any] = [.font: UIFont.italicSystemFont(ofSize: 30), .foregroundColor: theme.isDark ? UIColor(red: 1.0, green: 0.85, blue: 0.45, alpha: 1.0) : theme.bannerColor]
+            "♪ ♫ \(theme.quoteJP) ♬ ♩".draw(at: CGPoint(x: 78, y: 1076), withAttributes: quoteAttr)
 
-            let titleAttr: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 42), .foregroundColor: UIColor(red: 1.0, green: 0.86, blue: 0.40, alpha: 1.0)]
-            "🎸 放課後ティータイム · 出行手账 ♪".draw(at: CGPoint(x: 54, y: 58), withAttributes: titleAttr)
+            // 8. 底部左侧樱丘部室编号 + 右侧双圈朱红茶会印章
+            let footAttr: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 22), .foregroundColor: primaryText.withAlphaComponent(0.75)]
+            "SAKURA HIGH SCHOOL · LIGHT MUSIC CLUB\nHO-KAGO TEA TIME OFFICIAL LOG".draw(at: CGPoint(x: 72, y: 1245), withAttributes: footAttr)
 
-            let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd HH:mm"
-            let subAttr: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 25), .foregroundColor: UIColor.white]
-            "📅 \(df.string(from: Date()))   |   🎀 伴侣：\(manager.selectedCharacter.displayName(.zhHans))".draw(at: CGPoint(x: 56, y: 136), withAttributes: subAttr)
-
-            // 4. 拍立得相框卡片 + 嵌入角色真实立绘
-            UIColor.white.setFill()
-            UIBezierPath(roundedRect: CGRect(x: 46, y: 245, width: 808, height: 340), cornerRadius: 24).fill()
-            UIColor(red: 0.96, green: 0.72, blue: 0.78, alpha: 1.0).setStroke()
-            let cardStroke = UIBezierPath(roundedRect: CGRect(x: 46, y: 245, width: 808, height: 340), cornerRadius: 24)
-            cardStroke.lineWidth = 4
-            cardStroke.stroke()
-
-            if let mascot = manager.currentSpriteFrame {
-                mascot.draw(in: CGRect(x: 68, y: 278, width: 220, height: 220))
-            }
-            let bodyAttr: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 28), .foregroundColor: UIColor(red: 0.28, green: 0.14, blue: 0.30, alpha: 1.0)]
-            "🎵 BGM：\(favoriteSong)".draw(at: CGPoint(x: 315, y: 292), withAttributes: bodyAttr)
-            "📍 坐标：\(String(format: "%.4f, %.4f", manager.userCoordinate.latitude, manager.userCoordinate.longitude))".draw(at: CGPoint(x: 315, y: 356), withAttributes: bodyAttr)
-            "🍰 茶会甜点：草莓蛋糕 & 大吉岭红茶".draw(at: CGPoint(x: 315, y: 420), withAttributes: bodyAttr)
-            "🏫 樱丘高中轻音部 · 认证出行".draw(at: CGPoint(x: 315, y: 484), withAttributes: bodyAttr)
-
-            // 5. 手账寄语便签区
-            UIColor(red: 1.0, green: 0.99, blue: 0.88, alpha: 1.0).setFill()
-            UIBezierPath(roundedRect: CGRect(x: 46, y: 615, width: 808, height: 250), cornerRadius: 20).fill()
-            let noteAttr: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 30), .foregroundColor: UIColor(red: 0.25, green: 0.20, blue: 0.18, alpha: 1.0)]
-            "📝 放课后手记：\n\(noteText)".draw(in: CGRect(x: 74, y: 645, width: 750, height: 200), withAttributes: noteAttr)
-
-            // 6. 五线谱上的轻音名言与音符
-            let quoteAttr: [NSAttributedString.Key: Any] = [.font: UIFont.italicSystemFont(ofSize: 28), .foregroundColor: UIColor(red: 0.55, green: 0.22, blue: 0.42, alpha: 1.0)]
-            "♪ ♫ 「大切なのは、楽しんで演奏すること！」 ♬ ♩".draw(at: CGPoint(x: 70, y: 940), withAttributes: quoteAttr)
-
-            // 7. 红色部室印章
-            UIColor.systemRed.setStroke()
-            let stampPath = UIBezierPath(ovalIn: CGRect(x: 635, y: 1030, width: 190, height: 190))
-            stampPath.lineWidth = 6
-            stampPath.stroke()
-            let stampAttr: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 30), .foregroundColor: UIColor.systemRed]
-            "HTT\n茶会印".draw(at: CGPoint(x: 682, y: 1086), withAttributes: stampAttr)
+            let sealRed = UIColor(red: 0.88, green: 0.18, blue: 0.22, alpha: 0.92)
+            sealRed.setStroke()
+            let sealOuter = UIBezierPath(ovalIn: CGRect(x: 688, y: 1170, width: 196, height: 196))
+            sealOuter.lineWidth = 6
+            sealOuter.stroke()
+            let sealInner = UIBezierPath(ovalIn: CGRect(x: 702, y: 1184, width: 168, height: 168))
+            sealInner.lineWidth = 2.5
+            sealInner.stroke()
+            let sealTopAttr: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 22), .foregroundColor: sealRed]
+            let sealMidAttr: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 34), .foregroundColor: sealRed]
+            "放課後茶会".draw(at: CGPoint(x: 730, y: 1212), withAttributes: sealTopAttr)
+            "HTT".draw(at: CGPoint(x: 750, y: 1248), withAttributes: sealMidAttr)
+            "認証済 ♪".draw(at: CGPoint(x: 742, y: 1296), withAttributes: sealTopAttr)
         }
     }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("📒 轻音少女 · 放课后出行手账").font(.system(size: 14, weight: .heavy)).foregroundColor(httGold)
-                Text(statusMsg).font(.system(size: 12)).foregroundColor(.white.opacity(0.85))
+            VStack(alignment: .leading, spacing: 12) {
+                Text("📒 轻音少女 · 放课后珍藏手账")
+                    .font(.system(size: 15, weight: .black))
+                    .foregroundColor(httGold)
+                Text(statusMsg)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(.white.opacity(0.82))
+
+                // 主题皮肤选择器
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(KOnJournalTheme.allCases) { t in
+                            Button(action: {
+                                selectedTheme = t
+                                previewImage = renderJournal()
+                            }) {
+                                Text("✨ \(t.rawValue)")
+                                    .font(.system(size: 11.5, weight: .bold))
+                                    .foregroundColor(selectedTheme == t ? .black : .white)
+                                    .padding(.horizontal, 12).padding(.vertical, 6)
+                                    .background(selectedTheme == t ? httGold : Color.white.opacity(0.12))
+                                    .cornerRadius(14)
+                            }
+                        }
+                    }
+                }
+
+                // 成员贴纸选择器
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(memberStickers, id: \.self) { st in
+                            Button(action: {
+                                selectedMemberSticker = st
+                                previewImage = renderJournal()
+                            }) {
+                                Text(st)
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(selectedMemberSticker == st ? .white : .white.opacity(0.75))
+                                    .padding(.horizontal, 10).padding(.vertical, 5)
+                                    .background(selectedMemberSticker == st ? Color.pink.opacity(0.85) : Color.white.opacity(0.08))
+                                    .cornerRadius(12)
+                            }
+                        }
+                    }
+                }
+
                 TextField("今日主打轻音歌曲", text: $favoriteSong).textFieldStyle(RoundedBorderTextFieldStyle())
                 TextField("手账寄语", text: $noteText).textFieldStyle(RoundedBorderTextFieldStyle())
+
                 Button(action: {
                     let img = renderJournal()
                     previewImage = img
                     UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
-                    statusMsg = "✅ 轻音手账长图已保存到相册，快去 QQ 群晒图吧！"
-                    KOnCreativeSpeechHelper.shared.speak("放课后出行手账已经画好并保存到相册啦！")
+                    statusMsg = "✅ 华丽轻音手账长图已保存到相册，快去 QQ 群晒图吧！"
+                    KOnCreativeSpeechHelper.shared.speak("放课后珍藏出行手账已经画好并保存到相册啦！")
                 }) {
-                    Text("🖼️ 生成轻音手账并保存相册")
+                    Text("🖼️ 生成华丽轻音手账并保存相册")
                         .font(.system(size: 14, weight: .heavy)).foregroundColor(.black)
                         .frame(maxWidth: .infinity).frame(height: 46).background(httGold).cornerRadius(12)
                 }
+
                 if let img = previewImage {
-                    Image(uiImage: img).resizable().scaledToFit().cornerRadius(14)
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFit()
+                        .cornerRadius(16)
+                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(httGold.opacity(0.6), lineWidth: 1.5))
                 }
             }
             .padding(14)
+        }
+        .onAppear {
+            if previewImage == nil { previewImage = renderJournal() }
         }
     }
 }

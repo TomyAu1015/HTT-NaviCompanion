@@ -1170,10 +1170,11 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
                 upcomingCameraLimit = Int(newLimit)
             }
             if let dest = destinationCoord, !destinationName.isEmpty {
+                let wasActivelyNavigating = self.isNavigatingFocused
                 if travelMode == .transit {
                     generateBuiltInTransitPlans(from: userCoordinate, to: dest, destTitle: destinationName)
                 }
-                calculateAndStartRoute(to: dest, title: destinationName, isReroute: true)
+                calculateAndStartRoute(to: dest, title: destinationName, isReroute: wasActivelyNavigating)
             } else {
                 announceTravelModeSwitch()
             }
@@ -3510,29 +3511,9 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         if directMeters > 0 && directMeters < 3500 {
             let walkMins = max(2, Int((Double(directMeters) / 76.0).rounded()))
             let bikeMins = max(1, Int((Double(directMeters) / 250.0).rounded()))
-            let busMins = max(6, Int((Double(directMeters) / 220.0).rounded()) + 5)
-            let walkToStop = min(350, max(120, directMeters / 5))
-            let walkToStopMin = max(2, Int((Double(walkToStop) / 76.0).rounded()))
-            let rideMeters = max(400, directMeters - walkToStop * 2)
-            let rideMins = max(3, busMins - walkToStopMin * 2)
-            let shortBusSteps: [TransitStepItem] = [
-                TransitStepItem(kind: .walk, lineName: "步行前往站点", directionDesc: "前往附近公交站", fromStation: "我的位置", toStation: "附近公交站", passStations: [], durationMins: walkToStopMin, walkMeters: walkToStop, doorSideDesc: "", acNotice: "", exitDesc: "", colorHex: "#888888", intervalDesc: "步行约 \(walkToStop) 米（\(walkToStopMin) 分钟）"),
-                TransitStepItem(kind: .bus, lineName: "当地直达公交", directionDesc: "往 \(destClean) 方向", fromStation: "附近公交站", toStation: "\(destClean) 附近站", passStations: [], durationMins: rideMins, walkMeters: rideMeters, doorSideDesc: "前门上车", acNotice: "❄️ 空调巴士", exitDesc: "", colorHex: "#2563EB", intervalDesc: "约 5-8 分钟一班"),
-                TransitStepItem(kind: .walk, lineName: "下车步行", directionDesc: "前往 \(destClean)", fromStation: "\(destClean) 附近站", toStation: destClean, passStations: [], durationMins: walkToStopMin, walkMeters: walkToStop, doorSideDesc: "", acNotice: "", exitDesc: "", colorHex: "#888888", intervalDesc: "步行约 \(walkToStop) 米到达")
+            let walkOnlySteps: [TransitStepItem] = [
+                TransitStepItem(kind: .walk, lineName: "直接步行", directionDesc: "步行前往 \(destClean)", fromStation: "我的位置", toStation: destClean, passStations: [], durationMins: walkMins, walkMeters: directMeters, doorSideDesc: "🔥 消耗约 \(max(5, Int(Double(directMeters) * 0.045))) 卡路里", acNotice: "", exitDesc: "直达 \(destClean)", colorHex: "#22C55E", intervalDesc: "步行约 \(directMeters) 米（\(walkMins) 分钟）")
             ]
-            let shortPlan1 = TransitPlanOption(
-                title: "\(busMins)分鐘 · 當地直達公交",
-                badge: "同城短途直達",
-                totalMinutes: busMins,
-                totalStations: max(1, rideMeters / 550),
-                transferCount: 0,
-                walkMeters: walkToStop * 2,
-                priceYuan: "2",
-                startExitDesc: "附近公交站上車",
-                warningNotice: "💡 距離僅約 \(String(format: "%.1f", Double(directMeters)/1000.0)) 公里，也可點上方一鍵切換步行(\(walkMins)分)或騎行(\(bikeMins)分)",
-                realtimeArrivalText: "當地直達公交 · 約 5 分鐘一班",
-                steps: shortBusSteps
-            )
             let directWalkPlan = TransitPlanOption(
                 title: "\(walkMins)分鐘 · 直接步行前往",
                 badge: "近距離推薦 · 0元",
@@ -3542,18 +3523,79 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
                 walkMeters: directMeters,
                 priceYuan: "0",
                 startExitDesc: "直接步行出發",
-                warningNotice: "🚶 距離較近，直接步行即可到達 \(destClean)",
-                realtimeArrivalText: "無需等車 · 隨時出發",
-                steps: [
-                    TransitStepItem(kind: .walk, lineName: "步行直達", directionDesc: "前往 \(destClean)", fromStation: "我的位置", toStation: destClean, passStations: [], durationMins: walkMins, walkMeters: directMeters, doorSideDesc: "", acNotice: "", exitDesc: "", colorHex: "#16A34A", intervalDesc: "全程步行约 \(directMeters) 米（\(walkMins) 分钟）")
-                ]
+                warningNotice: "📡 正在查詢周邊真實公交/地鐵線路（距離僅 \(String(format: "%.1f", Double(directMeters)/1000.0)) 公里，也可一鍵切換騎行 \(bikeMins) 分）",
+                realtimeArrivalText: "直接步行 · 約 \(walkMins) 分鐘到達",
+                steps: walkOnlySteps
             )
-            self.rawTransitPlans = [shortPlan1, directWalkPlan]
+            self.rawTransitPlans = [directWalkPlan]
             self.applyTransitFiltersAndSort()
             self.selectedTransitPlanIndex = 0
-            self.remainingRouteMinutes = shortPlan1.totalMinutes
-            self.currentStepInstruction = "距離較近（約 \(String(format: "%.1f", Double(directMeters)/1000.0)) 公里），可搭短途公交或直接步行/騎行前往 \(destClean)"
-            self.distanceToNextStepMeters = Double(walkToStop)
+            self.remainingRouteMinutes = walkMins
+            self.currentStepInstruction = "正在查詢前往 \(destClean) 的真實公交線路..."
+            self.distanceToNextStepMeters = Double(directMeters)
+
+            // Fetch real transit routes via Apple MapKit (.transit) so real bus/metro line names appear instead of fake placeholders
+            let tReq = MKDirections.Request()
+            tReq.source = MKMapItem(placemark: MKPlacemark(coordinate: from))
+            tReq.destination = MKMapItem(placemark: MKPlacemark(coordinate: to))
+            tReq.transportType = .transit
+            tReq.requestsAlternateRoutes = true
+            MKDirections(request: tReq).calculate { [weak self] resp, _ in
+                guard let self = self, let routes = resp?.routes, !routes.isEmpty else {
+                    DispatchQueue.main.async {
+                        var noBusWalk = directWalkPlan
+                        noBusWalk.warningNotice = "💡 該短途（\(String(format: "%.1f", Double(directMeters)/1000.0)) 公里）暫無直達公交線路，建議直接步行(\(walkMins)分)或騎行(\(bikeMins)分)"
+                        self.rawTransitPlans = [noBusWalk]
+                        self.applyTransitFiltersAndSort()
+                    }
+                    return
+                }
+                var livePlans: [TransitPlanOption] = []
+                for (rIdx, rt) in routes.prefix(4).enumerated() {
+                    let mins = max(3, Int((rt.expectedTravelTime / 60.0).rounded()))
+                    var steps: [TransitStepItem] = []
+                    var lineNames: [String] = []
+                    var walkSum = 0
+                    for st in rt.steps {
+                        let instr = st.instructions.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let sDist = Int(st.distance)
+                        if st.transportType == .walking || instr.contains("步行") || instr.lowercased().contains("walk") {
+                            walkSum += sDist
+                            let wMin = max(1, Int((Double(sDist) / 76.0).rounded()))
+                            steps.append(TransitStepItem(kind: .walk, lineName: "步行", directionDesc: instr.isEmpty ? "步行前往" : instr, fromStation: "", toStation: "", passStations: [], durationMins: wMin, walkMeters: sDist, doorSideDesc: "", acNotice: "", exitDesc: "", colorHex: "#888888", intervalDesc: "步行约 \(sDist) 米（\(wMin) 分钟）"))
+                        } else {
+                            let label = instr.isEmpty ? (rt.name.isEmpty ? "公交/地鐵" : rt.name) : instr
+                            lineNames.append(label)
+                            let isSub = label.contains("地铁") || label.contains("地鐵") || label.contains("号线") || label.contains("號線") || label.contains("MTR") || label.contains("线")
+                            steps.append(TransitStepItem(kind: isSub ? .subway : .bus, lineName: label, directionDesc: instr, fromStation: "實時公交站", toStation: "\(destClean) 附近站", passStations: [], durationMins: max(2, mins - max(2, walkSum / 76)), walkMeters: sDist, doorSideDesc: isSub ? "地鐵列車" : "前門上車", acNotice: isSub ? "🚇 實時地鐵路線" : "🚌 實時公交路線", exitDesc: "", colorHex: isSub ? "#0098D4" : "#2563EB", intervalDesc: "實時規劃約 \(mins) 分鐘"))
+                        }
+                    }
+                    let summaryLine = lineNames.isEmpty ? (rt.name.isEmpty ? "實時公交方案" : rt.name) : lineNames.joined(separator: " → ")
+                    livePlans.append(TransitPlanOption(
+                        title: "\(mins)分鐘 · \(summaryLine)",
+                        badge: rIdx == 0 ? "實時公交推薦" : "備選線路 \(rIdx + 1)",
+                        totalMinutes: mins,
+                        totalStations: max(1, lineNames.count),
+                        transferCount: max(0, lineNames.count - 1),
+                        walkMeters: walkSum,
+                        priceYuan: "2",
+                        startExitDesc: summaryLine,
+                        warningNotice: "🚌 已獲取實時公交線路，也可切換步行(\(walkMins)分)或騎行(\(bikeMins)分)",
+                        realtimeArrivalText: "\(summaryLine) · 預計 \(mins) 分鐘",
+                        steps: steps.isEmpty ? walkOnlySteps : steps
+                    ))
+                }
+                livePlans.append(directWalkPlan)
+                DispatchQueue.main.async {
+                    self.rawTransitPlans = livePlans
+                    self.applyTransitFiltersAndSort()
+                    self.selectedTransitPlanIndex = 0
+                    if let first = livePlans.first {
+                        self.remainingRouteMinutes = first.totalMinutes
+                        self.currentStepInstruction = first.title
+                    }
+                }
+            }
             return
         }
         let isPearlRiverDelta = isOriginInShenzhen && directMeters > 38000 && directMeters <= 185000 && (isGuangzhou || isDongguan || isHuizhou || isFoshanOrZhuhai || directMeters > 38000)
@@ -8515,14 +8557,18 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
     }
     
     private func routeContainsHighway(_ route: MKRoute) -> Bool {
-        if routeContainsOverpassOrHighway(route) { return true }
+        guard route.distance >= 12_000 else { return false }
+        let rName = route.name
+        if rName.contains("高速") || rName.contains("Expressway") || rName.contains("Freeway") || rName.contains("Motorway") {
+            return true
+        }
         for step in route.steps {
             let s = step.instructions
-            if s.contains("高速") || s.contains("快速") || s.contains("收费") || s.contains("Expressway") || s.contains("Highway") {
+            if s.contains("高速") || s.contains("Expressway") || s.contains("Freeway") || s.contains("Motorway") {
                 return true
             }
         }
-        return route.advisoryNotices.contains { $0.contains("收费") || $0.contains("Toll") }
+        return false
     }
     
     func routeHasTolls(_ route: MKRoute) -> Bool {
@@ -8919,41 +8965,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             congestionStatusText = language == .en ? "Traffic Smooth" : (language == .zhHant ? "全線道路暢通" : "全线道路畅通")
         }
         
-        // 2. Place Route Traffic Light Positions (🚦) at real signalized intersections along the route
-        // Based on AutoNavi/GaoDe map step intersections in Mainland China and Apple Maps intersections Overseas!
-        var lastLightCoord: CLLocationCoordinate2D? = nil
-        for (idx, step) in route.steps.enumerated() {
-            guard idx > 0, step.polyline.pointCount > 0 else { continue }
-            let instr = step.instructions
-            let isHwyStep = instr.contains("高速") || instr.contains("高架") || instr.contains("匝道") || instr.contains("立交") || instr.contains("Expressway") || instr.contains("Ramp")
-            if isHwyStep { continue }
-            
-            let isSignalizedIntersection = instr.contains("左转") || instr.contains("右转") || instr.contains("调头") || instr.contains("掉头") ||
-                instr.contains("直行") || instr.contains("十字") || instr.contains("路口") || instr.contains("红绿灯") ||
-                instr.lowercased().contains("turn") || instr.lowercased().contains("onto") || instr.lowercased().contains("continue") ||
-                (step.distance >= 180.0 && idx < route.steps.count - 1)
-            
-            if isSignalizedIntersection {
-                let endIdx = max(0, step.polyline.pointCount - 1)
-                let interCoord = step.polyline.points()[endIdx].coordinate
-                if let prev = lastLightCoord {
-                    let d = CLLocation(latitude: prev.latitude, longitude: prev.longitude).distance(from: CLLocation(latitude: interCoord.latitude, longitude: interCoord.longitude))
-                    if d < 160.0 { continue }
-                }
-                let tlAnno = RoadHazardAnnotation()
-                tlAnno.coordinate = interCoord
-                tlAnno.kind = .trafficLight
-                if language == .en {
-                    tlAnno.title = isMainland ? "AutoNavi Traffic Light" : "Apple Maps Traffic Light"
-                } else if language == .zhHant {
-                    tlAnno.title = isMainland ? "高德數據紅綠燈路口" : "Apple Maps 紅綠燈路口"
-                } else {
-                    tlAnno.title = isMainland ? "高德数据红绿灯路口" : "Apple Maps 红绿灯路口"
-                }
-                hazards.append(tlAnno)
-                lastLightCoord = interCoord
-            }
-        }
+        // 2. Traffic lights are populated strictly from real-world OSM traffic_signals below (no fake step-guessing)
         
         // Fetch real-world maxspeed along route: Self-hosted Valhalla primary + Overpass dual-mirror fallback
         self.routeMaxSpeedPoints = []
@@ -9085,67 +9097,66 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             }
         }
 
-        // Fetch real-world OpenStreetMap traffic_signals along the route bounding box
+        // Fetch real-world OpenStreetMap traffic_signals along the route bounding box (GCJ-02 <-> WGS-84 aligned!)
         if !hasHighway && ptCount >= 2 {
             var minLat = 90.0, maxLat = -90.0, minLon = 180.0, maxLon = -180.0
-            for i in stride(from: 0, to: ptCount, by: max(1, ptCount / 20)) {
+            var routeSamples: [CLLocationCoordinate2D] = []
+            let sampleStep = max(1, ptCount / 120)
+            for i in stride(from: 0, to: ptCount, by: sampleStep) {
                 let c = pts[i].coordinate
-                minLat = min(minLat, c.latitude); maxLat = max(maxLat, c.latitude)
-                minLon = min(minLon, c.longitude); maxLon = max(maxLon, c.longitude)
+                routeSamples.append(c)
+                let wgs = isMainland ? CoordinateConverter.gcj02ToWGS84(c) : c
+                minLat = min(minLat, wgs.latitude); maxLat = max(maxLat, wgs.latitude)
+                minLon = min(minLon, wgs.longitude); maxLon = max(maxLon, wgs.longitude)
             }
-            if (maxLat - minLat) < 0.25 && (maxLon - minLon) < 0.25 {
-                let bbox = String(format: "%.5f,%.5f,%.5f,%.5f", minLat - 0.002, minLon - 0.002, maxLat + 0.002, maxLon + 0.002)
-                let q = "[out:json][timeout:4];node[\"highway\"=\"traffic_signals\"](\(bbox));out;"
+            if (maxLat - minLat) < 0.28 && (maxLon - minLon) < 0.28 {
+                let bbox = String(format: "%.5f,%.5f,%.5f,%.5f", minLat - 0.0025, minLon - 0.0025, maxLat + 0.0025, maxLon + 0.0025)
+                let q = "[out:json][timeout:5];node[\"highway\"=\"traffic_signals\"](\(bbox));out;"
                 if let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-                   let url = URL(string: "https://overpass-api.de/api/interpreter?data=\(enc)") {
-                    var req = URLRequest(url: url, timeoutInterval: 4.5)
-                    req.setValue("HTT-NaviCompanion/1.6", forHTTPHeaderField: "User-Agent")
-                    URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
+                   let primaryURL = URL(string: "https://overpass-api.de/api/interpreter?data=\(enc)") {
+                    let mirrorURL = URL(string: "https://overpass.kumi.systems/api/interpreter?data=\(enc)")
+                    let parseSignals: (Data?) -> Bool = { [weak self] data in
                         guard let self = self, let data = data,
                               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                              let elems = json["elements"] as? [[String: Any]] else { return }
+                              let elems = json["elements"] as? [[String: Any]] else { return false }
                         var realLights: [RoadHazardAnnotation] = []
                         for el in elems {
                             guard let lat = el["lat"] as? Double, let lon = el["lon"] as? Double else { continue }
-                            let c = CLLocationCoordinate2D(latitude: lat, longitude: lon)
-                            // Keep only signals within 38m of the route polyline
+                            let rawWgs = CLLocationCoordinate2D(latitude: lat, longitude: lon)
+                            let c = isMainland ? CoordinateConverter.wgs84ToGCJ02(rawWgs) : rawWgs
                             var nearRoute = false
-                            for j in stride(from: 0, to: ptCount, by: max(1, ptCount / 80)) {
-                                if self.metersBetween(c, pts[j].coordinate) <= 38 {
+                            for rpt in routeSamples {
+                                if self.metersBetween(c, rpt) <= 28 {
                                     nearRoute = true; break
                                 }
                             }
-                            if nearRoute {
-                                let anno = RoadHazardAnnotation()
-                                anno.coordinate = c
-                                anno.kind = .trafficLight
-                                anno.title = self.language == .en ? "Real Traffic Signal" : "实景红绿灯路口"
-                                realLights.append(anno)
-                            }
+                            if !nearRoute { continue }
+                            let tooClose = realLights.contains { self.metersBetween($0.coordinate, c) < 45 }
+                            if tooClose { continue }
+                            let anno = RoadHazardAnnotation()
+                            anno.coordinate = c
+                            anno.kind = .trafficLight
+                            anno.title = self.language == .en ? "Real Traffic Signal" : "实景红绿灯路口"
+                            realLights.append(anno)
                         }
-                        if !realLights.isEmpty {
-                            DispatchQueue.main.async {
-                                self.routeHazards.removeAll { $0.kind == .trafficLight }
-                                self.routeHazards.append(contentsOf: realLights)
-                            }
+                        DispatchQueue.main.async {
+                            self.routeHazards.removeAll { $0.kind == .trafficLight }
+                            self.routeHazards.append(contentsOf: realLights)
+                        }
+                        return true
+                    }
+                    var req = URLRequest(url: primaryURL, timeoutInterval: 5.0)
+                    req.setValue("HTT-NaviCompanion/2.15", forHTTPHeaderField: "User-Agent")
+                    URLSession.shared.dataTask(with: req) { data, _, _ in
+                        if !parseSignals(data), let mURL = mirrorURL {
+                            var mReq = URLRequest(url: mURL, timeoutInterval: 5.0)
+                            mReq.setValue("HTT-NaviCompanion/2.15", forHTTPHeaderField: "User-Agent")
+                            URLSession.shared.dataTask(with: mReq) { mData, _, _ in
+                                _ = parseSignals(mData)
+                            }.resume()
                         }
                     }.resume()
                 }
-            }
-        }
-
-        // Fallback if route has a single merged polyline with few steps on surface streets: place intersection traffic lights at road nodes
-        if lastLightCoord == nil && !hasHighway && ptCount > 6 && route.distance >= 400.0 {
-            let lightCount = min(6, max(1, Int(route.distance / 550.0)))
-            for i in 1...lightCount {
-                let pIdx = min(ptCount - 2, max(1, (ptCount * i) / (lightCount + 1)))
-                let tlAnno = RoadHazardAnnotation()
-                tlAnno.coordinate = pts[pIdx].coordinate
-                tlAnno.kind = .trafficLight
-                tlAnno.title = isMainland
-                    ? (language == .zhHant ? "高德數據紅綠燈路口" : "高德数据红绿灯路口")
-                    : (language == .en ? "Apple Maps Traffic Light" : "Apple Maps 紅綠燈路口")
-                hazards.append(tlAnno)
             }
         }
         
@@ -9194,7 +9205,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             }
             
             // Highway Service Areas & Toll Stations (Driving on Highway only)
-            if hasHighway && travelMode == .driving {
+            if hasHighway && travelMode == .driving && route.distance >= 15_000 {
                 let hwName = route.name.isEmpty ? currentStepInstruction : route.name
                 let (saNames, tollNames) = getHighwaySpecificServiceAndToll(for: hwName, distanceKm: route.distance / 1000.0)
                 
@@ -9214,7 +9225,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
                 }
                 
                 var tollItems: [TollStationInfo] = []
-                for (i, name) in tollNames.enumerated() {
+                for (i, name) in (routeHasTolls(route) ? tollNames : []).enumerated() {
                     let d = max(800, Int(route.distance * (0.15 + Double(i) * 0.40)))
                     if d < Int(route.distance) {
                         tollItems.append(TollStationInfo(name: name, distanceMeters: d))
@@ -9264,7 +9275,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         } else if nameLower.contains("惠盐") || nameLower.contains("长深") || nameLower.contains("丹平") {
             return (["沙湾服务区", "大梅沙服务区"], ["沙湾主线收费站", "盐田收费站"])
         } else {
-            return (["高速第一服务区", "高速第二服务区"], ["高速ETC收费站"])
+            return ([], [])
         }
     }
     

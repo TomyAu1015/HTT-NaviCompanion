@@ -151,7 +151,17 @@ class MainActivity : ComponentActivity() {
             }
             systemLocationListener = listener
             var bestCached: Location? = null
-            for (prov in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)) {
+            val providers = mutableListOf(
+                LocationManager.GPS_PROVIDER,
+                LocationManager.NETWORK_PROVIDER,
+                LocationManager.PASSIVE_PROVIDER
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                providers.add(0, LocationManager.FUSED_PROVIDER)
+            } else {
+                providers.add("fused")
+            }
+            for (prov in providers) {
                 try {
                     lm.getLastKnownLocation(prov)?.let { loc ->
                         if (kotlin.math.abs(System.currentTimeMillis() - loc.time) < 86400_000L) {
@@ -160,7 +170,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    if (lm.isProviderEnabled(prov)) {
+                    if (lm.allProviders.contains(prov) && lm.isProviderEnabled(prov)) {
                         lm.requestLocationUpdates(prov, 1000L, 0.5f, listener, Looper.getMainLooper())
                     }
                 } catch (_: Throwable) {}
@@ -176,24 +186,30 @@ class MainActivity : ComponentActivity() {
             Log.w("MainActivity", "System LocationManager error", t)
         }
 
-        // 3. Indoor / HarmonyOS IP geolocation fallback if no GPS/Network fix within 3.5s
+        // 3. Indoor / HarmonyOS IP geolocation fallback (domestic accurate IP first; NEVER locks out real GPS/Fused fix!)
         Handler(Looper.getMainLooper()).postDelayed({
             if (!hasReceivedRealLocation) {
                 Thread {
-                    val urls = listOf("https://ipapi.co/json/", "http://ip-api.com/json/?lang=zh-CN")
+                    val urls = listOf(
+                        "https://azusa.online/api/ip_location",
+                        "https://ip.useragentinfo.com/json",
+                        "http://ip-api.com/json/?lang=zh-CN"
+                    )
                     for (u in urls) {
                         if (hasReceivedRealLocation) break
                         try {
                             val conn = (URL(u).openConnection() as HttpURLConnection).apply {
                                 connectTimeout = 4000; readTimeout = 4000
+                                setRequestProperty("User-Agent", "HTT-NaviCompanion-Android/2.15")
                             }
-                            val obj = JSONObject(conn.inputStream.bufferedReader().readText())
+                            val raw = conn.inputStream.bufferedReader().readText()
+                            val obj = JSONObject(raw)
                             val la = obj.optDouble("latitude", obj.optDouble("lat", Double.NaN))
                             val lo = obj.optDouble("longitude", obj.optDouble("lon", Double.NaN))
                             if (!la.isNaN() && !lo.isNaN() && !hasReceivedRealLocation) {
-                                hasReceivedRealLocation = true
+                                // Do NOT set hasReceivedRealLocation = true so real GPS/Network/Fused fix immediately overrides coarse IP!
                                 Handler(Looper.getMainLooper()).post {
-                                    HTTNaviApp.instance.audioPlayerManager.updateRealLocation(la, lo, -1f, 0f, 500f)
+                                    HTTNaviApp.instance.audioPlayerManager.updateRealLocation(la, lo, -1f, 0f, 2000f)
                                 }
                                 break
                             }
@@ -201,7 +217,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }.start()
             }
-        }, 3500L)
+        }, 4000L)
     }
 
     override fun onStart() {

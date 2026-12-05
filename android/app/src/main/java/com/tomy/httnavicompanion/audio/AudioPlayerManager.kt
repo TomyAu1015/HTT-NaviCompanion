@@ -823,9 +823,14 @@ class AudioPlayerManager(
                     _tripDistanceKm.value += moved / 1000.0
                 }
             }
+            val shouldAutoCenter = (lastRealLoc == null) || (movedMeters > 2000.0 && accuracyMeters <= 250f)
             lastRealLoc = newCoord
             lastRealLocTimeMs = nowMs
             _userCoordinate.value = newCoord
+            if (shouldAutoCenter) {
+                _mapTrackingUser.value = true
+                _recenterTrigger.value += 1
+            }
             if (_hasActiveNavigation.value && (_travelMode.value == NavigationTravelMode.DRIVING || _travelMode.value == NavigationTravelMode.EBIKE)) {
                 val stepRem = _distanceToNextStepMeters.value.toInt()
                 _upcomingCameraDistance.value = if (stepRem in 30..1000) stepRem else 0
@@ -1121,13 +1126,7 @@ class AudioPlayerManager(
                     routeMaxSpeedPoints = maxSpeeds
                     refreshRoadSpeedLimit(_userCoordinate.value, _currentStepInstruction.value)
                 }
-                if (realSignals.isNotEmpty()) {
-                    routeTrafficSignals = realSignals
-                } else {
-                    routeTrafficSignals = r.steps.drop(1).dropLast(1)
-                        .filter { !it.instruction.contains("高速") && !it.instruction.contains("高架") }
-                        .map { it.maneuverLocation }
-                }
+                routeTrafficSignals = realSignals
                 _routeTrafficSignalPoints.value = routeTrafficSignals
             }
         }.start()
@@ -1163,16 +1162,7 @@ class AudioPlayerManager(
     fun confirmStartNavigation() {
         _isRoutePreviewing.value = false
         isRecalculatingRoute = false
-        // 保留已获取的红绿灯坐标，绝不清空！若尚未获取完，用转向点兜底
-        if (routeTrafficSignals.isEmpty()) {
-            val r = _candidateRoutes.value.getOrNull(_selectedRouteIndex.value)
-            if (r != null) {
-                routeTrafficSignals = r.steps.drop(1).dropLast(1)
-                    .filter { !it.instruction.contains("高速") && !it.instruction.contains("高架") }
-                    .map { it.maneuverLocation }
-                _routeTrafficSignalPoints.value = routeTrafficSignals
-            }
-        }
+        // 仅保留真实 OSM 红绿灯坐标，不伪造转向点红绿灯
         announcedStepThresholds.clear()
         triggerDepartureGreeting()
     }
@@ -1508,9 +1498,10 @@ class AudioPlayerManager(
         val base = activeBaseId()
         val msg = "[${mode.title(_language.value)}] モード切替完了！制限速度: ${mode.defaultSpeedLimit} km/h"
         playVoice(base + 39, msg)
-        // Recalculate active route if destination exists
+        // Recalculate route if destination exists: keep preview mode if not yet started!
         _destinationCoord.value?.let { dest ->
-            startRouteToPlace(_destinationName.value, dest)
+            val wasActivelyNav = _hasActiveNavigation.value && !_isRoutePreviewing.value
+            startRouteToPlace(_destinationName.value, dest, isReroute = wasActivelyNav)
         }
     }
 
