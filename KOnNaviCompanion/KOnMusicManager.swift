@@ -1732,7 +1732,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         isFetchingOnline = true
         libraryStatusMessage = "正在搜索酷狗音乐：\(keyword)..."
         let enc = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? keyword
-        guard let url = URL(string: "https://mobilesearch.kugou.com/api/v3/search/song?format=json&keyword=\(enc)&page=1&pagesize=50&showtype=1") else {
+        guard let url = URL(string: "http://mobilesearch.kugou.com/api/v3/search/song?format=json&keyword=\(enc)&page=1&pagesize=50&showtype=1") else {
             isFetchingOnline = false
             return
         }
@@ -1787,7 +1787,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func playKugouTrack(hash: String, albumId: String, song: KOnSongItem) {
         self.libraryStatusMessage = "正在直连酷狗音频：\(song.title)..."
-        guard let url = URL(string: "https://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=\(hash)") else { return }
+        guard let url = URL(string: "http://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=\(hash)") else { return }
         var req = URLRequest(url: url, timeoutInterval: 10)
         req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148", forHTTPHeaderField: "User-Agent")
         if !kugouCookie.isEmpty { req.setValue(kugouCookie, forHTTPHeaderField: "Cookie") }
@@ -1809,7 +1809,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 return
             }
             // Fallback to wwwapi.kugou.com play/getdata
-            let fbStr = "https://wwwapi.kugou.com/yy/index.php?r=play/getdata&hash=\(hash)&dfid=-&mid=12345678901234567890123456789012&platid=4&album_id=\(albumId)"
+            let fbStr = "http://wwwapi.kugou.com/yy/index.php?r=play/getdata&hash=\(hash)&dfid=-&mid=12345678901234567890123456789012&platid=4&album_id=\(albumId)"
             guard let fbUrl = URL(string: fbStr) else {
                 DispatchQueue.main.async {
                     self?.isPlaying = false
@@ -3032,7 +3032,7 @@ struct KOnKugouWebView: UIViewRepresentable {
         cfg.websiteDataStore = .default()
         let wv = WKWebView(frame: .zero, configuration: cfg)
         wv.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
-        if let u = URL(string: "https://m.kugou.com/") {
+        if let u = URL(string: "https://m.kugou.com/vip/v2/vippage.html") {
             wv.load(URLRequest(url: u))
         }
         return wv
