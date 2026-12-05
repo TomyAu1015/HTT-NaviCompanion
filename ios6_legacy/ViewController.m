@@ -1,5 +1,6 @@
 #import "ViewController.h"
 #import <AudioToolbox/AudioToolbox.h>
+#import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <math.h>
@@ -31,14 +32,16 @@
 @property (nonatomic, retain) id mcBrowser;
 @property (nonatomic, copy) NSString *p2pRoomCode;
 @property (nonatomic, copy) NSString *p2pServiceType;
+@property (nonatomic, retain) UIView *loginOverlay;
+@property (nonatomic, retain) UIWebView *loginWebView;
+@property (nonatomic, copy) NSString *loginProvider;
 @end
 
 @implementation ViewController
 
 - (void)dealloc {
-    UIView *_loginOverlay;
-    UIWebView *_loginWebView;
-    NSString *_loginProvider;
+    [self closeLoginOverlay];
+    [_loginProvider release];
     [self stopP2P];
     [_musicTimer invalidate];
     [_musicTimer release];
