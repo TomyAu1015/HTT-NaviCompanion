@@ -879,7 +879,7 @@
 - (void)fetchDirectKugou:(NSString *)raw {
     NSString *q = raw ? [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"";
     if (q.length == 0) return;
-    NSString *urlStr = [NSString stringWithFormat:@"http://mobilesearch.kugou.com/api/v3/search/song?format=json&keyword=%@&page=1&pagesize=40&showtype=1", [self urlEncodeString:q]];
+    NSString *urlStr = [NSString stringWithFormat:@"http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword=%@&page=1&pagesize=40&showtype=1", [self urlEncodeString:q]];
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlStr] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:15.0];
     [req setValue:@"Mozilla/5.0 (iPhone; CPU iPhone OS 9_3_5 like Mac OS X)" forHTTPHeaderField:@"User-Agent"];
     [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
