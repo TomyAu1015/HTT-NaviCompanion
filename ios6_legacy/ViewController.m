@@ -1679,7 +1679,7 @@ static double s_lastFetchedWeatherLon = 0.0;
 }
 
 - (void)startKugouQRLogin {
-    NSString *ts = [NSString stringWithFormat:@"%lld", (long long)([[NSDate date] timeIntervalSince1970] * 1000.0)];
+    NSString *ts = [NSString stringWithFormat:@"%ld000", (long)time(NULL)];
     NSDictionary *params = @{
         @"appid": @"1014",
         @"clienttime": ts,
@@ -1733,7 +1733,7 @@ static double s_lastFetchedWeatherLon = 0.0;
     NSString *key = [[self.qrActiveKey copy] autorelease];
     NSString *prov = [[self.qrActiveProv copy] autorelease];
     if ([prov isEqualToString:@"kugou"]) {
-        NSString *ts = [NSString stringWithFormat:@"%lld", (long long)([[NSDate date] timeIntervalSince1970] * 1000.0)];
+        NSString *ts = [NSString stringWithFormat:@"%ld000", (long)time(NULL)];
         NSDictionary *params = @{
             @"appid": @"1014",
             @"clienttime": ts,
