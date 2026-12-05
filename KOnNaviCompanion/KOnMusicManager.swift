@@ -178,6 +178,9 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         if !self.ytSapisid.isEmpty && !self.ytCookie.isEmpty {
             self.fetchMyYouTubePlaylists()
         }
+        if !self.kugouCookie.isEmpty {
+            self.fetchMyKugouPlaylists()
+        }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             self?.setupAndScanLibrary()
         }
@@ -1808,6 +1811,27 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         return ""
     }
 
+    private func kugouDeviceDfid() -> String {
+        let ck = extractKugouCookieParam("dfid")
+        if ck.count >= 16 { return ck }
+        if let saved = UserDefaults.standard.string(forKey: "htt_kg_dfid"), saved.count == 24 { return saved }
+        let seed = "htt_kg_dfid_\(UUID().uuidString)"
+        let digest = Insecure.MD5.hash(data: Data(seed.utf8)).map { String(format: "%02X", $0) }.joined()
+        let df = String(digest.prefix(24))
+        UserDefaults.standard.set(df, forKey: "htt_kg_dfid")
+        return df
+    }
+
+    private func kugouDeviceMid() -> String {
+        let ck = extractKugouCookieParam("kg_mid")
+        if ck.count >= 16 { return ck }
+        if let saved = UserDefaults.standard.string(forKey: "htt_kg_mid"), saved.count >= 16 { return saved }
+        let seed = "htt_kg_mid_\(UUID().uuidString)"
+        let mid = Insecure.MD5.hash(data: Data(seed.utf8)).map { String(format: "%02x", $0) }.joined()
+        UserDefaults.standard.set(mid, forKey: "htt_kg_mid")
+        return mid
+    }
+
     private func signedKugouURL(_ base: String, params: [String: String]) -> URL? {
         let sortedKeys = params.keys.sorted()
         var raw = "NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt"
@@ -1819,6 +1843,24 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             qParts.append("\(k)=\(enc)")
         }
         raw += "NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt"
+        let digest = Insecure.MD5.hash(data: Data(raw.utf8))
+        let sig = digest.map { String(format: "%02x", $0) }.joined()
+        qParts.append("signature=\(sig)")
+        return URL(string: "\(base)?\(qParts.joined(separator: "&"))")
+    }
+
+    private func signedKugouAndroidURL(_ base: String, params: [String: String], bodyStr: String = "") -> URL? {
+        let sortedKeys = params.keys.sorted()
+        var raw = "OIlwieks28dk2k092lksi2UIkp"
+        var qParts: [String] = []
+        for k in sortedKeys {
+            let v = params[k] ?? ""
+            raw += "\(k)=\(v)"
+            let enc = v.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? v
+            qParts.append("\(k)=\(enc)")
+        }
+        raw += bodyStr
+        raw += "OIlwieks28dk2k092lksi2UIkp"
         let digest = Insecure.MD5.hash(data: Data(raw.utf8))
         let sig = digest.map { String(format: "%02x", $0) }.joined()
         qParts.append("signature=\(sig)")
@@ -1842,62 +1884,91 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func fetchMyKugouPlaylists() {
-        let tok = extractKugouCookieParam("t")
-        let uid = extractKugouCookieParam("KugooID")
+        let tok = extractKugouCookieParam("t").isEmpty ? extractKugouCookieParam("token") : extractKugouCookieParam("t")
+        let uid = extractKugouCookieParam("KugooID").isEmpty ? extractKugouCookieParam("userid") : extractKugouCookieParam("KugooID")
         guard !tok.isEmpty, !uid.isEmpty else { return }
-        let ts = "\(Int(Date().timeIntervalSince1970))000"
-        let params: [String: String] = [
-            "appid": "1014", "clienttime": ts, "clientver": "8131", "dfid": "-",
-            "mid": "12345678901234567890123456789012", "plat": "4", "srcappid": "2919",
-            "token": tok, "type": "2", "userid": uid, "uuid": "12345678901234567890123456789012"
+        let dfid = kugouDeviceDfid()
+        let mid = kugouDeviceMid()
+        let tsSec = "\(Int(Date().timeIntervalSince1970))"
+        let bodyStr = "{\"userid\":\"\(uid)\",\"token\":\"\(tok)\",\"type\":2,\"total_ver\":0}"
+        let ckHeader = "token=\(tok); userid=\(uid); KUGOU_API_MID=\(mid); dfid=\(dfid)"
+        let attempts: [(url: String, appid: String, cver: String, router: String)] = [
+            ("https://gateway.kugou.com/v7/get_all_list", "1005", "12569", "cloudlist.service.kugou.com"),
+            ("https://cloudlist.service.kugou.com/v7/get_all_list", "1005", "12569", ""),
+            ("https://cloudlist.service.kugou.com/v7/get_all_list", "1014", "8131", "")
         ]
-        guard let url = signedKugouURL("https://cloudlist.service.kugou.com/v7/get_all_list", params: params) else { return }
-        var req = URLRequest(url: url, timeoutInterval: 10)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["userid": uid, "token": tok, "type": 2, "total_ver": 0])
-        URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
-            guard let d = data,
-                  let root = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-                  let dataObj = root["data"] as? [String: Any],
-                  let info = dataObj["info"] as? [[String: Any]] else { return }
-            var pls: [(id: String, name: String)] = []
-            for item in info {
-                let name = (item["name"] as? String) ?? (item["list_name"] as? String) ?? ""
-                let gid: String = {
-                    if let g = item["global_collection_id"] as? String, !g.isEmpty { return g }
-                    if let lid = item["listid"] { return "\(lid)" }
-                    return ""
-                }()
-                if !name.isEmpty && !gid.isEmpty {
-                    pls.append((gid, name))
-                }
+        func tryAttempt(_ idx: Int) {
+            guard idx < attempts.count else { return }
+            let att = attempts[idx]
+            let params: [String: String] = [
+                "appid": att.appid, "clienttime": tsSec, "clientver": att.cver, "dfid": dfid,
+                "mid": mid, "token": tok, "userid": uid, "uuid": "-"
+            ]
+            guard let url = self.signedKugouAndroidURL(att.url, params: params, bodyStr: bodyStr) else {
+                tryAttempt(idx + 1)
+                return
             }
-            DispatchQueue.main.async {
-                self?.kugouUserPlaylists = pls
+            var req = URLRequest(url: url, timeoutInterval: 10)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("Android15-1070-11083-46-0-DiscoveryCache-wifi", forHTTPHeaderField: "User-Agent")
+            req.setValue("1", forHTTPHeaderField: "kg-rc")
+            req.setValue("5d816a0", forHTTPHeaderField: "kg-thash")
+            req.setValue(dfid, forHTTPHeaderField: "dfid")
+            req.setValue(tsSec, forHTTPHeaderField: "clienttime")
+            req.setValue(mid, forHTTPHeaderField: "mid")
+            req.setValue(ckHeader, forHTTPHeaderField: "Cookie")
+            if !att.router.isEmpty { req.setValue(att.router, forHTTPHeaderField: "x-router") }
+            req.httpBody = bodyStr.data(using: .utf8)
+            URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
+                var pls: [(id: String, name: String)] = []
+                if let d = data,
+                   let root = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                   let dataObj = root["data"] as? [String: Any],
+                   let info = dataObj["info"] as? [[String: Any]] {
+                    for item in info {
+                        let name = (item["name"] as? String) ?? (item["list_name"] as? String) ?? ""
+                        let gid: String = {
+                            if let g = item["global_collection_id"] as? String, !g.isEmpty { return g }
+                            if let lid = item["listid"] { return "\(lid)" }
+                            return ""
+                        }()
+                        if !name.isEmpty && !gid.isEmpty {
+                            pls.append((gid, name))
+                        }
+                    }
+                }
                 if !pls.isEmpty {
-                    self?.libraryStatusMessage = "✅ 已同步酷狗歌单（\(pls.count) 个）"
+                    DispatchQueue.main.async {
+                        self?.kugouUserPlaylists = pls
+                        self?.libraryStatusMessage = "✅ 已同步酷狗歌单（\(pls.count) 个）"
+                    }
+                } else {
+                    tryAttempt(idx + 1)
                 }
-            }
-        }.resume()
+            }.resume()
+        }
+        tryAttempt(0)
     }
 
     func fetchKugouPlaylistById(_ gid: String) {
         DispatchQueue.main.async { self.isSearchPaginationActive = false; self.searchResultPage = 0 }
         self.libraryStatusMessage = "正在加载酷狗歌单..."
-        let tok = extractKugouCookieParam("t")
-        let uid = extractKugouCookieParam("KugooID")
-        let ts = "\(Int(Date().timeIntervalSince1970))000"
+        let tok = extractKugouCookieParam("t").isEmpty ? extractKugouCookieParam("token") : extractKugouCookieParam("t")
+        let uid = extractKugouCookieParam("KugooID").isEmpty ? extractKugouCookieParam("userid") : extractKugouCookieParam("KugooID")
+        let dfid = kugouDeviceDfid()
+        let mid = kugouDeviceMid()
+        let tsSec = "\(Int(Date().timeIntervalSince1970))"
         let params: [String: String] = [
-            "appid": "1014", "clienttime": ts, "clientver": "8131", "dfid": "-",
-            "global_collection_id": gid, "mid": "12345678901234567890123456789012",
-            "page": "1", "pagesize": "50", "plat": "4", "srcappid": "2919",
-            "token": tok, "userid": uid, "uuid": "12345678901234567890123456789012"
+            "appid": "1005", "clienttime": tsSec, "clientver": "12569", "dfid": dfid,
+            "global_collection_id": gid, "mid": mid,
+            "page": "1", "pagesize": "50", "token": tok, "userid": uid, "uuid": "-"
         ]
-        guard let url = signedKugouURL("http://pubsongs.kugou.com/v2/get_other_list_file_nofilt", params: params) else { return }
+        guard let url = signedKugouAndroidURL("https://gateway.kugou.com/pubsongs/v2/get_other_list_file_nofilt", params: params) else { return }
         var req = URLRequest(url: url, timeoutInterval: 12)
-        req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        req.setValue("Android15-1070-11083-46-0-DiscoveryCache-wifi", forHTTPHeaderField: "User-Agent")
+        req.setValue("pubsongs.kugou.com", forHTTPHeaderField: "x-router")
+        req.setValue("token=\(tok); userid=\(uid); KUGOU_API_MID=\(mid); dfid=\(dfid)", forHTTPHeaderField: "Cookie")
         URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
             guard let self = self else { return }
             var songs: [KOnSongItem] = []

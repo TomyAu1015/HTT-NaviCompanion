@@ -150,6 +150,9 @@ class KOnMusicManager(private val context: Context) {
         if (_ytSapisid.value.isNotBlank() && _ytCookie.value.isNotBlank()) {
             fetchMyYouTubePlaylists()
         }
+        if (_kugouCookie.value.isNotBlank()) {
+            fetchMyKugouPlaylists()
+        }
         Thread {
             scanAndLoadLibrary()
         }.start()
@@ -1499,6 +1502,30 @@ class KOnMusicManager(private val context: Context) {
         return ""
     }
 
+    private fun kugouDeviceDfid(): String {
+        val ck = extractKugouCookieParam("dfid")
+        if (ck.length >= 16) return ck
+        val saved = authPrefs.getString("kg_dfid", "") ?: ""
+        if (saved.length == 24) return saved
+        val seed = "htt_kg_dfid_${java.util.UUID.randomUUID()}".toByteArray(Charsets.UTF_8)
+        val md = java.security.MessageDigest.getInstance("MD5").digest(seed)
+        val df = md.joinToString("") { "%02X".format(it) }.take(24)
+        authPrefs.edit().putString("kg_dfid", df).apply()
+        return df
+    }
+
+    private fun kugouDeviceMid(): String {
+        val ck = extractKugouCookieParam("kg_mid")
+        if (ck.length >= 16) return ck
+        val saved = authPrefs.getString("kg_mid", "") ?: ""
+        if (saved.length >= 16) return saved
+        val seed = "htt_kg_mid_${java.util.UUID.randomUUID()}".toByteArray(Charsets.UTF_8)
+        val md = java.security.MessageDigest.getInstance("MD5").digest(seed)
+        val mid = md.joinToString("") { "%02x".format(it) }
+        authPrefs.edit().putString("kg_mid", mid).apply()
+        return mid
+    }
+
     private fun signedKugouUrl(base: String, params: Map<String, String>): String {
         val sorted = params.keys.sorted()
         val raw = StringBuilder("NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt")
@@ -1509,6 +1536,23 @@ class KOnMusicManager(private val context: Context) {
             qParts.add("$k=${java.net.URLEncoder.encode(v, "UTF-8")}")
         }
         raw.append("NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt")
+        val md = java.security.MessageDigest.getInstance("MD5").digest(raw.toString().toByteArray(Charsets.UTF_8))
+        val sig = md.joinToString("") { "%02x".format(it) }
+        qParts.add("signature=$sig")
+        return "$base?${qParts.joinToString("&")}"
+    }
+
+    private fun signedKugouAndroidUrl(base: String, params: Map<String, String>, bodyStr: String = ""): String {
+        val sorted = params.keys.sorted()
+        val raw = StringBuilder("OIlwieks28dk2k092lksi2UIkp")
+        val qParts = mutableListOf<String>()
+        for (k in sorted) {
+            val v = params[k] ?: ""
+            raw.append(k).append("=").append(v)
+            qParts.add("$k=${java.net.URLEncoder.encode(v, "UTF-8")}")
+        }
+        raw.append(bodyStr)
+        raw.append("OIlwieks28dk2k092lksi2UIkp")
         val md = java.security.MessageDigest.getInstance("MD5").digest(raw.toString().toByteArray(Charsets.UTF_8))
         val sig = md.joinToString("") { "%02x".format(it) }
         qParts.add("signature=$sig")
@@ -1531,67 +1575,88 @@ class KOnMusicManager(private val context: Context) {
     }
 
     fun fetchMyKugouPlaylists() {
-        val tok = extractKugouCookieParam("t")
-        val uid = extractKugouCookieParam("KugooID")
+        val tok = extractKugouCookieParam("t").ifBlank { extractKugouCookieParam("token") }
+        val uid = extractKugouCookieParam("KugooID").ifBlank { extractKugouCookieParam("userid") }
         if (tok.isBlank() || uid.isBlank()) return
         kotlin.concurrent.thread(isDaemon = true) {
-            try {
-                val ts = "${System.currentTimeMillis()}"
-                val url = signedKugouUrl(
-                    "https://cloudlist.service.kugou.com/v7/get_all_list",
-                    mapOf(
-                        "appid" to "1014", "clienttime" to ts, "clientver" to "8131", "dfid" to "-",
-                        "mid" to "12345678901234567890123456789012", "plat" to "4", "srcappid" to "2919",
-                        "token" to tok, "type" to "2", "userid" to uid, "uuid" to "12345678901234567890123456789012"
+            val dfid = kugouDeviceDfid()
+            val mid = kugouDeviceMid()
+            val tsSec = "${System.currentTimeMillis() / 1000L}"
+            val bodyStr = "{\"userid\":\"$uid\",\"token\":\"$tok\",\"type\":2,\"total_ver\":0}"
+            val ckHeader = "token=$tok; userid=$uid; KUGOU_API_MID=$mid; dfid=$dfid"
+            val attempts = listOf(
+                Triple("https://gateway.kugou.com/v7/get_all_list", "1005" to "12569", "cloudlist.service.kugou.com"),
+                Triple("https://cloudlist.service.kugou.com/v7/get_all_list", "1005" to "12569", ""),
+                Triple("https://cloudlist.service.kugou.com/v7/get_all_list", "1014" to "8131", "")
+            )
+            for ((baseUrl, verPair, router) in attempts) {
+                try {
+                    val url = signedKugouAndroidUrl(
+                        baseUrl,
+                        mapOf(
+                            "appid" to verPair.first, "clienttime" to tsSec, "clientver" to verPair.second,
+                            "dfid" to dfid, "mid" to mid, "token" to tok, "userid" to uid, "uuid" to "-"
+                        ),
+                        bodyStr
                     )
-                )
-                val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
-                    requestMethod = "POST"; doOutput = true
-                    connectTimeout = 8000; readTimeout = 8000
-                    setRequestProperty("Content-Type", "application/json")
-                    setRequestProperty("User-Agent", "Mozilla/5.0")
-                }
-                val bodyJson = org.json.JSONObject().apply {
-                    put("userid", uid); put("token", tok); put("type", 2); put("total_ver", 0)
-                }.toString()
-                conn.outputStream.use { it.write(bodyJson.toByteArray(Charsets.UTF_8)) }
-                val root = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
-                val info = root.optJSONObject("data")?.optJSONArray("info") ?: return@thread
-                val list = mutableListOf<Pair<String, String>>()
-                for (i in 0 until info.length()) {
-                    val item = info.getJSONObject(i)
-                    val name = item.optString("name", "").ifBlank { item.optString("list_name", "") }
-                    val gid = item.optString("global_collection_id", "").ifBlank { item.optString("listid", "") }
-                    if (name.isNotBlank() && gid.isNotBlank()) list.add(gid to name)
-                }
-                mainHandler.post {
-                    _kugouPlaylists.value = list
-                    if (list.isNotEmpty()) _libraryStatusMessage.value = "✅ 已同步酷狗歌单（${list.size} 个）"
-                }
-            } catch (_: Exception) {}
+                    val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                        requestMethod = "POST"; doOutput = true
+                        connectTimeout = 8000; readTimeout = 8000
+                        setRequestProperty("Content-Type", "application/json")
+                        setRequestProperty("User-Agent", "Android15-1070-11083-46-0-DiscoveryCache-wifi")
+                        setRequestProperty("kg-rc", "1")
+                        setRequestProperty("kg-thash", "5d816a0")
+                        setRequestProperty("dfid", dfid)
+                        setRequestProperty("clienttime", tsSec)
+                        setRequestProperty("mid", mid)
+                        setRequestProperty("Cookie", ckHeader)
+                        if (router.isNotBlank()) setRequestProperty("x-router", router)
+                    }
+                    conn.outputStream.use { it.write(bodyStr.toByteArray(Charsets.UTF_8)) }
+                    val root = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
+                    val info = root.optJSONObject("data")?.optJSONArray("info") ?: continue
+                    val list = mutableListOf<Pair<String, String>>()
+                    for (i in 0 until info.length()) {
+                        val item = info.getJSONObject(i)
+                        val name = item.optString("name", "").ifBlank { item.optString("list_name", "") }
+                        val gid = item.optString("global_collection_id", "").ifBlank { item.optString("listid", "") }
+                        if (name.isNotBlank() && gid.isNotBlank()) list.add(gid to name)
+                    }
+                    if (list.isNotEmpty()) {
+                        mainHandler.post {
+                            _kugouPlaylists.value = list
+                            _libraryStatusMessage.value = "✅ 已同步酷狗歌单（${list.size} 个）"
+                        }
+                        return@thread
+                    }
+                } catch (_: Exception) {}
+            }
         }
     }
 
     fun fetchKugouPlaylistById(gid: String) {
         _isSearchPaginationActive.value = false; _searchResultPage.value = 0
         _libraryStatusMessage.value = "正在加载酷狗歌单..."
-        val tok = extractKugouCookieParam("t")
-        val uid = extractKugouCookieParam("KugooID")
+        val tok = extractKugouCookieParam("t").ifBlank { extractKugouCookieParam("token") }
+        val uid = extractKugouCookieParam("KugooID").ifBlank { extractKugouCookieParam("userid") }
         kotlin.concurrent.thread(isDaemon = true) {
             try {
-                val ts = "${System.currentTimeMillis()}"
-                val url = signedKugouUrl(
-                    "http://pubsongs.kugou.com/v2/get_other_list_file_nofilt",
+                val dfid = kugouDeviceDfid()
+                val mid = kugouDeviceMid()
+                val tsSec = "${System.currentTimeMillis() / 1000L}"
+                val url = signedKugouAndroidUrl(
+                    "https://gateway.kugou.com/pubsongs/v2/get_other_list_file_nofilt",
                     mapOf(
-                        "appid" to "1014", "clienttime" to ts, "clientver" to "8131", "dfid" to "-",
-                        "global_collection_id" to gid, "mid" to "12345678901234567890123456789012",
-                        "page" to "1", "pagesize" to "50", "plat" to "4", "srcappid" to "2919",
-                        "token" to tok, "userid" to uid, "uuid" to "12345678901234567890123456789012"
+                        "appid" to "1005", "clienttime" to tsSec, "clientver" to "12569", "dfid" to dfid,
+                        "global_collection_id" to gid, "mid" to mid,
+                        "page" to "1", "pagesize" to "50", "token" to tok, "userid" to uid, "uuid" to "-"
                     )
                 )
                 val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
                     connectTimeout = 10000; readTimeout = 10000
-                    setRequestProperty("User-Agent", "Mozilla/5.0")
+                    setRequestProperty("User-Agent", "Android15-1070-11083-46-0-DiscoveryCache-wifi")
+                    setRequestProperty("x-router", "pubsongs.kugou.com")
+                    setRequestProperty("Cookie", "token=$tok; userid=$uid; KUGOU_API_MID=$mid; dfid=$dfid")
                 }
                 val root = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
                 val info = root.optJSONObject("data")?.optJSONArray("info")

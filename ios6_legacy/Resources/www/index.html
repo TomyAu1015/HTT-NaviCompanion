@@ -846,19 +846,18 @@ body {
           <div id="musicLoginStatus" style="display:table-cell;font-size:10px;color:#d6ccb8;vertical-align:middle;">未登录账号</div>
           <div style="display:table-cell;text-align:right;vertical-align:middle;white-space:nowrap;">
             <span class="act-btn blue" id="btnMusicLogin" style="font-size:10px;padding:4px 8px;" onclick="playTap();openMusicLogin()">登录</span>
-            <span class="act-btn gold" id="btnRefreshPls" style="display:none;font-size:10px;padding:4px 7px;margin-left:3px;" onclick="playTap();callNative('refreshmyplaylists')">歌单</span>
             <span class="act-btn gray" id="btnMusicLogout" style="display:none;font-size:10px;padding:4px 7px;margin-left:3px;" onclick="playTap();logoutMusicAccount()">退出</span>
           </div>
         </div>
-        <div id="neUserPlaylistsBar" style="display:none;overflow-x:auto;white-space:nowrap;padding:5px 0 2px 0;"></div>
       </div>
 
-      <table style="width:100%;border-collapse:collapse;margin-bottom:6px;">
+      <table style="width:100%;border-collapse:collapse;margin-bottom:5px;">
         <tr>
           <td><input class="inp" id="onlineMusicQuery" placeholder="搜歌名 / 歌手 或 歌单链接" onblur="window.scrollTo(0,0)"></td>
           <td style="width:56px;padding-left:5px;"><span class="act-btn green" style="width:100%;padding:7px 4px;font-size:11px;" onclick="playTap();fetchOnlineMusic()">搜索</span></td>
         </tr>
       </table>
+      <div id="neUserPlaylistsBar" style="display:none;overflow-x:auto;-webkit-overflow-scrolling:touch;white-space:nowrap;padding:2px 0 6px 0;"></div>
       <div id="onlineMusicList" style="max-height:215px;overflow-y:auto;-webkit-overflow-scrolling:touch;"></div>
     </div>
 
@@ -1955,11 +1954,13 @@ var onlineTracks = [];
 var musicTabMode = 'local';
 var curOnlineIdx = -1;
 var curOnlineTitle = '';
-var neLoginNick = '';
+var neLoginNick = localStorage.getItem('htt_ne_nick') || '';
 var nePlaylists = [];
-var kgLoggedIn = false;
-var kgLoginNick = '';
+try { nePlaylists = JSON.parse(localStorage.getItem('htt_ne_pls') || '[]') || []; } catch(e) { nePlaylists = []; }
+var kgLoggedIn = localStorage.getItem('htt_kg_logged') === '1';
+var kgLoginNick = localStorage.getItem('htt_kg_nick') || '';
 var kgPlaylists = [];
+try { kgPlaylists = JSON.parse(localStorage.getItem('htt_kg_pls') || '[]') || []; } catch(e) { kgPlaylists = []; }
 
 function switchMusicTab(tab) {
   musicTabMode = 'online';
@@ -1986,6 +1987,8 @@ function setOnlineProv(p) {
   else document.getElementById('onlineMusicQuery').placeholder = '搜酷狗歌名 / 歌手 (直连)';
 }
 
+var _folderSvg = '<svg width="11" height="11" viewBox="0 0 24 24" style="vertical-align:-1px;margin-right:3px;"><path fill="#fad048" d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg>';
+
 function updateMusicLoginBar() {
   var st = document.getElementById('musicLoginStatus');
   var btnIn = document.getElementById('btnMusicLogin');
@@ -1996,11 +1999,11 @@ function updateMusicLoginBar() {
     if (neLoginNick) {
       st.innerHTML = '<b style="color:#5ee394;">已登录网易云：' + neLoginNick + '</b>';
       btnIn.innerHTML = '切换账号';
-      btnOut.style.display = 'inline-block'; var brp = document.getElementById('btnRefreshPls'); if (brp) brp.style.display = 'inline-block';
+      btnOut.style.display = 'inline-block';
       if (nePlaylists && nePlaylists.length > 0) {
-        var h = '<span style="font-size:10px;color:#fad048;margin-right:4px;">我的歌单:</span>';
+        var h = '';
         for (var i = 0; i < nePlaylists.length; i++) {
-          h += '<span class="act-btn gray" style="font-size:10px;padding:3px 7px;margin-right:4px;border:1px solid rgba(250,208,72,0.45);color:#ffe291;" onclick="playTap();loadNeUserPlaylist(\'' + nePlaylists[i].id + '\')">' + nePlaylists[i].name + '</span>';
+          h += '<span class="act-btn gray" style="font-size:10px;padding:4px 8px;margin-right:5px;border-radius:8px;background:rgba(255,255,255,0.10);color:#fad048;display:inline-block;" onclick="playTap();loadNeUserPlaylist(\'' + nePlaylists[i].id + '\')">' + _folderSvg + nePlaylists[i].name + '</span>';
         }
         plBar.innerHTML = h;
         plBar.style.display = 'block';
@@ -2010,18 +2013,18 @@ function updateMusicLoginBar() {
     } else {
       st.innerHTML = '未登录网易云音乐（可登录同步歌单）';
       btnIn.innerHTML = '登录网易云';
-      btnOut.style.display = 'none'; var brp2 = document.getElementById('btnRefreshPls'); if (brp2) brp2.style.display = 'none';
+      btnOut.style.display = 'none';
       plBar.style.display = 'none';
     }
   } else if (onlineProv === 'kugou') {
     if (kgLoggedIn) {
       st.innerHTML = '<b style="color:#5ee394;">已登录酷狗：' + (kgLoginNick || '酷狗用户') + '</b>';
       btnIn.innerHTML = '切换账号';
-      btnOut.style.display = 'inline-block'; var brp = document.getElementById('btnRefreshPls'); if (brp) brp.style.display = 'inline-block';
+      btnOut.style.display = 'inline-block';
       if (kgPlaylists && kgPlaylists.length > 0) {
-        var kh = '<span style="font-size:10px;color:#fad048;margin-right:4px;">我的歌单:</span>';
+        var kh = '';
         for (var j = 0; j < kgPlaylists.length; j++) {
-          kh += '<span class="act-btn gray" style="font-size:10px;padding:3px 7px;margin-right:4px;border:1px solid rgba(250,208,72,0.45);color:#ffe291;" onclick="playTap();loadKgUserPlaylist(\'' + kgPlaylists[j].id + '\')">' + kgPlaylists[j].name + '</span>';
+          kh += '<span class="act-btn gray" style="font-size:10px;padding:4px 8px;margin-right:5px;border-radius:8px;background:rgba(255,255,255,0.10);color:#fad048;display:inline-block;" onclick="playTap();loadKgUserPlaylist(\'' + kgPlaylists[j].id + '\')">' + _folderSvg + kgPlaylists[j].name + '</span>';
         }
         plBar.innerHTML = kh;
         plBar.style.display = 'block';
@@ -2032,8 +2035,10 @@ function updateMusicLoginBar() {
       plBar.style.display = 'none';
       st.innerHTML = '未登录酷狗音乐（可直连搜歌）';
       btnIn.innerHTML = '登录酷狗';
-      btnOut.style.display = 'none'; var brp2 = document.getElementById('btnRefreshPls'); if (brp2) brp2.style.display = 'none';
+      btnOut.style.display = 'none';
     }
+  } else {
+    plBar.style.display = 'none';
   }
 }
 
@@ -2074,10 +2079,15 @@ window.onLegacyLoginSynced = function(prov, ok, msg, pls) {
     kgLoggedIn = !!ok;
     kgLoginNick = ok ? (msg || '酷狗用户') : '';
     kgPlaylists = ok ? (pls || []) : [];
+    localStorage.setItem('htt_kg_logged', kgLoggedIn ? '1' : '0');
+    localStorage.setItem('htt_kg_nick', kgLoginNick);
+    try { localStorage.setItem('htt_kg_pls', JSON.stringify(kgPlaylists)); } catch(e) {}
   } else {
     neLoginNick = ok ? (msg || '网易云用户') : '';
     if (ok) closeModal('modalNELogin');
     nePlaylists = ok ? (pls || []) : [];
+    localStorage.setItem('htt_ne_nick', neLoginNick);
+    try { localStorage.setItem('htt_ne_pls', JSON.stringify(nePlaylists)); } catch(e) {}
   }
   updateMusicLoginBar();
   if (!ok && msg) {
