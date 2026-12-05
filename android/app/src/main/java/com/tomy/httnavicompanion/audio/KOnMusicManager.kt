@@ -1430,7 +1430,7 @@ class KOnMusicManager(private val context: Context) {
         kotlin.concurrent.thread(isDaemon = true) {
             try {
                 val enc = java.net.URLEncoder.encode(kw, "UTF-8")
-                val conn = (java.net.URL("https://mobilesearch.kugou.com/api/v3/search/song?format=json&keyword=$enc&page=1&pagesize=50&showtype=1").openConnection() as java.net.HttpURLConnection).apply {
+                val conn = (java.net.URL("http://mobilesearch.kugou.com/api/v3/search/song?format=json&keyword=$enc&page=1&pagesize=50&showtype=1").openConnection() as java.net.HttpURLConnection).apply {
                     connectTimeout = 10000; readTimeout = 10000
                     setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")
                 }
@@ -1481,7 +1481,7 @@ class KOnMusicManager(private val context: Context) {
         kotlin.concurrent.thread(isDaemon = true) {
             var playUrl: String? = null
             try {
-                val conn = (java.net.URL("https://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=$hash").openConnection() as java.net.HttpURLConnection).apply {
+                val conn = (java.net.URL("http://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=$hash").openConnection() as java.net.HttpURLConnection).apply {
                     connectTimeout = 10000; readTimeout = 10000
                     setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) Mobile Safari/537.36")
                     if (_kugouCookie.value.isNotBlank()) setRequestProperty("Cookie", _kugouCookie.value)
@@ -1501,7 +1501,7 @@ class KOnMusicManager(private val context: Context) {
             } catch (_: Exception) {}
             if (playUrl.isNullOrBlank()) {
                 try {
-                    val conn2 = (java.net.URL("https://wwwapi.kugou.com/yy/index.php?r=play/getdata&hash=$hash&dfid=-&mid=12345678901234567890123456789012&platid=4&album_id=$albumId").openConnection() as java.net.HttpURLConnection).apply {
+                    val conn2 = (java.net.URL("http://wwwapi.kugou.com/yy/index.php?r=play/getdata&hash=$hash&dfid=-&mid=12345678901234567890123456789012&platid=4&album_id=$albumId").openConnection() as java.net.HttpURLConnection).apply {
                         connectTimeout = 10000; readTimeout = 10000
                         setRequestProperty("User-Agent", "Mozilla/5.0")
                         val ck = if (_kugouCookie.value.isNotBlank()) "${_kugouCookie.value}; kg_mid=12345678901234567890123456789012" else "kg_mid=12345678901234567890123456789012"

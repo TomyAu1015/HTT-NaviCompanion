@@ -465,7 +465,7 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                                             loadUrl(
                                                 when (authMode) {
                                                     "ne" -> "https://music.163.com/#/login"
-                                                    "kg" -> "https://m.kugou.com/"
+                                                    "kg" -> "https://m.kugou.com/vip/v2/vippage.html"
                                                     else -> "https://music.youtube.com/"
                                                 }
                                             )
