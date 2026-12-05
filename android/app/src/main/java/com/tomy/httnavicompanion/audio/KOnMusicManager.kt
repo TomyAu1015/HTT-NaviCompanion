@@ -1538,7 +1538,7 @@ class KOnMusicManager(private val context: Context) {
             try {
                 val ts = "${System.currentTimeMillis()}"
                 val url = signedKugouUrl(
-                    "http://cloudlist.service.kugou.com/v7/get_all_list",
+                    "https://cloudlist.service.kugou.com/v7/get_all_list",
                     mapOf(
                         "appid" to "1014", "clienttime" to ts, "clientver" to "8131", "dfid" to "-",
                         "mid" to "12345678901234567890123456789012", "plat" to "4", "srcappid" to "2919",
@@ -1546,9 +1546,15 @@ class KOnMusicManager(private val context: Context) {
                     )
                 )
                 val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                    requestMethod = "POST"; doOutput = true
                     connectTimeout = 8000; readTimeout = 8000
+                    setRequestProperty("Content-Type", "application/json")
                     setRequestProperty("User-Agent", "Mozilla/5.0")
                 }
+                val bodyJson = org.json.JSONObject().apply {
+                    put("userid", uid); put("token", tok); put("type", 2); put("total_ver", 0)
+                }.toString()
+                conn.outputStream.use { it.write(bodyJson.toByteArray(Charsets.UTF_8)) }
                 val root = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
                 val info = root.optJSONObject("data")?.optJSONArray("info") ?: return@thread
                 val list = mutableListOf<Pair<String, String>>()

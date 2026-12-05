@@ -1851,9 +1851,12 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             "mid": "12345678901234567890123456789012", "plat": "4", "srcappid": "2919",
             "token": tok, "type": "2", "userid": uid, "uuid": "12345678901234567890123456789012"
         ]
-        guard let url = signedKugouURL("http://cloudlist.service.kugou.com/v7/get_all_list", params: params) else { return }
+        guard let url = signedKugouURL("https://cloudlist.service.kugou.com/v7/get_all_list", params: params) else { return }
         var req = URLRequest(url: url, timeoutInterval: 10)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["userid": uid, "token": tok, "type": 2, "total_ver": 0])
         URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
             guard let d = data,
                   let root = try? JSONSerialization.jsonObject(with: d) as? [String: Any],

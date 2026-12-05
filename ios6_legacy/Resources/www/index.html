@@ -846,7 +846,8 @@ body {
           <div id="musicLoginStatus" style="display:table-cell;font-size:10px;color:#d6ccb8;vertical-align:middle;">未登录账号</div>
           <div style="display:table-cell;text-align:right;vertical-align:middle;white-space:nowrap;">
             <span class="act-btn blue" id="btnMusicLogin" style="font-size:10px;padding:4px 8px;" onclick="playTap();openMusicLogin()">登录</span>
-            <span class="act-btn gray" id="btnMusicLogout" style="display:none;font-size:10px;padding:4px 8px;margin-left:4px;" onclick="playTap();logoutMusicAccount()">退出</span>
+            <span class="act-btn gold" id="btnRefreshPls" style="display:none;font-size:10px;padding:4px 7px;margin-left:3px;" onclick="playTap();callNative('refreshmyplaylists')">歌单</span>
+            <span class="act-btn gray" id="btnMusicLogout" style="display:none;font-size:10px;padding:4px 7px;margin-left:3px;" onclick="playTap();logoutMusicAccount()">退出</span>
           </div>
         </div>
         <div id="neUserPlaylistsBar" style="display:none;overflow-x:auto;white-space:nowrap;padding:5px 0 2px 0;"></div>
@@ -1949,6 +1950,7 @@ window.onMusicEnded = function() {
 
 // --- iOS 6-9 VPS 在线歌单 (YouTube Music / 网易云 + QQ白名单) ---
 var onlineProv = 'yt';
+var onlineTracksByProv = { yt: [], netease: [], kugou: [] };
 var onlineTracks = [];
 var musicTabMode = 'local';
 var curOnlineIdx = -1;
@@ -1974,6 +1976,10 @@ function setOnlineProv(p) {
   if (aw) aw.style.display = (p === 'yt') ? 'block' : 'none';
   var lw = document.getElementById('musicLoginWrap');
   if (lw) lw.style.display = (p === 'netease' || p === 'kugou') ? 'block' : 'none';
+  onlineLastProv = p;
+  onlineTracks = onlineTracksByProv[p] || [];
+  onlineSearchPage = 0;
+  renderOnlineTracksList(p);
   updateMusicLoginBar();
   if (p === 'yt') document.getElementById('onlineMusicQuery').placeholder = '粘贴 YT Music 歌单链接或输入歌名';
   else if (p === 'netease') document.getElementById('onlineMusicQuery').placeholder = '搜网易云歌名 / 歌手 或 歌单ID (直连)';
@@ -1990,7 +1996,7 @@ function updateMusicLoginBar() {
     if (neLoginNick) {
       st.innerHTML = '<b style="color:#5ee394;">已登录网易云：' + neLoginNick + '</b>';
       btnIn.innerHTML = '切换账号';
-      btnOut.style.display = 'inline-block';
+      btnOut.style.display = 'inline-block'; var brp = document.getElementById('btnRefreshPls'); if (brp) brp.style.display = 'inline-block';
       if (nePlaylists && nePlaylists.length > 0) {
         var h = '<span style="font-size:10px;color:#fad048;margin-right:4px;">我的歌单:</span>';
         for (var i = 0; i < nePlaylists.length; i++) {
@@ -2004,14 +2010,14 @@ function updateMusicLoginBar() {
     } else {
       st.innerHTML = '未登录网易云音乐（可登录同步歌单）';
       btnIn.innerHTML = '登录网易云';
-      btnOut.style.display = 'none';
+      btnOut.style.display = 'none'; var brp2 = document.getElementById('btnRefreshPls'); if (brp2) brp2.style.display = 'none';
       plBar.style.display = 'none';
     }
   } else if (onlineProv === 'kugou') {
     if (kgLoggedIn) {
       st.innerHTML = '<b style="color:#5ee394;">已登录酷狗：' + (kgLoginNick || '酷狗用户') + '</b>';
       btnIn.innerHTML = '切换账号';
-      btnOut.style.display = 'inline-block';
+      btnOut.style.display = 'inline-block'; var brp = document.getElementById('btnRefreshPls'); if (brp) brp.style.display = 'inline-block';
       if (kgPlaylists && kgPlaylists.length > 0) {
         var kh = '<span style="font-size:10px;color:#fad048;margin-right:4px;">我的歌单:</span>';
         for (var j = 0; j < kgPlaylists.length; j++) {
@@ -2026,7 +2032,7 @@ function updateMusicLoginBar() {
       plBar.style.display = 'none';
       st.innerHTML = '未登录酷狗音乐（可直连搜歌）';
       btnIn.innerHTML = '登录酷狗';
-      btnOut.style.display = 'none';
+      btnOut.style.display = 'none'; var brp2 = document.getElementById('btnRefreshPls'); if (brp2) brp2.style.display = 'none';
     }
   }
 }
@@ -2174,11 +2180,13 @@ window.onOnlinePlaylistResult = function(prov, ok, msg, list) {
     box.innerHTML = '<div style="font-size:11px;color:#ff9aa5;padding:8px;">' + msg + '</div>';
     return;
   }
-  onlineLastProv = prov || onlineProv;
-  onlineTracks = list || [];
+  var rp = prov || onlineProv;
+  onlineTracksByProv[rp] = list || [];
+  onlineLastProv = rp;
+  onlineTracks = onlineTracksByProv[rp];
   onlineSearchPage = 0;
   curOnlineIdx = -1;
-  renderOnlineTracksList(onlineLastProv);
+  renderOnlineTracksList(rp);
 };
 
 function nextSong() {

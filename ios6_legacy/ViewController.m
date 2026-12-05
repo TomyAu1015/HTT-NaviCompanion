@@ -1008,7 +1008,27 @@
             if (vu && vu.length > 0) {
                 [self playStreamURL:vu title:title];
             } else {
-                [self playKugouAnonymousFallback:hash albumId:albumId title:title];
+                NSString *tkKey = [self md5Hex:[NSString stringWithFormat:@"%@kgcloudv2", [hash lowercaseString]]];
+                NSString *tkUrl = [NSString stringWithFormat:@"http://trackercdn.kugou.com/i/v2/?cmd=26&pid=4&hash=%@&key=%@&appid=1014&vip=1&userid=%@&token=%@&behavior=play",
+                                   [self urlEncodeString:hash], tkKey, [self urlEncodeString:kgUid], [self urlEncodeString:kgTok]];
+                NSMutableURLRequest *tReq = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:tkUrl] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:8.0];
+                [tReq setValue:@"Mozilla/5.0" forHTTPHeaderField:@"User-Agent"];
+                [NSURLConnection sendAsynchronousRequest:tReq queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *tr, NSData *td, NSError *te) {
+                    NSString *tu = nil;
+                    if (td) {
+                        NSDictionary *to = [NSJSONSerialization JSONObjectWithData:td options:0 error:nil];
+                        if ([to isKindOfClass:[NSDictionary class]]) {
+                            NSArray *urls = [to objectForKey:@"url"];
+                            if ([urls isKindOfClass:[NSArray class]] && urls.count > 0) tu = [urls objectAtIndex:0];
+                            else if ([[to objectForKey:@"url"] isKindOfClass:[NSString class]]) tu = [to objectForKey:@"url"];
+                        }
+                    }
+                    if (tu && tu.length > 0) {
+                        [self playStreamURL:tu title:title];
+                    } else {
+                        [self playKugouAnonymousFallback:hash albumId:albumId title:title];
+                    }
+                }];
             }
         }];
         return;
@@ -1542,11 +1562,11 @@ static double s_lastFetchedWeatherLon = 0.0;
             [self evalJS:[NSString stringWithFormat:@"if(window.onLegacyLoginSynced){window.onLegacyLoginSynced('netease',true,'%@',[]);}", [self escapeJSString:nick]]];
             return;
         }
-        NSString *plUrl = [NSString stringWithFormat:@"http://music.163.com/api/user/playlist/?offset=0&limit=30&uid=%@", uid];
+        NSString *plUrl = [NSString stringWithFormat:@"http://interface.music.163.com/api/user/playlist/?offset=0&limit=30&uid=%@", uid];
         NSMutableURLRequest *pReq = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:plUrl] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10.0];
         [pReq setValue:@"Mozilla/5.0" forHTTPHeaderField:@"User-Agent"];
         [pReq setValue:@"http://music.163.com/" forHTTPHeaderField:@"Referer"];
-        [pReq setValue:cookie forHTTPHeaderField:@"Cookie"];
+        [pReq setValue:[NSString stringWithFormat:@"%@; os=pc; appver=2.9.7", cookie] forHTTPHeaderField:@"Cookie"];
         [NSURLConnection sendAsynchronousRequest:pReq queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *r2, NSData *d2, NSError *e2) {
             NSMutableArray *pls = [NSMutableArray array];
             if (d2) {
@@ -1914,9 +1934,12 @@ static double s_lastFetchedWeatherLon = 0.0;
         @"userid": uid,
         @"uuid": @"12345678901234567890123456789012"
     };
-    NSString *uStr = [self signedKugouURL:@"http://cloudlist.service.kugou.com/v7/get_all_list" params:params];
+    NSString *uStr = [self signedKugouURL:@"https://cloudlist.service.kugou.com/v7/get_all_list" params:params];
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:uStr] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10.0];
+    req.HTTPMethod = @"POST";
+    [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     [req setValue:@"Mozilla/5.0" forHTTPHeaderField:@"User-Agent"];
+    req.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{@"userid": uid, @"token": tok, @"type": @2, @"total_ver": @0} options:0 error:nil];
     [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
         NSMutableArray *pls = [NSMutableArray array];
         if (data) {
@@ -2088,6 +2111,11 @@ static double s_lastFetchedWeatherLon = 0.0;
         } else if ([host isEqualToString:@"playne"]) {
             NSDictionary *p = [self parseJSONPayloadFromQuery:query];
             if (p) [self playNeteaseId:[p objectForKey:@"id"] title:[p objectForKey:@"title"]];
+        } else if ([host isEqualToString:@"refreshmyplaylists"]) {
+            NSString *neC = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_ne_cookie"];
+            if (neC && neC.length > 0) [self fetchNeteaseAccountAndPlaylists:neC];
+            NSString *kgC = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_kg_cookie"];
+            if (kgC && kgC.length > 0) [self fetchKugouAccountPlaylists:kgC];
         } else if ([host isEqualToString:@"kglistsongs"]) {
             NSDictionary *p = [self parseJSONPayloadFromQuery:query];
             if (p) [self fetchKugouPlaylistSongs:[p objectForKey:@"id"]];
