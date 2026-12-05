@@ -813,23 +813,22 @@ body {
         <span class="m-btn" onclick="playTap();nextSong()" title="下一首">
           <svg class="ico ico-only" viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
         </span>
-        <span class="m-btn" onclick="playTap();toggleLoopMode()" id="btnLoop" title="循环模式">
-          <svg class="ico ico-only" viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg>
+        <span class="m-btn" onclick="playTap();toggleLoopMode()" id="btnLoop" title="播放模式" style="width:auto;padding:0 8px;font-size:10px;font-weight:bold;color:#fad048;background:rgba(250,208,72,0.16);border:1px solid rgba(250,208,72,0.45);">
+          <span id="loopModeLabel">列表循环</span>
         </span>
       </div>
     </div>
 
-    <!-- 1:1 现代版同款四分类标签：内置 / YT / 网易云 / 酷狗（已移除本地导入） -->
-    <table style="width:100%;border-collapse:separate;border-spacing:3px 0;margin:0 -3px 6px -3px;table-layout:fixed;">
+    <!-- 三大在线曲库：YT Music / 网易云 / 酷狗（已删除内置曲库） -->
+    <table style="width:100%;border-collapse:separate;border-spacing:4px 0;margin:0 -4px 6px -4px;table-layout:fixed;">
       <tr>
-        <td class="act-btn" id="mTabLocal" style="font-size:10px;padding:5px 2px;" onclick="playTap();switchMusicTab('local')">内置曲库</td>
-        <td class="act-btn gray" id="mProvYT" style="font-size:10px;padding:5px 2px;" onclick="playTap();switchMusicTab('online');setOnlineProv('yt')">YT Music</td>
-        <td class="act-btn gray" id="mProvNE" style="font-size:10px;padding:5px 2px;" onclick="playTap();switchMusicTab('online');setOnlineProv('netease')">网易云</td>
-        <td class="act-btn gray" id="mProvKG" style="font-size:10px;padding:5px 2px;" onclick="playTap();switchMusicTab('online');setOnlineProv('kugou')">酷狗</td>
+        <td class="act-btn" id="mProvYT" style="font-size:10.5px;padding:5px 2px;" onclick="playTap();setOnlineProv('yt')">YT Music</td>
+        <td class="act-btn gray" id="mProvNE" style="font-size:10.5px;padding:5px 2px;" onclick="playTap();setOnlineProv('netease')">网易云</td>
+        <td class="act-btn gray" id="mProvKG" style="font-size:10.5px;padding:5px 2px;" onclick="playTap();setOnlineProv('kugou')">酷狗</td>
       </tr>
     </table>
 
-    <div id="musicOnlinePane" style="display:none;">
+    <div id="musicOnlinePane" style="display:block;">
       <!-- YT 白名单条 -->
       <div id="musicAuthWrap">
         <div id="musicAuthBar" style="background:rgba(250,208,72,0.14);border:1px solid rgba(250,208,72,0.4);border-radius:8px;padding:6px;font-size:10px;color:#ffe291;margin-bottom:5px;">
@@ -862,9 +861,7 @@ body {
       <div id="onlineMusicList" style="max-height:215px;overflow-y:auto;-webkit-overflow-scrolling:touch;"></div>
     </div>
 
-    <div id="musicLocalPane">
-      <div id="songList" style="max-height:245px;overflow-y:auto;-webkit-overflow-scrolling:touch;"></div>
-    </div>
+
   </div>
 </div>
 
@@ -1856,43 +1853,21 @@ var curSongIdx = -1;
 var isPlaying = false;
 var loopSingle = false;
 
-function renderSongList() {
-  var box = document.getElementById('songList');
-  if (!songs || songs.length === 0) {
-    box.innerHTML = '<div style="font-size:11px;color:#b8ae9c;text-align:center;padding:12px;">暂无歌曲，点击上方从本机音乐库或链接导入</div>';
+var playMode = 0; // 0: 列表循环, 1: 单曲循环, 2: 随机播放
+function renderSongList() {}
+function playSong(idx) { if (onlineTracks.length > 0) playOnlineTrack(idx); }
+function deleteSong(idx) {}
+function togglePlay() {
+  if (curOnlineIdx < 0 && onlineTracks.length > 0) {
+    playOnlineTrack(0);
     return;
   }
-  var html = '';
-  for (var i = 0; i < songs.length; i++) {
-    var s = songs[i];
-    var nm = (typeof s === 'string') ? s : s.name;
-    var isImp = (typeof s === 'object' && s.source === 'file');
-    html += '<div class="song-row' + (i === curSongIdx ? ' active' : '') + '">';
-    html += '<div style="display:table-cell;vertical-align:middle;" onclick="playTap();playSong(' + i + ')">';
-    html += '<span class="song-tag' + (isImp ? ' imp' : '') + '">' + (isImp ? '导入' : '内置') + '</span>' + nm + '</div>';
-    if (isImp) {
-      html += '<div style="display:table-cell;width:36px;text-align:right;vertical-align:middle;">';
-      html += '<span style="color:#ff8a96;font-size:10px;font-weight:bold;" onclick="playTap();deleteSong(' + i + ')">删除</span></div>';
-    }
-    html += '</div>';
-  }
-  box.innerHTML = html;
-}
-function playSong(idx) {
-  curSongIdx = idx;
-  callNative('playmusic?idx=' + idx);
-  renderSongList();
-}
-function deleteSong(idx) { callNative('deletemusic?idx=' + idx); }
-function togglePlay() {
-  if (curSongIdx < 0 && songs.length > 0) { playSong(0); return; }
   callNative('togglemusic');
 }
-function nextSong() { if (songs.length) playSong((curSongIdx + 1) % songs.length); }
-function prevSong() { if (songs.length) playSong((curSongIdx - 1 + songs.length) % songs.length); }
 function toggleLoopMode() {
-  loopSingle = !loopSingle;
-  document.getElementById('btnLoop').style.background = loopSingle ? '#c48027' : 'rgba(255,255,255,0.12)';
+  playMode = (playMode + 1) % 3;
+  var lbl = document.getElementById('loopModeLabel');
+  if (lbl) lbl.innerHTML = (playMode === 0 ? '列表循环' : (playMode === 1 ? '单曲循环' : '随机播放'));
 }
 function seekMusicClick(e) {
   var el = document.getElementById('musicBarWrap');
@@ -1917,22 +1892,29 @@ window.onMusicImportResult = function(ok, msg) {
   if (ok) document.getElementById('musicUrlInp').value = '';
 };
 window.onMusicState = function(idx, playing, cur, dur, title) {
-  curSongIdx = idx; isPlaying = playing;
-  if (title) var parts = (title || '').split(' - ');
-  document.getElementById('musicTitle').innerHTML = parts[0] || title || '未在播放';
-  var artEl = document.getElementById('musicArtistLine');
-  if (artEl) artEl.innerHTML = parts.length > 1 ? parts.slice(1).join(' - ') : (playing ? '正在播放中' : '已暂停');
+  isPlaying = !!playing;
+  if (title) {
+    var parts = ('' + title).split(' - ');
+    document.getElementById('musicTitle').innerHTML = parts[0] || title;
+    var artEl = document.getElementById('musicArtistLine');
+    if (artEl) artEl.innerHTML = parts.length > 1 ? parts.slice(1).join(' - ') : (playing ? '正在播放中' : '已暂停');
+  } else {
+    var artEl2 = document.getElementById('musicArtistLine');
+    if (artEl2 && curOnlineIdx >= 0 && onlineTracks[curOnlineIdx]) {
+      artEl2.innerHTML = (onlineTracks[curOnlineIdx].artist || onlineLastProv) + (playing ? ' · 播放中' : ' · 已暂停');
+    }
+  }
   var bEl = document.getElementById('musicStateBadge');
   if (bEl) {
     bEl.innerHTML = playing ? '正在播放' : '已暂停';
-    bEl.style.background = playing ? 'rgba(94,227,148,0.22)' : 'rgba(255,255,255,0.12)';
-    bEl.style.color = playing ? '#5ee394' : '#b8ae9c';
+    bEl.style.background = playing ? 'rgba(94,227,148,0.22)' : 'rgba(255,154,165,0.20)';
+    bEl.style.color = playing ? '#5ee394' : '#ff9aa5';
   }
   document.getElementById('btnPlayPause').innerHTML = playing
     ? '<svg class="ico ico-only" viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>'
     : '<svg class="ico ico-only" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
-  window.onMusicTick(cur, dur);
-  renderSongList();
+  if (dur > 0) window.onMusicTick(cur, dur);
+  renderOnlineTracksList(onlineLastProv);
 };
 window.onMusicTick = function(cur, dur) {
   document.getElementById('musicCur').innerHTML = fmtTime(cur);
@@ -1941,10 +1923,17 @@ window.onMusicTick = function(cur, dur) {
   document.getElementById('musicBarFg').style.width = pct.toFixed(1) + '%';
 };
 window.onMusicEnded = function() {
-  if (loopSingle && curSongIdx >= 0) playSong(curSongIdx);
-  else nextSong();
+  if (!onlineTracks || onlineTracks.length === 0) return;
+  if (playMode === 1 && curOnlineIdx >= 0) {
+    playOnlineTrack(curOnlineIdx);
+  } else if (playMode === 2) {
+    var rnd = Math.floor(Math.random() * onlineTracks.length);
+    if (onlineTracks.length > 1 && rnd === curOnlineIdx) rnd = (rnd + 1) % onlineTracks.length;
+    playOnlineTrack(rnd);
+  } else {
+    nextSong();
+  }
 };
-
 
 // --- iOS 6-9 VPS 在线歌单 (YouTube Music / 网易云 + QQ白名单) ---
 var onlineProv = 'yt';
@@ -1957,21 +1946,13 @@ var nePlaylists = [];
 var kgLoggedIn = false;
 
 function switchMusicTab(tab) {
-  musicTabMode = tab;
-  document.getElementById('mTabLocal').className = 'act-btn' + (tab === 'local' ? '' : ' gray');
-  document.getElementById('musicLocalPane').style.display = (tab === 'local') ? 'block' : 'none';
-  document.getElementById('musicOnlinePane').style.display = (tab === 'online') ? 'block' : 'none';
-  if (tab === 'local') {
-    document.getElementById('mProvYT').className = 'act-btn gray';
-    document.getElementById('mProvNE').className = 'act-btn gray';
-    document.getElementById('mProvKG').className = 'act-btn gray';
-  }
-  if (tab === 'online' && onlineProv === 'yt') callNative('musicauthcheck');
+  musicTabMode = 'online';
+  if (onlineProv === 'yt') callNative('musicauthcheck');
 }
 
 function setOnlineProv(p) {
   onlineProv = p;
-  document.getElementById('mTabLocal').className = 'act-btn gray';
+  musicTabMode = 'online';
   document.getElementById('mProvYT').className = 'act-btn' + (p === 'yt' ? '' : ' gray');
   document.getElementById('mProvNE').className = 'act-btn' + (p === 'netease' ? '' : ' gray');
   document.getElementById('mProvKG').className = 'act-btn' + (p === 'kugou' ? '' : ' gray');
@@ -2171,17 +2152,19 @@ window.onOnlinePlaylistResult = function(prov, ok, msg, list) {
 };
 
 function nextSong() {
-  if (musicTabMode === 'online' && onlineTracks.length > 0) {
-    playOnlineTrack((curOnlineIdx + 1) % onlineTracks.length);
-  } else if (songs.length > 0) {
-    playSong((curSongIdx + 1) % songs.length);
+  if (onlineTracks.length > 0) {
+    if (playMode === 2 && onlineTracks.length > 1) {
+      var rnd = Math.floor(Math.random() * onlineTracks.length);
+      if (rnd === curOnlineIdx) rnd = (rnd + 1) % onlineTracks.length;
+      playOnlineTrack(rnd);
+    } else {
+      playOnlineTrack((curOnlineIdx + 1) % onlineTracks.length);
+    }
   }
 }
 function prevSong() {
-  if (musicTabMode === 'online' && onlineTracks.length > 0) {
+  if (onlineTracks.length > 0) {
     playOnlineTrack((curOnlineIdx - 1 + onlineTracks.length) % onlineTracks.length);
-  } else if (songs.length > 0) {
-    playSong((curSongIdx - 1 + songs.length) % songs.length);
   }
 }
 
@@ -2918,6 +2901,7 @@ function openModal(id) {
   var m = document.getElementById(id);
   m.className = 'modal-mask open';
   m.scrollTop = 0;
+  if (id === 'modalMusic' && onlineProv === 'yt') { callNative('musicauthcheck'); }
   if (id === 'modalAI' || id === 'modalParty' || id === 'modalCardRoom' || id === 'modalMusic') {
     playVoiceForKey(curChar === 'all' ? CHAR_ORDER[Math.floor(Math.random() * 5)] : curChar);
   }

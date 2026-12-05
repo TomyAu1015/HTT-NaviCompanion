@@ -562,15 +562,19 @@
 
 - (void)toggleMusicPause {
     if (self.streamPlayer) {
+        double cur = self.streamPlayer.currentItem ? [self cmTimeToSeconds:self.streamPlayer.currentTime] : 0.0;
+        double dur = self.streamPlayer.currentItem ? [self cmTimeToSeconds:self.streamPlayer.currentItem.duration] : 0.0;
+        if (cur < 0.0) cur = 0.0;
+        if (dur <= 0.0) dur = 210.0;
         if (self.isStreamPlaying) {
             [self.streamPlayer pause];
             self.isStreamPlaying = NO;
-            [self evalJS:@"if(window.onMusicState){window.onMusicState(-2, false, 0, 0, null);}"];
+            [self evalJS:[NSString stringWithFormat:@"if(window.onMusicState){window.onMusicState(-2, false, %.1f, %.1f, null);}", cur, dur]];
         } else {
             [self activateAudioSession];
             [self.streamPlayer play];
             self.isStreamPlaying = YES;
-            [self evalJS:@"if(window.onMusicState){window.onMusicState(-2, true, 0, 0, null);}"];
+            [self evalJS:[NSString stringWithFormat:@"if(window.onMusicState){window.onMusicState(-2, true, %.1f, %.1f, null);}", cur, dur]];
         }
         return;
     }
@@ -988,11 +992,22 @@
     }
     NSURL *u = [NSURL URLWithString:urlStr];
     if (!u) return;
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:AVPlayerItemDidPlayToEndTimeNotification object:nil];
     self.streamPlayer = [AVPlayer playerWithURL:u];
+    if (self.streamPlayer.currentItem) {
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(onStreamDidFinish:) name:AVPlayerItemDidPlayToEndTimeNotification object:self.streamPlayer.currentItem];
+    }
     [self.streamPlayer play];
     self.isStreamPlaying = YES;
     NSString *safeTitle = title ? title : @"在线流媒体";
     [self evalJS:[NSString stringWithFormat:@"if(window.onMusicState){window.onMusicState(-2, true, 0, 0, '%@');}", [self escapeJSString:safeTitle]]];
+}
+
+- (void)onStreamDidFinish:(NSNotification *)note {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.isStreamPlaying = NO;
+        [self evalJS:@"if(window.onMusicEnded){window.onMusicEnded();}"];
+    });
 }
 
 #pragma mark - Voices
@@ -1364,7 +1379,7 @@ static double s_lastFetchedWeatherLon = 0.0;
     _loginWebView.scalesPageToFit = YES;
     _loginWebView.delegate = self;
     _loginWebView.tag = 8899;
-    NSString *loginUrl = [provider isEqualToString:@"kugou"] ? @"https://passport.kugou.com/h5/login" : @"https://music.163.com/m/login";
+    NSString *loginUrl = [provider isEqualToString:@"kugou"] ? @"https://m.kugou.com/" : @"https://music.163.com/m/login";
     [_loginWebView loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:loginUrl]]];
     [_loginOverlay addSubview:_loginWebView];
 
