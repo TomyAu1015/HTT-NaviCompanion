@@ -1559,6 +1559,11 @@ static double s_lastFetchedWeatherLon = 0.0;
         [[NSUserDefaults standardUserDefaults] setObject:uid forKey:@"htt_ne_uid"];
         [[NSUserDefaults standardUserDefaults] synchronize];
         if (uid.length == 0) {
+            uid = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_ne_uid"] ?: @"";
+            NSString *savedNick = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_ne_nick"];
+            if (savedNick.length > 0 && [nick isEqualToString:@"网易云用户"]) nick = savedNick;
+        }
+        if (uid.length == 0) {
             [self evalJS:[NSString stringWithFormat:@"if(window.onLegacyLoginSynced){window.onLegacyLoginSynced('netease',true,'%@',[]);}", [self escapeJSString:nick]]];
             return;
         }
@@ -1582,20 +1587,29 @@ static double s_lastFetchedWeatherLon = 0.0;
             NSString *pStr = pd ? [[[NSString alloc] initWithData:pd encoding:NSUTF8StringEncoding] autorelease] : @"[]";
             [self evalJS:[NSString stringWithFormat:@"if(window.onLegacyLoginSynced){window.onLegacyLoginSynced('netease',true,'%@',%@);}", [self escapeJSString:nick], pStr]];
         };
-        NSString *plUrl = [NSString stringWithFormat:@"http://music.163.com/api/user/playlist?uid=%@&limit=30", uid];
-        NSMutableURLRequest *pReq = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:plUrl] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10.0];
+        NSString *plUrl1 = [NSString stringWithFormat:@"http://music.163.com/api/user/playlist?uid=%@&offset=0&limit=30", uid];
+        NSMutableURLRequest *pReq = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:plUrl1] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10.0];
         [pReq setValue:@"Mozilla/5.0" forHTTPHeaderField:@"User-Agent"];
         [pReq setValue:@"http://music.163.com/" forHTTPHeaderField:@"Referer"];
-        [pReq setValue:[NSString stringWithFormat:@"%@; os=pc; appver=2.9.7", cookie] forHTTPHeaderField:@"Cookie"];
+        [pReq setValue:cookie forHTTPHeaderField:@"Cookie"];
         [NSURLConnection sendAsynchronousRequest:pReq queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *r2, NSData *d2, NSError *e2) {
             parseAndEmitNE(d2, ^{
-                NSString *plHttps = [NSString stringWithFormat:@"https://music.163.com/api/user/playlist?uid=%@&limit=30", uid];
-                NSMutableURLRequest *pReq2 = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:plHttps] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10.0];
+                NSString *plUrl2 = [NSString stringWithFormat:@"http://interface.music.163.com/api/user/playlist?uid=%@&offset=0&limit=30", uid];
+                NSMutableURLRequest *pReq2 = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:plUrl2] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10.0];
                 [pReq2 setValue:@"Mozilla/5.0" forHTTPHeaderField:@"User-Agent"];
-                [pReq2 setValue:@"https://music.163.com/" forHTTPHeaderField:@"Referer"];
-                [pReq2 setValue:[NSString stringWithFormat:@"%@; os=pc; appver=2.9.7", cookie] forHTTPHeaderField:@"Cookie"];
+                [pReq2 setValue:@"http://music.163.com/" forHTTPHeaderField:@"Referer"];
+                [pReq2 setValue:cookie forHTTPHeaderField:@"Cookie"];
                 [NSURLConnection sendAsynchronousRequest:pReq2 queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *r3, NSData *d3, NSError *e3) {
-                    parseAndEmitNE(d3, nil);
+                    parseAndEmitNE(d3, ^{
+                        NSString *plUrl3 = [NSString stringWithFormat:@"https://music.163.com/api/user/playlist?uid=%@&limit=30", uid];
+                        NSMutableURLRequest *pReq3 = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:plUrl3] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10.0];
+                        [pReq3 setValue:@"Mozilla/5.0" forHTTPHeaderField:@"User-Agent"];
+                        [pReq3 setValue:@"https://music.163.com/" forHTTPHeaderField:@"Referer"];
+                        [pReq3 setValue:cookie forHTTPHeaderField:@"Cookie"];
+                        [NSURLConnection sendAsynchronousRequest:pReq3 queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *r4, NSData *d4, NSError *e4) {
+                            parseAndEmitNE(d4, nil);
+                        }];
+                    });
                 }];
             });
         }];
@@ -1986,9 +2000,10 @@ static double s_lastFetchedWeatherLon = 0.0;
     NSString *ckHeader = [NSString stringWithFormat:@"token=%@; userid=%@; KUGOU_API_MID=%@; dfid=%@", tok, uid, mid, dfid];
 
     NSArray *attempts = @[
-        @{@"url": @"https://gateway.kugou.com/v7/get_all_list", @"appid": @"1005", @"cver": @"12569", @"router": @"cloudlist.service.kugou.com", @"android": @YES},
-        @{@"url": @"https://cloudlist.service.kugou.com/v7/get_all_list", @"appid": @"1005", @"cver": @"12569", @"router": @"", @"android": @YES},
-        @{@"url": @"https://cloudlist.service.kugou.com/v7/get_all_list", @"appid": @"1014", @"cver": @"8131", @"router": @"", @"android": @YES}
+        @{@"url": @"http://gateway.kugou.com/v7/get_all_list", @"appid": @"1005", @"cver": @"12569", @"router": @"cloudlist.service.kugou.com", @"android": @YES},
+        @{@"url": @"http://cloudlist.service.kugou.com/v7/get_all_list", @"appid": @"1005", @"cver": @"12569", @"router": @"", @"android": @YES},
+        @{@"url": @"http://cloudlist.service.kugou.com/v7/get_all_list", @"appid": @"1014", @"cver": @"8131", @"router": @"", @"android": @YES},
+        @{@"url": @"https://gateway.kugou.com/v7/get_all_list", @"appid": @"1005", @"cver": @"12569", @"router": @"cloudlist.service.kugou.com", @"android": @YES}
     ];
     [self fetchKugouPlaylistsAttempt:0 attempts:attempts token:tok uid:uid dfid:dfid mid:mid tsSec:tsSec bodyStr:bodyStr ckHeader:ckHeader nick:nick];
 }
@@ -2067,7 +2082,7 @@ static double s_lastFetchedWeatherLon = 0.0;
         @"global_collection_id": listId ?: @"", @"mid": mid, @"page": @"1", @"pagesize": @"50",
         @"token": tok, @"userid": uid, @"uuid": @"-"
     };
-    NSString *u1 = [self signedKugouAndroidURL:@"https://gateway.kugou.com/pubsongs/v2/get_other_list_file_nofilt" params:pAnd bodyStr:@""];
+    NSString *u1 = [self signedKugouAndroidURL:@"http://gateway.kugou.com/pubsongs/v2/get_other_list_file_nofilt" params:pAnd bodyStr:@""];
     NSDictionary *pWeb = @{
         @"appid": @"1014", @"clienttime": [NSString stringWithFormat:@"%@000", tsSec], @"clientver": @"8131", @"dfid": dfid,
         @"global_collection_id": listId ?: @"", @"mid": mid, @"page": @"1", @"pagesize": @"50",
@@ -2204,13 +2219,21 @@ static double s_lastFetchedWeatherLon = 0.0;
         } else if ([host isEqualToString:@"logoutmusic"]) {
             NSDictionary *p = [self parseJSONPayloadFromQuery:query];
             NSString *prov = p ? [p objectForKey:@"prov"] : @"netease";
+            NSHTTPCookieStorage *st = [NSHTTPCookieStorage sharedHTTPCookieStorage];
             if ([prov isEqualToString:@"kugou"]) {
                 [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"htt_kg_cookie"];
+                [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"htt_kg_nick"];
+                for (NSHTTPCookie *c in [st cookies]) {
+                    if ([c.domain rangeOfString:@"kugou"].location != NSNotFound) [st deleteCookie:c];
+                }
                 [self evalJS:@"if(window.onLegacyLoginSynced){window.onLegacyLoginSynced('kugou',false,'已退出酷狗',[]);}"];
             } else {
                 [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"htt_ne_cookie"];
                 [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"htt_ne_nick"];
                 [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"htt_ne_uid"];
+                for (NSHTTPCookie *c in [st cookies]) {
+                    if ([c.domain rangeOfString:@"163.com"].location != NSNotFound || [c.domain rangeOfString:@"netease"].location != NSNotFound) [st deleteCookie:c];
+                }
                 [self evalJS:@"if(window.onLegacyLoginSynced){window.onLegacyLoginSynced('netease',false,'已退出网易云',[]);}"];
             }
             [[NSUserDefaults standardUserDefaults] synchronize];

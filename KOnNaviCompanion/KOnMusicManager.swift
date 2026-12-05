@@ -1811,12 +1811,24 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         return ""
     }
 
+    private func kgMd5Hex(_ str: String, uppercase: Bool = false) -> String {
+        let data = Data(str.utf8)
+        var digest = [UInt8](repeating: 0, count: Int(CC_MD5_DIGEST_LENGTH))
+        data.withUnsafeBytes { ptr in
+            if let base = ptr.baseAddress {
+                CC_MD5(base, CC_LONG(data.count), &digest)
+            }
+        }
+        let fmt = uppercase ? "%02X" : "%02x"
+        return digest.map { String(format: fmt, $0) }.joined()
+    }
+
     private func kugouDeviceDfid() -> String {
         let ck = extractKugouCookieParam("dfid")
         if ck.count >= 16 { return ck }
         if let saved = UserDefaults.standard.string(forKey: "htt_kg_dfid"), saved.count == 24 { return saved }
         let seed = "htt_kg_dfid_\(UUID().uuidString)"
-        let digest = Insecure.MD5.hash(data: Data(seed.utf8)).map { String(format: "%02X", $0) }.joined()
+        let digest = kgMd5Hex(seed, uppercase: true)
         let df = String(digest.prefix(24))
         UserDefaults.standard.set(df, forKey: "htt_kg_dfid")
         return df
@@ -1827,7 +1839,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         if ck.count >= 16 { return ck }
         if let saved = UserDefaults.standard.string(forKey: "htt_kg_mid"), saved.count >= 16 { return saved }
         let seed = "htt_kg_mid_\(UUID().uuidString)"
-        let mid = Insecure.MD5.hash(data: Data(seed.utf8)).map { String(format: "%02x", $0) }.joined()
+        let mid = kgMd5Hex(seed)
         UserDefaults.standard.set(mid, forKey: "htt_kg_mid")
         return mid
     }
@@ -1843,8 +1855,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             qParts.append("\(k)=\(enc)")
         }
         raw += "NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt"
-        let digest = Insecure.MD5.hash(data: Data(raw.utf8))
-        let sig = digest.map { String(format: "%02x", $0) }.joined()
+        let sig = kgMd5Hex(raw)
         qParts.append("signature=\(sig)")
         return URL(string: "\(base)?\(qParts.joined(separator: "&"))")
     }
@@ -1861,8 +1872,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
         raw += bodyStr
         raw += "OIlwieks28dk2k092lksi2UIkp"
-        let digest = Insecure.MD5.hash(data: Data(raw.utf8))
-        let sig = digest.map { String(format: "%02x", $0) }.joined()
+        let sig = kgMd5Hex(raw)
         qParts.append("signature=\(sig)")
         return URL(string: "\(base)?\(qParts.joined(separator: "&"))")
     }
@@ -2116,8 +2126,8 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 return
             }
             // Fallback to wwwapi.kugou.com play/getdata
-            let kgTok = self.extractKugouCookieParam("t")
-            let kgUid = self.extractKugouCookieParam("KugooID")
+            let kgTok = self?.extractKugouCookieParam("t") ?? ""
+            let kgUid = self?.extractKugouCookieParam("KugooID") ?? ""
             let vipParams = (!kgTok.isEmpty && !kgUid.isEmpty) ? "&token=\(kgTok)&userid=\(kgUid)" : ""
             let fbStr = "http://wwwapi.kugou.com/yy/index.php?r=play/getdata&hash=\(hash)&dfid=-&mid=12345678901234567890123456789012&platid=4&album_id=\(albumId)\(vipParams)"
             guard let fbUrl = URL(string: fbStr) else {

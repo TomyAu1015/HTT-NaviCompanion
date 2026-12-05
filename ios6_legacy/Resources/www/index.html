@@ -1982,6 +1982,11 @@ function setOnlineProv(p) {
   onlineSearchPage = 0;
   renderOnlineTracksList(p);
   updateMusicLoginBar();
+  if (p === 'netease' && neLoginNick && (!nePlaylists || nePlaylists.length === 0)) {
+    callNative('refreshmyplaylists');
+  } else if (p === 'kugou' && kgLoggedIn && (!kgPlaylists || kgPlaylists.length === 0)) {
+    callNative('refreshmyplaylists');
+  }
   if (p === 'yt') document.getElementById('onlineMusicQuery').placeholder = '粘贴 YT Music 歌单链接或输入歌名';
   else if (p === 'netease') document.getElementById('onlineMusicQuery').placeholder = '搜网易云歌名 / 歌手 或 歌单ID (直连)';
   else document.getElementById('onlineMusicQuery').placeholder = '搜酷狗歌名 / 歌手 (直连)';
@@ -2058,6 +2063,21 @@ function closeQRLoginPane() {
   callNative('stopqrlogin');
   document.getElementById('qrLoginPane').style.display = 'none';
   document.getElementById('musicOnlinePane').style.display = 'block';
+}
+function logoutMusicAccount() {
+  var prov = onlineProv;
+  if (prov === 'kugou') {
+    kgLoggedIn = false; kgLoginNick = ''; kgPlaylists = [];
+    localStorage.removeItem('htt_kg_logged');
+    localStorage.removeItem('htt_kg_nick');
+    localStorage.removeItem('htt_kg_pls');
+  } else {
+    neLoginNick = ''; nePlaylists = [];
+    localStorage.removeItem('htt_ne_nick');
+    localStorage.removeItem('htt_ne_pls');
+  }
+  updateMusicLoginBar();
+  callNative('logoutmusic?payload=' + encodeURIComponent(JSON.stringify({ prov: prov })));
 }
 window.onLegacyQRCode = function(prov, ok, imgSrc, msg) {
   var st = document.getElementById('qrLoginStatus');
