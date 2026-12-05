@@ -667,16 +667,26 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             return
         }
         if let ytId = song.youtubeVideoId {
-            if let cached = ytStreamCache[ytId], cached.expiresAt > Date() {
-                self.playStreamURLInBuiltinPlayer(cached.url, song: song, headers: cached.headers)
+            let localYT = FileManager.default.temporaryDirectory.appendingPathComponent("yt_\(ytId).m4a")
+            if FileManager.default.fileExists(atPath: localYT.path),
+               let attrs = try? FileManager.default.attributesOfItem(atPath: localYT.path),
+               let fsize = attrs[.size] as? Int, fsize > 32_768 {
+                var localSong = song
+                localSong.fileURL = localYT
+                self.playLocalAudioURL(localYT, song: localSong)
                 self.prefetchNextYouTubeStreams(after: song)
                 return
             }
-            self.libraryStatusMessage = "正在直连解析 YT 音频流：\(song.title)..."
+            if let cached = ytStreamCache[ytId], cached.expiresAt > Date() {
+                self.downloadAndPlayYouTubeStream(videoId: ytId, url: cached.url, headers: cached.headers, song: song)
+                self.prefetchNextYouTubeStreams(after: song)
+                return
+            }
+            self.libraryStatusMessage = "正在高速拉取 YT 音频：\(song.title)..."
             resolveYouTubeStreamURL(videoId: ytId) { [weak self] result in
                 guard let self = self, self.currentSong?.id == song.id else { return }
                 if let res = result {
-                    self.playStreamURLInBuiltinPlayer(res.url, song: song, headers: res.headers)
+                    self.downloadAndPlayYouTubeStream(videoId: ytId, url: res.url, headers: res.headers, song: song)
                     self.prefetchNextYouTubeStreams(after: song)
                 } else {
                     self.isPlaying = false
@@ -914,6 +924,58 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     
 
     // MARK: - 嵌入式本地直连（网易云 + YouTube Music 登录、搜歌、私人歌单）
+    private func playLocalAudioURL(_ url: URL, song: KOnSongItem) {
+        do {
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
+            try? AVAudioSession.sharedInstance().setActive(true)
+            audioPlayer?.stop()
+            audioPlayer = try AVAudioPlayer(contentsOf: url)
+            audioPlayer?.delegate = self
+            audioPlayer?.volume = isDucked ? duckVolume : volume
+            audioPlayer?.prepareToPlay()
+            audioPlayer?.play()
+            self.isPlaying = true
+            self.duration = (audioPlayer?.duration ?? 0) > 0 ? (audioPlayer?.duration ?? song.approxDurationSeconds) : song.approxDurationSeconds
+            self.currentTime = 0.0
+            self.progress = 0.0
+            self.libraryStatusMessage = "正在播放: \(song.title)"
+            self.beginBackgroundKeepAlive()
+            self.updateNowPlayingInfo()
+            AudioPlayerManager.shared.ensureBackgroundKeepAliveRunning()
+            startProgressTimer()
+        } catch {
+            self.libraryStatusMessage = "播放失败: \(error.localizedDescription)"
+        }
+    }
+
+    private func downloadAndPlayYouTubeStream(videoId: String, url: URL, headers: [String: String], song: KOnSongItem) {
+        if url.absoluteString.contains(".m3u8") {
+            self.playStreamURLInBuiltinPlayer(url, song: song, headers: headers)
+            return
+        }
+        var req = URLRequest(url: url, timeoutInterval: 15)
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        URLSession.shared.downloadTask(with: req) { [weak self] tmpLoc, resp, _ in
+            guard let self = self else { return }
+            let cl = resp?.expectedContentLength ?? 0
+            if let tmpLoc = tmpLoc, cl <= 18_000_000 {
+                let dest = FileManager.default.temporaryDirectory.appendingPathComponent("yt_\(videoId).m4a")
+                try? FileManager.default.removeItem(at: dest)
+                if (try? FileManager.default.moveItem(at: tmpLoc, to: dest)) != nil {
+                    DispatchQueue.main.async {
+                        guard self.currentSong?.id == song.id else { return }
+                        self.playLocalAudioURL(dest, song: song)
+                    }
+                    return
+                }
+            }
+            DispatchQueue.main.async {
+                guard self.currentSong?.id == song.id else { return }
+                self.playStreamURLInBuiltinPlayer(url, song: song, headers: headers)
+            }
+        }.resume()
+    }
+
     private func playStreamURLInBuiltinPlayer(_ url: URL, song: KOnSongItem, headers: [String: String]? = nil) {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
         try? AVAudioSession.sharedInstance().setActive(true)
@@ -1499,12 +1561,11 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 }
                 let tracks = self.extractYouTubeTracks(from: root)
                 if !tracks.isEmpty {
+                    DispatchQueue.main.async {
+                        self.applyYouTubeTracks(tracks, isPlaylist: listId != nil)
+                    }
                     if tracks.count < 50, let nextTok = extractContinuation(root) {
                         fetchContinuation(token: nextTok, accumulated: tracks, pagesLeft: 2)
-                    } else {
-                        DispatchQueue.main.async {
-                            self.applyYouTubeTracks(tracks, isPlaylist: listId != nil)
-                        }
                     }
                     return
                 }
@@ -1599,9 +1660,20 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         guard let idx = ytList.firstIndex(of: song) else { return }
         for offset in 1...2 {
             let nextIdx = (idx + offset) % ytList.count
-            if let vid = ytList[nextIdx].youtubeVideoId,
-               ytStreamCache[vid] == nil || (ytStreamCache[vid]?.expiresAt ?? .distantPast) <= Date() {
-                resolveYouTubeStreamURL(videoId: vid) { _ in }
+            if let vid = ytList[nextIdx].youtubeVideoId {
+                let dest = FileManager.default.temporaryDirectory.appendingPathComponent("yt_\(vid).m4a")
+                if FileManager.default.fileExists(atPath: dest.path) { continue }
+                resolveYouTubeStreamURL(videoId: vid) { result in
+                    guard offset == 1, let res = result, !res.url.absoluteString.contains(".m3u8") else { return }
+                    var req = URLRequest(url: res.url, timeoutInterval: 15)
+                    for (k, v) in res.headers { req.setValue(v, forHTTPHeaderField: k) }
+                    URLSession.shared.downloadTask(with: req) { tmpLoc, resp, _ in
+                        if let tmpLoc = tmpLoc, (resp?.expectedContentLength ?? 0) <= 18_000_000 {
+                            try? FileManager.default.removeItem(at: dest)
+                            try? FileManager.default.moveItem(at: tmpLoc, to: dest)
+                        }
+                    }.resume()
+                }
             }
         }
     }
@@ -1732,57 +1804,74 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         isFetchingOnline = true
         libraryStatusMessage = "正在搜索酷狗音乐：\(keyword)..."
         let enc = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? keyword
-        guard let url = URL(string: "http://mobilesearch.kugou.com/api/v3/search/song?format=json&keyword=\(enc)&page=1&pagesize=50&showtype=1") else {
-            isFetchingOnline = false
-            return
-        }
-        var req = URLRequest(url: url, timeoutInterval: 12)
-        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148", forHTTPHeaderField: "User-Agent")
-        URLSession.shared.dataTask(with: req) { [weak self] data, _, err in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.isFetchingOnline = false
-                guard let data = data,
-                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let dataObj = root["data"] as? [String: Any],
-                      let info = dataObj["info"] as? [[String: Any]] else {
-                    self.libraryStatusMessage = "⚠️ 酷狗搜索失败：\(err?.localizedDescription ?? "请重试")"
-                    return
+        let endpoints = [
+            "http://mobilesearch.kugou.com/api/v3/search/song?format=json&keyword=\(enc)&page=1&pagesize=50&showtype=1",
+            "http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword=\(enc)&page=1&pagesize=50&showtype=1",
+            "http://songsearch.kugou.com/song_search_v2?keyword=\(enc)&page=1&pagesize=50&platform=WebFilter"
+        ]
+
+        func tryEndpoint(_ idx: Int, lastErr: String) {
+            guard idx < endpoints.count, let url = URL(string: endpoints[idx]) else {
+                DispatchQueue.main.async {
+                    self.isFetchingOnline = false
+                    self.libraryStatusMessage = "⚠️ 酷狗搜索失败：\(lastErr)"
                 }
-                self.playlist.removeAll { $0.category == .kugou }
-                var added = 0
-                for item in info.prefix(60) {
-                    let hash = (item["hash"] as? String) ?? (item["320hash"] as? String) ?? ""
-                    guard !hash.isEmpty else { continue }
-                    let name = item["songname"] as? String ?? "Unknown"
-                    let singer = item["singername"] as? String ?? "酷狗音乐"
-                    let albumName = item["album_name"] as? String ?? "酷狗搜索"
-                    let albumId = item["album_id"] as? String ?? ((item["album_id"] as? Int).map { String($0) } ?? "")
-                    let durSec = Double((item["duration"] as? Int) ?? 210)
-                    let mm = Int(durSec) / 60, ss = Int(durSec) % 60
-                    var song = KOnSongItem(
-                        trackNumber: added + 1,
-                        title: name,
-                        titleRomaji: name,
-                        artist: singer,
-                        album: albumName.isEmpty ? "酷狗搜索" : albumName,
-                        category: .kugou,
-                        vocalistChar: "酷狗",
-                        durationFormatted: String(format: "%02d:%02d", mm, ss),
-                        approxDurationSeconds: max(10, durSec),
-                        fileURL: nil,
-                        isCustomImport: false,
-                        encryptedDataBlock: nil
-                    )
-                    song.kugouHash = hash
-                    song.kugouAlbumId = albumId
-                    self.playlist.append(song)
-                    added += 1
-                }
-                if added > 0 { self.saveCachedTracks(for: .kugou) }
-                self.libraryStatusMessage = added > 0 ? "✅ 酷狗音乐加载了 \(added) 首歌曲，点击即播" : "⚠️ 酷狗未找到相关歌曲"
+                return
             }
-        }.resume()
+            var req = URLRequest(url: url, timeoutInterval: 10)
+            req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148", forHTTPHeaderField: "User-Agent")
+            URLSession.shared.dataTask(with: req) { [weak self] data, _, err in
+                guard let self = self else { return }
+                if let data = data,
+                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let dataObj = root["data"] as? [String: Any] {
+                    let info = (dataObj["info"] as? [[String: Any]]) ?? (dataObj["lists"] as? [[String: Any]]) ?? []
+                    if !info.isEmpty {
+                        DispatchQueue.main.async {
+                            self.isFetchingOnline = false
+                            self.playlist.removeAll { $0.category == .kugou }
+                            var added = 0
+                            for item in info.prefix(60) {
+                                let hash = (item["hash"] as? String) ?? (item["FileHash"] as? String) ?? (item["320hash"] as? String) ?? ""
+                                guard !hash.isEmpty else { continue }
+                                let rawName = (item["songname"] as? String) ?? (item["SongName"] as? String) ?? "Unknown"
+                                let name = rawName.replacingOccurrences(of: "<em>", with: "").replacingOccurrences(of: "</em>", with: "")
+                                let rawSinger = (item["singername"] as? String) ?? (item["SingerName"] as? String) ?? "酷狗音乐"
+                                let singer = rawSinger.replacingOccurrences(of: "<em>", with: "").replacingOccurrences(of: "</em>", with: "")
+                                let albumName = (item["album_name"] as? String) ?? (item["AlbumName"] as? String) ?? "酷狗搜索"
+                                let albumId = (item["album_id"] as? String) ?? (item["AlbumID"] as? String) ?? ((item["album_id"] as? Int).map { String($0) } ?? "")
+                                let durSec = Double((item["duration"] as? Int) ?? (item["Duration"] as? Int) ?? 210)
+                                let mm = Int(durSec) / 60, ss = Int(durSec) % 60
+                                var song = KOnSongItem(
+                                    trackNumber: added + 1,
+                                    title: name,
+                                    titleRomaji: name,
+                                    artist: singer,
+                                    album: albumName.isEmpty ? "酷狗搜索" : albumName,
+                                    category: .kugou,
+                                    vocalistChar: "酷狗",
+                                    durationFormatted: String(format: "%02d:%02d", mm, ss),
+                                    approxDurationSeconds: max(10, durSec),
+                                    fileURL: nil,
+                                    isCustomImport: false,
+                                    encryptedDataBlock: nil
+                                )
+                                song.kugouHash = hash
+                                song.kugouAlbumId = albumId
+                                self.playlist.append(song)
+                                added += 1
+                            }
+                            if added > 0 { self.saveCachedTracks(for: .kugou) }
+                            self.libraryStatusMessage = added > 0 ? "✅ 酷狗音乐加载了 \(added) 首歌曲，点击即播" : "⚠️ 酷狗未找到相关歌曲"
+                        }
+                        return
+                    }
+                }
+                tryEndpoint(idx + 1, lastErr: err?.localizedDescription ?? "请重试")
+            }.resume()
+        }
+
+        tryEndpoint(0, lastErr: "请重试")
     }
 
     private func playKugouTrack(hash: String, albumId: String, song: KOnSongItem) {
@@ -3032,7 +3121,8 @@ struct KOnKugouWebView: UIViewRepresentable {
         cfg.websiteDataStore = .default()
         let wv = WKWebView(frame: .zero, configuration: cfg)
         wv.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
-        if let u = URL(string: "https://m.kugou.com/vip/v2/vippage.html") {
+        wv.navigationDelegate = context.coordinator
+        if let u = URL(string: "https://m.kugou.com/") {
             wv.load(URLRequest(url: u))
         }
         return wv
@@ -3046,8 +3136,15 @@ struct KOnKugouWebView: UIViewRepresentable {
             }
         }
     }
-    class Coordinator: NSObject {
+    class Coordinator: NSObject, WKNavigationDelegate {
         let onSynced: (String) -> Void
+        var clickedLogin = false
         init(onSynced: @escaping (String) -> Void) { self.onSynced = onSynced }
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard !clickedLogin else { return }
+            clickedLogin = true
+            let js = "setTimeout(function(){var els=document.querySelectorAll('a,button,span,div');for(var i=0;i<els.length;i++){var t=(els[i].innerText||'').trim();if(t==='登录'||t==='立即登录'){els[i].click();break;}}},600);"
+            webView.evaluateJavaScript(js, completionHandler: nil)
+        }
     }
 }
