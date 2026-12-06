@@ -6772,7 +6772,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
                 guard let self = self else { return }
                 let fallbackDest = self.destinationCoord ?? self.userCoordinate
                 var boardCoord = resolved ?? self.transitBoardingStationCoord ?? fallbackDest
-                if self.metersBetween(self.userCoordinate, boardCoord) < 12.0 && self.metersBetween(self.userCoordinate, fallbackDest) > 120.0 {
+                if self.metersBetween(self.userCoordinate, boardCoord) < 12 && self.metersBetween(self.userCoordinate, fallbackDest) > 120 {
                     boardCoord = fallbackDest
                 }
                 self.transitBoardingStationCoord = boardCoord
