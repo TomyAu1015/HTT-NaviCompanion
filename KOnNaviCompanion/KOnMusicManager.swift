@@ -1897,7 +1897,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private var lastPreResolvedSongId: UUID? = nil
     func preResolveNextTrackIfNeeded() {
-        let list = filteredPlaylist
+        let list = playlist
         guard list.count > 1, let cur = currentSong,
               let idx = list.firstIndex(where: { $0.id == cur.id }) else { return }
         let nextSong = list[(idx + 1) % list.count]

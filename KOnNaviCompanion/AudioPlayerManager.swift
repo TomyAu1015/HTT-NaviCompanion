@@ -1036,6 +1036,9 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
     @Published var transitAlightStationName: String = ""
     @Published var transitActiveLineName: String = ""
     @Published var transitPassStationsList: [String] = []
+    @Published var transitFinalDestinationName: String = ""
+    @Published var transitActiveLegIndex: Int = 0
+    private var transitAlightReminderSpoken: Bool = false
     @Published var unlockedBirthdayId: Int = 1112
     @Published var mascotOffsetX: CGFloat = 0.0
     @Published var mascotOffsetY: CGFloat = 0.0
@@ -6679,6 +6682,9 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
     
     func startFinalTransitWalkingLeg() {
         guard let destCoord = destinationCoord else { return }
+        if !self.transitFinalDestinationName.isEmpty {
+            self.destinationName = self.transitFinalDestinationName
+        }
         self.transitPhase = .walkingToDestination
         
         let walkReq = MKDirections.Request()
@@ -6739,23 +6745,36 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         isNavigatingFocused = true
         isMapEnlarged = true
         
-        if let firstTransit = plan.steps.first(where: { $0.kind != .walk }) {
+        let transitLegs = plan.steps.filter { $0.kind != .walk }
+        if !self.destinationName.isEmpty {
+            self.transitFinalDestinationName = self.destinationName
+        }
+        if let firstTransit = transitLegs.first {
             self.activeDirectionsRequest?.cancel()
             self.customTransitPolyline = nil
             self.transitSegmentPolylines = []
             self.candidateRoutes = []
             self.activeRoute = nil
+            self.transitActiveLegIndex = 0
+            self.transitAlightReminderSpoken = false
             self.transitActiveLineName = firstTransit.lineName
             self.transitBoardingStationName = firstTransit.fromStation
             self.transitAlightStationName = firstTransit.toStation
             self.transitPassStationsList = firstTransit.passStations
             self.transitCurrentStationIndex = 0
-            self.destinationName = firstTransit.fromStation
             
             self.transitPhase = .walkingToStation
+            let destRef = self.destinationCoord ?? self.userCoordinate
+            self.resolveTransitStationCoordinate(stationName: firstTransit.toStation, near: destRef) { [weak self] resolvedAlight in
+                if let ac = resolvedAlight { self?.transitAlightStationCoord = ac }
+            }
             self.resolveTransitStationCoordinate(stationName: firstTransit.fromStation, near: self.userCoordinate) { [weak self] resolved in
                 guard let self = self else { return }
-                let boardCoord = resolved ?? self.transitBoardingStationCoord ?? self.userCoordinate
+                let fallbackDest = self.destinationCoord ?? self.userCoordinate
+                var boardCoord = resolved ?? self.transitBoardingStationCoord ?? fallbackDest
+                if self.metersBetween(self.userCoordinate, boardCoord) < 12.0 && self.metersBetween(self.userCoordinate, fallbackDest) > 120.0 {
+                    boardCoord = fallbackDest
+                }
                 self.transitBoardingStationCoord = boardCoord
 
                 let legReq = MKDirections.Request()
@@ -9589,18 +9608,26 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             self.updateUpcomingServiceAreaAndToll(traveledMeters: traveledM)
         }
         
-        // 1. TRANSIT MULTI-PHASE STATE MACHINE (GaoDe 1:1 Lifecycle!)
+        // 1. TRANSIT MULTI-PHASE STATE MACHINE (Fixed station distance & multi-transfer walking!)
         if self.travelMode == .transit {
             if self.transitPhase == .walkingToStation {
-                // Reached boarding station: Auto-transition to In-Vehicle Mode!
-                if dist <= 45.0 {
+                let distToBoard: Double = {
+                    if let bc = self.transitBoardingStationCoord {
+                        return Double(self.metersBetween(self.userCoordinate, bc))
+                    }
+                    return (currentStepIndex == steps.count - 1) ? dist : 9999.0
+                }()
+                // Only transition to In-Vehicle when genuinely within 45m of the real boarding/transfer station!
+                if distToBoard <= 45.0 {
                     self.transitPhase = .inTransitVehicle
+                    self.transitAlightReminderSpoken = false
                     self.customTransitPolyline = nil
                     self.currentStepIndex = 0
-                    if let dest = self.destinationCoord, let boardCoord = self.transitBoardingStationCoord {
+                    let targetAlight = self.transitAlightStationCoord ?? self.destinationCoord
+                    if let alightDest = targetAlight, let boardCoord = self.transitBoardingStationCoord {
                         let busReq = MKDirections.Request()
                         busReq.source = MKMapItem(placemark: MKPlacemark(coordinate: boardCoord))
-                        busReq.destination = MKMapItem(placemark: MKPlacemark(coordinate: dest))
+                        busReq.destination = MKMapItem(placemark: MKPlacemark(coordinate: alightDest))
                         busReq.transportType = .automobile
                         MKDirections(request: busReq).calculate { [weak self] resp, _ in
                             DispatchQueue.main.async {
@@ -9620,6 +9647,54 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
                     let boardMsg = "🎉 已到达 [\(self.transitBoardingStationName)]！请上车乘坐 [\(line)]！"
                     self.playVoice(id: self.activeBaseId() + 39, customQuote: boardMsg, clearQueue: true)
                     return
+                }
+            } else if self.transitPhase == .inTransitVehicle {
+                if let alightCoord = self.transitAlightStationCoord {
+                    let distToAlight = Double(self.metersBetween(self.userCoordinate, alightCoord))
+                    if distToAlight <= 500.0 && distToAlight > 120.0 && !self.transitAlightReminderSpoken {
+                        self.transitAlightReminderSpoken = true
+                        let remMsg = "🔔 即将到达 [\(self.transitAlightStationName)]，请提前做好下车准备哦♪"
+                        self.playVoice(id: self.activeBaseId() + 39, customQuote: remMsg, clearQueue: false)
+                    } else if distToAlight <= 120.0 {
+                        // Check if there is a next transfer leg in the selected transit plan!
+                        let nextLegIdx = self.transitActiveLegIndex + 1
+                        let planLegs: [TransitStepItem] = (self.selectedTransitPlanIndex < self.transitPlans.count)
+                            ? self.transitPlans[self.selectedTransitPlanIndex].steps.filter { $0.kind != .walk }
+                            : []
+                        if nextLegIdx < planLegs.count {
+                            let nextLeg = planLegs[nextLegIdx]
+                            self.transitActiveLegIndex = nextLegIdx
+                            self.transitActiveLineName = nextLeg.lineName
+                            self.transitBoardingStationName = nextLeg.fromStation
+                            self.transitAlightStationName = nextLeg.toStation
+                            self.transitPassStationsList = nextLeg.passStations
+                            self.transitPhase = .walkingToStation
+                            self.transitAlightReminderSpoken = false
+                            let transferMsg = "🔄 已到换乘站！现在步行前往 [\(nextLeg.fromStation)] 换乘 [\(nextLeg.lineName)]！"
+                            self.playVoice(id: self.activeBaseId() + 39, customQuote: transferMsg, clearQueue: true)
+                            self.resolveTransitStationCoordinate(stationName: nextLeg.fromStation, near: self.userCoordinate) { [weak self] tc in
+                                guard let self = self, let target = tc else { return }
+                                self.transitBoardingStationCoord = target
+                                let wReq = MKDirections.Request()
+                                wReq.source = MKMapItem(placemark: MKPlacemark(coordinate: self.userCoordinate))
+                                wReq.destination = MKMapItem(placemark: MKPlacemark(coordinate: target))
+                                wReq.transportType = .walking
+                                MKDirections(request: wReq).calculate { [weak self] wResp, _ in
+                                    DispatchQueue.main.async {
+                                        if let wr = wResp?.routes.first {
+                                            wr.polyline.title = "WALKING_BLUE"
+                                            self?.activeRoute = wr
+                                            self?.currentStepIndex = 0
+                                            self?.currentStepInstruction = "步行换乘至 \(nextLeg.fromStation)"
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            self.startFinalTransitWalkingLeg()
+                        }
+                        return
+                    }
                 }
             } else if self.transitPhase == .walkingToDestination {
                 // Reached final destination on foot after transit!

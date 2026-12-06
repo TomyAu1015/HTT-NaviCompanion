@@ -404,9 +404,7 @@ struct KOnSelfCheckSheetView: View {
                             UserDefaults.standard.set(true, forKey: "htt_first_check_done")
                             presentationMode.wrappedValue.dismiss()
                             if !musicReady {
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                                    musicManager.showMusicLibrarySheet = true
-                                }
+                                KOnDiagnostics.shared.log("SelfCheck", "User navigated to login music library")
                             }
                         }
                     )

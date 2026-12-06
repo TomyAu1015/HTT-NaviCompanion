@@ -762,11 +762,13 @@ object MapAndRouteEngine {
             allPts.addAll(w2Pts.drop(1))
 
             val transitTitle = if (trDist > 6000.0) "乘坐地铁/快线" else "乘坐公交/地铁"
-            val steps = listOf(
-                RouteStepInfo("${if (firstLegUseBike) "骑车" else "步行"} ${w1Dist.toInt()}米 前往 ${boardStation.name}", w1Dist, boardStation.coord),
-                RouteStepInfo("$transitTitle (${String.format("%.1f", trDist / 1000.0)}公里) 前往 ${alightStation.name}", trDist, alightStation.coord),
-                RouteStepInfo("在 ${alightStation.name} 下车，步行 ${w2Dist.toInt()}米 到达终点", w2Dist, destWgs)
-            )
+            val walk1Steps = KOnWalkTurnStepBuilder.buildWalkingSteps(w1Pts, boardStation.name, firstLegUseBike)
+            val walk2Steps = KOnWalkTurnStepBuilder.buildWalkingSteps(w2Pts, "终点", false)
+            val steps = buildList {
+                addAll(walk1Steps)
+                add(RouteStepInfo("🎉 已到 ${boardStation.name}！$transitTitle (${String.format("%.1f", trDist / 1000.0)}公里) 前往 ${alightStation.name}", trDist, alightStation.coord))
+                addAll(walk2Steps)
+            }
             val segs = listOf(
                 RouteSegment(w1Pts, if (firstLegUseBike) "BIKE" else "WALK"),
                 RouteSegment(trPts, "TRANSIT"),
