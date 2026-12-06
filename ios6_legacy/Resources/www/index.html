@@ -2073,6 +2073,20 @@ window.onLegacyMusicStatus = function(msg) {
   var st = document.getElementById('musicLoginStatus');
   if (st && msg) st.innerHTML = '<span style="color:#ffe291;">' + msg + '</span>';
 };
+function parseLrcLines(raw) {
+  var out = [];
+  if (!raw) return out;
+  var lines = String(raw).split(/\r?\n/);
+  for (var i = 0; i < lines.length; i++) {
+    var m = lines[i].match(/^\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\](.*)$/);
+    if (m) {
+      var t = parseInt(m[1], 10) * 60 + parseInt(m[2], 10) + (m[3] ? parseInt(m[3], 10) / Math.pow(10, m[3].length) : 0);
+      var txt = (m[4] || '').replace(/^\s+|\s+$/g, '');
+      if (txt) out.push({ t: t, text: txt });
+    }
+  }
+  return out;
+}
 function closeQRLoginPane() {
   callNative('stopqrlogin');
   document.getElementById('qrLoginPane').style.display = 'none';

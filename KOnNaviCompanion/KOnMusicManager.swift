@@ -168,6 +168,8 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             self.currentSong = first
             self.duration = first.approxDurationSeconds
         }
+        KOnLocalBackupManager.migrateIfNeeded()
+        AudioSessionCoordinator.shared.ensurePlaybackSession()
         setupAudioSession()
         setupAudioInterruptionAndRouteObservers()
         setupRemoteCommandCenter()

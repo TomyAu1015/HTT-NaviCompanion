@@ -41,6 +41,27 @@
 @property (nonatomic, copy) NSString *qrActiveProv;
 @end
 
+@interface HTTWeakTimerTarget : NSObject
+@property (nonatomic, assign) id target;
+@property (nonatomic, assign) SEL selector;
+@end
+@implementation HTTWeakTimerTarget
+- (void)fire:(NSTimer *)timer {
+    if (self.target && [self.target respondsToSelector:self.selector]) {
+        [self.target performSelector:self.selector withObject:timer];
+    } else {
+        [timer invalidate];
+    }
+}
+@end
+
+static NSTimer *HTTWeakScheduledTimer(NSTimeInterval ti, id target, SEL sel, BOOL rep) {
+    HTTWeakTimerTarget *p = [[[HTTWeakTimerTarget alloc] init] autorelease];
+    p.target = target;
+    p.selector = sel;
+    return [NSTimer scheduledTimerWithTimeInterval:ti target:p selector:@selector(fire:) userInfo:nil repeats:rep];
+}
+
 @implementation ViewController
 
 - (void)dealloc {
@@ -1894,7 +1915,7 @@ static NSMutableArray *s_diagLogs = nil;
         self.qrActiveKey = unikey;
         NSString *qrContent = [NSString stringWithFormat:@"https://music.163.com/login?codekey=%@", unikey];
         [self renderQRImageForText:qrContent prov:@"netease" statusMsg:@"请使用另一台手机的【网易云音乐 App】扫码确认"];
-        self.qrPollTimer = [NSTimer scheduledTimerWithTimeInterval:2.2 target:self selector:@selector(pollQRStatus) userInfo:nil repeats:YES];
+        self.qrPollTimer = HTTWeakScheduledTimer(2.2, self, @selector(pollQRStatus), YES);
     }];
 }
 
@@ -1932,7 +1953,7 @@ static NSMutableArray *s_diagLogs = nil;
             NSString *qrUrl = [NSString stringWithFormat:@"https://h5.kugou.com/apps/loginQRCode/html/index.html?qrcode=%@", qkey];
             [self renderQRImageForText:qrUrl prov:@"kugou" statusMsg:@"请使用手机【酷狗音乐 App】扫一扫确认"];
         }
-        self.qrPollTimer = [NSTimer scheduledTimerWithTimeInterval:2.2 target:self selector:@selector(pollQRStatus) userInfo:nil repeats:YES];
+        self.qrPollTimer = HTTWeakScheduledTimer(2.2, self, @selector(pollQRStatus), YES);
     };
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:httpUrl] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:8.0];
     [req setValue:@"Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X)" forHTTPHeaderField:@"User-Agent"];
@@ -2310,6 +2331,18 @@ static NSMutableArray *s_diagLogs = nil;
         } else if ([host isEqualToString:@"lansync"]) {
             NSDictionary *p = [self parseJSONPayloadFromQuery:query];
             if (p) [self performLanSyncHost:([p objectForKey:@"host"] ?: @"") pin:([p objectForKey:@"pin"] ?: @"")];
+        } else if ([host isEqualToString:@"exportbackup"]) {
+            NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+            NSMutableDictionary *prefs = [NSMutableDictionary dictionary];
+            for (NSString *k in @[@"htt_ne_nick", @"htt_ne_uid", @"htt_kg_nick"]) {
+                id v = [ud objectForKey:k];
+                if (v) [prefs setObject:v forKey:k];
+            }
+            NSDictionary *bak = @{@"schemaVersion": @2, @"prefs": prefs};
+            NSData *bd = [NSJSONSerialization dataWithJSONObject:bak options:0 error:nil];
+            NSString *bStr = bd ? [[[NSString alloc] initWithData:bd encoding:NSUTF8StringEncoding] autorelease] : @"{}";
+            [[UIPasteboard generalPasteboard] setString:bStr];
+            [self evalJS:@"if(window.onLegacyMusicStatus){window.onLegacyMusicStatus('✅ 已复制 .httbackup 配置备份到剪贴板');}"];
         } else if ([host isEqualToString:@"exportdiag"]) {
             NSString *joined = s_diagLogs ? [s_diagLogs componentsJoinedByString:@"\n"] : @"暂无异常日志";
             [[UIPasteboard generalPasteboard] setString:[NSString stringWithFormat:@"=== HTT iOS6-9 诊断日志 ===\n%@", joined]];
@@ -2365,6 +2398,12 @@ static NSMutableArray *s_diagLogs = nil;
         return NO;
     }
     return YES;
+}
+
+- (void)didReceiveMemoryWarning {
+    [super didReceiveMemoryWarning];
+    [[NSURLCache sharedURLCache] removeAllCachedResponses];
+    [self logDiag:@"Memory" msg:@"Purged NSURLCache on memory warning"];
 }
 
 @end

@@ -117,3 +117,105 @@ object KOnAudioDiskCache {
         }
     }
 }
+
+
+// 5. 引用计数音频焦点/避让锁
+object AudioFocusCoordinator {
+    private val activeDuckReasons = mutableSetOf<String>()
+    private val lock = Any()
+
+    fun acquireDuck(reason: String): Boolean {
+        synchronized(lock) {
+            activeDuckReasons.add(reason)
+            return activeDuckReasons.isNotEmpty()
+        }
+    }
+
+    fun releaseDuck(reason: String): Boolean {
+        synchronized(lock) {
+            activeDuckReasons.remove(reason)
+            return activeDuckReasons.isNotEmpty()
+        }
+    }
+}
+
+// 6. 本地音频 ID3 元数据提取器
+data class KOnLocalAudioMeta(val title: String?, val artist: String?, val album: String?)
+
+object KOnLocalAudioIndexer {
+    fun extractMetadata(filePath: String): KOnLocalAudioMeta {
+        val mmr = android.media.MediaMetadataRetriever()
+        return try {
+            mmr.setDataSource(filePath)
+            val t = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_TITLE)?.trim()?.takeIf { it.isNotEmpty() }
+            val a = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST)?.trim()?.takeIf { it.isNotEmpty() }
+            val al = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ALBUM)?.trim()?.takeIf { it.isNotEmpty() }
+            KOnLocalAudioMeta(t, a, al)
+        } catch (_: Exception) {
+            KOnLocalAudioMeta(null, null, null)
+        } finally {
+            runCatching { mmr.release() }
+        }
+    }
+}
+
+// 7. 端侧统一双语歌词解析器
+data class KOnLyricLine(val timeMs: Long, val text: String, val translation: String? = null)
+
+object KOnLyricParser {
+    private val timeRx = Regex("\\[(\\d{1,2}):(\\d{2})(?:\\.(\\d{1,3}))?\\]")
+
+    fun parse(lrc: String, translatedLrc: String? = null): List<KOnLyricLine> {
+        val primary = parseRaw(lrc)
+        if (translatedLrc.isNullOrBlank()) {
+            return primary.map { KOnLyricLine(it.first, it.second, null) }
+        }
+        val trans = parseRaw(translatedLrc)
+        return primary.map { (t, txt) ->
+            val match = trans.firstOrNull { kotlin.math.abs(it.first - t) < 600L }?.second
+            KOnLyricLine(t, txt, match)
+        }
+    }
+
+    private fun parseRaw(raw: String): List<Pair<Long, String>> {
+        val list = mutableListOf<Pair<Long, String>>()
+        for (line in raw.lines()) {
+            val matches = timeRx.findAll(line).toList()
+            if (matches.isEmpty()) continue
+            val txt = line.substring(matches.last().range.last + 1).trim()
+            if (txt.isEmpty()) continue
+            for (m in matches) {
+                val min = m.groupValues[1].toLongOrNull() ?: 0L
+                val sec = m.groupValues[2].toLongOrNull() ?: 0L
+                val fracStr = m.groupValues[3]
+                val ms = when (fracStr.length) {
+                    1 -> (fracStr.toLongOrNull() ?: 0L) * 100L
+                    2 -> (fracStr.toLongOrNull() ?: 0L) * 10L
+                    3 -> fracStr.toLongOrNull() ?: 0L
+                    else -> 0L
+                }
+                list.add((min * 60_000L + sec * 1_000L + ms) to txt)
+            }
+        }
+        return list.sortedBy { it.first }
+    }
+}
+
+// 8. 版本化 .httbackup 本地备份管理器
+object KOnLocalBackupManager {
+    const val CURRENT_SCHEMA_VERSION = 2
+
+    fun exportBackupJson(context: Context): String {
+        val auth = context.getSharedPreferences("htt_music_auth", Context.MODE_PRIVATE)
+        val root = org.json.JSONObject()
+        root.put("schemaVersion", CURRENT_SCHEMA_VERSION)
+        root.put("exportedAt", System.currentTimeMillis())
+        val prefs = org.json.JSONObject()
+        for (k in listOf("ne_nick", "ne_uid")) {
+            val v = auth.getString(k, "")
+            if (!v.isNullOrEmpty()) prefs.put(k, v)
+        }
+        root.put("prefs", prefs)
+        return root.toString(2)
+    }
+}

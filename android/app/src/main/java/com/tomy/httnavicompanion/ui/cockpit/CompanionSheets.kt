@@ -2,6 +2,7 @@ package com.tomy.httnavicompanion.ui.cockpit
 
 import com.tomy.httnavicompanion.data.KOnAudioDiskCache
 import com.tomy.httnavicompanion.data.KOnDiagnostics
+import com.tomy.httnavicompanion.data.KOnLocalBackupManager
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -1099,6 +1100,21 @@ fun AboutAndFeedbackContent(manager: AudioPlayerManager) {
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("导出脱敏诊断日志（自动抹除 Cookie/Token）", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+                Button(
+                    onClick = {
+                        val bak = KOnLocalBackupManager.exportBackupJson(context)
+                        val share = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, bak)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(Intent.createChooser(share, "导出 .httbackup 本地备份").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF196F6B), contentColor = Color.White),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("导出 .httbackup 本地配置与歌单备份", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }

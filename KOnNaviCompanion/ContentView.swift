@@ -8368,6 +8368,22 @@ struct AboutAndFeedbackContentView: View {
                             .foregroundColor(lanSync.isRunning ? .orange : .purple)
                             .cornerRadius(9)
                         }
+                        Button(action: {
+                            let backup = KOnLocalBackupManager.exportBackupJSON()
+                            let av = UIActivityViewController(activityItems: [backup], applicationActivities: nil)
+                            if let ws = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+                               let root = ws.windows.first?.rootViewController {
+                                root.present(av, animated: true)
+                            }
+                        }) {
+                            Label("导出 .httbackup 本地配置与手账备份", systemImage: "square.and.arrow.up")
+                                .font(.system(size: 11, weight: .bold))
+                                .padding(.horizontal, 10).padding(.vertical, 8)
+                                .frame(maxWidth: .infinity)
+                                .background(Color.teal.opacity(0.16))
+                                .foregroundColor(.teal)
+                                .cornerRadius(9)
+                        }
                         Text("本地音频缓存：\(KOnAudioDiskCache.shared.cacheStatsText())")
                             .font(.system(size: 10))
                             .foregroundColor(.secondary)
