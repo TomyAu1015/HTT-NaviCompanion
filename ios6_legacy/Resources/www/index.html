@@ -845,6 +845,7 @@ body {
         <div style="display:table;width:100%;background:rgba(255,255,255,0.06);border-radius:8px;padding:5px 7px;">
           <div id="musicLoginStatus" style="display:table-cell;font-size:10px;color:#d6ccb8;vertical-align:middle;">未登录账号</div>
           <div style="display:table-cell;text-align:right;vertical-align:middle;white-space:nowrap;">
+            <span class="act-btn gold" style="font-size:10px;padding:4px 6px;margin-right:3px;" onclick="playTap();promptLanSync()">主力机同步</span>
             <span class="act-btn blue" id="btnMusicLogin" style="font-size:10px;padding:4px 8px;" onclick="playTap();openMusicLogin()">登录</span>
             <span class="act-btn gray" id="btnMusicLogout" style="display:none;font-size:10px;padding:4px 7px;margin-left:3px;" onclick="playTap();logoutMusicAccount()">退出</span>
           </div>
@@ -2059,6 +2060,19 @@ function refreshQRCode() {
   document.getElementById('qrLoginStatus').innerHTML = '正在刷新二维码...';
   callNative('startqrlogin?payload=' + encodeURIComponent(JSON.stringify({ prov: onlineProv })));
 }
+function promptLanSync() {
+  var h = prompt('请输入主力机局域网同步地址 (如 192.168.1.10:18923):', localStorage.getItem('htt_lan_host') || '');
+  if (!h) return;
+  var p = prompt('请输入主力机显示的 4 位 PIN 码:', '');
+  if (!p) return;
+  localStorage.setItem('htt_lan_host', h);
+  document.getElementById('musicLoginStatus').innerHTML = '<span style="color:#ffe291;">正在连接主力机同步...</span>';
+  callNative('lansync?payload=' + encodeURIComponent(JSON.stringify({ host: h, pin: p })));
+}
+window.onLegacyMusicStatus = function(msg) {
+  var st = document.getElementById('musicLoginStatus');
+  if (st && msg) st.innerHTML = '<span style="color:#ffe291;">' + msg + '</span>';
+};
 function closeQRLoginPane() {
   callNative('stopqrlogin');
   document.getElementById('qrLoginPane').style.display = 'none';

@@ -330,7 +330,17 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
         activeModelFileName = UserDefaults.standard.string(forKey: activeModelKey) ?? ""
         let savedProv = CloudAIProvider(rawValue: UserDefaults.standard.string(forKey: "htt_cloud_provider") ?? "local") ?? .local
         cloudProvider = savedProv
-        cloudApiKey = UserDefaults.standard.string(forKey: "htt_cloud_api_key") ?? ""
+        let kcKey = KOnKeychainStore.load(key: "htt_cloud_api_key") ?? ""
+        if !kcKey.isEmpty {
+            cloudApiKey = kcKey
+        } else {
+            let legacy = UserDefaults.standard.string(forKey: "htt_cloud_api_key") ?? ""
+            cloudApiKey = legacy
+            if !legacy.isEmpty {
+                KOnKeychainStore.save(key: "htt_cloud_api_key", value: legacy)
+                UserDefaults.standard.removeObject(forKey: "htt_cloud_api_key")
+            }
+        }
         let savedUrl = UserDefaults.standard.string(forKey: "htt_cloud_base_url") ?? ""
         cloudBaseUrl = savedUrl.isEmpty ? savedProv.defaultBaseUrl : savedUrl
         let savedModel = UserDefaults.standard.string(forKey: "htt_cloud_model_name") ?? ""
@@ -869,7 +879,8 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
             UserDefaults.standard.set(cleanUrl, forKey: "htt_cloud_base_url_\(finalProv.rawValue)")
             UserDefaults.standard.set(cleanModel, forKey: "htt_cloud_model_name_\(finalProv.rawValue)")
         }
-        UserDefaults.standard.set(cleanKey, forKey: "htt_cloud_api_key")
+        KOnKeychainStore.save(key: "htt_cloud_api_key", value: cleanKey)
+        UserDefaults.standard.removeObject(forKey: "htt_cloud_api_key")
         UserDefaults.standard.set(cleanUrl, forKey: "htt_cloud_base_url")
         UserDefaults.standard.set(cleanModel, forKey: "htt_cloud_model_name")
         cloudTestStatus = (finalProv == .local) ? "已切换回本地离线模型" : "已保存 \(finalProv.label) 配置"

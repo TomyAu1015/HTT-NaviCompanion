@@ -1,5 +1,8 @@
 package com.tomy.httnavicompanion.ui.cockpit
 
+import com.tomy.httnavicompanion.data.KOnAudioDiskCache
+import com.tomy.httnavicompanion.data.KOnDiagnostics
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -1064,6 +1067,38 @@ fun AboutAndFeedbackContent(manager: AudioPlayerManager) {
                             }
                         }
                     }
+                }
+            }
+
+            // 端侧黑匣子诊断与本地缓存状态卡片
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White.copy(alpha = 0.06f))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("端侧工具箱 · 黑匣子诊断", color = SheetGold, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                Text(
+                    "本地音频缓存：${KOnAudioDiskCache.cacheStatsText(context)}",
+                    color = Color.LightGray,
+                    fontSize = 10.5.sp
+                )
+                Button(
+                    onClick = {
+                        val txt = KOnDiagnostics.exportReportText(context)
+                        val share = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, txt)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(Intent.createChooser(share, "导出脱敏诊断日志").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E56A0), contentColor = Color.White),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("导出脱敏诊断日志（自动抹除 Cookie/Token）", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }

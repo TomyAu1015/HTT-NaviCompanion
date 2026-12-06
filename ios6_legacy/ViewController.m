@@ -1745,6 +1745,63 @@ static double s_lastFetchedWeatherLon = 0.0;
     return ms;
 }
 
+static NSMutableArray *s_diagLogs = nil;
+- (void)logDiag:(NSString *)tag msg:(NSString *)msg {
+    if (!s_diagLogs) s_diagLogs = [[NSMutableArray alloc] init];
+    NSString *line = [NSString stringWithFormat:@"[%ld] [%@] %@", (long)time(NULL), tag ?: @"APP", msg ?: @""];
+    [s_diagLogs addObject:line];
+    if (s_diagLogs.count > 80) [s_diagLogs removeObjectAtIndex:0];
+}
+
+- (void)performLanSyncHost:(NSString *)host pin:(NSString *)pin {
+    NSString *cleanHost = [host stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlines]];
+    if (cleanHost.length == 0) return;
+    if ([cleanHost rangeOfString:@":"].location == NSNotFound) {
+        cleanHost = [cleanHost stringByAppendingString:@":18923"];
+    }
+    NSString *uStr = [NSString stringWithFormat:@"http://%@/sync?pin=%@", cleanHost, [self urlEncodeString:(pin ?: @"")]];
+    [self logDiag:@"LANSync" msg:[NSString stringWithFormat:@"Requesting %@", cleanHost]];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:uStr] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:8.0];
+    [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
+        if (!data || err) {
+            [self logDiag:@"LANSync" msg:@"Connection failed"];
+            [self evalJS:@"if(window.onLegacyMusicStatus){window.onLegacyMusicStatus('⚠️ 局域网连接失败，请确认同一Wi-Fi与IP/PIN');}"];
+            return;
+        }
+        NSDictionary *obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        if (![obj isKindOfClass:[NSDictionary class]] || ![[obj objectForKey:@"ok"] boolValue]) {
+            NSString *e = [obj isKindOfClass:[NSDictionary class]] ? ([obj objectForKey:@"error"] ?: @"PIN错误") : @"响应无效";
+            [self logDiag:@"LANSync" msg:e];
+            [self evalJS:[NSString stringWithFormat:@"if(window.onLegacyMusicStatus){window.onLegacyMusicStatus('⚠️ 同步失败：%@');}", [self escapeJSString:e]]];
+            return;
+        }
+        NSString *neC = [obj objectForKey:@"ne_cookie"] ?: @"";
+        NSString *neNick = [obj objectForKey:@"ne_nick"] ?: @"";
+        NSString *neUid = [obj objectForKey:@"ne_uid"] ?: @"";
+        NSArray *nePls = [[obj objectForKey:@"ne_playlists"] isKindOfClass:[NSArray class]] ? [obj objectForKey:@"ne_playlists"] : @[];
+        NSString *kgC = [obj objectForKey:@"kg_cookie"] ?: @"";
+        NSArray *kgPls = [[obj objectForKey:@"kg_playlists"] isKindOfClass:[NSArray class]] ? [obj objectForKey:@"kg_playlists"] : @[];
+        if (neC.length > 0) {
+            [[NSUserDefaults standardUserDefaults] setObject:neC forKey:@"htt_ne_cookie"];
+            if (neNick.length > 0) [[NSUserDefaults standardUserDefaults] setObject:neNick forKey:@"htt_ne_nick"];
+            if (neUid.length > 0) [[NSUserDefaults standardUserDefaults] setObject:neUid forKey:@"htt_ne_uid"];
+            NSData *pd = [NSJSONSerialization dataWithJSONObject:nePls options:0 error:nil];
+            NSString *pStr = pd ? [[[NSString alloc] initWithData:pd encoding:NSUTF8StringEncoding] autorelease] : @"[]";
+            [self evalJS:[NSString stringWithFormat:@"if(window.onLegacyLoginSynced){window.onLegacyLoginSynced('netease',true,'%@',%@);}", [self escapeJSString:(neNick.length > 0 ? neNick : @"网易云用户")], pStr]];
+        }
+        if (kgC.length > 0) {
+            [[NSUserDefaults standardUserDefaults] setObject:kgC forKey:@"htt_kg_cookie"];
+            [[NSUserDefaults standardUserDefaults] setObject:@"酷狗用户" forKey:@"htt_kg_nick"];
+            NSData *kd = [NSJSONSerialization dataWithJSONObject:kgPls options:0 error:nil];
+            NSString *kStr = kd ? [[[NSString alloc] initWithData:kd encoding:NSUTF8StringEncoding] autorelease] : @"[]";
+            [self evalJS:[NSString stringWithFormat:@"if(window.onLegacyLoginSynced){window.onLegacyLoginSynced('kugou',true,'酷狗用户',%@);}", kStr]];
+        }
+        [[NSUserDefaults standardUserDefaults] synchronize];
+        [self logDiag:@"LANSync" msg:@"Sync success"];
+        [self evalJS:@"if(window.onLegacyMusicStatus){window.onLegacyMusicStatus('✅ 已从主力机局域网同步歌单与账号！');}"];
+    }];
+}
+
 - (NSString *)kugouDeviceDfid {
     NSString *df = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_kg_dfid"];
     if (df && df.length == 24) return df;
@@ -2054,6 +2111,16 @@ static double s_lastFetchedWeatherLon = 0.0;
                 }
             }
         }
+        if (pls.count == 0 && data) {
+            NSDictionary *oLog = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            id ec = [oLog isKindOfClass:[NSDictionary class]] ? ([oLog objectForKey:@"error_code"] ?: [oLog objectForKey:@"errcode"]) : nil;
+            if (ec && [ec integerValue] != 0) {
+                [self logDiag:@"Kugou" msg:[NSString stringWithFormat:@"get_all_list errcode=%@", ec]];
+                if (idx + 1 >= attempts.count) {
+                    [self evalJS:[NSString stringWithFormat:@"if(window.onLegacyMusicStatus){window.onLegacyMusicStatus('⚠️ 酷狗歌单风控(%@)，请重新扫码或用主力机局域网同步');}", ec]];
+                }
+            }
+        }
         if (pls.count > 0) {
             NSData *pd = [NSJSONSerialization dataWithJSONObject:pls options:0 error:nil];
             NSString *pStr = pd ? [[[NSString alloc] initWithData:pd encoding:NSUTF8StringEncoding] autorelease] : @"[]";
@@ -2240,6 +2307,13 @@ static double s_lastFetchedWeatherLon = 0.0;
         } else if ([host isEqualToString:@"playne"]) {
             NSDictionary *p = [self parseJSONPayloadFromQuery:query];
             if (p) [self playNeteaseId:[p objectForKey:@"id"] title:[p objectForKey:@"title"]];
+        } else if ([host isEqualToString:@"lansync"]) {
+            NSDictionary *p = [self parseJSONPayloadFromQuery:query];
+            if (p) [self performLanSyncHost:([p objectForKey:@"host"] ?: @"") pin:([p objectForKey:@"pin"] ?: @"")];
+        } else if ([host isEqualToString:@"exportdiag"]) {
+            NSString *joined = s_diagLogs ? [s_diagLogs componentsJoinedByString:@"\n"] : @"暂无异常日志";
+            [[UIPasteboard generalPasteboard] setString:[NSString stringWithFormat:@"=== HTT iOS6-9 诊断日志 ===\n%@", joined]];
+            [self evalJS:@"if(window.onLegacyMusicStatus){window.onLegacyMusicStatus('✅ 已复制脱敏诊断日志到剪贴板');}"];
         } else if ([host isEqualToString:@"refreshmyplaylists"]) {
             NSString *neC = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_ne_cookie"];
             if (neC && neC.length > 0) [self fetchNeteaseAccountAndPlaylists:neC];

@@ -1,5 +1,8 @@
 package com.tomy.httnavicompanion.audio
 
+import com.tomy.httnavicompanion.data.KOnDiagnostics
+import com.tomy.httnavicompanion.data.KOnMusicError
+
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaMetadataRetriever
@@ -263,7 +266,9 @@ class KOnMusicManager(private val context: Context) {
                         val dur = mp.duration / 1000
                         if (dur > 0) _durationSec.value = dur
                     }
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    KOnDiagnostics.log("Kugou", "get_all_list fail: ${e.javaClass.simpleName}")
+                }
                 mainHandler.postDelayed(this, 500L)
             }
         }
@@ -1614,6 +1619,15 @@ class KOnMusicManager(private val context: Context) {
                     }
                     conn.outputStream.use { it.write(bodyStr.toByteArray(Charsets.UTF_8)) }
                     val root = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
+                    val errCode = root.optInt("error_code", root.optInt("errcode", 0))
+                    if (errCode != 0) {
+                        KOnDiagnostics.log("Kugou", "get_all_list errcode=$errCode")
+                        if (baseUrl == attempts.last().first) {
+                            mainHandler.post {
+                                _libraryStatusMessage.value = KOnMusicError.RiskControl(errCode, "酷狗").userMessage
+                            }
+                        }
+                    }
                     val info = root.optJSONObject("data")?.optJSONArray("info") ?: continue
                     val list = mutableListOf<Pair<String, String>>()
                     for (i in 0 until info.length()) {

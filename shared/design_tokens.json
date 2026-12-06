@@ -1,0 +1,39 @@
+{
+  "brand": "HTT-NaviCompanion",
+  "referencePlatform": "ios_modern",
+  "palette": {
+    "bgDark": "#121216",
+    "panelDark": "#1F1F24",
+    "crimson": "#A61F2E",
+    "gold": "#E0B861",
+    "cream": "#FAF2E0",
+    "successGreen": "#5EE394",
+    "errorRed": "#FF9AA5"
+  },
+  "radii": {
+    "card": 14,
+    "pill": 8,
+    "button": 10
+  },
+  "navigationHysteresis": {
+    "minSpeedKmh": 4.0,
+    "offRouteDistanceMeters": 58.0,
+    "consecutiveStrikes": 4,
+    "minAccuracyMeters": 45.0
+  },
+  "audioCache": {
+    "maxDiskBytes": 104857600,
+    "preResolveProgress": 0.7
+  },
+  "lanSync": {
+    "defaultPort": 18923,
+    "pinLength": 4
+  },
+  "musicErrors": {
+    "20017": "酷狗风控校验 (20017)，请重新扫码或登录同步",
+    "NO_COOKIE": "未登录账号，请先登录后查看个人歌单",
+    "TIMEOUT": "网络请求超时，请检查网络连接后重试",
+    "TLS_LEGACY": "老系统 HTTPS 握手受限，已自动切换兼容通道",
+    "NO_FREE_SOURCE": "该曲目暂无免费/会员音源"
+  }
+}

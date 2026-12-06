@@ -7576,6 +7576,8 @@ struct AboutAndFeedbackContentView: View {
     @State private var previewTitle: String = ""
     @State private var previewPlatform: String = ""
     @State private var albumSaver = PhotoAlbumSaver()
+    @State private var showSelfCheckModal = false
+    @ObservedObject private var lanSync = KOnLanSyncServer.shared
     
     private let httGold = Color(red: 0.88, green: 0.68, blue: 0.24)
     private let httCrimson = Color(red: 0.78, green: 0.18, blue: 0.22)
@@ -8320,7 +8322,64 @@ struct AboutAndFeedbackContentView: View {
                 VStack(spacing: 16) {
                     aboutChannelsPart1
                     aboutChannelsPart2
-                    aboutChannelsPart3                }
+                    aboutChannelsPart3
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("端侧工具箱 · 诊断与怀旧机互传")
+                            .font(.system(size: 13, weight: .black))
+                            .foregroundColor(httGold)
+                        HStack(spacing: 8) {
+                            Button(action: {
+                                let txt = KOnDiagnostics.shared.exportReportText()
+                                let av = UIActivityViewController(activityItems: [txt], applicationActivities: nil)
+                                if let ws = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+                                   let root = ws.windows.first?.rootViewController {
+                                    root.present(av, animated: true)
+                                }
+                            }) {
+                                Label("导出脱敏日志", systemImage: "doc.text.magnifyingglass")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .padding(.horizontal, 10).padding(.vertical, 8)
+                                    .frame(maxWidth: .infinity)
+                                    .background(Color.blue.opacity(0.16))
+                                    .foregroundColor(.blue)
+                                    .cornerRadius(9)
+                            }
+                            Button(action: { showSelfCheckModal = true }) {
+                                Label("30秒开箱自检", systemImage: "checkmark.shield.fill")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .padding(.horizontal, 10).padding(.vertical, 8)
+                                    .frame(maxWidth: .infinity)
+                                    .background(Color.green.opacity(0.16))
+                                    .foregroundColor(.green)
+                                    .cornerRadius(9)
+                            }
+                        }
+                        Button(action: { lanSync.toggle() }) {
+                            HStack {
+                                Image(systemName: lanSync.isRunning ? "wifi.circle.fill" : "wifi")
+                                Text(lanSync.isRunning
+                                     ? "关闭怀旧机局域网同步（\(lanSync.localEndpointText) · PIN: \(lanSync.pinCode)）"
+                                     : "开启局域网同步（免服务器传歌单给 iOS 6–9 怀旧机）")
+                                    .font(.system(size: 11, weight: .bold))
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 9)
+                            .frame(maxWidth: .infinity)
+                            .background(lanSync.isRunning ? Color.orange.opacity(0.22) : Color.purple.opacity(0.16))
+                            .foregroundColor(lanSync.isRunning ? .orange : .purple)
+                            .cornerRadius(9)
+                        }
+                        Text("本地音频缓存：\(KOnAudioDiskCache.shared.cacheStatsText())")
+                            .font(.system(size: 10))
+                            .foregroundColor(.secondary)
+                    }
+                    .padding(12)
+                    .background(Color(UIColor.secondarySystemBackground))
+                    .cornerRadius(14)
+                    .padding(.horizontal)
+                    .sheet(isPresented: $showSelfCheckModal) {
+                        KOnSelfCheckSheetView(manager: manager)
+                    }
+                }
                 .padding(.vertical, 8)
             }
             

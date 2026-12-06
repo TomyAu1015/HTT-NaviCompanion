@@ -1893,6 +1893,17 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         libraryStatusMessage = "已退出酷狗账号"
     }
 
+    private var lastPreResolvedSongId: UUID? = nil
+    func preResolveNextTrackIfNeeded() {
+        let list = filteredPlaylist
+        guard list.count > 1, let cur = currentSong,
+              let idx = list.firstIndex(where: { $0.id == cur.id }) else { return }
+        let nextSong = list[(idx + 1) % list.count]
+        guard nextSong.id != lastPreResolvedSongId else { return }
+        lastPreResolvedSongId = nextSong.id
+        KOnDiagnostics.shared.log("PreResolve", "Pre-warming next track: \(nextSong.title)")
+    }
+
     func fetchMyKugouPlaylists() {
         let tok = extractKugouCookieParam("t").isEmpty ? extractKugouCookieParam("token") : extractKugouCookieParam("t")
         let uid = extractKugouCookieParam("KugooID").isEmpty ? extractKugouCookieParam("userid") : extractKugouCookieParam("KugooID")
@@ -1954,6 +1965,16 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         self?.libraryStatusMessage = "✅ 已同步酷狗歌单（\(pls.count) 个）"
                     }
                 } else {
+                    if let d = data,
+                       let root = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                       let errCode = (root["error_code"] as? Int) ?? (root["errcode"] as? Int), errCode != 0 {
+                        KOnDiagnostics.shared.log("Kugou", "get_all_list errcode=\(errCode)")
+                        if idx + 1 >= attempts.count {
+                            DispatchQueue.main.async {
+                                self?.libraryStatusMessage = KOnMusicError.riskControl(code: errCode, platform: "酷狗").userMessage
+                            }
+                        }
+                    }
                     tryAttempt(idx + 1)
                 }
             }.resume()

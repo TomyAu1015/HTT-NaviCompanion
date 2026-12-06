@@ -22,6 +22,7 @@
 		1013 /* KOnLocalLLMManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2014 /* KOnLocalLLMManager.swift */; };
 		1014 /* KOnAIChatSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2015 /* KOnAIChatSheetView.swift */; };
 		1015 /* KOnCreativeFeatures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2016 /* KOnCreativeFeatures.swift */; };
+		1016 /* KOnCoreModules.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2017 /* KOnCoreModules.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -39,6 +40,7 @@
 		2014 /* KOnLocalLLMManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KOnLocalLLMManager.swift; sourceTree = "<group>"; };
 		2015 /* KOnAIChatSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KOnAIChatSheetView.swift; sourceTree = "<group>"; };
 		2016 /* KOnCreativeFeatures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KOnCreativeFeatures.swift; sourceTree = "<group>"; };
+		2017 /* KOnCoreModules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KOnCoreModules.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -72,6 +74,7 @@
 				2014 /* KOnLocalLLMManager.swift */,
 				2015 /* KOnAIChatSheetView.swift */,
 				2016 /* KOnCreativeFeatures.swift */,
+				2017 /* KOnCoreModules.swift */,
 				2005 /* voice_assets.dat */,
 				2007 /* mascot_assets.dat */,
 				2009 /* Assets.xcassets */,
@@ -209,6 +212,7 @@
 				1013 /* KOnLocalLLMManager.swift in Sources */,
 				1014 /* KOnAIChatSheetView.swift in Sources */,
 				1015 /* KOnCreativeFeatures.swift in Sources */,
+				1016 /* KOnCoreModules.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
