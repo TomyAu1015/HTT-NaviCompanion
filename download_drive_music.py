@@ -27,19 +27,31 @@ def main():
 
     print("[*] Music directory empty. Preparing to download '轻音音乐.7z' from Google Drive...")
     
-    # 1. Ensure gdown is installed
+    # 1. Ensure gdown is installed (PEP 668 safe via isolated venv)
+    v_py = None
     try:
-        import gdown
+        import gdown  # noqa: F401
     except ImportError:
-        print("[*] Installing gdown...")
-        subprocess.run([sys.executable, "-m", "pip", "install", "gdown"], check=True)
-        import gdown
+        print("[*] Installing gdown in isolated .gdown_venv...")
+        venv_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".gdown_venv")
+        if not os.path.exists(venv_dir):
+            subprocess.run([sys.executable, "-m", "venv", venv_dir], check=True)
+        v_pip = os.path.join(venv_dir, "bin", "pip")
+        v_py = os.path.join(venv_dir, "bin", "python")
+        subprocess.run([v_pip, "install", "--quiet", "gdown"], check=True)
 
     # 2. Download from Google Drive
     archive_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ARCHIVE_NAME)
     print(f"[*] Downloading file ID {FILE_ID} via gdown...")
     try:
-        gdown.download(id=FILE_ID, output=archive_path, quiet=False)
+        if v_py:
+            subprocess.run(
+                [v_py, "-c", f"import gdown; gdown.download(id={FILE_ID!r}, output={archive_path!r}, quiet=False)"],
+                check=True,
+            )
+        else:
+            import gdown
+            gdown.download(id=FILE_ID, output=archive_path, quiet=False)
     except Exception as e:
         print(f"[!] gdown error: {e}, trying direct curl fallback...")
         curl_cmd = [
