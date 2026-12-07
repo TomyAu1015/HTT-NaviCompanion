@@ -14,6 +14,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.tomy.httnavicompanion.audio.AudioPlayerManager
 import com.tomy.httnavicompanion.audio.MapTileSourceMode
 import com.tomy.httnavicompanion.audio.NavigationCameraMode
+import com.tomy.httnavicompanion.audio.NavigationTravelMode
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
 import com.tomy.httnavicompanion.data.CoordinateConverter
 import com.tomy.httnavicompanion.data.LatLng
 import com.tomy.httnavicompanion.ui.cockpit.KOnConvoyManager
@@ -67,6 +72,78 @@ private val CartoDarkTileSource = XYTileSource(
     arrayOf("https://basemaps.cartocdn.com/dark_all/")
 )
 
+private class GaoDeChevronPolyline(
+    mapView: MapView,
+    private val density: Float
+) : Polyline(mapView) {
+    var drawChevrons: Boolean = true
+    private val chevronPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.argb(242, 255, 255, 255)
+        style = android.graphics.Paint.Style.STROKE
+        strokeCap = android.graphics.Paint.Cap.ROUND
+        strokeJoin = android.graphics.Paint.Join.ROUND
+        strokeWidth = (2.4f * density).coerceAtLeast(4f)
+    }
+
+    override fun draw(canvas: android.graphics.Canvas, mapView: MapView, shadow: Boolean) {
+        super.draw(canvas, mapView, shadow)
+        if (shadow || !drawChevrons) return
+        val pts = actualPoints
+        if (pts.size < 2) return
+        val pj = mapView.projection ?: return
+        val stepPx = (42f * density).toDouble()
+        val wingLen = 4.2f * density
+        var acc = 0.0
+        val p1 = android.graphics.Point()
+        val p2 = android.graphics.Point()
+        for (i in 0 until pts.size - 1) {
+            pj.toPixels(pts[i], p1)
+            pj.toPixels(pts[i + 1], p2)
+            val dx = (p2.x - p1.x).toDouble()
+            val dy = (p2.y - p1.y).toDouble()
+            val segLen = hypot(dx, dy)
+            if (segLen < 1.0) continue
+            while (acc + stepPx < segLen) {
+                acc += stepPx
+                val ratio = (acc / segLen).toFloat()
+                val cx = p1.x + dx.toFloat() * ratio
+                val cy = p1.y + dy.toFloat() * ratio
+                val angle = atan2(dy, dx)
+                val b1 = angle + Math.PI * 0.76
+                val b2 = angle - Math.PI * 0.76
+                val tipX = cx + cos(angle).toFloat() * (wingLen * 0.45f)
+                val tipY = cy + sin(angle).toFloat() * (wingLen * 0.45f)
+                val w1x = tipX + cos(b1).toFloat() * wingLen
+                val w1y = tipY + sin(b1).toFloat() * wingLen
+                val w2x = tipX + cos(b2).toFloat() * wingLen
+                val w2y = tipY + sin(b2).toFloat() * wingLen
+                canvas.drawLine(w1x, w1y, tipX, tipY, chevronPaint)
+                canvas.drawLine(tipX, tipY, w2x, w2y, chevronPaint)
+            }
+            acc -= segLen
+        }
+    }
+}
+
+private fun makeRouteBadgeDrawable(context: Context, text: String, bgColor: Int): BitmapDrawable {
+    val d = context.resources.displayMetrics.density
+    val size = (28f * d).toInt().coerceAtLeast(52)
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val cv = android.graphics.Canvas(bmp)
+    val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    p.color = AndroidColor.WHITE
+    cv.drawCircle(size / 2f, size / 2f, size * 0.46f, p)
+    p.color = bgColor
+    cv.drawCircle(size / 2f, size / 2f, size * 0.39f, p)
+    p.color = AndroidColor.WHITE
+    p.textAlign = android.graphics.Paint.Align.CENTER
+    p.textSize = 12f * d
+    p.isFakeBoldText = true
+    val y = size / 2f - (p.descent() + p.ascent()) / 2f
+    cv.drawText(text, size / 2f, y, p)
+    return BitmapDrawable(context.resources, bmp)
+}
+
 @SuppressLint("ClickableViewAccessibility")
 @Composable
 fun OsmMapView(
@@ -82,6 +159,7 @@ fun OsmMapView(
     val trafficSignals by manager.routeTrafficSignalPoints.collectAsState()
     val tlColor by manager.trafficLightColor.collectAsState()
     val camMode by manager.cameraMode.collectAsState()
+    val travelMode by manager.travelMode.collectAsState()
     val heading by manager.headingDegrees.collectAsState()
     val mapTileMode by manager.mapTileMode.collectAsState()
     val trackingUser by manager.mapTrackingUser.collectAsState()
@@ -105,7 +183,9 @@ fun OsmMapView(
 
     val mapViewHolder = remember { arrayOfNulls<MapView>(1) }
     val userMarkerHolder = remember { arrayOfNulls<Marker>(1) }
+    val startMarkerHolder = remember { arrayOfNulls<Marker>(1) }
     val destMarkerHolder = remember { arrayOfNulls<Marker>(1) }
+    val isTouchingMapHolder = remember { booleanArrayOf(false) }
     val tappedMarkerHolder = remember { arrayOfNulls<Marker>(1) }
     val convoyMarkersHolder = remember { mutableListOf<Marker>() }
     val trafficLightMarkersHolder = remember { mutableListOf<Marker>() }
@@ -146,26 +226,37 @@ fun OsmMapView(
                 var downY = 0f
                 setOnTouchListener { v, ev ->
                     when (ev.actionMasked) {
-                        MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                        MotionEvent.ACTION_DOWN -> {
                             v.parent?.requestDisallowInterceptTouchEvent(true)
+                            isTouchingMapHolder[0] = true
                             manager.setTouchingMap(true)
-                            if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-                                downX = ev.x
-                                downY = ev.y
-                            }
+                            downX = ev.x
+                            downY = ev.y
+                        }
+                        MotionEvent.ACTION_POINTER_DOWN -> {
+                            v.parent?.requestDisallowInterceptTouchEvent(true)
+                            isTouchingMapHolder[0] = true
+                            manager.setTouchingMap(true)
+                            lastUserPanMsHolder[0] = System.currentTimeMillis()
+                            manager.setMapTracking(false)
                         }
                         MotionEvent.ACTION_MOVE -> {
                             v.parent?.requestDisallowInterceptTouchEvent(true)
                             val dx = ev.x - downX
                             val dy = ev.y - downY
-                            if (dx * dx + dy * dy > 320f) {
-                                lastUserPanMsHolder[0] = System.currentTimeMillis(); manager.setMapTracking(false)
+                            if (dx * dx + dy * dy > 144f) {
+                                lastUserPanMsHolder[0] = System.currentTimeMillis()
+                                manager.setMapTracking(false)
                             }
                         }
                         MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                             v.parent?.requestDisallowInterceptTouchEvent(false)
+                            isTouchingMapHolder[0] = false
                             manager.setTouchingMap(false)
                             userZoomOverride[0] = this@apply.zoomLevelDouble
+                            if (!manager.mapTrackingUser.value) {
+                                lastUserPanMsHolder[0] = System.currentTimeMillis()
+                            }
                         }
                     }
                     false
@@ -183,22 +274,27 @@ fun OsmMapView(
                 })
                 overlays.add(eventsOverlay)
 
+                val density = ctx.resources.displayMetrics.density
                 val outerLine = Polyline(this).apply {
-                    outlinePaint.color = AndroidColor.rgb(18, 92, 168)
-                    outlinePaint.strokeWidth = 20f
+                    outlinePaint.color = AndroidColor.rgb(0, 115, 46)
+                    outlinePaint.strokeWidth = (14.5f * density).coerceAtLeast(22f)
+                    outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
+                    outlinePaint.strokeJoin = android.graphics.Paint.Join.ROUND
                 }
                 val traveledLine = Polyline(this).apply {
                     outlinePaint.color = AndroidColor.rgb(156, 163, 175)
-                    outlinePaint.strokeWidth = 13f
+                    outlinePaint.strokeWidth = (10.5f * density).coerceAtLeast(16f)
                     outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
                     outlinePaint.strokeJoin = android.graphics.Paint.Join.ROUND
                 }
                 overlays.add(traveledLine)
                 traveledPolyHolder[0] = traveledLine
 
-                val innerLine = Polyline(this).apply {
-                    outlinePaint.color = AndroidColor.rgb(0, 229, 255)
-                    outlinePaint.strokeWidth = 11f
+                val innerLine = GaoDeChevronPolyline(this, density).apply {
+                    outlinePaint.color = AndroidColor.rgb(0, 200, 83)
+                    outlinePaint.strokeWidth = (10.5f * density).coerceAtLeast(16f)
+                    outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
+                    outlinePaint.strokeJoin = android.graphics.Paint.Join.ROUND
                 }
                 overlays.add(outerLine)
                 overlays.add(innerLine)
@@ -226,9 +322,20 @@ fun OsmMapView(
                 overlays.add(uMarker)
                 userMarkerHolder[0] = uMarker
 
+                val sMarker = Marker(this).apply {
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                    icon = makeRouteBadgeDrawable(ctx, "起", AndroidColor.rgb(16, 185, 129))
+                    title = "起点"
+                    setVisible(false)
+                }
+                overlays.add(sMarker)
+                startMarkerHolder[0] = sMarker
+
                 val dMarker = Marker(this).apply {
-                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                    icon = makeRouteBadgeDrawable(ctx, "終", AndroidColor.rgb(239, 68, 68))
                     title = "目的地"
+                    setVisible(false)
                 }
                 overlays.add(dMarker)
                 destMarkerHolder[0] = dMarker
@@ -259,7 +366,7 @@ fun OsmMapView(
             val userGeo = GeoPoint(dispUser.latitude, dispUser.longitude)
             userMarkerHolder[0]?.apply {
                 position = userGeo
-                rotation = 0f
+                rotation = if (camMode == NavigationCameraMode.HEADING_UP) 0f else -heading.toFloat()
                 if (navArrowBmp != null && navArrowBmp !== lastArrowBmp[0]) {
                     lastArrowBmp[0] = navArrowBmp
                     val targetPx = (64f * context.resources.displayMetrics.density).toInt().coerceAtLeast(110)
@@ -310,11 +417,24 @@ fun OsmMapView(
                     }
                     val remStart = if (bestD < 120.0) closestIdx else 0
                     val remPts = if (remStart < dispRoute.size) dispRoute.subList(remStart, dispRoute.size) else dispRoute
+                    if (dispRoute.isNotEmpty()) {
+                        startMarkerHolder[0]?.apply {
+                            position = dispRoute.first()
+                            setVisible(true)
+                        }
+                    } else {
+                        startMarkerHolder[0]?.setVisible(false)
+                    }
                     val spd = manager.currentSpeedKmh.value
                     val lim = manager.speedLimitKmh.value
                     val slowNow = (spd in 3 until (lim * 0.45).toInt().coerceAtLeast(15))
-                    outerPolyHolder[0]?.outlinePaint?.color = if (slowNow) AndroidColor.rgb(185, 28, 28) else AndroidColor.rgb(4, 120, 87)
-                    innerPolyHolder[0]?.outlinePaint?.color = if (slowNow) AndroidColor.rgb(239, 68, 68) else AndroidColor.rgb(16, 185, 129)
+                    if (travelMode == NavigationTravelMode.EBIKE || travelMode == NavigationTravelMode.WALKING) {
+                        outerPolyHolder[0]?.outlinePaint?.color = AndroidColor.rgb(0, 82, 173)
+                        innerPolyHolder[0]?.outlinePaint?.color = AndroidColor.rgb(0, 153, 255)
+                    } else {
+                        outerPolyHolder[0]?.outlinePaint?.color = if (slowNow) AndroidColor.rgb(158, 13, 13) else AndroidColor.rgb(0, 115, 46)
+                        innerPolyHolder[0]?.outlinePaint?.color = if (slowNow) AndroidColor.rgb(242, 51, 51) else AndroidColor.rgb(0, 200, 83)
+                    }
                     outerPolyHolder[0]?.setPoints(remPts)
                     innerPolyHolder[0]?.setPoints(remPts)
                     walkPoly1Holder[0]?.setPoints(emptyList())
@@ -354,12 +474,12 @@ fun OsmMapView(
 
             // 6. Throttled Smooth Camera follow + GaoDe Dynamic Zoom + 6s Auto-Recenter
             val nowMs = System.currentTimeMillis()
-            if (!trackingUser && manager.hasActiveNavigation.value && lastUserPanMsHolder[0] > 0L && (nowMs - lastUserPanMsHolder[0] >= 6000L)) {
+            if (!trackingUser && !isTouchingMapHolder[0] && manager.hasActiveNavigation.value && lastUserPanMsHolder[0] > 0L && (nowMs - lastUserPanMsHolder[0] >= 6000L)) {
                 lastUserPanMsHolder[0] = 0L
                 manager.setMapTracking(true)
                 manager.triggerRecenter()
             }
-            if (trackingUser) {
+            if (trackingUser && !isTouchingMapHolder[0]) {
                 val prev = lastAnimatedCoord[0]
                 val isMoving = manager.currentSpeedKmh.value >= 4 || manager.isDemoSimulating.value
                 val minMoveMeters = if (isMoving) 3.0 else 12.0
@@ -368,18 +488,18 @@ fun OsmMapView(
                 if (moved && (prev == null || nowMs - lastCameraAnimMs[0] >= minIntervalMs)) {
                     lastAnimatedCoord[0] = dispUser
                     lastCameraAnimMs[0] = nowMs
-                    val targetZoom = userZoomOverride[0]
+                    val targetZoom = userZoomOverride[0] ?: if (hasNav) manager.recommendedZoomLevel() else mapView.zoomLevelDouble
                     mapView.controller.animateTo(userGeo, targetZoom, 380L)
                     needsRedraw = true
                 }
-            }
-            val targetOrient = if (camMode == NavigationCameraMode.HEADING_UP) -heading.toFloat() else 0f
-            var diffOrient = (targetOrient - mapView.mapOrientation) % 360f
-            if (diffOrient > 180f) diffOrient -= 360f
-            if (diffOrient < -180f) diffOrient += 360f
-            if (kotlin.math.abs(diffOrient) >= 1.5f) {
-                mapView.mapOrientation = targetOrient
-                needsRedraw = true
+                val targetOrient = if (camMode == NavigationCameraMode.HEADING_UP) -heading.toFloat() else 0f
+                var diffOrient = (targetOrient - mapView.mapOrientation) % 360f
+                if (diffOrient > 180f) diffOrient -= 360f
+                if (diffOrient < -180f) diffOrient += 360f
+                if (kotlin.math.abs(diffOrient) >= 1.5f) {
+                    mapView.mapOrientation = targetOrient
+                    needsRedraw = true
+                }
             }
 
             // 5.4 Sync Traffic Light Markers along route (matches iOS)
@@ -445,25 +565,20 @@ fun OsmMapView(
         }
     )
 
-    // 导航期间手动拖动地图后，6 秒自动回中并恢复高德动态缩放跟随
-    LaunchedEffect(trackingUser, hasActiveNav) {
-        if (!trackingUser && hasActiveNav) {
-            kotlinx.coroutines.delay(6000L)
-            if (!manager.mapTrackingUser.value && manager.hasActiveNavigation.value) {
-                manager.setMapTracking(true)
-                manager.triggerRecenter()
-            }
-        }
-    }
-
-    // Respond to recenter trigger (回中时重置手动缩放并恢复推荐视角)
+    // Respond to recenter trigger (回中时重置手动缩放、恢复推荐视角与朝向，并防止跟车动画打断)
     LaunchedEffect(recenterTrigger) {
         if (recenterTrigger > 0) {
             userZoomOverride[0] = null
+            lastUserPanMsHolder[0] = 0L
+            lastCameraAnimMs[0] = System.currentTimeMillis()
             val dispUser = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(userCoord) else userCoord
             lastAnimatedCoord[0] = dispUser
             val targetZ = if (manager.hasActiveNavigation.value) manager.recommendedZoomLevel() else 16.2
-            mapViewHolder[0]?.controller?.animateTo(GeoPoint(dispUser.latitude, dispUser.longitude), targetZ, 450L)
+            val mv = mapViewHolder[0]
+            if (mv != null) {
+                mv.mapOrientation = if (camMode == NavigationCameraMode.HEADING_UP) -heading.toFloat() else 0f
+                mv.controller.animateTo(GeoPoint(dispUser.latitude, dispUser.longitude), targetZ, 450L)
+            }
         }
     }
 

@@ -147,6 +147,15 @@ class KOnMusicManager(private val context: Context) {
 
     init {
         loadCachedOnlineState()
+        val savedCat = authPrefs.getString("music_selected_cat", null)
+        if (!savedCat.isNullOrBlank()) {
+            MusicCategoryFilter.values().firstOrNull { it.name == savedCat }?.let { _selectedCategory.value = it }
+        }
+        val savedMode = authPrefs.getString("music_play_mode", null)
+        if (!savedMode.isNullOrBlank()) {
+            MusicPlayMode.values().firstOrNull { it.name == savedMode }?.let { _playMode.value = it }
+        }
+        restoreLastSelectedSong()
         if (_neteaseUid.value.isNotBlank() && _neteaseCookie.value.isNotBlank()) {
             fetchMyNeteasePlaylists()
         }
@@ -388,8 +397,8 @@ class KOnMusicManager(private val context: Context) {
                 it.category == MusicCategoryFilter.KUGOU
         }
         _playlist.value = updatedList + preservedOnline
-            val firstAvail = updatedList.firstOrNull { it.isAvailable } ?: updatedList.first()
-            if (!_isPlaying.value) {
+            if (!_isPlaying.value && !restoreLastSelectedSong()) {
+                val firstAvail = updatedList.firstOrNull { it.isAvailable } ?: updatedList.first()
                 _currentTrack.value = firstAvail
                 _durationSec.value = firstAvail.approxDurationSeconds
             }
@@ -509,13 +518,36 @@ class KOnMusicManager(private val context: Context) {
         }.start()
     }
 
+    private fun persistenceKey(song: KOnSongItem): String {
+        if (!song.neteaseSongId.isNullOrBlank()) return "ne:${song.neteaseSongId}"
+        if (!song.kugouHash.isNullOrBlank()) return "kg:${song.kugouHash}"
+        if (!song.youtubeVideoId.isNullOrBlank()) return "yt:${song.youtubeVideoId}"
+        return "local:${song.category.name}::${song.title}"
+    }
+
+    private fun saveLastSelectedSong(song: KOnSongItem) {
+        authPrefs.edit().putString("music_last_song_key", persistenceKey(song)).apply()
+    }
+
+    private fun restoreLastSelectedSong(): Boolean {
+        val savedKey = authPrefs.getString("music_last_song_key", null) ?: return false
+        if (savedKey.isBlank()) return false
+        val matched = _playlist.value.firstOrNull { persistenceKey(it) == savedKey } ?: return false
+        _currentTrack.value = matched
+        _durationSec.value = matched.approxDurationSeconds
+        return true
+    }
+
     fun selectCategory(cat: MusicCategoryFilter) {
         _selectedCategory.value = cat
+        authPrefs.edit().putString("music_selected_cat", cat.name).apply()
     }
 
     fun cyclePlayMode() {
         val all = MusicPlayMode.values()
-        _playMode.value = all[(_playMode.value.ordinal + 1) % all.size]
+        val next = all[(_playMode.value.ordinal + 1) % all.size]
+        _playMode.value = next
+        authPrefs.edit().putString("music_play_mode", next.name).apply()
     }
 
     fun seekToFraction(fraction: Float) {
@@ -552,6 +584,7 @@ class KOnMusicManager(private val context: Context) {
     fun playSong(song: KOnSongItem) {
         val mySeq = ++playSeq
         _currentTrack.value = song
+        saveLastSelectedSong(song)
         _currentTimeSec.value = 0
         _durationSec.value = song.approxDurationSeconds
 
@@ -1775,49 +1808,138 @@ class KOnMusicManager(private val context: Context) {
         }
     }
 
+    private fun kgMd5Hex(str: String): String {
+        val md = java.security.MessageDigest.getInstance("MD5").digest(str.toByteArray(Charsets.UTF_8))
+        return md.joinToString("") { "%02x".format(it) }
+    }
+
     private fun playKugouTrack(hash: String, albumId: String, song: KOnSongItem, mySeq: Long) {
         _libraryStatusMessage.value = "正在直连酷狗音频：${song.title}..."
+        val tok = extractKugouCookieParam("t").ifBlank { extractKugouCookieParam("token") }
+        val uid = extractKugouCookieParam("KugooID").ifBlank { extractKugouCookieParam("userid") }
+        val dfid = kugouDeviceDfid()
+        val mid = kugouDeviceMid()
+        val lowerHash = hash.lowercase()
+
         kotlin.concurrent.thread(isDaemon = true) {
             var playUrl: String? = null
-            try {
-                val conn = (java.net.URL("http://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=$hash").openConnection() as java.net.HttpURLConnection).apply {
-                    connectTimeout = 10000; readTimeout = 10000
-                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) Mobile Safari/537.36")
-                    if (_kugouCookie.value.isNotBlank()) setRequestProperty("Cookie", _kugouCookie.value)
-                }
-                val obj = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
-                val u = obj.optString("url", "")
-                if (u.isNotBlank()) playUrl = u
-                else {
-                    val bArr = obj.optJSONArray("backup_url")
-                    if (bArr != null) {
-                        for (i in 0 until bArr.length()) {
-                            val b = bArr.optString(i, "")
-                            if (b.isNotBlank()) { playUrl = b; break }
-                        }
-                    }
-                }
-            } catch (_: Exception) {}
-            if (playUrl.isNullOrBlank()) {
+
+            // Stage 1: Kugou Android VIP v5/url
+            if (tok.isNotBlank() && uid.isNotBlank()) {
                 try {
-                    val conn2 = (java.net.URL("http://wwwapi.kugou.com/yy/index.php?r=play/getdata&hash=$hash&dfid=-&mid=12345678901234567890123456789012&platid=4&album_id=$albumId${extractKugouCookieParam("t").let { t -> extractKugouCookieParam("KugooID").let { u -> if (t.isNotBlank() && u.isNotBlank()) "&token=$t&userid=$u" else "" } }}").openConnection() as java.net.HttpURLConnection).apply {
-                        connectTimeout = 10000; readTimeout = 10000
-                        setRequestProperty("User-Agent", "Mozilla/5.0")
-                        val ck = if (_kugouCookie.value.isNotBlank()) "${_kugouCookie.value}; kg_mid=12345678901234567890123456789012" else "kg_mid=12345678901234567890123456789012"
-                        setRequestProperty("Cookie", ck)
+                    val tsSec = "${System.currentTimeMillis() / 1000L}"
+                    val v5Key = kgMd5Hex("${lowerHash}185672dd44712f60bb1736df5a377e821005${mid}${uid}")
+                    val v5Url = signedKugouAndroidUrl(
+                        "https://gateway.kugou.com/v5/url",
+                        mapOf(
+                            "album_id" to (if (albumId.isBlank()) "0" else albumId),
+                            "appid" to "1005",
+                            "area_code" to "1",
+                            "behavior" to "play",
+                            "clienttime" to tsSec,
+                            "clientver" to "12569",
+                            "dfid" to dfid,
+                            "hash" to hash,
+                            "key" to v5Key,
+                            "mid" to mid,
+                            "pid" to "2",
+                            "quality" to "128",
+                            "token" to tok,
+                            "userid" to uid,
+                            "uuid" to "-",
+                            "vipType" to "6"
+                        )
+                    )
+                    val conn = (java.net.URL(v5Url).openConnection() as java.net.HttpURLConnection).apply {
+                        connectTimeout = 9000; readTimeout = 9000
+                        setRequestProperty("User-Agent", "Android15-1070-11083-46-0-DiscoveryCache-wifi")
+                        setRequestProperty("x-router", "tracker.kugou.com")
+                        setRequestProperty("Cookie", "token=$tok; userid=$uid; KUGOU_API_MID=$mid; dfid=$dfid")
                     }
-                    val obj2 = org.json.JSONObject(conn2.inputStream.bufferedReader().readText())
-                    val u2 = obj2.optJSONObject("data")?.optString("play_url", "") ?: ""
-                    if (u2.isNotBlank()) playUrl = u2
+                    val obj = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
+                    val arr = obj.optJSONArray("url")
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val u = arr.optString(i, "")
+                            if (u.isNotBlank()) { playUrl = u; break }
+                        }
+                    } else {
+                        val single = obj.optString("url", "")
+                        if (single.isNotBlank()) playUrl = single
+                    }
                 } catch (_: Exception) {}
             }
+
+            // Stage 2: trackercdn v2 VIP
+            if (playUrl.isNullOrBlank() && tok.isNotBlank() && uid.isNotBlank()) {
+                try {
+                    val tkKey = kgMd5Hex("${lowerHash}kgcloudv2")
+                    val tkUrl = "http://trackercdn.kugou.com/i/v2/?cmd=26&pid=4&hash=$hash&key=$tkKey&appid=1014&vip=1&userid=$uid&token=$tok&behavior=play&mid=$mid&dfid=$dfid"
+                    val conn = (java.net.URL(tkUrl).openConnection() as java.net.HttpURLConnection).apply {
+                        connectTimeout = 8000; readTimeout = 8000
+                        setRequestProperty("User-Agent", "Android15-1070-11083-46-0-DiscoveryCache-wifi")
+                    }
+                    val obj = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
+                    val arr = obj.optJSONArray("url")
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val u = arr.optString(i, "")
+                            if (u.isNotBlank()) { playUrl = u; break }
+                        }
+                    } else {
+                        val single = obj.optString("url", "")
+                        if (single.isNotBlank()) playUrl = single
+                    }
+                } catch (_: Exception) {}
+            }
+
+            // Stage 3: wwwapi play/getdata with real dfid + mid
+            if (playUrl.isNullOrBlank()) {
+                try {
+                    val vipParams = if (tok.isNotBlank() && uid.isNotBlank()) "&token=$tok&userid=$uid" else ""
+                    val conn2 = (java.net.URL("https://wwwapi.kugou.com/yy/index.php?r=play/getdata&hash=$hash&dfid=$dfid&mid=$mid&platid=4&album_id=$albumId$vipParams").openConnection() as java.net.HttpURLConnection).apply {
+                        connectTimeout = 10000; readTimeout = 10000
+                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)")
+                        val ck = if (_kugouCookie.value.isNotBlank()) "${_kugouCookie.value}; token=$tok; userid=$uid; dfid=$dfid; kg_mid=$mid" else "kg_mid=$mid; dfid=$dfid"
+                        setRequestProperty("Cookie", ck)
+                    }
+                    val dataObj = org.json.JSONObject(conn2.inputStream.bufferedReader().readText()).optJSONObject("data")
+                    val u2 = dataObj?.optString("play_url", "") ?: ""
+                    val isFreePart = dataObj?.optInt("is_free_part", 0) == 1
+                    if (u2.isNotBlank() && (!isFreePart || tok.isBlank())) playUrl = u2
+                } catch (_: Exception) {}
+            }
+
+            // Stage 4: anonymous m.kugou.com fallback
+            if (playUrl.isNullOrBlank()) {
+                try {
+                    val conn = (java.net.URL("http://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=$hash").openConnection() as java.net.HttpURLConnection).apply {
+                        connectTimeout = 10000; readTimeout = 10000
+                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) Mobile Safari/537.36")
+                        if (_kugouCookie.value.isNotBlank()) setRequestProperty("Cookie", _kugouCookie.value)
+                    }
+                    val obj = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
+                    val u = obj.optString("url", "")
+                    if (u.isNotBlank()) playUrl = u
+                    else {
+                        val bArr = obj.optJSONArray("backup_url")
+                        if (bArr != null) {
+                            for (i in 0 until bArr.length()) {
+                                val b = bArr.optString(i, "")
+                                if (b.isNotBlank()) { playUrl = b; break }
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+
             mainHandler.post {
                 if (mySeq != playSeq) return@post
                 if (!playUrl.isNullOrBlank()) {
                     playRemoteStreamUrl(playUrl!!, song, mySeq)
                 } else {
                     _isPlaying.value = false
-                    _libraryStatusMessage.value = "⚠️ 酷狗该曲目暂无免费音源（可能为VIP专享）"
+                    _libraryStatusMessage.value = "⚠️ 酷狗该曲目暂无可用音源（请确认酷狗VIP登录是否有效）"
                 }
             }
         }

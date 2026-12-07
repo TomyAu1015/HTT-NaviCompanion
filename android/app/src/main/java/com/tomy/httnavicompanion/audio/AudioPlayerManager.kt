@@ -311,9 +311,23 @@ class AudioPlayerManager(
         }
     }
 
+    private var lastTripStartVoiceMs: Long = 0L
+    private var pendingPostStartVoice: Triple<Int, String, String>? = null
+
     fun speakClonedNavigation(distanceMeters: Int = 0, key: String, bubbleText: String): Boolean {
         val navLang = _navVoiceLanguage.value
         if (navLang == NavVoiceLanguage.JAPANESE) return false
+        val nowMs = System.currentTimeMillis()
+        if (key == "start_trip") {
+            lastTripStartVoiceMs = nowMs
+            pendingPostStartVoice = null
+        } else if (nowMs - lastTripStartVoiceMs < 4500L && KOnVoiceStitcher.isPlaying) {
+            if (key == "go_straight" && distanceMeters == 0) return true
+            if (distanceMeters <= 250) {
+                pendingPostStartVoice = Triple(distanceMeters, key, bubbleText)
+            }
+            return true
+        }
         val spk = activeClonedSpeaker()
         val ok = KOnVoiceStitcher.speakNavigation(
             context = context,
@@ -323,6 +337,11 @@ class AudioPlayerManager(
             maneuverKey = key
         ) {
             _isPlaying.value = false
+            val pending = pendingPostStartVoice
+            if (pending != null) {
+                pendingPostStartVoice = null
+                speakClonedNavigation(pending.first, pending.second, pending.third)
+            }
         }
         if (ok) {
             _activeAllMemberChar.value = spk

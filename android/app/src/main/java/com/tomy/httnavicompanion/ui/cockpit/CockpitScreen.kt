@@ -760,8 +760,7 @@ fun ClubroomStageView(
     val unseatedTeaIds by manager.unseatedTeaMemberIds.collectAsState()
     val lang by manager.language.collectAsState()
 
-    var dragDeltaX by remember { mutableStateOf(0f) }
-    var dragDeltaY by remember { mutableStateOf(0f) }
+    val dragDeltas = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
 
     val themeColor = characterThemeColor(selectedChar)
     val isCompactStage = stageHeight < 215.dp
@@ -823,6 +822,7 @@ fun ClubroomStageView(
                             val isUnseated = unseatedTeaIds.contains(member.charId)
                             val isThisLifted = isDragging && draggedMemberId == member.charId
                             val seatCenterOffsetDp = (sIdx - 2) * 52f
+                            val dPair = dragDeltas[member.charId] ?: Pair(0f, 0f)
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
@@ -833,27 +833,26 @@ fun ClubroomStageView(
                                                 .pointerInput(member.charId, "tea_seat") {
                                                     detectDragGestures(
                                                         onDragStart = {
-                                                            dragDeltaX = 0f
-                                                            dragDeltaY = 0f
+                                                            dragDeltas[member.charId] = Pair(0f, 0f)
                                                             manager.markDragActive(member.charId)
                                                         },
                                                         onDrag = { change, dragAmount ->
                                                             change.consume()
-                                                            dragDeltaX += with(density) { dragAmount.x.toDp().value }
-                                                            dragDeltaY += with(density) { dragAmount.y.toDp().value }
+                                                            val cur = dragDeltas[member.charId] ?: Pair(0f, 0f)
+                                                            val nx = cur.first + with(density) { dragAmount.x.toDp().value }
+                                                            val ny = cur.second + with(density) { dragAmount.y.toDp().value }
+                                                            dragDeltas[member.charId] = Pair(nx, ny)
                                                             manager.markDragActive(member.charId)
                                                         },
                                                         onDragEnd = {
-                                                            val dropX = (seatCenterOffsetDp + dragDeltaX).coerceIn(-125f, 125f)
-                                                            val dropY = dragDeltaY.coerceIn(-48f, 26f)
+                                                            val cur = dragDeltas.remove(member.charId) ?: Pair(0f, 0f)
+                                                            val dropX = (seatCenterOffsetDp + cur.first).coerceIn(-110f, 110f)
+                                                            val dropY = cur.second.coerceIn(-58f, -2f)
                                                             manager.finishDraggingMascot(member.charId, dropX, dropY)
-                                                            dragDeltaX = 0f
-                                                            dragDeltaY = 0f
                                                         },
                                                         onDragCancel = {
-                                                            manager.finishDraggingMascot(member.charId, seatCenterOffsetDp, 0f)
-                                                            dragDeltaX = 0f
-                                                            dragDeltaY = 0f
+                                                            dragDeltas.remove(member.charId)
+                                                            manager.finishDraggingMascot(member.charId, seatCenterOffsetDp, -6f)
                                                         }
                                                     )
                                                 }
@@ -871,7 +870,7 @@ fun ClubroomStageView(
                                             contentScale = ContentScale.Fit,
                                             modifier = Modifier
                                                 .size(spriteSize)
-                                                .offset(x = dragDeltaX.dp, y = dragDeltaY.dp)
+                                                .offset(x = dPair.first.coerceIn(-110f, 110f).dp, y = dPair.second.coerceIn(-58f, 0f).dp)
                                         )
                                     }
                                 }
@@ -880,48 +879,55 @@ fun ClubroomStageView(
                     }
 
                     // Render any unseated girls who were lifted out of the tea table at their dropped stage positions!
+                    // Keep the pointerInput on a stationary outer Box at savedPos so dragging never shifts the touch coordinate space!
                     seatedOrder.forEach { member ->
                         if (unseatedTeaIds.contains(member.charId)) {
                             val frame = allMemberFrames[member.charId]
                             val savedPos = memberPositions[member.charId] ?: Pair(0f, 0f)
+                            val clampedSavedX = savedPos.first.coerceIn(-110f, 110f)
+                            val clampedSavedY = savedPos.second.coerceIn(-58f, 0f)
                             val isThisDragged = isDragging && draggedMemberId == member.charId
-                            val curX = savedPos.first + if (isThisDragged) dragDeltaX else 0f
-                            val curY = savedPos.second + if (isThisDragged) dragDeltaY else 0f
+                            val dPair = if (isThisDragged) (dragDeltas[member.charId] ?: Pair(0f, 0f)) else Pair(0f, 0f)
+                            val visualOffsetX = (clampedSavedX + dPair.first).coerceIn(-110f, 110f) - clampedSavedX
+                            val visualOffsetY = (clampedSavedY + dPair.second).coerceIn(-58f, 0f) - clampedSavedY
 
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
+                            Box(
                                 modifier = Modifier
-                                    .offset(x = curX.dp, y = curY.dp)
-                                    .clickable { manager.triggerCharacterTap(member) }
+                                    .offset(x = clampedSavedX.dp, y = clampedSavedY.dp)
                                     .pointerInput(member.charId, "unseated") {
                                         detectDragGestures(
                                             onDragStart = {
-                                                dragDeltaX = 0f
-                                                dragDeltaY = 0f
+                                                dragDeltas[member.charId] = Pair(0f, 0f)
                                                 manager.markDragActive(member.charId)
                                             },
                                             onDrag = { change, dragAmount ->
                                                 change.consume()
-                                                dragDeltaX += with(density) { dragAmount.x.toDp().value }
-                                                dragDeltaY += with(density) { dragAmount.y.toDp().value }
+                                                val cur = dragDeltas[member.charId] ?: Pair(0f, 0f)
+                                                val nx = cur.first + with(density) { dragAmount.x.toDp().value }
+                                                val ny = cur.second + with(density) { dragAmount.y.toDp().value }
+                                                dragDeltas[member.charId] = Pair(nx, ny)
                                                 manager.markDragActive(member.charId)
                                             },
                                             onDragEnd = {
                                                 val oldP = manager.memberPositions.value[member.charId] ?: Pair(0f, 0f)
-                                                val dropX = (oldP.first + dragDeltaX).coerceIn(-125f, 125f)
-                                                val dropY = (oldP.second + dragDeltaY).coerceIn(-48f, 26f)
+                                                val cur = dragDeltas.remove(member.charId) ?: Pair(0f, 0f)
+                                                val dropX = (oldP.first + cur.first).coerceIn(-110f, 110f)
+                                                val dropY = (oldP.second + cur.second).coerceIn(-58f, 0f)
                                                 manager.finishDraggingMascot(member.charId, dropX, dropY)
-                                                dragDeltaX = 0f
-                                                dragDeltaY = 0f
                                             },
                                             onDragCancel = {
                                                 val oldP = manager.memberPositions.value[member.charId] ?: Pair(0f, 0f)
-                                                manager.finishDraggingMascot(member.charId, oldP.first, oldP.second)
-                                                dragDeltaX = 0f
-                                                dragDeltaY = 0f
+                                                dragDeltas.remove(member.charId)
+                                                manager.finishDraggingMascot(member.charId, oldP.first.coerceIn(-110f, 110f), oldP.second.coerceIn(-58f, 0f))
                                             }
                                         )
                                     }
+                            ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .offset(x = visualOffsetX.dp, y = visualOffsetY.dp)
+                                    .clickable { manager.triggerCharacterTap(member) }
                             ) {
                                 if (frame != null) {
                                     Image(
@@ -941,6 +947,7 @@ fun ClubroomStageView(
                                     Text(member.displayName(lang), color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                 }
                             }
+                            }
                         }
                     }
                 } else {
@@ -953,27 +960,27 @@ fun ClubroomStageView(
                             .pointerInput(selectedChar.charId, "single_tea") {
                                 detectDragGestures(
                                     onDragStart = {
-                                        dragDeltaX = 0f
-                                        dragDeltaY = 0f
+                                        dragDeltas[-1] = Pair(0f, 0f)
                                         manager.markDragActive(selectedChar.charId)
                                     },
                                     onDrag = { change, dragAmount ->
                                         change.consume()
-                                        dragDeltaX += with(density) { dragAmount.x.toDp().value }
-                                        dragDeltaY += with(density) { dragAmount.y.toDp().value }
+                                        val cur = dragDeltas[-1] ?: Pair(0f, 0f)
+                                        dragDeltas[-1] = Pair(
+                                            cur.first + with(density) { dragAmount.x.toDp().value },
+                                            cur.second + with(density) { dragAmount.y.toDp().value }
+                                        )
                                         manager.markDragActive(selectedChar.charId)
                                     },
                                     onDragEnd = {
-                                        val dropX = dragDeltaX.coerceIn(-125f, 125f)
-                                        val dropY = dragDeltaY.coerceIn(-48f, 26f)
+                                        val cur = dragDeltas.remove(-1) ?: Pair(0f, 0f)
+                                        val dropX = cur.first.coerceIn(-110f, 110f)
+                                        val dropY = cur.second.coerceIn(-58f, 0f)
                                         manager.finishDraggingMascot(null, dropX, dropY)
-                                        dragDeltaX = 0f
-                                        dragDeltaY = 0f
                                     },
                                     onDragCancel = {
+                                        dragDeltas.remove(-1)
                                         manager.finishDraggingMascot(null, 0f, 0f)
-                                        dragDeltaX = 0f
-                                        dragDeltaY = 0f
                                     }
                                 )
                             },
@@ -988,7 +995,7 @@ fun ClubroomStageView(
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier
                                     .size(singleSpriteSize)
-                                    .offset(x = dragDeltaX.dp, y = dragDeltaY.dp)
+                                    .offset(x = (dragDeltas[-1]?.first ?: 0f).coerceIn(-110f, 110f).dp, y = (dragDeltas[-1]?.second ?: 0f).coerceIn(-58f, 0f).dp)
                             )
                         }
                     }
