@@ -287,6 +287,52 @@ class AudioPlayerManager(
     private val _language = MutableStateFlow(AppLanguage.ZH_HANS)
     val language: StateFlow<AppLanguage> = _language
 
+    private val _navVoiceLanguage = MutableStateFlow(
+        NavVoiceLanguage.fromCode(cockpitPrefs.getString("htt_nav_voice_language", "ja"))
+    )
+    val navVoiceLanguage: StateFlow<NavVoiceLanguage> = _navVoiceLanguage
+
+    fun setNavVoiceLanguage(lang: NavVoiceLanguage) {
+        _navVoiceLanguage.value = lang
+        cockpitPrefs.edit().putString("htt_nav_voice_language", lang.code).apply()
+        if (lang == NavVoiceLanguage.JAPANESE) {
+            triggerDepartureGreeting()
+        } else {
+            val msg = if (lang == NavVoiceLanguage.CANTONESE) "已切換為粵語導航語音♪" else "已切换为国语导航语音♪"
+            speakClonedNavigation(0, "start_trip", msg)
+        }
+    }
+
+    private fun activeClonedSpeaker(): CharacterFilter {
+        return if (_selectedCharacter.value == CharacterFilter.ALL) {
+            CharacterFilter.fiveIndividuals.random()
+        } else {
+            _selectedCharacter.value
+        }
+    }
+
+    fun speakClonedNavigation(distanceMeters: Int = 0, key: String, bubbleText: String): Boolean {
+        val navLang = _navVoiceLanguage.value
+        if (navLang == NavVoiceLanguage.JAPANESE) return false
+        val spk = activeClonedSpeaker()
+        val ok = KOnVoiceStitcher.speakNavigation(
+            context = appContext,
+            lang = navLang.code,
+            charId = spk.id,
+            distanceMeters = distanceMeters,
+            maneuverKey = key
+        ) {
+            _isPlaying.value = false
+        }
+        if (ok) {
+            _activeAllMemberChar.value = spk
+            refreshThemeBackground()
+            _isPlaying.value = true
+            _currentSpeechBubble.value = "[${spk.displayName(_language.value)} · ${navLang.shortLabel(_language.value)}] $bubbleText"
+        }
+        return ok
+    }
+
     private val cockpitPrefs by lazy { context.getSharedPreferences("HTT_CockpitPrefs", Context.MODE_PRIVATE) }
 
     private val _showMapMode = MutableStateFlow(cockpitPrefs.getBoolean("show_map_mode", false))
@@ -743,6 +789,7 @@ class AudioPlayerManager(
     }
 
     fun initVoicePackage() {
+        Thread { KOnVoiceStitcher.ensureBuiltInVoicePackExtracted(appContext) }.start()
         refreshThemeBackground()
         updateAllSpriteFrames()
         mainHandler.post {
@@ -999,6 +1046,10 @@ class AudioPlayerManager(
                     announcedStepThresholds.add(key)
                     val instrText = step.instruction
                     val quote = if (label == "前方路口") "↪️ 即将到达路口：$instrText" else "📍 前方约${label}：${instrText}"
+                    if (_navVoiceLanguage.value != NavVoiceLanguage.JAPANESE) {
+                        val mKey = KOnVoiceStitcher.maneuverKey(instrText)
+                        if (speakClonedNavigation(distToManeuver, mKey, quote)) break
+                    }
                     val turnOffset = when {
                         instrText.contains("调头") || instrText.contains("掉头") -> 21
                         instrText.contains("左") -> 32
@@ -1021,7 +1072,11 @@ class AudioPlayerManager(
                 val enterKey = "${currentRouteStepIdx}_ENTER"
                 if (!announcedStepThresholds.contains(enterKey) && nextStep.instruction.isNotBlank()) {
                     announcedStepThresholds.add(enterKey)
-                    playVoice(id = activeBaseId() + 34, customQuote = "↪️ ${nextStep.instruction}", clearQueue = false)
+                    if (_navVoiceLanguage.value == NavVoiceLanguage.JAPANESE ||
+                        !speakClonedNavigation(0, KOnVoiceStitcher.maneuverKey(nextStep.instruction), "↪️ ${nextStep.instruction}")
+                    ) {
+                        playVoice(id = activeBaseId() + 34, customQuote = "↪️ ${nextStep.instruction}", clearQueue = false)
+                    }
                 }
             }
         }
@@ -1763,6 +1818,27 @@ class AudioPlayerManager(
         val quote = customQuote ?: "放课后茶会原版导航语音播报中♪"
         _currentPlayingId.value = safeId
         _currentSpeechBubble.value = "[${spk.displayName(_language.value)}] $quote (#$safeId)"
+
+        // 若用户选择了内置粤语/国语导航语音，优先使用离线拼接语音包播报
+        if (_navVoiceLanguage.value != NavVoiceLanguage.JAPANESE) {
+            val offset = (safeId - 157) % 48
+            val q = customQuote ?: ""
+            val mappedKey = when {
+                offset == 43 || q.contains("偏离") -> "reroute"
+                offset == 37 || offset == 38 || q.contains("到达") -> "arrived_dest"
+                offset == 39 || q.contains("出发") -> "start_trip"
+                offset == 42 || offset == 47 || q.contains("限速") || q.contains("超速") -> "speed_warn"
+                offset == 18 || q.contains("红绿灯") -> "red_light"
+                offset == 21 -> "turn_uturn"
+                offset == 32 -> "turn_left"
+                offset == 33 -> "turn_right"
+                offset == 34 -> "go_straight"
+                else -> null
+            }
+            if (mappedKey != null && speakClonedNavigation(0, mappedKey, quoteText)) {
+                return
+            }
+        }
 
         // 中文导航转弯/偏航/到达指令优先用已配置的云端 CosyVoice2 / Sherpa 轻音语音清晰读出
         val isCnNavPrompt = customQuote != null && (

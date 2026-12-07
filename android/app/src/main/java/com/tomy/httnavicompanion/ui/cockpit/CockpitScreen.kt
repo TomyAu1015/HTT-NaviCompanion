@@ -70,6 +70,7 @@ fun CockpitScreen(
     val musicMgr = app.musicManager
 
     val lang by manager.language.collectAsState()
+    val navVoiceLang by manager.navVoiceLanguage.collectAsState()
     val showMapMode by manager.showMapMode.collectAsState()
     val isMapEnlarged by manager.isMapEnlarged.collectAsState()
     val isHUDMirrored by manager.isHUDMirrored.collectAsState()
@@ -486,6 +487,37 @@ fun TopBezelBar(
                 fontWeight = FontWeight.Bold,
                 maxLines = 1
             )
+        }
+
+        // 4.5 Navigation Voice Language Menu (Japanese / Cantonese / Mandarin)
+        var showNavVoiceMenu by remember { mutableStateOf(false) }
+        Box {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (navVoiceLang == NavVoiceLanguage.JAPANESE) Color.White.copy(alpha = 0.14f) else HTTGold.copy(alpha = 0.26f))
+                    .clickable { showNavVoiceMenu = true }
+                    .padding(horizontal = 7.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Icon(Icons.Default.RecordVoiceOver, contentDescription = null, tint = HTTGold, modifier = Modifier.size(12.dp))
+                Text(navVoiceLang.shortLabel(lang), color = HTTGold, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+            DropdownMenu(expanded = showNavVoiceMenu, onDismissRequest = { showNavVoiceMenu = false }) {
+                NavVoiceLanguage.values().forEach { vLang ->
+                    DropdownMenuItem(
+                        text = {
+                            val mark = if (navVoiceLang == vLang) " ✓" else ""
+                            Text("${vLang.displayName(lang)}$mark")
+                        },
+                        onClick = {
+                            manager.setNavVoiceLanguage(vLang)
+                            showNavVoiceMenu = false
+                        }
+                    )
+                }
+            }
         }
 
         // 5. Language Switcher

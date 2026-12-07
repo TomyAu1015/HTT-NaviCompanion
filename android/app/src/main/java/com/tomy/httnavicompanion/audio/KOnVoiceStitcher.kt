@@ -4,17 +4,118 @@ import android.content.Context
 import android.media.MediaPlayer
 import com.tomy.httnavicompanion.data.AudioFocusCoordinator
 import java.io.File
+import java.io.FileOutputStream
+import java.util.zip.ZipInputStream
+
+enum class NavVoiceLanguage(val code: String) {
+    JAPANESE("ja"),
+    CANTONESE("yue"),
+    MANDARIN("zh");
+
+    fun displayName(uiLang: AppLanguage): String = when (this) {
+        JAPANESE -> when (uiLang) {
+            AppLanguage.ZH_HANS -> "🇯🇵 日语原声"
+            AppLanguage.ZH_HANT -> "🇯🇵 日語原聲"
+            AppLanguage.EN -> "🇯🇵 Japanese"
+        }
+        CANTONESE -> when (uiLang) {
+            AppLanguage.ZH_HANS -> "🇭🇰 粤语"
+            AppLanguage.ZH_HANT -> "🇭🇰 粵語"
+            AppLanguage.EN -> "🇭🇰 Cantonese"
+        }
+        MANDARIN -> when (uiLang) {
+            AppLanguage.ZH_HANS -> "🇨🇳 国语"
+            AppLanguage.ZH_HANT -> "🇨🇳 國語"
+            AppLanguage.EN -> "🇨🇳 Mandarin"
+        }
+    }
+
+    fun shortLabel(uiLang: AppLanguage): String = when (this) {
+        JAPANESE -> when (uiLang) {
+            AppLanguage.ZH_HANS -> "日语"
+            AppLanguage.ZH_HANT -> "日語"
+            AppLanguage.EN -> "JA"
+        }
+        CANTONESE -> when (uiLang) {
+            AppLanguage.ZH_HANS -> "粤语"
+            AppLanguage.ZH_HANT -> "粵語"
+            AppLanguage.EN -> "YUE"
+        }
+        MANDARIN -> when (uiLang) {
+            AppLanguage.ZH_HANS -> "国语"
+            AppLanguage.ZH_HANT -> "國語"
+            AppLanguage.EN -> "ZH"
+        }
+    }
+
+    companion object {
+        fun fromCode(code: String?): NavVoiceLanguage =
+            values().firstOrNull { it.code == code } ?: JAPANESE
+    }
+}
 
 object KOnVoiceStitcher {
     private var activePlayer: MediaPlayer? = null
+    private const val PACK_VERSION = "v1_430_emotion"
+    private val extractLock = Any()
+
+    fun ensureBuiltInVoicePackExtracted(context: Context) {
+        synchronized(extractLock) {
+            val destDir = File(context.filesDir, "ClonedVoices")
+            val versionFile = File(destDir, ".pack_version")
+            val probe = File(destDir, "zh/yui/turn_left.mp3")
+            if (versionFile.exists() && versionFile.readText().trim() == PACK_VERSION && probe.exists() && probe.length() > 1000) {
+                return
+            }
+            runCatching {
+                destDir.mkdirs()
+                val canonicalRoot = destDir.canonicalPath
+                var count = 0
+                for (assetName in listOf("HTT_Cloned_VoicePack_ZH.zip", "HTT_Cloned_VoicePack_YUE.zip")) {
+                    runCatching {
+                        context.assets.open(assetName).use { rawIn ->
+                            ZipInputStream(rawIn).use { zis ->
+                                val buf = ByteArray(16384)
+                                while (true) {
+                                    val entry = zis.nextEntry ?: break
+                                    val name = entry.name
+                                    if (!entry.isDirectory && !name.contains("__MACOSX") && name.lowercase().endsWith(".mp3")) {
+                                        val outFile = File(destDir, name)
+                                        if (outFile.canonicalPath.startsWith(canonicalRoot)) {
+                                            outFile.parentFile?.mkdirs()
+                                            FileOutputStream(outFile).use { fos ->
+                                                while (true) {
+                                                    val n = zis.read(buf)
+                                                    if (n <= 0) break
+                                                    fos.write(buf, 0, n)
+                                                }
+                                            }
+                                            count++
+                                        }
+                                    }
+                                    zis.closeEntry()
+                                }
+                            }
+                        }
+                    }
+                }
+                if (count >= 400) {
+                    versionFile.writeText(PACK_VERSION)
+                }
+            }
+        }
+    }
 
     private fun resolveAtomFile(context: Context, lang: String, charId: String, key: String): File? {
         val f = File(context.filesDir, "ClonedVoices/$lang/$charId/$key.mp3")
         return if (f.exists() && f.length() > 1000) f else null
     }
 
-    fun hasClonedVoicePack(context: Context, lang: String, charId: String): Boolean =
-        resolveAtomFile(context, lang, charId, "turn_left") != null
+    fun hasClonedVoicePack(context: Context, lang: String, charId: String): Boolean {
+        if (resolveAtomFile(context, lang, charId, "turn_left") != null) return true
+        ensureBuiltInVoicePackExtracted(context)
+        return resolveAtomFile(context, lang, charId, "turn_left") != null
+    }
 
     fun distanceAtomKey(meters: Int): String? = when {
         meters < 30 -> null
@@ -35,28 +136,52 @@ object KOnVoiceStitcher {
         else -> "dist_5k"
     }
 
-    fun speakNavigation(context: Context, lang: String, charId: String, distanceMeters: Int, maneuverKey: String): Boolean {
+    fun maneuverKey(instruction: String): String {
+        val lower = instruction.lowercase()
+        return when {
+            lower.contains("调头") || lower.contains("掉头") || lower.contains("u-turn") || lower.contains("u turn") -> "turn_uturn"
+            lower.contains("环岛") || lower.contains("迴旋處") || lower.contains("roundabout") -> "enter_roundabout"
+            lower.contains("出口") || lower.contains("驶出") || lower.contains("駛出") || lower.contains("exit") -> "exit_highway"
+            lower.contains("入口") || lower.contains("驶入") || lower.contains("駛入") || lower.contains("汇入") || lower.contains("匯入") || lower.contains("merge") || lower.contains("ramp") -> "enter_highway"
+            lower.contains("右后") || lower.contains("右後") || lower.contains("急右") || lower.contains("sharp right") || lower.contains("左后") || lower.contains("左後") || lower.contains("急左") || lower.contains("sharp left") || lower.contains("急弯") || lower.contains("急彎") -> "sharp_turn"
+            lower.contains("稍向右") || lower.contains("右前方") || lower.contains("slight right") -> "turn_slight_right"
+            lower.contains("稍向左") || lower.contains("左前方") || lower.contains("slight left") -> "turn_slight_left"
+            lower.contains("靠右") || lower.contains("keep right") -> "keep_right"
+            lower.contains("靠左") || lower.contains("keep left") -> "keep_left"
+            lower.contains("右") || lower.contains("right") -> "turn_right"
+            lower.contains("左") || lower.contains("left") -> "turn_left"
+            lower.contains("红绿灯") || lower.contains("紅綠燈") || lower.contains("traffic light") -> "red_light"
+            else -> "go_straight"
+        }
+    }
+
+    fun speakNavigation(context: Context, lang: String, charId: String, distanceMeters: Int, maneuverKey: String, onFinished: (() -> Unit)? = null): Boolean {
         val keys = mutableListOf<String>()
         distanceAtomKey(distanceMeters)?.let {
             keys.add("prefix_ahead")
             keys.add(it)
         }
         keys.add(maneuverKey)
-        return playSequence(context, lang, charId, keys)
+        return playSequence(context, lang, charId, keys, onFinished)
     }
 
-    fun playSequence(context: Context, lang: String, charId: String, keys: List<String>): Boolean {
-        val files = keys.mapNotNull { resolveAtomFile(context, lang, charId, it) }
+    fun playSequence(context: Context, lang: String, charId: String, keys: List<String>, onFinished: (() -> Unit)? = null): Boolean {
+        var files = keys.mapNotNull { resolveAtomFile(context, lang, charId, it) }
+        if (files.size != keys.size) {
+            ensureBuiltInVoicePackExtracted(context)
+            files = keys.mapNotNull { resolveAtomFile(context, lang, charId, it) }
+        }
         if (files.size != keys.size || files.isEmpty()) return false
         stop()
         AudioFocusCoordinator.acquireDuck("cloned_voice_stitch")
-        playNext(files, 0)
+        playNext(files, 0, onFinished)
         return true
     }
 
-    private fun playNext(files: List<File>, idx: Int) {
+    private fun playNext(files: List<File>, idx: Int, onFinished: (() -> Unit)?) {
         if (idx >= files.size) {
             stop()
+            onFinished?.invoke()
             return
         }
         runCatching {
@@ -66,18 +191,20 @@ object KOnVoiceStitcher {
             mp.setOnCompletionListener {
                 runCatching { it.release() }
                 if (activePlayer === it) activePlayer = null
-                playNext(files, idx + 1)
+                playNext(files, idx + 1, onFinished)
             }
             mp.setOnErrorListener { player, _, _ ->
                 runCatching { player.release() }
                 if (activePlayer === player) activePlayer = null
                 stop()
+                onFinished?.invoke()
                 true
             }
             mp.prepare()
             mp.start()
         }.onFailure {
             stop()
+            onFinished?.invoke()
         }
     }
 
