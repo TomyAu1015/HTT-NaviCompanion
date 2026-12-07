@@ -92,13 +92,15 @@ class GaoDeArrowRouteRenderer: MKPolylineRenderer {
     
     override func draw(_ mapRect: MKMapRect, zoomScale: MKZoomScale, in context: CGContext) {
         guard let path = self.path else { return }
-        let safeZoom = max(zoomScale, 0.00015)
+        let safeZoom = max(zoomScale, 1e-7)
         let screenPtWidth = max(7.5, min(11.5, self.lineWidth > 0 ? self.lineWidth : 9.5))
         let baseWidth = screenPtWidth / safeZoom
+        guard baseWidth.isFinite && baseWidth > 0 else { return }
         
         context.saveGState()
         context.setLineCap(.round)
         context.setLineJoin(.round)
+        context.setMiterLimit(2.0)
         
         // 1. Outer Dark Border (Creates distinct dual-carriageway road separation!)
         context.addPath(path)

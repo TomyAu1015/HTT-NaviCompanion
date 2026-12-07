@@ -122,12 +122,22 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var duration: TimeInterval = 0.0
     @Published var progress: Double = 0.0
     @Published var volume: Float = 0.85
-    @Published var playMode: MusicPlayMode = .loopAll
+    @Published var playMode: MusicPlayMode = {
+        let raw = UserDefaults.standard.string(forKey: "htt_music_play_mode") ?? ""
+        return MusicPlayMode.allCases.first(where: { $0.rawValue == raw }) ?? .loopAll
+    }() {
+        didSet { UserDefaults.standard.set(playMode.rawValue, forKey: "htt_music_play_mode") }
+    }
     @Published var autoDuckEnabled: Bool = true
     @Published var showMusicSheet: Bool = false
     @Published var showDocumentPicker: Bool = false
     @Published var searchKeyword: String = ""
-    @Published var selectedCategory: MusicCategoryFilter = .all
+    @Published var selectedCategory: MusicCategoryFilter = {
+        let raw = UserDefaults.standard.string(forKey: "htt_music_selected_category") ?? ""
+        return MusicCategoryFilter.allCases.first(where: { $0.rawValue == raw }) ?? .all
+    }() {
+        didSet { UserDefaults.standard.set(selectedCategory.rawValue, forKey: "htt_music_selected_category") }
+    }
     @Published var discRotationDegrees: Double = 0.0
     @Published var libraryStatusMessage: String = ""
     
@@ -174,6 +184,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         setupAudioInterruptionAndRouteObservers()
         setupRemoteCommandCenter()
         self.loadCachedOnlinePlaylists()
+        self.restoreLastSelectedSong()
         if !self.neteaseUserId.isEmpty && !self.neteaseCookie.isEmpty {
             self.fetchMyNeteasePlaylists()
         }
@@ -640,14 +651,16 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             } else {
                 self.libraryStatusMessage = "轻音音乐库已建立 (27首名曲索引，可通过文件App放入音频)"
             }
-            if let firstAvailable = finalList.first(where: { $0.isAvailable }) {
-                if self.currentSong == nil || !(self.currentSong?.isAvailable ?? false) {
-                    self.currentSong = firstAvailable
-                    self.duration = firstAvailable.approxDurationSeconds
+            if !self.restoreLastSelectedSong() {
+                if let firstAvailable = finalList.first(where: { $0.isAvailable }) {
+                    if self.currentSong == nil || !(self.currentSong?.isAvailable ?? false) {
+                        self.currentSong = firstAvailable
+                        self.duration = firstAvailable.approxDurationSeconds
+                    }
+                } else if self.currentSong == nil, let first = finalList.first {
+                    self.currentSong = first
+                    self.duration = first.approxDurationSeconds
                 }
-            } else if self.currentSong == nil, let first = finalList.first {
-                self.currentSong = first
-                self.duration = first.approxDurationSeconds
             }
         }
     }
@@ -666,8 +679,31 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         activeYTLoader = nil
     }
 
+    private func persistenceKey(for song: KOnSongItem) -> String {
+        if let ne = song.neteaseSongId, !ne.isEmpty { return "ne:\(ne)" }
+        if let kg = song.kugouHash, !kg.isEmpty { return "kg:\(kg)" }
+        if let yt = song.youtubeVideoId, !yt.isEmpty { return "yt:\(yt)" }
+        return "local:\(song.category.rawValue)::\(song.title)"
+    }
+
+    func saveLastSelectedSong(_ song: KOnSongItem) {
+        UserDefaults.standard.set(persistenceKey(for: song), forKey: "htt_music_last_song_key")
+    }
+
+    @discardableResult
+    func restoreLastSelectedSong() -> Bool {
+        guard let savedKey = UserDefaults.standard.string(forKey: "htt_music_last_song_key"), !savedKey.isEmpty else { return false }
+        if let matched = playlist.first(where: { persistenceKey(for: $0) == savedKey }) {
+            self.currentSong = matched
+            self.duration = matched.approxDurationSeconds
+            return true
+        }
+        return false
+    }
+
     func playSong(_ song: KOnSongItem) {
         self.currentSong = song
+        saveLastSelectedSong(song)
         stopAllPlayers()
 
         if let neId = song.neteaseSongId {
@@ -2127,62 +2163,132 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func playKugouTrack(hash: String, albumId: String, song: KOnSongItem) {
         self.libraryStatusMessage = "正在直连酷狗音频：\(song.title)..."
-        guard let url = URL(string: "http://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=\(hash)") else { return }
-        var req = URLRequest(url: url, timeoutInterval: 10)
-        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148", forHTTPHeaderField: "User-Agent")
-        if !kugouCookie.isEmpty { req.setValue(kugouCookie, forHTTPHeaderField: "Cookie") }
-        URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
-            var playUrl: URL? = nil
-            if let d = data,
-               let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
-                if let u = obj["url"] as? String, !u.isEmpty {
-                    playUrl = URL(string: u)
-                } else if let backups = obj["backup_url"] as? [String], let b = backups.first(where: { !$0.isEmpty }) {
-                    playUrl = URL(string: b)
-                }
-            }
-            if let u = playUrl {
-                DispatchQueue.main.async {
-                    guard let self = self, self.currentSong?.id == song.id else { return }
+        let tok = extractKugouCookieParam("t").isEmpty ? extractKugouCookieParam("token") : extractKugouCookieParam("t")
+        let uid = extractKugouCookieParam("KugooID").isEmpty ? extractKugouCookieParam("userid") : extractKugouCookieParam("KugooID")
+        let dfid = kugouDeviceDfid()
+        let mid = kugouDeviceMid()
+        let lowerHash = hash.lowercased()
+
+        func finishWithURL(_ u: URL?, statusIfFail: String = "⚠️ 酷狗该曲目暂无可用音源（请确认酷狗VIP登录是否有效）") {
+            DispatchQueue.main.async {
+                guard let self = self, self.currentSong?.id == song.id else { return }
+                if let u = u {
                     self.playStreamURLInBuiltinPlayer(u, song: song)
+                } else {
+                    self.isPlaying = false
+                    self.libraryStatusMessage = statusIfFail
                 }
-                return
             }
-            // Fallback to wwwapi.kugou.com play/getdata
-            let kgTok = self?.extractKugouCookieParam("t") ?? ""
-            let kgUid = self?.extractKugouCookieParam("KugooID") ?? ""
-            let vipParams = (!kgTok.isEmpty && !kgUid.isEmpty) ? "&token=\(kgTok)&userid=\(kgUid)" : ""
-            let fbStr = "http://wwwapi.kugou.com/yy/index.php?r=play/getdata&hash=\(hash)&dfid=-&mid=12345678901234567890123456789012&platid=4&album_id=\(albumId)\(vipParams)"
-            guard let fbUrl = URL(string: fbStr) else {
-                DispatchQueue.main.async {
-                    self?.isPlaying = false
-                    self?.libraryStatusMessage = "⚠️ 酷狗该曲目暂无免费音源"
+        }
+
+        func tryAnonymousFallback() {
+            guard let url = URL(string: "http://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=\(hash)") else {
+                finishWithURL(nil); return
+            }
+            var req = URLRequest(url: url, timeoutInterval: 10)
+            req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148", forHTTPHeaderField: "User-Agent")
+            if !kugouCookie.isEmpty { req.setValue(kugouCookie, forHTTPHeaderField: "Cookie") }
+            URLSession.shared.dataTask(with: req) { data, _, _ in
+                var playUrl: URL? = nil
+                if let d = data,
+                   let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+                    if let u = obj["url"] as? String, !u.isEmpty {
+                        playUrl = URL(string: u)
+                    } else if let backups = obj["backup_url"] as? [String], let b = backups.first(where: { !$0.isEmpty }) {
+                        playUrl = URL(string: b)
+                    }
                 }
-                return
-            }
+                finishWithURL(playUrl)
+            }.resume()
+        }
+
+        func tryWebPlayGetData() {
+            let vipParams = (!tok.isEmpty && !uid.isEmpty) ? "&token=\(tok)&userid=\(uid)" : ""
+            let fbStr = "https://wwwapi.kugou.com/yy/index.php?r=play/getdata&hash=\(hash)&dfid=\(dfid)&mid=\(mid)&platid=4&album_id=\(albumId)\(vipParams)"
+            guard let fbUrl = URL(string: fbStr) else { tryAnonymousFallback(); return }
             var fbReq = URLRequest(url: fbUrl, timeoutInterval: 10)
             fbReq.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
-            let cookieVal = (self?.kugouCookie.isEmpty == false) ? (self!.kugouCookie + "; kg_mid=12345678901234567890123456789012") : "kg_mid=12345678901234567890123456789012"
+            let cookieVal = !kugouCookie.isEmpty ? "\(kugouCookie); token=\(tok); userid=\(uid); dfid=\(dfid); kg_mid=\(mid)" : "kg_mid=\(mid); dfid=\(dfid)"
             fbReq.setValue(cookieVal, forHTTPHeaderField: "Cookie")
-            URLSession.shared.dataTask(with: fbReq) { [weak self] d2, _, _ in
-                var fbPlay: URL? = nil
+            URLSession.shared.dataTask(with: fbReq) { d2, _, _ in
                 if let d2 = d2,
                    let obj2 = try? JSONSerialization.jsonObject(with: d2) as? [String: Any],
                    let dataObj = obj2["data"] as? [String: Any],
-                   let u2 = dataObj["play_url"] as? String, !u2.isEmpty {
-                    fbPlay = URL(string: u2)
-                }
-                DispatchQueue.main.async {
-                    guard let self = self, self.currentSong?.id == song.id else { return }
-                    if let u = fbPlay {
-                        self.playStreamURLInBuiltinPlayer(u, song: song)
-                    } else {
-                        self.isPlaying = false
-                        self.libraryStatusMessage = "⚠️ 酷狗该曲目暂无免费音源（可能为VIP专享）"
+                   let u2 = dataObj["play_url"] as? String, !u2.isEmpty,
+                   let url2 = URL(string: u2) {
+                    let isFreePart = (dataObj["is_free_part"] as? Int) == 1
+                    if !isFreePart || tok.isEmpty {
+                        finishWithURL(url2)
+                        return
                     }
                 }
+                tryAnonymousFallback()
             }.resume()
-        }.resume()
+        }
+
+        func tryTrackerCdnV2() {
+            guard !tok.isEmpty, !uid.isEmpty else { tryWebPlayGetData(); return }
+            let tkKey = kgMd5Hex("\(lowerHash)kgcloudv2")
+            let tkStr = "http://trackercdn.kugou.com/i/v2/?cmd=26&pid=4&hash=\(hash)&key=\(tkKey)&appid=1014&vip=1&userid=\(uid)&token=\(tok)&behavior=play&mid=\(mid)&dfid=\(dfid)"
+            guard let tkUrl = URL(string: tkStr) else { tryWebPlayGetData(); return }
+            var req = URLRequest(url: tkUrl, timeoutInterval: 8)
+            req.setValue("Android15-1070-11083-46-0-DiscoveryCache-wifi", forHTTPHeaderField: "User-Agent")
+            URLSession.shared.dataTask(with: req) { d, _, _ in
+                if let d = d,
+                   let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+                    let urls = (obj["url"] as? [String]) ?? ((obj["url"] as? String).map { [$0] } ?? [])
+                    if let first = urls.first(where: { !$0.isEmpty }), let u = URL(string: first) {
+                        finishWithURL(u)
+                        return
+                    }
+                }
+                tryWebPlayGetData()
+            }.resume()
+        }
+
+        if !tok.isEmpty && !uid.isEmpty {
+            let tsSec = "\(Int(Date().timeIntervalSince1970))"
+            let v5Key = kgMd5Hex("\(lowerHash)185672dd44712f60bb1736df5a377e821005\(mid)\(uid)")
+            let params: [String: String] = [
+                "album_id": albumId.isEmpty ? "0" : albumId,
+                "appid": "1005",
+                "area_code": "1",
+                "behavior": "play",
+                "clienttime": tsSec,
+                "clientver": "12569",
+                "dfid": dfid,
+                "hash": hash,
+                "key": v5Key,
+                "mid": mid,
+                "pid": "2",
+                "quality": "128",
+                "token": tok,
+                "userid": uid,
+                "uuid": "-",
+                "vipType": "6"
+            ]
+            if let v5Url = signedKugouAndroidURL("https://gateway.kugou.com/v5/url", params: params) {
+                var req = URLRequest(url: v5Url, timeoutInterval: 9)
+                req.setValue("Android15-1070-11083-46-0-DiscoveryCache-wifi", forHTTPHeaderField: "User-Agent")
+                req.setValue("tracker.kugou.com", forHTTPHeaderField: "x-router")
+                req.setValue("token=\(tok); userid=\(uid); KUGOU_API_MID=\(mid); dfid=\(dfid)", forHTTPHeaderField: "Cookie")
+                URLSession.shared.dataTask(with: req) { d, _, _ in
+                    if let d = d,
+                       let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+                        let urls = (obj["url"] as? [String]) ?? ((obj["url"] as? String).map { [$0] } ?? [])
+                        if let first = urls.first(where: { !$0.isEmpty }), let u = URL(string: first) {
+                            finishWithURL(u)
+                            return
+                        }
+                    }
+                    tryTrackerCdnV2()
+                }.resume()
+                return
+            }
+            tryTrackerCdnV2()
+            return
+        }
+        tryWebPlayGetData()
     }
 
     // MARK: - Timer Loops

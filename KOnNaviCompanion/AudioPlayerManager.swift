@@ -9801,6 +9801,9 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
                 let voiceInstr = verifiedInstr.isEmpty ? step.instructions : verifiedInstr
                 if navVoiceLanguage != .japanese {
                     let mKey = KOnVoiceStitcher.shared.maneuverKey(from: voiceInstr)
+                    if mKey == "go_straight" && Date().timeIntervalSince(lastTripStartVoiceTime) < 6.0 {
+                        break
+                    }
                     if speakClonedNavigation(distanceMeters: Int(dist), key: mKey, bubbleText: "📍 \(Int(dist))m · \(voiceInstr)") {
                         break
                     }
@@ -10190,10 +10193,25 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         return (filter, vc)
     }
 
+    private var lastTripStartVoiceTime: Date = .distantPast
+    private var pendingPostStartVoice: (dist: Int, key: String, bubble: String)? = nil
+
     @discardableResult
     func speakClonedNavigation(distanceMeters: Int = 0, key: String, bubbleText: String) -> Bool {
         guard let stitchLang = navVoiceLanguage.stitchLang else { return false }
         let spk = activeClonedSpeaker()
+        if key == "start_trip" {
+            lastTripStartVoiceTime = Date()
+            pendingPostStartVoice = nil
+        } else if Date().timeIntervalSince(lastTripStartVoiceTime) < 4.5 && KOnVoiceStitcher.shared.isPlaying {
+            if key == "go_straight" && distanceMeters == 0 {
+                return true
+            }
+            if distanceMeters <= 250 {
+                pendingPostStartVoice = (distanceMeters, key, bubbleText)
+            }
+            return true
+        }
         let ok = KOnVoiceStitcher.shared.speakNavigation(
             lang: stitchLang,
             char: spk.voiceChar,
@@ -10201,8 +10219,13 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             maneuverKey: key
         ) { [weak self] in
             DispatchQueue.main.async {
-                self?.isPlaying = false
-                self?.currentPlayingId = nil
+                guard let self = self else { return }
+                self.isPlaying = false
+                self.currentPlayingId = nil
+                if let pending = self.pendingPostStartVoice {
+                    self.pendingPostStartVoice = nil
+                    _ = self.speakClonedNavigation(distanceMeters: pending.dist, key: pending.key, bubbleText: pending.bubble)
+                }
             }
         }
         if ok {
