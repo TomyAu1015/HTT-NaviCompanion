@@ -288,13 +288,13 @@ class AudioPlayerManager(
     val language: StateFlow<AppLanguage> = _language
 
     private val _navVoiceLanguage = MutableStateFlow(
-        NavVoiceLanguage.fromCode(cockpitPrefs.getString("htt_nav_voice_language", "ja"))
+        NavVoiceLanguage.fromCode(context.getSharedPreferences("htt_cockpit_prefs", Context.MODE_PRIVATE).getString("htt_nav_voice_language", "ja"))
     )
     val navVoiceLanguage: StateFlow<NavVoiceLanguage> = _navVoiceLanguage
 
     fun setNavVoiceLanguage(lang: NavVoiceLanguage) {
         _navVoiceLanguage.value = lang
-        cockpitPrefs.edit().putString("htt_nav_voice_language", lang.code).apply()
+        context.getSharedPreferences("htt_cockpit_prefs", Context.MODE_PRIVATE).edit().putString("htt_nav_voice_language", lang.code).apply()
         if (lang == NavVoiceLanguage.JAPANESE) {
             triggerDepartureGreeting()
         } else {
@@ -316,7 +316,7 @@ class AudioPlayerManager(
         if (navLang == NavVoiceLanguage.JAPANESE) return false
         val spk = activeClonedSpeaker()
         val ok = KOnVoiceStitcher.speakNavigation(
-            context = appContext,
+            context = context,
             lang = navLang.code,
             charId = spk.id,
             distanceMeters = distanceMeters,
@@ -789,7 +789,7 @@ class AudioPlayerManager(
     }
 
     fun initVoicePackage() {
-        Thread { KOnVoiceStitcher.ensureBuiltInVoicePackExtracted(appContext) }.start()
+        Thread { KOnVoiceStitcher.ensureBuiltInVoicePackExtracted(context) }.start()
         refreshThemeBackground()
         updateAllSpriteFrames()
         mainHandler.post {

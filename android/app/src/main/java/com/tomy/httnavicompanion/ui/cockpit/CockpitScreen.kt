@@ -310,6 +310,7 @@ fun TopBezelBar(
     val showMapMode by manager.showMapMode.collectAsState()
     val isMusicPlaying by musicMgr.isPlaying.collectAsState()
     val lang by manager.language.collectAsState()
+    val navVoiceLang by manager.navVoiceLanguage.collectAsState()
     val isHUDMirrored by manager.isHUDMirrored.collectAsState()
     var showLangMenu by remember { mutableStateOf(false) }
 
