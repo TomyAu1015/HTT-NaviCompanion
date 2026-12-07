@@ -56,6 +56,7 @@ enum class NavVoiceLanguage(val code: String) {
 
 object KOnVoiceStitcher {
     private var activePlayer: MediaPlayer? = null
+    val isPlaying: Boolean get() = activePlayer != null
     private const val PACK_VERSION = "v1_430_emotion"
     private val extractLock = Any()
 

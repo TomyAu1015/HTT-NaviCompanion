@@ -66,8 +66,8 @@ enum KOnVoiceChar: String, CaseIterable {
 
 final class KOnVoiceStitcher {
     static let shared = KOnVoiceStitcher()
-    private var queuePlayer: AVQueuePlayer?
-    var isPlaying: Bool { queuePlayer != nil } = nil
+    private var queuePlayer: AVQueuePlayer? = nil
+    var isPlaying: Bool { queuePlayer != nil }
     private var endObserver: NSObjectProtocol? = nil
     private var onPlaybackFinished: (() -> Void)? = nil
     private let extractLock = NSLock()

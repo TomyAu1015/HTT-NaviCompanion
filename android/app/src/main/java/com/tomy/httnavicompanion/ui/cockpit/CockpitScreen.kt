@@ -760,6 +760,8 @@ fun ClubroomStageView(
     val unseatedTeaIds by manager.unseatedTeaMemberIds.collectAsState()
     val lang by manager.language.collectAsState()
 
+    var dragDeltaX by remember { mutableStateOf(0f) }
+    var dragDeltaY by remember { mutableStateOf(0f) }
     val dragDeltas = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
 
     val themeColor = characterThemeColor(selectedChar)
