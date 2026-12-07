@@ -2170,7 +2170,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let lowerHash = hash.lowercased()
 
         func finishWithURL(_ u: URL?, statusIfFail: String = "⚠️ 酷狗该曲目暂无可用音源（请确认酷狗VIP登录是否有效）") {
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [weak self] in
                 guard let self = self, self.currentSong?.id == song.id else { return }
                 if let u = u {
                     self.playStreamURLInBuiltinPlayer(u, song: song)
