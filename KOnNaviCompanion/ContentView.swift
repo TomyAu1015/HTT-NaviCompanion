@@ -3242,6 +3242,35 @@ struct ContentView: View {
             
             
             Menu {
+                ForEach(KOnNavVoiceLanguage.allCases) { vLang in
+                    Button(action: {
+                        manager.navVoiceLanguage = vLang
+                        manager.previewNavVoiceLanguageChange()
+                    }) {
+                        HStack {
+                            Text(vLang.displayName(manager.language))
+                            if manager.navVoiceLanguage == vLang { Image(systemName: "checkmark") }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 2) {
+                    Image(systemName: "waveform")
+                        .font(.system(size: 10))
+                    Text(manager.navVoiceLanguage.shortLabel(manager.language))
+                        .font(.system(size: 11, weight: .bold))
+                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                        .minimumScaleFactor(0.8)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 6)
+                .background(manager.navVoiceLanguage == .japanese ? Color.white.opacity(0.14) : httGold.opacity(0.26))
+                .foregroundColor(httGold)
+                .cornerRadius(8)
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(manager.navVoiceLanguage == .japanese ? Color.clear : httGold.opacity(0.8), lineWidth: 1))
+            }
+
+            Menu {
                 ForEach(AppLanguage.allCases) { lang in
                     Button(action: { manager.language = lang }) {
                         HStack {

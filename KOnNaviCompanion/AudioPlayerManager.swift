@@ -1064,6 +1064,11 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         }
     }
     @Published var enableBanter: Bool = true
+    @Published var navVoiceLanguage: KOnNavVoiceLanguage = KOnNavVoiceLanguage(rawValue: UserDefaults.standard.string(forKey: "htt_nav_voice_language") ?? "") ?? .japanese {
+        didSet {
+            UserDefaults.standard.set(navVoiceLanguage.rawValue, forKey: "htt_nav_voice_language")
+        }
+    }
     
     // GPS & HUD Speedometer State
     @Published var recentDestinations: [RecentDestinationRecord] = []
@@ -7013,6 +7018,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             guard let self = self else { return }
             self.loadNavPackageIndex()
             self.loadMascotAssetsInMemory()
+            KOnVoiceStitcher.shared.ensureBuiltInVoicePackExtracted()
             DispatchQueue.main.async {
                 self.updateAllSpriteFrames()
                 self.startSpriteAnimator()
@@ -9560,12 +9566,24 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             let enterKey = "\(currentStepIndex)_ENTER"
             if !newInstr.isEmpty && !announcedStepThresholds.contains(enterKey) {
                 announcedStepThresholds.insert(enterKey)
+                if navVoiceLanguage != .japanese {
+                    let mKey = KOnVoiceStitcher.shared.maneuverKey(from: newInstr)
+                    if speakClonedNavigation(distanceMeters: 0, key: mKey, bubbleText: "↪️ \(newInstr)") {
+                        continueOrDone: do {}
+                    } else {
+                        let turnM = classifyTurnOffsetM(from: newInstr)
+                        let base = activeBaseId()
+                        let modeOff = activeModeOffset()
+                        enqueueVoiceCombo([(base + modeOff + turnM, "↪️ \(newInstr)")])
+                    }
+                } else {
                 let turnM = classifyTurnOffsetM(from: newInstr)
                 let base = activeBaseId()
                 let modeOff = activeModeOffset()
                 enqueueVoiceCombo([
                     (base + modeOff + turnM, "↪️ \(newInstr)")
                 ])
+                }
             }
         }
 
@@ -9718,12 +9736,16 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         
         // 2. DRIVING / E-BIKE / WALKING: Final Destination Arrival
         if self.travelMode != .transit && currentStepIndex == steps.count - 1 && dist <= 40.0 {
-            let base = activeBaseId()
-            let modeOff = activeModeOffset()
-            enqueueVoiceCombo([
-                (base + modeOff + 37, "🎉 目的地周辺に到着したよ！(\(destinationName))"),
-                (base + modeOff + 38, "✨ これで音声案内は終了だよ！お疲れ様でした♪")
-            ])
+            if navVoiceLanguage != .japanese,
+               speakClonedNavigation(distanceMeters: 0, key: "arrived_dest", bubbleText: "🎉 已到达目的地：\(destinationName)") {
+            } else {
+                let base = activeBaseId()
+                let modeOff = activeModeOffset()
+                enqueueVoiceCombo([
+                    (base + modeOff + 37, "🎉 目的地周辺に到着したよ！(\(destinationName))"),
+                    (base + modeOff + 38, "✨ これで音声案内は終了だよ！お疲れ様でした♪")
+                ])
+            }
             // Cancel active route but stay on enlarged navigation page!
             self.activeRoute = nil
             self.destinationCoord = nil
@@ -9777,6 +9799,12 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             if dist >= th.minD && dist <= th.maxD && !announcedStepThresholds.contains(key) {
                 announcedStepThresholds.insert(key)
                 let voiceInstr = verifiedInstr.isEmpty ? step.instructions : verifiedInstr
+                if navVoiceLanguage != .japanese {
+                    let mKey = KOnVoiceStitcher.shared.maneuverKey(from: voiceInstr)
+                    if speakClonedNavigation(distanceMeters: Int(dist), key: mKey, bubbleText: "📍 \(Int(dist))m · \(voiceInstr)") {
+                        break
+                    }
+                }
                 let turnM = classifyTurnOffsetM(from: voiceInstr)
                 let base = activeBaseId()
                 let modeOff = activeModeOffset()
@@ -10154,12 +10182,77 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         playVoice(id: items[0].id, customQuote: items[0].quote, clearQueue: false)
     }
     
+    private func activeClonedSpeaker() -> (filter: CharacterFilter, voiceChar: KOnVoiceChar) {
+        let filter: CharacterFilter = (selectedCharacter == .all)
+            ? (CharacterFilter.fiveIndividuals.randomElement() ?? .yui)
+            : selectedCharacter
+        let vc = KOnVoiceChar(rawValue: filter.rawValue) ?? .yui
+        return (filter, vc)
+    }
+
+    @discardableResult
+    func speakClonedNavigation(distanceMeters: Int = 0, key: String, bubbleText: String) -> Bool {
+        guard let stitchLang = navVoiceLanguage.stitchLang else { return false }
+        let spk = activeClonedSpeaker()
+        let ok = KOnVoiceStitcher.shared.speakNavigation(
+            lang: stitchLang,
+            char: spk.voiceChar,
+            distanceMeters: distanceMeters,
+            maneuverKey: key
+        ) { [weak self] in
+            DispatchQueue.main.async {
+                self?.isPlaying = false
+                self?.currentPlayingId = nil
+            }
+        }
+        if ok {
+            let speakerName = spk.filter.displayName(language)
+            DispatchQueue.main.async {
+                self.activeAllMemberChar = spk.filter
+                self.isPlaying = true
+                self.currentSpeechBubble = "[\(speakerName) · \(self.navVoiceLanguage.shortLabel(self.language))] \(bubbleText)"
+            }
+        }
+        return ok
+    }
+
+    func previewNavVoiceLanguageChange() {
+        if navVoiceLanguage == .japanese {
+            triggerDepartureGreeting()
+        } else {
+            let msg = navVoiceLanguage == .cantonese ? "已切換為粵語導航語音♪" : "已切换为国语导航语音♪"
+            _ = speakClonedNavigation(distanceMeters: 0, key: "start_trip", bubbleText: msg)
+        }
+    }
+
     func playVoice(id: Int, customQuote: String? = nil, clearQueue: Bool = true) {
         if UIApplication.shared.applicationState != .active && !hasActiveNavigation && !isCruiseModeActive {
             return
         }
         let safeId = (id < 157) ? (157 + (id % 144)) : id
         guard safeId >= 1 && safeId <= navIndexTable.count else { return }
+        if navVoiceLanguage != .japanese {
+            let offset = (safeId - 157) % 48
+            let q = customQuote ?? ""
+            var mappedKey: String? = nil
+            if offset == 43 || q.contains("偏离") || q.contains("リルート") { mappedKey = "reroute" }
+            else if offset == 37 || offset == 38 || q.contains("到达") || q.contains("到着") { mappedKey = "arrived_dest" }
+            else if offset == 39 || q.contains("出发") || q.contains("出発") { mappedKey = "start_trip" }
+            else if offset == 47 || offset == 22 || q.contains("超速") || q.contains("限速") || q.contains("スピード") { mappedKey = "speed_warn" }
+            else if offset == 18 || q.contains("红绿灯") { mappedKey = "red_light" }
+            else if offset == 21 { mappedKey = "turn_uturn" }
+            else if offset == 20 { mappedKey = "exit_highway" }
+            else if offset == 19 { mappedKey = "enter_highway" }
+            else if offset == 30 { mappedKey = "keep_right" }
+            else if offset == 31 { mappedKey = "keep_left" }
+            else if offset == 32 || offset == 33 { mappedKey = "sharp_turn" }
+            else if offset == 28 { mappedKey = "turn_right" }
+            else if offset == 29 { mappedKey = "turn_left" }
+            else if offset == 16 { mappedKey = "go_straight" }
+            if let mk = mappedKey, speakClonedNavigation(distanceMeters: 0, key: mk, bubbleText: q.isEmpty ? defaultQuoteForVoiceId(safeId) : q) {
+                return
+            }
+        }
         if clearQueue {
             voiceQueue.removeAll()
         } else if let ap = audioPlayer, ap.isPlaying {

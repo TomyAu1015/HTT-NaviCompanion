@@ -2,20 +2,65 @@
 //  KOnVoiceStitcher.swift
 //  KOnNaviCompanion
 //
-//  Plan 2 Seamless Offline Atomic Voice Stitcher (Mandarin zh / Cantonese yue)
-//  Plays studio-mastered cloned K-ON! character MP3 atoms gaplessly via AVQueuePlayer
-//  with zero on-device TTS noise and AudioSessionCoordinator ducking.
+//  Built-in & Custom Offline Atomic Voice Stitcher (Japanese / Cantonese yue / Mandarin zh)
+//  Extracts bundled HTT_Cloned_VoicePack_Emotion_ZH_YUE.zip on first launch into Documents/ClonedVoices
+//  and plays studio-mastered K-ON! character MP3 atoms gaplessly via AVQueuePlayer.
 //
 
 import Foundation
 import AVFoundation
+import Compression
+
+enum KOnNavVoiceLanguage: String, CaseIterable, Identifiable {
+    case japanese = "ja"
+    case cantonese = "yue"
+    case mandarin = "zh"
+
+    var id: String { rawValue }
+
+    func displayName(_ uiLang: AppLanguage) -> String {
+        switch (self, uiLang) {
+        case (.japanese, .zhHans): return "🇯🇵 日语原声"
+        case (.japanese, .zhHant): return "🇯🇵 日語原聲"
+        case (.japanese, .en): return "🇯🇵 Japanese"
+        case (.cantonese, .zhHans): return "🇭🇰 粤语"
+        case (.cantonese, .zhHant): return "🇭🇰 粵語"
+        case (.cantonese, .en): return "🇭🇰 Cantonese"
+        case (.mandarin, .zhHans): return "🇨🇳 国语"
+        case (.mandarin, .zhHant): return "🇨🇳 國語"
+        case (.mandarin, .en): return "🇨🇳 Mandarin"
+        }
+    }
+
+    func shortLabel(_ uiLang: AppLanguage) -> String {
+        switch (self, uiLang) {
+        case (.japanese, .zhHans): return "日语"
+        case (.japanese, .zhHant): return "日語"
+        case (.japanese, .en): return "JA"
+        case (.cantonese, .zhHans): return "粤语"
+        case (.cantonese, .zhHant): return "粵語"
+        case (.cantonese, .en): return "YUE"
+        case (.mandarin, .zhHans): return "国语"
+        case (.mandarin, .zhHant): return "國語"
+        case (.mandarin, .en): return "ZH"
+        }
+    }
+
+    var stitchLang: KOnVoiceLang? {
+        switch self {
+        case .japanese: return nil
+        case .cantonese: return .cantonese
+        case .mandarin: return .mandarin
+        }
+    }
+}
 
 enum KOnVoiceLang: String {
     case mandarin = "zh"
     case cantonese = "yue"
 }
 
-enum KOnVoiceChar: String {
+enum KOnVoiceChar: String, CaseIterable {
     case yui, mio, ritsu, mugi, azusa
 }
 
@@ -23,15 +68,57 @@ final class KOnVoiceStitcher {
     static let shared = KOnVoiceStitcher()
     private var queuePlayer: AVQueuePlayer? = nil
     private var endObserver: NSObjectProtocol? = nil
+    private var onPlaybackFinished: (() -> Void)? = nil
+    private let extractLock = NSLock()
+    private let packVersion = "v1_430_emotion"
 
     private init() {}
 
-    /// Base directory where HTT_Cloned_VoicePack_ZH_YUE is unpacked (Documents/ClonedVoices or Bundle/ClonedVoices)
+    var clonedVoicesDirURL: URL? {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("ClonedVoices", isDirectory: true)
+    }
+
+    func ensureBuiltInVoicePackExtracted() {
+        extractLock.lock()
+        defer { extractLock.unlock() }
+        guard let destDir = clonedVoicesDirURL else { return }
+        let versionFile = destDir.appendingPathComponent(".pack_version")
+        let probe = destDir.appendingPathComponent("zh/yui/turn_left.mp3")
+        if let cur = try? String(contentsOf: versionFile, encoding: .utf8),
+           cur.trimmingCharacters(in: .whitespacesAndNewlines) == packVersion,
+           FileManager.default.fileExists(atPath: probe.path) {
+            return
+        }
+        var totalExtracted = 0
+        for resName in ["HTT_Cloned_VoicePack_ZH", "HTT_Cloned_VoicePack_YUE"] {
+            if let bundleZip = Bundle.main.url(forResource: resName, withExtension: "zip") {
+                totalExtracted += extractVoicePackZip(fromZip: bundleZip, to: destDir)
+            }
+        }
+        if totalExtracted >= 400 {
+            try? packVersion.write(to: versionFile, atomically: true, encoding: .utf8)
+        }
+    }
+
+    @discardableResult
+    func importCustomVoicePack(from zipURL: URL) -> Int {
+        extractLock.lock()
+        defer { extractLock.unlock() }
+        guard let destDir = clonedVoicesDirURL else { return 0 }
+        let count = extractVoicePackZip(fromZip: zipURL, to: destDir)
+        if count > 0 {
+            let versionFile = destDir.appendingPathComponent(".pack_version")
+            try? "custom_\(Date().timeIntervalSince1970)".write(to: versionFile, atomically: true, encoding: .utf8)
+        }
+        return count
+    }
+
     private func resolveAtomURL(lang: KOnVoiceLang, char: KOnVoiceChar, key: String) -> URL? {
         let rel = "\(lang.rawValue)/\(char.rawValue)/\(key).mp3"
-        if let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
-            let docFile = docs.appendingPathComponent("ClonedVoices/\(rel)")
-            if FileManager.default.fileExists(atPath: docFile.path) { return docFile }
+        if let docFile = clonedVoicesDirURL?.appendingPathComponent(rel),
+           FileManager.default.fileExists(atPath: docFile.path) {
+            return docFile
         }
         if let bundleURL = Bundle.main.resourceURL?.appendingPathComponent("ClonedVoices/\(rel)"),
            FileManager.default.fileExists(atPath: bundleURL.path) {
@@ -41,6 +128,8 @@ final class KOnVoiceStitcher {
     }
 
     func hasClonedVoicePack(lang: KOnVoiceLang, char: KOnVoiceChar) -> Bool {
+        if resolveAtomURL(lang: lang, char: char, key: "turn_left") != nil { return true }
+        ensureBuiltInVoicePackExtracted()
         return resolveAtomURL(lang: lang, char: char, key: "turn_left") != nil
     }
 
@@ -63,27 +152,72 @@ final class KOnVoiceStitcher {
         return "dist_5k"
     }
 
-    /// Seamlessly stitches [prefix_ahead, dist_XXX, maneuverKey] using AVQueuePlayer.
-    /// Returns true if cloned atoms existed and playback started; false to fall back to existing voice.
+    func maneuverKey(from instruction: String) -> String {
+        let lower = instruction.lowercased()
+        if lower.contains("调头") || lower.contains("掉头") || lower.contains("u-turn") || lower.contains("u turn") {
+            return "turn_uturn"
+        }
+        if lower.contains("环岛") || lower.contains("迴旋處") || lower.contains("roundabout") {
+            return "enter_roundabout"
+        }
+        if lower.contains("出口") || lower.contains("驶出") || lower.contains("駛出") || lower.contains("exit") {
+            return "exit_highway"
+        }
+        if lower.contains("入口") || lower.contains("驶入") || lower.contains("駛入") || lower.contains("汇入") || lower.contains("匯入") || lower.contains("merge") || lower.contains("ramp") {
+            return "enter_highway"
+        }
+        if lower.contains("右后") || lower.contains("右後") || lower.contains("急右") || lower.contains("sharp right") || lower.contains("左后") || lower.contains("左後") || lower.contains("急左") || lower.contains("sharp left") || lower.contains("急弯") || lower.contains("急彎") {
+            return "sharp_turn"
+        }
+        if lower.contains("稍向右") || lower.contains("右前方") || lower.contains("slight right") {
+            return "turn_slight_right"
+        }
+        if lower.contains("稍向左") || lower.contains("左前方") || lower.contains("slight left") {
+            return "turn_slight_left"
+        }
+        if lower.contains("靠右") || lower.contains("keep right") {
+            return "keep_right"
+        }
+        if lower.contains("靠左") || lower.contains("keep left") {
+            return "keep_left"
+        }
+        if lower.contains("右") || lower.contains("right") {
+            return "turn_right"
+        }
+        if lower.contains("左") || lower.contains("left") {
+            return "turn_left"
+        }
+        if lower.contains("红绿灯") || lower.contains("紅綠燈") || lower.contains("traffic light") {
+            return "red_light"
+        }
+        return "go_straight"
+    }
+
     @discardableResult
-    func speakNavigation(lang: KOnVoiceLang, char: KOnVoiceChar, distanceMeters: Int, maneuverKey: String) -> Bool {
+    func speakNavigation(lang: KOnVoiceLang, char: KOnVoiceChar, distanceMeters: Int, maneuverKey: String, onFinished: (() -> Void)? = nil) -> Bool {
         var keys: [String] = []
         if let dKey = distanceAtomKey(for: distanceMeters) {
             keys.append("prefix_ahead")
             keys.append(dKey)
         }
         keys.append(maneuverKey)
-        return playSequence(lang: lang, char: char, keys: keys)
+        return playSequence(lang: lang, char: char, keys: keys, onFinished: onFinished)
     }
 
     @discardableResult
-    func playSequence(lang: KOnVoiceLang, char: KOnVoiceChar, keys: [String]) -> Bool {
-        let urls = keys.compactMap { resolveAtomURL(lang: lang, char: char, key: $0) }
+    func playSequence(lang: KOnVoiceLang, char: KOnVoiceChar, keys: [String], onFinished: (() -> Void)? = nil) -> Bool {
+        var urls = keys.compactMap { resolveAtomURL(lang: lang, char: char, key: $0) }
+        if urls.count != keys.count {
+            ensureBuiltInVoicePackExtracted()
+            urls = keys.compactMap { resolveAtomURL(lang: lang, char: char, key: $0) }
+        }
         guard urls.count == keys.count, !urls.isEmpty else { return false }
 
         DispatchQueue.main.async {
             self.stop()
+            self.onPlaybackFinished = onFinished
             AudioSessionCoordinator.shared.acquireDuck(reason: "cloned_voice_stitch")
+            KOnMusicManager.shared.duckForVoice(duck: true)
             let items = urls.map { AVPlayerItem(url: $0) }
             let qp = AVQueuePlayer(items: items)
             self.queuePlayer = qp
@@ -110,5 +244,91 @@ final class KOnVoiceStitcher {
         queuePlayer?.removeAllItems()
         queuePlayer = nil
         AudioSessionCoordinator.shared.releaseDuck(reason: "cloned_voice_stitch")
+        KOnMusicManager.shared.duckForVoice(duck: false)
+        let cb = onPlaybackFinished
+        onPlaybackFinished = nil
+        cb?()
+    }
+
+    /// 零依赖纯 Swift ZIP 解压（解析 Central Directory + zlib DEFLATE）
+    private func extractVoicePackZip(fromZip zipURL: URL, to destDir: URL) -> Int {
+        guard let data = try? Data(contentsOf: zipURL) else { return 0 }
+        try? FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+        let total = data.count
+        guard total >= 22 else { return 0 }
+
+        var extracted = 0
+        func writeEntry(entryName: String, method: UInt16, compSize: Int, uncompSize: Int, dataStart: Int) {
+            let dataEnd = dataStart + compSize
+            guard dataStart >= 0, compSize >= 0, dataEnd <= total else { return }
+            let lower = entryName.lowercased()
+            if entryName.hasSuffix("/") || entryName.contains("__MACOSX") || entryName.contains("..") { return }
+            guard lower.hasSuffix(".mp3"), uncompSize > 0, uncompSize < 20_000_000 else { return }
+
+            let compData = data[dataStart..<dataEnd]
+            var outData: Data? = nil
+            if method == 0 {
+                outData = Data(compData)
+            } else if method == 8 {
+                let cap = uncompSize + 1024
+                let dstBuf = UnsafeMutablePointer<UInt8>.allocate(capacity: cap)
+                defer { dstBuf.deallocate() }
+                let decodedCount = compData.withUnsafeBytes { srcPtr -> Int in
+                    guard let base = srcPtr.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+                    return compression_decode_buffer(dstBuf, cap, base, compSize, nil, COMPRESSION_ZLIB)
+                }
+                if decodedCount > 0 {
+                    outData = Data(bytes: dstBuf, count: decodedCount)
+                }
+            }
+            if let raw = outData {
+                let parts = entryName.components(separatedBy: "/")
+                let rel = parts.count >= 3 ? parts.suffix(3).joined(separator: "/") : entryName
+                let outFile = destDir.appendingPathComponent(rel)
+                try? FileManager.default.createDirectory(at: outFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? raw.write(to: outFile)
+                extracted += 1
+            }
+        }
+
+        var eocdOffset = -1
+        let searchMin = max(0, total - 65557)
+        var pos = total - 22
+        while pos >= searchMin {
+            let sig = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: pos, as: UInt32.self) }
+            if sig == 0x06054b50 {
+                eocdOffset = pos
+                break
+            }
+            pos -= 1
+        }
+
+        if eocdOffset >= 0 {
+            let cdSize = Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: eocdOffset + 12, as: UInt32.self) })
+            let cdOffset = Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: eocdOffset + 16, as: UInt32.self) })
+            var cur = cdOffset
+            let cdEnd = min(total, cdOffset + cdSize)
+            while cur + 46 <= cdEnd {
+                let sig = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: cur, as: UInt32.self) }
+                if sig != 0x02014b50 { break }
+                let method = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: cur + 10, as: UInt16.self) }
+                let compSize = Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: cur + 20, as: UInt32.self) })
+                let uncompSize = Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: cur + 24, as: UInt32.self) })
+                let nameLen = Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: cur + 28, as: UInt16.self) })
+                let extraLen = Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: cur + 30, as: UInt16.self) })
+                let commentLen = Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: cur + 32, as: UInt16.self) })
+                let localHeaderOffset = Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: cur + 42, as: UInt32.self) })
+                let nameStart = cur + 46
+                if nameStart + nameLen <= cdEnd && localHeaderOffset + 30 <= total {
+                    let entryName = String(data: data[nameStart..<nameStart + nameLen], encoding: .utf8) ?? ""
+                    let lhNameLen = Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: localHeaderOffset + 26, as: UInt16.self) })
+                    let lhExtraLen = Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: localHeaderOffset + 28, as: UInt16.self) })
+                    let dataStart = localHeaderOffset + 30 + lhNameLen + lhExtraLen
+                    writeEntry(entryName: entryName, method: method, compSize: compSize, uncompSize: uncompSize, dataStart: dataStart)
+                }
+                cur += 46 + nameLen + extraLen + commentLen
+            }
+        }
+        return extracted
     }
 }

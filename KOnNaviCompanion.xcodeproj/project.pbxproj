@@ -26,6 +26,8 @@
 		1017 /* KOnAudioAndBackupKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2018 /* KOnAudioAndBackupKit.swift */; };
 		1018 /* KOnNavIntelligenceKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2019 /* KOnNavIntelligenceKit.swift */; };
 		1019 /* KOnVoiceStitcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2020 /* KOnVoiceStitcher.swift */; };
+		1020 /* HTT_Cloned_VoicePack_ZH.zip in Resources */ = {isa = PBXBuildFile; fileRef = 2021 /* HTT_Cloned_VoicePack_ZH.zip */; };
+		1021 /* HTT_Cloned_VoicePack_YUE.zip in Resources */ = {isa = PBXBuildFile; fileRef = 2022 /* HTT_Cloned_VoicePack_YUE.zip */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -47,6 +49,8 @@
 		2018 /* KOnAudioAndBackupKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KOnAudioAndBackupKit.swift; sourceTree = "<group>"; };
 		2019 /* KOnNavIntelligenceKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KOnNavIntelligenceKit.swift; sourceTree = "<group>"; };
 		2020 /* KOnVoiceStitcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KOnVoiceStitcher.swift; sourceTree = "<group>"; };
+		2021 /* HTT_Cloned_VoicePack_ZH.zip */ = {isa = PBXFileReference; lastKnownFileType = archive.zip; path = HTT_Cloned_VoicePack_ZH.zip; sourceTree = "<group>"; };
+		2022 /* HTT_Cloned_VoicePack_YUE.zip */ = {isa = PBXFileReference; lastKnownFileType = archive.zip; path = HTT_Cloned_VoicePack_YUE.zip; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -84,6 +88,8 @@
 				2018 /* KOnAudioAndBackupKit.swift */,
 				2019 /* KOnNavIntelligenceKit.swift */,
 				2020 /* KOnVoiceStitcher.swift */,
+				2021 /* HTT_Cloned_VoicePack_ZH.zip */,
+				2022 /* HTT_Cloned_VoicePack_YUE.zip */,
 				2005 /* voice_assets.dat */,
 				2007 /* mascot_assets.dat */,
 				2009 /* Assets.xcassets */,
@@ -165,6 +171,8 @@
 			files = (
 				1005 /* voice_assets.dat in Resources */,
 				1006 /* mascot_assets.dat in Resources */,
+				1020 /* HTT_Cloned_VoicePack_ZH.zip in Resources */,
+				1021 /* HTT_Cloned_VoicePack_YUE.zip in Resources */,
 				1008 /* Assets.xcassets in Resources */,
 				1009 /* AppIcon60x60@2x.png in Resources */,
 				1010 /* AppIcon60x60@3x.png in Resources */,
