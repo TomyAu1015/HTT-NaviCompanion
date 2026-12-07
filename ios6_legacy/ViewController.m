@@ -1008,10 +1008,15 @@ static NSTimer *HTTWeakScheduledTimer(NSTimeInterval ti, id target, SEL sel, BOO
     if (!hash || hash.length == 0) return;
     NSString *kgCookie = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_kg_cookie"];
     NSString *kgTok = [self extractCookieParam:kgCookie name:@"t"];
+    if (kgTok.length == 0) kgTok = [self extractCookieParam:kgCookie name:@"token"];
     NSString *kgUid = [self extractCookieParam:kgCookie name:@"KugooID"];
+    if (kgUid.length == 0) kgUid = [self extractCookieParam:kgCookie name:@"userid"];
+    NSString *dfid = [self kugouDeviceDfid];
+    NSString *mid = [self kugouDeviceMid];
     if (kgTok.length > 0 && kgUid.length > 0) {
-        NSString *vipUrl = [NSString stringWithFormat:@"http://wwwapi.kugou.com/yy/index.php?r=play/getdata&hash=%@&dfid=-&mid=12345678901234567890123456789012&platid=4&album_id=%@&token=%@&userid=%@",
-                            [self urlEncodeString:hash], [self urlEncodeString:(albumId ? albumId : @"")],
+        NSString *vipUrl = [NSString stringWithFormat:@"http://wwwapi.kugou.com/yy/index.php?r=play/getdata&hash=%@&dfid=%@&mid=%@&platid=4&album_id=%@&token=%@&userid=%@",
+                            [self urlEncodeString:hash], [self urlEncodeString:dfid], [self urlEncodeString:mid],
+                            [self urlEncodeString:(albumId ? albumId : @"")],
                             [self urlEncodeString:kgTok], [self urlEncodeString:kgUid]];
         NSMutableURLRequest *vReq = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:vipUrl] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10.0];
         [vReq setValue:@"Mozilla/5.0" forHTTPHeaderField:@"User-Agent"];

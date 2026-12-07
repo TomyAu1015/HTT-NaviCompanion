@@ -1866,7 +1866,7 @@ var curSongIdx = -1;
 var isPlaying = false;
 var loopSingle = false;
 
-var playMode = 0; // 0: 列表循环, 1: 单曲循环, 2: 随机播放
+var playMode = parseInt(localStorage.getItem('htt_play_mode') || '0', 10) || 0; // 0: 列表循环, 1: 单曲循环, 2: 随机播放
 function renderSongList() {}
 function playSong(idx) { if (onlineTracks.length > 0) playOnlineTrack(idx); }
 function deleteSong(idx) {}
@@ -1879,6 +1879,7 @@ function togglePlay() {
 }
 function toggleLoopMode() {
   playMode = (playMode + 1) % 3;
+  try { localStorage.setItem('htt_play_mode', '' + playMode); } catch(e) {}
   var lbl = document.getElementById('loopModeLabel');
   if (lbl) lbl.innerHTML = (playMode === 0 ? '列表循环' : (playMode === 1 ? '单曲循环' : '随机播放'));
 }
@@ -1949,12 +1950,21 @@ window.onMusicEnded = function() {
 };
 
 // --- iOS 6-9 VPS 在线歌单 (YouTube Music / 网易云 + QQ白名单) ---
-var onlineProv = 'yt';
+var onlineProv = localStorage.getItem('htt_online_prov') || 'yt';
 var onlineTracksByProv = { yt: [], netease: [], kugou: [] };
-var onlineTracks = [];
+try {
+  var _cachedTracks = JSON.parse(localStorage.getItem('htt_online_tracks_cache') || '{}');
+  if (_cachedTracks && typeof _cachedTracks === 'object') {
+    if (_cachedTracks.yt) onlineTracksByProv.yt = _cachedTracks.yt;
+    if (_cachedTracks.netease) onlineTracksByProv.netease = _cachedTracks.netease;
+    if (_cachedTracks.kugou) onlineTracksByProv.kugou = _cachedTracks.kugou;
+  }
+} catch(e) {}
+var onlineTracks = onlineTracksByProv[onlineProv] || [];
 var musicTabMode = 'local';
-var curOnlineIdx = -1;
-var curOnlineTitle = '';
+var curOnlineIdx = parseInt(localStorage.getItem('htt_cur_online_idx') || '-1', 10);
+if (isNaN(curOnlineIdx)) curOnlineIdx = -1;
+var curOnlineTitle = localStorage.getItem('htt_cur_online_title') || '';
 var neLoginNick = localStorage.getItem('htt_ne_nick') || '';
 var nePlaylists = [];
 try { nePlaylists = JSON.parse(localStorage.getItem('htt_ne_pls') || '[]') || []; } catch(e) { nePlaylists = []; }
@@ -1970,6 +1980,7 @@ function switchMusicTab(tab) {
 
 function setOnlineProv(p) {
   onlineProv = p;
+  try { localStorage.setItem('htt_online_prov', p); } catch(e) {}
   musicTabMode = 'online';
   document.getElementById('mProvYT').className = 'act-btn' + (p === 'yt' ? '' : ' gray');
   document.getElementById('mProvNE').className = 'act-btn' + (p === 'netease' ? '' : ' gray');
@@ -2206,6 +2217,7 @@ function playOnlineTrack(idx) {
   var t = onlineTracks[idx];
   if (!t) return;
   curOnlineIdx = idx;
+  try { localStorage.setItem('htt_cur_online_idx', '' + idx); } catch(e) {}
   curOnlineTitle = t.title + (t.artist ? (' - ' + t.artist) : '');
   document.getElementById('musicTitle').innerHTML = t.title;
   document.getElementById('musicArtistLine').innerHTML = (t.artist || onlineLastProv) + ' · 正在缓冲';
