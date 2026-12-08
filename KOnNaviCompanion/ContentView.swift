@@ -242,11 +242,18 @@ struct HTTSmoothMapView: UIViewRepresentable {
         let camHeading = (manager.cameraMode == .headingUp) ? manager.headingDegrees : 0.0
         let camPitch: CGFloat = (manager.cameraMode == .headingUp) ? ((manager.hasActiveNavigation && manager.travelMode != .walking) ? 52.0 : 45.0) : 0.0
         
-        // 0. Sync Convoy Teammate Annotations & Transit Nap Geofence
-        let existingConvoy = mapView.annotations.compactMap { $0 as? KOnConvoyAnnotation }
+        // 0. Sync Convoy Teammate Annotations (Bug #7 Fix: 快照去重，防止每帧重绘闪烁) & Transit Nap Geofence
         let desiredMembers = KOnConvoyManager.shared.isConnected ? Array(KOnConvoyManager.shared.members.values) : []
-        if !existingConvoy.isEmpty || !desiredMembers.isEmpty {
-            mapView.removeAnnotations(existingConvoy)
+        let convoySig = desiredMembers
+            .sorted { $0.id < $1.id }
+            .map { "\($0.id):\(String(format: "%.5f", $0.lat)),\(String(format: "%.5f", $0.lon)):\($0.speed):\($0.msg)" }
+            .joined(separator: ";")
+        if context.coordinator.lastConvoySignature != convoySig {
+            context.coordinator.lastConvoySignature = convoySig
+            let existingConvoy = mapView.annotations.compactMap { $0 as? KOnConvoyAnnotation }
+            if !existingConvoy.isEmpty {
+                mapView.removeAnnotations(existingConvoy)
+            }
             for m in desiredMembers {
                 mapView.addAnnotation(KOnConvoyAnnotation(member: m))
             }
@@ -276,6 +283,9 @@ struct HTTSmoothMapView: UIViewRepresentable {
                            selectionChanged
         
         if routeChanged || tappedChanged {
+            if context.coordinator.lastRoute !== manager.activeRoute {
+                context.coordinator.lastMatchedRouteIdx = 0
+            }
             context.coordinator.lastRoute = manager.activeRoute
             context.coordinator.lastCustomPolyline = manager.customTransitPolyline
             context.coordinator.lastCandidateCount = manager.candidateRoutes.count
@@ -357,15 +367,29 @@ struct HTTSmoothMapView: UIViewRepresentable {
             if let route = manager.activeRoute {
                 if manager.travelMode == .driving {
                     // GaoDe 1:1 Route Coloring: Traveled = Gray, Remaining = Live Traffic (Green / Yellow / Red)
+                    // Bug #9 Fix: 前进窗口优先搜索最近点，防止立交桥/掉头折返时已驶过灰线跳变
                     let pts = route.polyline.points()
                     let totalPts = route.polyline.pointCount
                     var closestIdx = 0
                     var minDist = Double.greatestFiniteMagnitude
                     let uLoc = CLLocation(latitude: manager.userCoordinate.latitude, longitude: manager.userCoordinate.longitude)
-                    for i in 0..<totalPts {
-                        let c = pts[i].coordinate
-                        let d = uLoc.distance(from: CLLocation(latitude: c.latitude, longitude: c.longitude))
-                        if d < minDist { minDist = d; closestIdx = i }
+                    if totalPts > 0 {
+                        let anchor = min(max(0, context.coordinator.lastMatchedRouteIdx), totalPts - 1)
+                        let winStart = max(0, anchor - 5)
+                        let winEnd = min(totalPts - 1, anchor + 120)
+                        for i in winStart...winEnd {
+                            let c = pts[i].coordinate
+                            let d = uLoc.distance(from: CLLocation(latitude: c.latitude, longitude: c.longitude))
+                            if d < minDist { minDist = d; closestIdx = i }
+                        }
+                        if minDist > 80.0 {
+                            for i in 0..<totalPts {
+                                let c = pts[i].coordinate
+                                let d = uLoc.distance(from: CLLocation(latitude: c.latitude, longitude: c.longitude))
+                                if d < minDist { minDist = d; closestIdx = i }
+                            }
+                        }
+                        if minDist < 120.0 { context.coordinator.lastMatchedRouteIdx = closestIdx }
                     }
                     if manager.hasActiveNavigation && closestIdx >= 1 && minDist < 120.0 {
                         let grayPoly = MKPolyline(points: pts, count: closestIdx + 1)
@@ -401,10 +425,23 @@ struct HTTSmoothMapView: UIViewRepresentable {
                     var closestIdx = 0
                     var minDist = Double.greatestFiniteMagnitude
                     let uLoc = CLLocation(latitude: manager.userCoordinate.latitude, longitude: manager.userCoordinate.longitude)
-                    for i in 0..<totalPts {
-                        let c = pts[i].coordinate
-                        let d = uLoc.distance(from: CLLocation(latitude: c.latitude, longitude: c.longitude))
-                        if d < minDist { minDist = d; closestIdx = i }
+                    if totalPts > 0 {
+                        let anchor = min(max(0, context.coordinator.lastMatchedRouteIdx), totalPts - 1)
+                        let winStart = max(0, anchor - 5)
+                        let winEnd = min(totalPts - 1, anchor + 120)
+                        for i in winStart...winEnd {
+                            let c = pts[i].coordinate
+                            let d = uLoc.distance(from: CLLocation(latitude: c.latitude, longitude: c.longitude))
+                            if d < minDist { minDist = d; closestIdx = i }
+                        }
+                        if minDist > 80.0 {
+                            for i in 0..<totalPts {
+                                let c = pts[i].coordinate
+                                let d = uLoc.distance(from: CLLocation(latitude: c.latitude, longitude: c.longitude))
+                                if d < minDist { minDist = d; closestIdx = i }
+                            }
+                        }
+                        if minDist < 120.0 { context.coordinator.lastMatchedRouteIdx = closestIdx }
                     }
                     if manager.hasActiveNavigation && closestIdx >= 1 && minDist < 120.0 {
                         let grayPoly = MKPolyline(points: pts, count: closestIdx + 1)
@@ -565,9 +602,13 @@ struct HTTSmoothMapView: UIViewRepresentable {
             rawUserView.alpha = 0.0
         }
         if let userView = mapView.view(for: vAnno) {
-            let effHeading = (manager.snappedRouteHeading != nil && manager.hasActiveNavigation)
-                ? manager.snappedRouteHeading!
-                : manager.headingDegrees
+            // Bug #7 Fix: 消除 snappedRouteHeading! 强制解包隐患
+            let effHeading: Double
+            if manager.hasActiveNavigation, let snapped = manager.snappedRouteHeading {
+                effHeading = snapped
+            } else {
+                effHeading = manager.headingDegrees
+            }
             if let rmArrow = manager.getRM500NavigationArrowFrame(mapCameraHeading: mapView.camera.heading) {
                 userView.image = rmArrow
                 let isCarMode = (manager.travelMode == .driving || manager.travelMode == .ebike)
@@ -666,6 +707,8 @@ struct HTTSmoothMapView: UIViewRepresentable {
         var lastSelectionRenderTrigger: Int = 0
         var lastCameraFollowTime: CFTimeInterval = 0
         var lastGraySplitCoord: CLLocationCoordinate2D? = nil
+        var lastMatchedRouteIdx: Int = 0
+        var lastConvoySignature: String = ""
         var autoRecenterWorkItem: DispatchWorkItem? = nil
 
         func scheduleAutoRecenterIfNavigating() {
@@ -698,6 +741,12 @@ struct HTTSmoothMapView: UIViewRepresentable {
                 name: UIApplication.didBecomeActiveNotification,
                 object: nil
             )
+        }
+
+        deinit {
+            // Bug #7 Fix: 释放观察者与延迟回中任务，避免内存与野回调泄漏
+            NotificationCenter.default.removeObserver(self)
+            autoRecenterWorkItem?.cancel()
         }
         
         @objc private func handleMapAppDidBecomeActive() {

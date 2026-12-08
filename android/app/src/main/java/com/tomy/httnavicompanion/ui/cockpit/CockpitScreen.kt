@@ -155,10 +155,7 @@ fun CockpitScreen(
                     onOpenAIChat = { showAIChatDialog = true },
                     onOpenGameRoom = { showGameRoomDialog = true },
                     onOpenParty = { showPartyDialog = true },
-                    onOpenCreativeHub = { showCreativeHubDialog = true },
-                    onOpenVehicle = { showVehicleDialog = true },
-                    onOpenLivePortal = { showLivePortalDialog = true },
-                    onOpenSelfCheck = { showSelfCheckDialog = true }
+                    onOpenCreativeHub = { showCreativeHubDialog = true }
                 )
 
                 Row(
@@ -234,10 +231,7 @@ fun CockpitScreen(
                         onOpenAIChat = { showAIChatDialog = true },
                         onOpenGameRoom = { showGameRoomDialog = true },
                     onOpenParty = { showPartyDialog = true },
-                    onOpenCreativeHub = { showCreativeHubDialog = true },
-                        onOpenVehicle = { showVehicleDialog = true },
-                        onOpenLivePortal = { showLivePortalDialog = true },
-                        onOpenSelfCheck = { showSelfCheckDialog = true }
+                    onOpenCreativeHub = { showCreativeHubDialog = true }
                     )
                     SpeedometerCockpit(manager = manager, isCompact = false)
                     MainStageOrMapSection(
@@ -367,10 +361,7 @@ fun TopBezelBar(
     onOpenAIChat: () -> Unit,
     onOpenGameRoom: () -> Unit,
     onOpenParty: () -> Unit,
-    onOpenCreativeHub: () -> Unit,
-    onOpenVehicle: () -> Unit,
-    onOpenLivePortal: () -> Unit,
-    onOpenSelfCheck: () -> Unit
+    onOpenCreativeHub: () -> Unit
 ) {
     val showMapMode by manager.showMapMode.collectAsState()
     val isMusicPlaying by musicMgr.isPlaying.collectAsState()
@@ -660,51 +651,6 @@ fun TopBezelBar(
                 Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
             }
             Text("相册/车标", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black, maxLines = 1)
-        }
-
-        // 8. Vehicle & Plate Settings Button (对齐 iOS VehicleAndPlateSettingsSheetView)
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xFF1E293B))
-                .border(1.dp, HTTGold.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
-                .clickable { onOpenVehicle() }
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            Icon(Icons.Default.DirectionsCar, contentDescription = null, tint = HTTGold, modifier = Modifier.size(13.dp))
-            Text("车辆", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        }
-
-        // 9. Live Travel & Dining Portal (对齐 iOS GaoDeLiveWebPortalSheetView)
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xFF0F4C5C))
-                .border(1.dp, HTTGold.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
-                .clickable { onOpenLivePortal() }
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            Text("⚡", fontSize = 11.sp)
-            Text("出行聚合", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        }
-
-        // 10. 30-Second Self-Check Card (对齐 iOS KOnSelfCheckSheetView)
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xFF14532D))
-                .border(1.dp, Color(0xFF5EE394).copy(alpha = 0.7f), RoundedCornerShape(8.dp))
-                .clickable { onOpenSelfCheck() }
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = Color(0xFF5EE394), modifier = Modifier.size(12.dp))
-            Text("自检", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         }
     }
 }
@@ -2307,37 +2253,7 @@ fun EnlargedNavigationHUDView(
                         }
                     }
 
-                    val tlBg = when {
-                        tlNoStop -> Color(0xFF0F291E)
-                        tlColor == 0 -> Color(0xFF450A0A)
-                        tlColor == 1 -> Color(0xFF422006)
-                        else -> Color(0xFF0F291E)
-                    }
-                    val tlDot = when {
-                        tlNoStop -> Color(0xFF4ADE80)
-                        tlColor == 0 -> Color(0xFFEF4444)
-                        tlColor == 1 -> Color(0xFFFACC15)
-                        else -> Color(0xFF4ADE80)
-                    }
-                    val tlLabel = when {
-                        tlNoStop -> "前方无信号灯 · 畅行"
-                        tlColor == 0 -> "红灯 ${tlCountdown}s · 点按校准"
-                        tlColor == 1 -> "黄灯 ${tlCountdown}s · 点按校准"
-                        else -> "绿灯 ${tlCountdown}s · 点按校准"
-                    }
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(tlBg.copy(alpha = 0.92f))
-                            .border(1.dp, tlDot.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
-                            .clickable { manager.calibrateTrafficLight() }
-                            .padding(horizontal = 9.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(tlDot))
-                        Text(tlLabel, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    }
+                    // 对齐 iOS ContentView.swift:2251 — 顶部红绿灯倒计时胶囊已随 iOS 后期版本移除（红绿灯直接标注在地图路线路口）
                 }
                 if (upcomingFacility.isNotEmpty()) {
                     Box(
@@ -2358,30 +2274,32 @@ fun EnlargedNavigationHUDView(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
-                // Left Telemetry Badges (matching iOS)
+                // Left Telemetry Badges (对齐 iOS ContentView.swift:2908 — 测速电子眼仅在驾车/骑车且有限速数据时显示!)
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xFF141824).copy(alpha = 0.90f))
-                            .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.85f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
+                    if (travelMode.supportsSpeedLimit && speedLimit > 0) {
+                        Row(
                             modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .background(Color.White)
-                                .border(2.dp, Color(0xFFDC2626), CircleShape),
-                            contentAlignment = Alignment.Center
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFF141824).copy(alpha = 0.90f))
+                                .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.85f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text("$speedLimit", color = Color.Black, fontSize = 9.sp, fontWeight = FontWeight.Black)
-                        }
-                        Column {
-                            Text("测速电子眼", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            Text(if (camDist > 0) "距离 ${camDist}m" else "实际路网限速", color = Color(0xFFFF8A80), fontSize = 9.sp)
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White)
+                                    .border(2.dp, Color(0xFFDC2626), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("$speedLimit", color = Color.Black, fontSize = 9.sp, fontWeight = FontWeight.Black)
+                            }
+                            Column {
+                                Text("测速电子眼", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Text(if (camDist > 0) "距离 ${camDist}m" else "实际路网限速", color = Color(0xFFFF8A80), fontSize = 9.sp)
+                            }
                         }
                     }
 
@@ -2869,7 +2787,13 @@ fun EnlargedNavigationHUDView(
                         Text("$speed", color = Color(0xFF4ADE80), fontSize = 26.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace)
                         Text("km/h", color = HTTCream, fontSize = 10.sp, modifier = Modifier.padding(bottom = 4.dp))
                     }
-                    Text("限速: $speedLimit  $compassDir", color = HTTGold, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, softWrap = false)
+                    Text(
+                        if (travelMode.supportsSpeedLimit && speedLimit > 0) "限速: $speedLimit  $compassDir" else compassDir,
+                        color = HTTGold,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        softWrap = false
+                    )
                 }
 
                 // Middle Cream Speech Bubble (matching iOS!)

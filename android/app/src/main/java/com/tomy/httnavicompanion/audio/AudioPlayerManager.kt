@@ -189,9 +189,9 @@ enum class NavigationTravelMode {
             AppLanguage.EN -> "Drive"
         }
         EBIKE -> when (lang) {
-            AppLanguage.ZH_HANS -> "电动车"
-            AppLanguage.ZH_HANT -> "電動車"
-            AppLanguage.EN -> "e-Bike"
+            AppLanguage.ZH_HANS -> "骑车"
+            AppLanguage.ZH_HANT -> "騎車"
+            AppLanguage.EN -> "Ride"
         }
         WALKING -> if (lang == AppLanguage.EN) "Walk" else "步行"
         TRANSIT -> when (lang) {
@@ -203,11 +203,14 @@ enum class NavigationTravelMode {
 
     val defaultSpeedLimit: Int
         get() = when (this) {
-            DRIVING -> 80
+            DRIVING -> 60
             EBIKE -> 25
-            WALKING -> 10
-            TRANSIT -> 80
+            WALKING -> 0
+            TRANSIT -> 0
         }
+
+    val supportsSpeedLimit: Boolean
+        get() = this == DRIVING || this == EBIKE
 }
 
 enum class NavigationCameraMode {
@@ -907,11 +910,11 @@ class AudioPlayerManager(
         val remKm = String.format(java.util.Locale.US, "%.1f", _remainingRouteDistanceKm.value)
         val remMin = maxOf(1, _remainingRouteMinutes.value)
         val dest = _destinationName.value.ifBlank { "目的地" }
-        val bodyText = " · 距目的地  km · 约  分钟"
+        val bodyText = "$step · 距目的地 ${remKm} km · 约 ${remMin} 分钟"
 
         val notif = NotificationCompat.Builder(ctx, channelId)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("🧭 正在导航前往 ")
+            .setContentTitle("🧭 前辈！正在带你前往 $dest ♪")
             .setContentText(bodyText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -1112,8 +1115,22 @@ class AudioPlayerManager(
             val kmh = kotlin.math.round(smoothedSpeedKmh).toInt().coerceAtLeast(0)
             _currentSpeedKmh.value = kmh
             if (kmh > _maxSpeedKmh.value) _maxSpeedKmh.value = kmh
-            if (bearingDeg in 0f..360f && kmh >= 3) { _headingDegrees.value = bearingDeg.toDouble() }
-            _isGPSSignalPoor.value = false
+            // 对齐 iOS KOnHeadingStabilizer & KOnTunnelDeadReckoning（低速冻结航向防磁吸乱转 + 记录隧道推算基点）
+            val stabilizedHeading = com.tomy.httnavicompanion.data.KOnHeadingStabilizer.stabilize(
+                speedKmh = kmh.toDouble(),
+                gpsBearing = if (bearingDeg in 0f..360f) bearingDeg.toDouble() else -1.0,
+                compassHeading = _headingDegrees.value
+            )
+            if (kmh >= 5 || bearingDeg in 0f..360f) {
+                _headingDegrees.value = stabilizedHeading
+            }
+            if (accuracyMeters in 0.1f..45f) {
+                com.tomy.httnavicompanion.data.KOnTunnelDeadReckoning.recordValidGps(
+                    coord = newCoord,
+                    speedMps = if (speedMps >= 0f) speedMps.toDouble() else (kmh / 3.6)
+                )
+            }
+            _isGPSSignalPoor.value = accuracyMeters > 45f
             updateAndroidNavigationProgress(newCoord)
         }
     }
@@ -1143,14 +1160,31 @@ class AudioPlayerManager(
 
         val dest = _destinationCoord.value
         if (dest != null && CoordinateConverter.distanceMeters(coord, dest) <= 38.0) {
+            val arrivedDestName = _destinationName.value.ifBlank { "目的地" }
+            if (!announcedStepThresholds.contains("ARRIVED")) {
+                announcedStepThresholds.add("ARRIVED")
+                val bubble = "🎉 目的地 $arrivedDestName 到达啦！一路辛苦了，前辈♪"
+                if (_navVoiceLanguage.value == NavVoiceLanguage.JAPANESE ||
+                    !speakClonedNavigation(0, "arrived_dest", bubble)
+                ) {
+                    playVoice(id = activeBaseId() + 38, customQuote = bubble, clearQueue = true)
+                }
+            }
             _distanceToNextStepMeters.value = 0
             _remainingRouteDistanceKm.value = 0.0
             _remainingRouteMinutes.value = 0
-            _currentStepInstruction.value = "🎉 已抵达目的地：${_destinationName.value}"
+            _currentStepInstruction.value = "🎉 已抵达目的地：$arrivedDestName ♪"
             _hasActiveNavigation.value = false
+            _isRoutePreviewing.value = false
             _activeRoutePoints.value = emptyList()
             _transitSegments.value = emptyList()
             _candidateRoutes.value = emptyList()
+            _transitPlanOptions.value = emptyList()
+            routeTrafficSignals = emptyList()
+            _routeTrafficSignalPoints.value = emptyList()
+            _upcomingCameraDistance.value = 0
+            _upcomingRoadFacility.value = ""
+            _isIntercityRoute.value = false
             _destinationCoord.value = null
             _isDemoSimulating.value = false
             cancelBackgroundNavNotification()
@@ -1170,16 +1204,17 @@ class AudioPlayerManager(
         val offLimit = when (_travelMode.value) {
             NavigationTravelMode.WALKING -> 42.0
             NavigationTravelMode.EBIKE -> 48.0
-            else -> 58.0
+            else -> com.tomy.httnavicompanion.data.NavHysteresisSpec.OFF_ROUTE_DIST_M
         }
-        val isActuallyMoving = (_currentSpeedKmh.value >= 4) || _isDemoSimulating.value || (minSegDist > 90.0)
-        if (minSegDist > offLimit && isActuallyMoving && !_isRoutePreviewing.value && !isRecalculatingRoute) {
+        val accuracyReliable = _isDemoSimulating.value || (lastGpsAccuracyMeters <= com.tomy.httnavicompanion.data.NavHysteresisSpec.MIN_ACCURACY_M)
+        val isActuallyMoving = (_currentSpeedKmh.value >= com.tomy.httnavicompanion.data.NavHysteresisSpec.MIN_SPEED_KMH.toInt()) || _isDemoSimulating.value || (minSegDist > 90.0)
+        if (accuracyReliable && minSegDist > offLimit && isActuallyMoving && !_isRoutePreviewing.value && !isRecalculatingRoute) {
             offRouteStrikeCount += 1
             val now = System.currentTimeMillis()
-            if (offRouteStrikeCount >= 4 && dest != null && now - lastRerouteMillis > 12000L) {
+            if (offRouteStrikeCount >= com.tomy.httnavicompanion.data.NavHysteresisSpec.OFF_ROUTE_STRIKES && dest != null && now - lastRerouteMillis > 12000L) {
                 offRouteStrikeCount = 0
                 lastRerouteMillis = now
-                playVoice(id = activeBaseId() + 43, customQuote = "🔄 你已偏离路线，正在为您重新规划路线...", clearQueue = true)
+                playVoice(id = activeBaseId() + 43, customQuote = "🔄 哎呀，好像走偏啦！正在重新规划路线，别着急哦♪", clearQueue = true)
                 startRouteToPlace(_destinationName.value, dest, isReroute = true)
                 return
             }
@@ -1225,16 +1260,16 @@ class AudioPlayerManager(
                 val key = "${currentRouteStepIdx}_$label"
                 if (distToManeuver in minD..maxD && !announcedStepThresholds.contains(key)) {
                     announcedStepThresholds.add(key)
-                    val instrText = step.instruction
-                    val quote = if (label == "前方路口") "↪️ 即将到达路口：$instrText" else "📍 前方约${label}：${instrText}"
+                    val mergedInstr = com.tomy.httnavicompanion.data.KOnComboTurnHelper.mergeInstruction(steps, currentRouteStepIdx).ifBlank { step.instruction }
+                    val quote = if (label == "前方路口") "↪️ 前方路口要注意哦：$mergedInstr ♪" else "📍 前方约${label}：${mergedInstr} ♪"
                     if (_navVoiceLanguage.value != NavVoiceLanguage.JAPANESE) {
-                        val mKey = KOnVoiceStitcher.maneuverKey(instrText)
+                        val mKey = KOnVoiceStitcher.maneuverKey(step.instruction)
                         if (speakClonedNavigation(distToManeuver, mKey, quote)) break
                     }
                     val turnOffset = when {
-                        instrText.contains("调头") || instrText.contains("掉头") -> 21
-                        instrText.contains("左") -> 32
-                        instrText.contains("右") -> 33
+                        step.instruction.contains("调头") || step.instruction.contains("掉头") -> 21
+                        step.instruction.contains("左") -> 32
+                        step.instruction.contains("右") -> 33
                         else -> 34
                     }
                     playVoice(id = activeBaseId() + turnOffset, customQuote = quote, clearQueue = false)
@@ -1394,7 +1429,17 @@ class AudioPlayerManager(
         val ptsCopy = r.points.toList()
         routeMaxSpeedPoints = emptyList()
         Thread {
-            val realSignals = MapAndRouteEngine.fetchTrafficSignalsAlongRoute(ptsCopy)
+            val midPt = ptsCopy.getOrNull(ptsCopy.size / 2) ?: ptsCopy.firstOrNull()
+            val cachedSignals = midPt?.let { com.tomy.httnavicompanion.data.KOnTrafficGridCache.load(context, it.latitude, it.longitude) }
+            val realSignals = if (!cachedSignals.isNullOrEmpty()) {
+                cachedSignals
+            } else {
+                val fetched = MapAndRouteEngine.fetchTrafficSignalsAlongRoute(ptsCopy)
+                if (fetched.isNotEmpty() && midPt != null) {
+                    com.tomy.httnavicompanion.data.KOnTrafficGridCache.save(context, midPt.latitude, midPt.longitude, fetched)
+                }
+                fetched
+            }
             val maxSpeeds = MapAndRouteEngine.fetchMaxSpeedAlongRoute(ptsCopy)
             mainHandler.post {
                 if (maxSpeeds.isNotEmpty()) {

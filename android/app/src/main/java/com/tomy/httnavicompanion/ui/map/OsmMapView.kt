@@ -10,7 +10,10 @@ import android.view.MotionEvent
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.tomy.httnavicompanion.audio.AudioPlayerManager
 import com.tomy.httnavicompanion.audio.MapTileSourceMode
 import com.tomy.httnavicompanion.audio.NavigationCameraMode
@@ -172,9 +175,11 @@ fun OsmMapView(
         when (mapTileMode) {
             MapTileSourceMode.AMAP_CHINA -> true
             MapTileSourceMode.OSM_GLOBAL, MapTileSourceMode.CARTODB_DARK -> false
-            MapTileSourceMode.AUTO -> (userCoord.latitude in 18.0..54.0 && userCoord.longitude in 73.0..135.5)
+            MapTileSourceMode.AUTO -> CoordinateConverter.isInMainlandChina(userCoord.latitude, userCoord.longitude)
         }
     }
+    val latestUseAmapTiles by rememberUpdatedState(useAmapTiles)
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     LaunchedEffect(Unit) {
         Configuration.getInstance().load(context, context.getSharedPreferences("osmdroid", Context.MODE_PRIVATE))
@@ -204,8 +209,28 @@ fun OsmMapView(
     val lastGraySplitCoord = remember { arrayOfNulls<LatLng>(1) }
     val lastTransitKey = remember { arrayOfNulls<Any>(1) }
     val lastUseAmap = remember { booleanArrayOf(useAmapTiles) }
-    val lastDestMarkerKey = remember { arrayOfNulls<LatLng>(1) }
-    val lastTappedMarkerKey = remember { arrayOfNulls<LatLng>(1) }
+    val lastDestMarkerKey = remember { arrayOfNulls<Pair<LatLng?, Boolean>>(1) }
+    val lastTappedMarkerKey = remember { arrayOfNulls<Pair<LatLng?, Boolean>>(1) }
+    val lastConvoyKey = remember { arrayOfNulls<String>(1) }
+    val lastMatchedRouteIdx = remember { intArrayOf(0) }
+
+    // Bug #2 Fix: 完整绑定 MapView 生命周期 (onResume / onPause / onDetach)，避免后台耗电与瓦片卡死
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            val mv = mapViewHolder[0] ?: return@LifecycleEventObserver
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> mv.onResume()
+                Lifecycle.Event.ON_PAUSE -> mv.onPause()
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            mapViewHolder[0]?.onPause()
+            mapViewHolder[0]?.onDetach()
+        }
+    }
 
     AndroidView(
         modifier = modifier,
@@ -265,7 +290,8 @@ fun OsmMapView(
                 val eventsOverlay = MapEventsOverlay(object : MapEventsReceiver {
                     override fun singleTapConfirmedHelper(p: GeoPoint): Boolean {
                         val tappedRaw = LatLng(p.latitude, p.longitude)
-                        val wgs = if (useAmapTiles) CoordinateConverter.gcj02ToWGS84(tappedRaw) else tappedRaw
+                        // Bug #4 Fix: 实时读取最新坐标系状态，切换底图或跨深港边界后点击不偏移 500 米
+                        val wgs = if (latestUseAmapTiles) CoordinateConverter.gcj02ToWGS84(tappedRaw) else tappedRaw
                         manager.handleMapTap(wgs)
                         return true
                     }
@@ -385,14 +411,24 @@ fun OsmMapView(
             )
             if (movedForGraySplit) lastGraySplitCoord[0] = userCoord
             if (lastRouteKey[0] !== routePoints || lastTransitKey[0] !== transitSegments || lastUseAmap[0] != useAmapTiles || movedForGraySplit) {
+                if (lastRouteKey[0] !== routePoints) {
+                    lastMatchedRouteIdx[0] = 0
+                }
                 lastRouteKey[0] = routePoints
                 lastTransitKey[0] = transitSegments
                 lastUseAmap[0] = useAmapTiles
                 needsRedraw = true
                 if (transitSegments.size >= 3) {
+                    // Bug #3 Fix: 切换到公交分段时清空旧驾车已驶过灰线，并正确更新起点标
+                    traveledPolyHolder[0]?.setPoints(emptyList())
                     val w1Pts = transitSegments[0].points.map { pt -> val c = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(pt) else pt; GeoPoint(c.latitude, c.longitude) }
                     val trPts = transitSegments[1].points.map { pt -> val c = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(pt) else pt; GeoPoint(c.latitude, c.longitude) }
                     val w2Pts = transitSegments[2].points.map { pt -> val c = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(pt) else pt; GeoPoint(c.latitude, c.longitude) }
+                    if (w1Pts.isNotEmpty()) {
+                        startMarkerHolder[0]?.apply { position = w1Pts.first(); setVisible(true) }
+                    } else {
+                        startMarkerHolder[0]?.setVisible(false)
+                    }
                     outerPolyHolder[0]?.outlinePaint?.color = AndroidColor.rgb(0, 150, 136)
                     innerPolyHolder[0]?.outlinePaint?.color = AndroidColor.rgb(0, 230, 118)
                     outerPolyHolder[0]?.setPoints(trPts)
@@ -404,18 +440,31 @@ fun OsmMapView(
                         val c = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(pt) else pt
                         GeoPoint(c.latitude, c.longitude)
                     }
+                    // Bug #9 Fix: 前进窗口优先匹配，防止立交桥/掉头折返时已驶过灰线误跳变
                     var closestIdx = 0
                     var bestD = Double.MAX_VALUE
-                    for (i in dispRoute.indices) {
-                        val d = dispRoute[i].distanceToAsDouble(userGeo)
-                        if (d < bestD) { bestD = d; closestIdx = i }
+                    if (dispRoute.isNotEmpty()) {
+                        val anchor = lastMatchedRouteIdx[0].coerceIn(0, dispRoute.lastIndex)
+                        val winStart = (anchor - 5).coerceAtLeast(0)
+                        val winEnd = (anchor + 120).coerceAtMost(dispRoute.lastIndex)
+                        for (i in winStart..winEnd) {
+                            val d = dispRoute[i].distanceToAsDouble(userGeo)
+                            if (d < bestD) { bestD = d; closestIdx = i }
+                        }
+                        if (bestD > 80.0) {
+                            for (i in dispRoute.indices) {
+                                val d = dispRoute[i].distanceToAsDouble(userGeo)
+                                if (d < bestD) { bestD = d; closestIdx = i }
+                            }
+                        }
+                        if (bestD < 120.0) lastMatchedRouteIdx[0] = closestIdx
                     }
-                    if (closestIdx >= 1 && bestD < 120.0) {
+                    if (hasNav && closestIdx >= 1 && bestD < 120.0) {
                         traveledPolyHolder[0]?.setPoints(dispRoute.subList(0, closestIdx + 1))
                     } else {
                         traveledPolyHolder[0]?.setPoints(emptyList())
                     }
-                    val remStart = if (bestD < 120.0) closestIdx else 0
+                    val remStart = if (hasNav && bestD < 120.0) closestIdx else 0
                     val remPts = if (remStart < dispRoute.size) dispRoute.subList(remStart, dispRoute.size) else dispRoute
                     if (dispRoute.isNotEmpty()) {
                         startMarkerHolder[0]?.apply {
@@ -442,10 +491,11 @@ fun OsmMapView(
                 }
             }
 
-            // 4. Update Destination Marker
+            // 4. Update Destination Marker (Bug #3 Fix: 纳入 useAmapTiles 防止切换底图时偏移 500 米)
             val dMarker = destMarkerHolder[0]
-            if (destCoord != lastDestMarkerKey[0]) {
-                lastDestMarkerKey[0] = destCoord
+            val destKey = Pair(destCoord, useAmapTiles)
+            if (destKey != lastDestMarkerKey[0]) {
+                lastDestMarkerKey[0] = destKey
                 val dCoord = destCoord
                 if (dCoord != null && dMarker != null) {
                     val dc = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(dCoord) else dCoord
@@ -457,10 +507,11 @@ fun OsmMapView(
                 needsRedraw = true
             }
 
-            // 5. Update Tapped POI Marker
+            // 5. Update Tapped POI Marker (Bug #3 Fix: 纳入 useAmapTiles)
             val tMarker = tappedMarkerHolder[0]
-            if (tappedCoord != lastTappedMarkerKey[0]) {
-                lastTappedMarkerKey[0] = tappedCoord
+            val tappedKey = Pair(tappedCoord, useAmapTiles)
+            if (tappedKey != lastTappedMarkerKey[0]) {
+                lastTappedMarkerKey[0] = tappedKey
                 val tCoord = tappedCoord
                 if (tCoord != null && tMarker != null) {
                     val tc = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(tCoord) else tCoord
@@ -497,13 +548,14 @@ fun OsmMapView(
                 if (diffOrient > 180f) diffOrient -= 360f
                 if (diffOrient < -180f) diffOrient += 360f
                 if (kotlin.math.abs(diffOrient) >= 1.5f) {
-                    mapView.mapOrientation = targetOrient
+                    // Bug #6 Fix: 角度最短路径平滑阻尼插值，避免车头转向时地图画面生硬跳动
+                    mapView.mapOrientation = if (kotlin.math.abs(diffOrient) > 45f) targetOrient else (mapView.mapOrientation + diffOrient * 0.35f)
                     needsRedraw = true
                 }
             }
 
-            // 5.4 Sync Traffic Light Markers along route (matches iOS)
-            val sigKey = Pair(trafficSignals, tlColor)
+            // 5.4 Sync Traffic Light Markers along route (matches iOS; includes useAmapTiles in key)
+            val sigKey = Triple(trafficSignals, tlColor, useAmapTiles)
             if (lastSignalKey[0] != sigKey) {
                 lastSignalKey[0] = sigKey
                 trafficLightMarkersHolder.forEach { mapView.overlays.remove(it) }
@@ -537,24 +589,31 @@ fun OsmMapView(
                 needsRedraw = true
             }
 
-            // 5.5 Sync Convoy Teammate Markers
-            if (KOnConvoyManager.isConnected || convoyMarkersHolder.isNotEmpty()) {
+            // 5.5 Sync Convoy Teammate Markers (Bug #6 Fix: 快照去重，避免每帧清空重建导致车队图标闪烁)
+            val convoySig = if (KOnConvoyManager.isConnected) {
+                "$useAmapTiles|" + KOnConvoyManager.members.values
+                    .sortedBy { it.id }
+                    .joinToString(";") { "${it.id}:${"%.5f".format(it.lat)},${"%.5f".format(it.lon)}:${it.speed}:${it.msg}" }
+            } else {
+                ""
+            }
+            if (lastConvoyKey[0] != convoySig) {
+                lastConvoyKey[0] = convoySig
                 convoyMarkersHolder.forEach { mapView.overlays.remove(it) }
                 convoyMarkersHolder.clear()
-                needsRedraw = true
-            }
-            if (KOnConvoyManager.isConnected) {
-                KOnConvoyManager.members.values.forEach { m ->
-                    val raw = LatLng(m.lat, m.lon)
-                    val disp = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(raw) else raw
-                    val cm = Marker(mapView).apply {
-                        position = GeoPoint(disp.latitude, disp.longitude)
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                        title = "🚗 ${m.name} (${m.character})"
-                        snippet = "${m.speed} km/h" + if (m.msg.isNotEmpty()) " · ${m.msg}" else ""
+                if (KOnConvoyManager.isConnected) {
+                    KOnConvoyManager.members.values.forEach { m ->
+                        val raw = LatLng(m.lat, m.lon)
+                        val disp = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(raw) else raw
+                        val cm = Marker(mapView).apply {
+                            position = GeoPoint(disp.latitude, disp.longitude)
+                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                            title = "🚗 ${m.name} (${m.character})"
+                            snippet = "${m.speed} km/h" + if (m.msg.isNotEmpty()) " · ${m.msg}" else ""
+                        }
+                        mapView.overlays.add(cm)
+                        convoyMarkersHolder.add(cm)
                     }
-                    mapView.overlays.add(cm)
-                    convoyMarkersHolder.add(cm)
                 }
                 needsRedraw = true
             }

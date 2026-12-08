@@ -54,10 +54,15 @@ struct CoordinateConverter {
         if isOutOfChina(coord) {
             return coord
         }
-        let g = wgs84ToGCJ02(coord)
-        let dLat = g.latitude - coord.latitude
-        let dLon = g.longitude - coord.longitude
-        return CLLocationCoordinate2D(latitude: coord.latitude - dLat, longitude: coord.longitude - dLon)
+        // Bug #8 Fix: 3 次迭代高精度反解（误差 < 0.5m，与安卓端精度完全对齐）
+        var wgsLat = coord.latitude
+        var wgsLon = coord.longitude
+        for _ in 0..<3 {
+            let g = wgs84ToGCJ02(CLLocationCoordinate2D(latitude: wgsLat, longitude: wgsLon))
+            wgsLat += (coord.latitude - g.latitude)
+            wgsLon += (coord.longitude - g.longitude)
+        }
+        return CLLocationCoordinate2D(latitude: wgsLat, longitude: wgsLon)
     }
 
     static func isInHongKong(_ coord: CLLocationCoordinate2D) -> Bool {
@@ -99,8 +104,9 @@ struct CoordinateConverter {
     private static func isOutOfChina(_ coord: CLLocationCoordinate2D) -> Bool {
         if coord.longitude < 72.004 || coord.longitude > 137.8347 { return true }
         if coord.latitude < 0.8293 || coord.latitude > 55.8271 { return true }
-        // Hong Kong & Macau use WGS-84 natively in Apple MapKit!
+        // Hong Kong, Macau & Taiwan use WGS-84 natively (Bug #8 Fix: 补齐台湾边界排除，与安卓端对齐)
         if isInHongKong(coord) || isInMacau(coord) { return true }
+        if coord.latitude >= 21.85 && coord.latitude <= 25.35 && coord.longitude >= 119.30 && coord.longitude <= 122.05 { return true }
         return false
     }
     
@@ -9746,15 +9752,22 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
                     (base + modeOff + 38, "✨ これで音声案内は終了だよ！お疲れ様でした♪")
                 ])
             }
-            // Cancel active route but stay on enlarged navigation page!
+            // Bug #10 Fix: 抵达目的地时完整清理候选路线、导航态与设施标注，防止残留幽灵导航浮层
             self.activeRoute = nil
+            self.customTransitPolyline = nil
+            self.candidateRoutes = []
+            self.isNavigatingFocused = false
+            self.isDemoSimulating = false
+            self.upcomingCameraDistance = 0
+            self.upcomingServiceAreaDist = 0
+            self.upcomingTollDistance = 0
             self.destinationCoord = nil
             self.destinationName = ""
-            self.currentStepInstruction = "已到达目的地"
+            self.currentStepInstruction = "🎉 目的地到着！辛苦啦，前辈♪"
             return
         }
         
-        // 3. OFF-ROUTE DYNAMIC REROUTING (快速响应偏航重规划：支持48m连续2次或80m立即重规划，且放宽GPS精度到100m!)
+        // 3. OFF-ROUTE DYNAMIC REROUTING (Bug #10 Fix: 统一遵守 NavHysteresisSpec 滞回防抖规范，屏蔽低精度 GPS 漂移与静止误报)
         if (hasActiveNavigation || isNavigatingFocused) && !isRecalculatingRoute && travelMode != .transit, let dest = destinationCoord {
             let rawMapCoord = CoordinateConverter.wgs84ToGCJ02(location.coordinate)
             let pts = route.polyline.points()
@@ -9769,14 +9782,16 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
                 minSegDist = lastRoutePerpendicularDistance
             }
 
-            let offThreshold: Double = (travelMode == .walking) ? 22.0 : ((travelMode == .ebike) ? 26.0 : 30.0)
-            if location.horizontalAccuracy >= 0 && location.horizontalAccuracy <= 100.0 && minSegDist > offThreshold {
-                consecutiveOffRouteCount += (minSegDist > 42.0 ? 2 : 1)
+            let offThreshold: Double = (travelMode == .walking) ? 42.0 : ((travelMode == .ebike) ? 48.0 : 58.0)
+            let accuracyReliable = isDemoSimulating || (location.horizontalAccuracy >= 0 && location.horizontalAccuracy <= 45.0)
+            let isActuallyMoving = isDemoSimulating || currentSpeedKmh >= 4.0 || minSegDist > 90.0
+            if accuracyReliable && isActuallyMoving && minSegDist > offThreshold {
+                consecutiveOffRouteCount += (minSegDist > 90.0 ? 2 : 1)
             } else {
                 consecutiveOffRouteCount = 0
             }
 
-            if consecutiveOffRouteCount >= 2 && Date().timeIntervalSince(lastRerouteTime) > 3.5 {
+            if consecutiveOffRouteCount >= 4 && Date().timeIntervalSince(lastRerouteTime) > 10.0 {
                 consecutiveOffRouteCount = 0
                 lastRerouteTime = Date()
                 let rerouteMsg = "🔄 你已偏离路线，正在为您重新规划路线..."

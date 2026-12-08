@@ -1081,6 +1081,7 @@ fun AboutAndFeedbackContent(manager: AudioPlayerManager) {
             var voicePackStatus by remember { mutableStateOf("") }
             var showBackupImportDialog by remember { mutableStateOf(false) }
             var backupImportDraft by remember { mutableStateOf("") }
+            var showSelfCheckInAbout by remember { mutableStateOf(false) }
 
             val voiceZipLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.OpenDocument()
@@ -1167,6 +1168,15 @@ fun AboutAndFeedbackContent(manager: AudioPlayerManager) {
                     }
                 }
 
+                // 30 秒开箱自检卡入口（对齐 iOS ContentView.swift AboutAndFeedbackContentView）
+                Button(
+                    onClick = { showSelfCheckInAbout = true },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF14532D), contentColor = Color(0xFF5EE394)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("✅ 打开 30 秒开箱自检卡（定位 / 语音避让 / 音乐账号）", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+
                 // 自定义离线语音包 ZIP 导入（对齐 iOS KOnVoiceStitcher.importCustomVoicePack）
                 Button(
                     onClick = { voiceZipLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
@@ -1251,6 +1261,13 @@ fun AboutAndFeedbackContent(manager: AudioPlayerManager) {
                     dismissButton = {
                         TextButton(onClick = { showBackupImportDialog = false }) { Text("取消") }
                     }
+                )
+            }
+            if (showSelfCheckInAbout) {
+                KOnSelfCheckDialog(
+                    manager = HTTNaviApp.instance.audioPlayerManager,
+                    onOpenMusic = { showSelfCheckInAbout = false },
+                    onDismiss = { showSelfCheckInAbout = false }
                 )
             }
         }
