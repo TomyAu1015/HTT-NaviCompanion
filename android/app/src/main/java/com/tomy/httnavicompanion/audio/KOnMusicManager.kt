@@ -265,7 +265,10 @@ class KOnMusicManager(private val context: Context) {
         } catch (_: Exception) {}
     }
 
+    private var progressRunnable: Runnable? = null
+
     private fun startProgressTimer() {
+        progressRunnable?.let { mainHandler.removeCallbacks(it) }
         val runnable = object : Runnable {
             override fun run() {
                 try {
@@ -276,11 +279,12 @@ class KOnMusicManager(private val context: Context) {
                         if (dur > 0) _durationSec.value = dur
                     }
                 } catch (e: Exception) {
-                    KOnDiagnostics.log("Kugou", "get_all_list fail: ${e.javaClass.simpleName}")
+                    KOnDiagnostics.log("MusicPlayer", "progress tick warn: ${e.javaClass.simpleName}")
                 }
                 mainHandler.postDelayed(this, 500L)
             }
         }
+        progressRunnable = runnable
         mainHandler.post(runnable)
     }
 
@@ -1935,8 +1939,9 @@ class KOnMusicManager(private val context: Context) {
 
             mainHandler.post {
                 if (mySeq != playSeq) return@post
-                if (!playUrl.isNullOrBlank()) {
-                    playRemoteStreamUrl(playUrl!!, song, mySeq)
+                val safeUrl = playUrl
+                if (!safeUrl.isNullOrBlank()) {
+                    playRemoteStreamUrl(safeUrl, song, mySeq)
                 } else {
                     _isPlaying.value = false
                     _libraryStatusMessage.value = "⚠️ 酷狗该曲目暂无可用音源（请确认酷狗VIP登录是否有效）"
@@ -2157,35 +2162,59 @@ private class YtLocalRangeProxy(
                     headers.forEach { (k, v) -> setRequestProperty(k, v) }
                     setRequestProperty("Range", "bytes=0-${chunkSize - 1}")
                 }
-                val cr = c0.getHeaderField("Content-Range") ?: ""
-                val total = cr.substringAfterLast("/", "").trim().toLongOrNull() ?: c0.contentLengthLong
+                val code0: Int
+                val cr: String
+                val clen: Long
+                val d0: ByteArray
+                try {
+                    code0 = c0.responseCode
+                    cr = c0.getHeaderField("Content-Range") ?: ""
+                    clen = c0.contentLengthLong
+                    d0 = c0.inputStream.use { it.readBytes() }
+                } finally {
+                    c0.disconnect()
+                }
+                if (code0 == 200 && cr.isEmpty() && d0.size > 32_768) {
+                    val tmp = File(dest.parentFile, "${dest.name}.tmp")
+                    tmp.writeBytes(d0)
+                    if (dest.exists()) dest.delete()
+                    tmp.renameTo(dest)
+                    return dest
+                }
+                val total = cr.substringAfterLast("/", "").trim().toLongOrNull() ?: clen
                 if (total <= 0 || total > 18_000_000L) return null
-                val d0 = c0.inputStream.use { it.readBytes() }
                 val totalChunks = ((total + chunkSize - 1L) / chunkSize).toInt()
                 val parts = arrayOfNulls<ByteArray>(totalChunks)
                 parts[0] = d0
                 val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
-                val latch = java.util.concurrent.CountDownLatch((totalChunks - 1).coerceAtLeast(0))
-                for (i in 1 until totalChunks) {
-                    pool.execute {
-                        try {
-                            val s = i * chunkSize
-                            val e = minOf(total - 1L, s + chunkSize - 1L)
-                            val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
-                                connectTimeout = 6000; readTimeout = 8000
-                                headers.forEach { (k, v) -> setRequestProperty(k, v) }
-                                setRequestProperty("Range", "bytes=$s-$e")
+                try {
+                    val latch = java.util.concurrent.CountDownLatch((totalChunks - 1).coerceAtLeast(0))
+                    for (i in 1 until totalChunks) {
+                        pool.execute {
+                            var conn: java.net.HttpURLConnection? = null
+                            try {
+                                val s = i * chunkSize
+                                val e = minOf(total - 1L, s + chunkSize - 1L)
+                                conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                                    connectTimeout = 6000; readTimeout = 8000
+                                    headers.forEach { (k, v) -> setRequestProperty(k, v) }
+                                    setRequestProperty("Range", "bytes=$s-$e")
+                                }
+                                parts[i] = conn.inputStream.use { it.readBytes() }
+                            } catch (_: Exception) {
+                            } finally {
+                                conn?.disconnect()
+                                latch.countDown()
                             }
-                            parts[i] = conn.inputStream.use { it.readBytes() }
-                        } catch (_: Exception) {
-                        } finally { latch.countDown() }
+                        }
                     }
+                    latch.await(20, java.util.concurrent.TimeUnit.SECONDS)
+                } finally {
+                    pool.shutdownNow()
                 }
-                latch.await(20, java.util.concurrent.TimeUnit.SECONDS)
-                pool.shutdown()
                 if (parts.any { it == null || it.isEmpty() }) return null
                 val tmp = File(dest.parentFile, "${dest.name}.tmp")
-                FileOutputStream(tmp).use { out -> parts.forEach { out.write(it!!) } }
+                FileOutputStream(tmp).use { out -> parts.forEach { part -> if (part != null) out.write(part) } }
                 if (dest.exists()) dest.delete()
                 tmp.renameTo(dest)
                 dest

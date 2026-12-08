@@ -62,9 +62,21 @@ static NSTimer *HTTWeakScheduledTimer(NSTimeInterval ti, id target, SEL sel, BOO
     return [NSTimer scheduledTimerWithTimeInterval:ti target:p selector:@selector(fire:) userInfo:nil repeats:rep];
 }
 
+static NSString *const kHTTPlaceholderDomain = @"<VPS_DOMAIN>";
+
 @implementation ViewController
 
+- (NSString *)configuredVpsDomain {
+    NSString *saved = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_vps_domain"];
+    NSString *trimmed = saved ? [saved stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"";
+    if (trimmed.length > 0 && [trimmed rangeOfString:@"<"].location == NSNotFound && [trimmed rangeOfString:@"VPS_DOMAIN"].location == NSNotFound) {
+        return trimmed;
+    }
+    return nil;
+}
+
 - (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
     [self closeLoginOverlay];
     [_loginProvider release];
     [_qrPollTimer invalidate];
@@ -76,13 +88,16 @@ static NSTimer *HTTWeakScheduledTimer(NSTimeInterval ti, id target, SEL sel, BOO
     [_musicTimer release];
     [_webView setDelegate:nil];
     [_webView release];
+    [_locManager stopUpdatingLocation];
     [_locManager setDelegate:nil];
     [_locManager release];
     [_musicPlayer setDelegate:nil];
     [_musicPlayer release];
     [_streamPlayer pause];
     [_streamPlayer release];
+    [_voicePlayer setDelegate:nil];
     [_voicePlayer release];
+    [_sfxPlayer setDelegate:nil];
     [_sfxPlayer release];
     [_tapWavData release];
     [_chimeWavData release];
@@ -263,11 +278,7 @@ static NSTimer *HTTWeakScheduledTimer(NSTimeInterval ti, id target, SEL sel, BOO
         [self.webView loadRequest:[NSURLRequest requestWithURL:url]];
     }
 
-    self.musicTimer = [NSTimer scheduledTimerWithTimeInterval:0.5
-                                                       target:self
-                                                     selector:@selector(tickMusicProgress)
-                                                     userInfo:nil
-                                                      repeats:YES];
+    self.musicTimer = HTTWeakScheduledTimer(0.5, self, @selector(tickMusicProgress), YES);
 }
 
 - (void)evalJS:(NSString *)js {
@@ -288,6 +299,9 @@ static NSTimer *HTTWeakScheduledTimer(NSTimeInterval ti, id target, SEL sel, BOO
     s = [s stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""];
     s = [s stringByReplacingOccurrencesOfString:@"\n" withString:@"\\n"];
     s = [s stringByReplacingOccurrencesOfString:@"\r" withString:@""];
+    s = [s stringByReplacingOccurrencesOfString:@"\t" withString:@"\\t"];
+    s = [s stringByReplacingOccurrencesOfString:@"\u2028" withString:@"\\u2028"];
+    s = [s stringByReplacingOccurrencesOfString:@"\u2029" withString:@"\\u2029"];
     return s;
 }
 
@@ -295,18 +309,27 @@ static NSTimer *HTTWeakScheduledTimer(NSTimeInterval ti, id target, SEL sel, BOO
 
 - (void)stopP2P {
     if (self.mcAdvertiser) {
+        if ([self.mcAdvertiser respondsToSelector:@selector(setDelegate:)]) {
+            [self.mcAdvertiser performSelector:@selector(setDelegate:) withObject:nil];
+        }
         if ([self.mcAdvertiser respondsToSelector:@selector(stopAdvertisingPeer)]) {
             [self.mcAdvertiser performSelector:@selector(stopAdvertisingPeer)];
         }
         self.mcAdvertiser = nil;
     }
     if (self.mcBrowser) {
+        if ([self.mcBrowser respondsToSelector:@selector(setDelegate:)]) {
+            [self.mcBrowser performSelector:@selector(setDelegate:) withObject:nil];
+        }
         if ([self.mcBrowser respondsToSelector:@selector(stopBrowsingForPeers)]) {
             [self.mcBrowser performSelector:@selector(stopBrowsingForPeers)];
         }
         self.mcBrowser = nil;
     }
     if (self.mcSession) {
+        if ([self.mcSession respondsToSelector:@selector(setDelegate:)]) {
+            [self.mcSession performSelector:@selector(setDelegate:) withObject:nil];
+        }
         if ([self.mcSession respondsToSelector:@selector(disconnect)]) {
             [self.mcSession performSelector:@selector(disconnect)];
         }
@@ -664,9 +687,23 @@ static NSTimer *HTTWeakScheduledTimer(NSTimeInterval ti, id target, SEL sel, BOO
     }
 }
 
+- (void)restoreMusicVolumeAfterVoice {
+    if (self.musicPlayer) self.musicPlayer.volume = 1.0f;
+    if (self.streamPlayer && [self.streamPlayer respondsToSelector:@selector(setVolume:)]) {
+        self.streamPlayer.volume = 1.0f;
+    }
+}
+
 - (void)audioPlayerDidFinishPlaying:(AVAudioPlayer *)player successfully:(BOOL)flag {
     if (player == self.musicPlayer) {
         [self evalJS:@"if(window.onMusicEnded){window.onMusicEnded();}"];
+    } else if (player == self.voicePlayer) {
+        [self restoreMusicVolumeAfterVoice];
+        [self.voicePlayer setDelegate:nil];
+        self.voicePlayer = nil;
+    } else if (player == self.sfxPlayer) {
+        [self.sfxPlayer setDelegate:nil];
+        self.sfxPlayer = nil;
     }
 }
 
@@ -679,25 +716,41 @@ static NSTimer *HTTWeakScheduledTimer(NSTimeInterval ti, id target, SEL sel, BOO
     }
     NSURLRequest *req = [NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:30.0];
     [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
-        if (err || !data || data.length < 1024) {
-            [self evalJS:@"if(window.onMusicImportResult){window.onMusicImportResult(false,'下载失败，请检查链接或网络');}"];
+        NSInteger statusCode = [resp isKindOfClass:[NSHTTPURLResponse class]] ? [(NSHTTPURLResponse *)resp statusCode] : 200;
+        if (err || statusCode < 200 || statusCode >= 300 || !data || data.length < 1024) {
+            [self evalJS:@"if(window.onMusicImportResult){window.onMusicImportResult(false,'下载失败或链接失效，请检查链接或网络');}"];
             return;
         }
-        NSString *fname = (customName && customName.length > 0) ? customName : [url lastPathComponent];
-        if (!fname || fname.length == 0 || [fname isEqualToString:@"/"]) fname = @"imported_song.mp3";
+        NSUInteger headLen = MIN((NSUInteger)256, data.length);
+        NSString *headStr = [[[NSString alloc] initWithBytes:data.bytes length:headLen encoding:NSASCIIStringEncoding] autorelease];
+        NSString *headLower = headStr ? [headStr lowercaseString] : @"";
+        if ([headLower rangeOfString:@"<html"].location != NSNotFound || [headLower rangeOfString:@"<!doctype"].location != NSNotFound) {
+            [self evalJS:@"if(window.onMusicImportResult){window.onMusicImportResult(false,'目标地址返回的是网页而不是音频文件哦♪');}"];
+            return;
+        }
+        NSString *rawName = (customName && customName.length > 0) ? customName : [url lastPathComponent];
+        NSRange qRange = rawName ? [rawName rangeOfString:@"?"] : NSMakeRange(NSNotFound, 0);
+        if (qRange.location != NSNotFound) rawName = [rawName substringToIndex:qRange.location];
+        NSString *fname = rawName ? [[rawName lastPathComponent] stringByReplacingOccurrencesOfString:@".." withString:@"_"] : @"";
+        fname = [fname stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
+        fname = [fname stringByReplacingOccurrencesOfString:@"\\" withString:@"_"];
+        if (!fname || fname.length == 0 || [fname isEqualToString:@"_"]) fname = @"imported_song.mp3";
         NSString *ext = [[fname pathExtension] lowercaseString];
         if (!ext || ext.length == 0) fname = [fname stringByAppendingString:@".mp3"];
-        fname = [fname stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
         NSString *dest = [[self importedMusicDir] stringByAppendingPathComponent:fname];
-        BOOL ok = [data writeToFile:dest atomically:YES];
-        if (ok) {
-            [self reloadMusicLibrary];
-            NSString *jStr = [self buildMusicListJSON];
-            [self evalJS:[NSString stringWithFormat:@"if(window.onMusicListUpdated){window.onMusicListUpdated(%@);}", jStr]];
-            [self evalJS:[NSString stringWithFormat:@"if(window.onMusicImportResult){window.onMusicImportResult(true,'已导入：%@');}", [self escapeJSString:fname]]];
-        } else {
-            [self evalJS:@"if(window.onMusicImportResult){window.onMusicImportResult(false,'写入本地曲库失败');}"];
-        }
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            BOOL ok = [data writeToFile:dest atomically:YES];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (ok) {
+                    [self reloadMusicLibrary];
+                    NSString *jStr = [self buildMusicListJSON];
+                    [self evalJS:[NSString stringWithFormat:@"if(window.onMusicListUpdated){window.onMusicListUpdated(%@);}", jStr]];
+                    [self evalJS:[NSString stringWithFormat:@"if(window.onMusicImportResult){window.onMusicImportResult(true,'已导入：%@');}", [self escapeJSString:fname]]];
+                } else {
+                    [self evalJS:@"if(window.onMusicImportResult){window.onMusicImportResult(false,'写入本地曲库失败');}"];
+                }
+            });
+        });
     }];
 }
 
@@ -786,12 +839,17 @@ static NSTimer *HTTWeakScheduledTimer(NSTimeInterval ti, id target, SEL sel, BOO
 }
 
 - (void)checkLegacyMusicAuth {
+    NSString *dom = [self configuredVpsDomain];
+    if (!dom) {
+        [self evalJS:@"if(window.onLegacyMusicAuth){window.onLegacyMusicAuth(false,'开源默认构建未配置远程中转域名（网易云/酷狗可直接免密直连哦♪）');}"];
+        return;
+    }
     NSString *tok = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_qq_token"];
     if (!tok || tok.length == 0) {
         [self evalJS:@"if(window.onLegacyMusicAuth){window.onLegacyMusicAuth(false,'未绑定 QQ，请先绑定 QQ 账号');}"];
         return;
     }
-    NSString *urlStr = [NSString stringWithFormat:@"https://azusa.online/music/status?token=%@", [self urlEncodeString:tok]];
+    NSString *urlStr = [NSString stringWithFormat:@"https://%@/music/status?token=%@", dom, [self urlEncodeString:tok]];
     NSURLRequest *req = [NSURLRequest requestWithURL:[NSURL URLWithString:urlStr] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:12.0];
     [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
         if (err || !data) {
@@ -814,14 +872,19 @@ static NSTimer *HTTWeakScheduledTimer(NSTimeInterval ti, id target, SEL sel, BOO
         [self fetchDirectKugou:q];
         return;
     }
-    // YouTube Music uses VPS relay + QQ whitelist
+    // YouTube Music uses optional VPS relay + QQ whitelist
+    NSString *dom = [self configuredVpsDomain];
+    if (!dom) {
+        [self evalJS:@"if(window.onOnlinePlaylistResult){window.onOnlinePlaylistResult('yt',false,'未配置 YT 中转域名（网易云/酷狗可直接在下方免代理同步哦♪）',[]);}"];
+        return;
+    }
     NSString *tok = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_qq_token"];
     if (!tok || tok.length == 0) {
         [self evalJS:@"if(window.onOnlinePlaylistResult){window.onOnlinePlaylistResult('yt',false,'YT Music 需先绑定 QQ 并开通怀旧版音乐白名单（网易云/酷狗可直接免白名单直连）',[]);}"];
         return;
     }
-    NSString *urlStr = [NSString stringWithFormat:@"https://azusa.online/music/yt_playlist?token=%@&q=%@",
-                        [self urlEncodeString:tok], [self urlEncodeString:q]];
+    NSString *urlStr = [NSString stringWithFormat:@"https://%@/music/yt_playlist?token=%@&q=%@",
+                        dom, [self urlEncodeString:tok], [self urlEncodeString:q]];
     NSURLRequest *req = [NSURLRequest requestWithURL:[NSURL URLWithString:urlStr] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:28.0];
     [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
         if (err || !data) {
@@ -1199,29 +1262,43 @@ static NSTimer *HTTWeakScheduledTimer(NSTimeInterval ti, id target, SEL sel, BOO
         return;
     }
     if (self.voicePlayer) {
+        [self.voicePlayer setDelegate:nil];
         [self.voicePlayer stop];
         self.voicePlayer = nil;
     }
     NSError *err = nil;
     self.voicePlayer = [[[AVAudioPlayer alloc] initWithContentsOfURL:[NSURL fileURLWithPath:path] error:&err] autorelease];
     if (self.voicePlayer && !err) {
+        if (self.musicPlayer && self.musicPlayer.isPlaying) {
+            self.musicPlayer.volume = 0.22f;
+        }
+        if (self.streamPlayer && [self.streamPlayer respondsToSelector:@selector(setVolume:)]) {
+            self.streamPlayer.volume = 0.22f;
+        }
+        self.voicePlayer.delegate = self;
         self.voicePlayer.volume = 1.0;
         [self.voicePlayer prepareToPlay];
         [self.voicePlayer play];
     } else {
+        [self restoreMusicVolumeAfterVoice];
         [self playChimeFallback];
     }
 }
 
-#pragma mark - QQ Coin Binding (Parity with Modern iOS https://azusa.online/club/*)
+#pragma mark - QQ Coin Binding (Configurable VPS Domain <VPS_DOMAIN>)
 
 - (void)qqRequestBindCode:(NSString *)qq {
+    NSString *dom = [self configuredVpsDomain];
+    if (!dom) {
+        [self evalJS:@"if(window.onQQBindEvent){window.onQQBindEvent('code',false,'开源默认构建未配置远程绑定服务器，可直接使用本地/P2P 功能♪',0,'');}"];
+        return;
+    }
     NSString *clean = [qq stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (clean.length < 5) {
         [self evalJS:@"if(window.onQQBindEvent){window.onQQBindEvent('code',false,'请输入正确的 QQ 号',0,'');}"];
         return;
     }
-    NSURL *url = [NSURL URLWithString:@"https://azusa.online/club/bind_code"];
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://%@/club/bind_code", dom]];
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:15.0];
     [req setHTTPMethod:@"POST"];
     [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
@@ -1242,13 +1319,18 @@ static NSTimer *HTTWeakScheduledTimer(NSTimeInterval ti, id target, SEL sel, BOO
 }
 
 - (void)qqVerifyBindCode:(NSString *)qq code:(NSString *)code {
+    NSString *dom = [self configuredVpsDomain];
+    if (!dom) {
+        [self evalJS:@"if(window.onQQBindEvent){window.onQQBindEvent('verify',false,'未配置绑定服务器域名♪',0,'');}"];
+        return;
+    }
     NSString *cleanQq = [qq stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     NSString *cleanCode = [code stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (cleanQq.length < 5 || cleanCode.length < 4) {
         [self evalJS:@"if(window.onQQBindEvent){window.onQQBindEvent('verify',false,'请输入 QQ 号和验证码',0,'');}"];
         return;
     }
-    NSURL *url = [NSURL URLWithString:@"https://azusa.online/club/bind_verify"];
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://%@/club/bind_verify", dom]];
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:15.0];
     [req setHTTPMethod:@"POST"];
     [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
@@ -1280,6 +1362,8 @@ static NSTimer *HTTWeakScheduledTimer(NSTimeInterval ti, id target, SEL sel, BOO
 }
 
 - (void)qqRefreshCoins {
+    NSString *dom = [self configuredVpsDomain];
+    if (!dom) return;
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     NSString *tok = [ud stringForKey:@"htt_qq_token"];
     NSString *uid = [ud stringForKey:@"htt_qq_uid"] ? [ud stringForKey:@"htt_qq_uid"] : @"";
@@ -1290,7 +1374,7 @@ static NSTimer *HTTWeakScheduledTimer(NSTimeInterval ti, id target, SEL sel, BOO
     NSString *encTok = (NSString *)CFURLCreateStringByAddingPercentEscapes(NULL, (CFStringRef)tok, NULL, (CFStringRef)@"!*'();:@&=+$,/?%#[]", kCFStringEncodingUTF8);
     [encTok autorelease];
     double ts = [[NSDate date] timeIntervalSince1970] * 1000.0;
-    NSString *urlStr = [NSString stringWithFormat:@"https://azusa.online/club/coins?token=%@&_t=%.0f", encTok, ts];
+    NSString *urlStr = [NSString stringWithFormat:@"https://%@/club/coins?token=%@&_t=%.0f", dom, encTok, ts];
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlStr]
                                                        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                    timeoutInterval:10.0];
@@ -1418,45 +1502,49 @@ static double s_lastFetchedWeatherLon = 0.0;
     NSString *uStr = [NSString stringWithFormat:@"https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset&timezone=auto&forecast_days=1", lat, lon];
     NSURLRequest *req = [NSURLRequest requestWithURL:[NSURL URLWithString:uStr] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:8.0];
     [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
-        if (!data || err) {
+        NSInteger code = [resp isKindOfClass:[NSHTTPURLResponse class]] ? [(NSHTTPURLResponse *)resp statusCode] : 200;
+        if (!data || err || code < 200 || code >= 300) {
             NSString *httpStr = [uStr stringByReplacingOccurrencesOfString:@"https://" withString:@"http://"];
             NSURLRequest *hReq = [NSURLRequest requestWithURL:[NSURL URLWithString:httpStr] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:8.0];
             [NSURLConnection sendAsynchronousRequest:hReq queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *r2, NSData *d2, NSError *e2) {
-                if (d2 && !e2) {
-                    NSString *raw = [[NSString alloc] initWithData:d2 encoding:NSUTF8StringEncoding];
-                    if (raw) [self evalJS:[NSString stringWithFormat:@"if(window.onNativeWeather){window.onNativeWeather(%@);}", raw]];
+                NSInteger c2 = [r2 isKindOfClass:[NSHTTPURLResponse class]] ? [(NSHTTPURLResponse *)r2 statusCode] : 200;
+                if (d2 && !e2 && c2 >= 200 && c2 < 300) {
+                    id parsed2 = [NSJSONSerialization JSONObjectWithData:d2 options:0 error:nil];
+                    if ([parsed2 isKindOfClass:[NSDictionary class]]) {
+                        NSString *raw = [[[NSString alloc] initWithData:d2 encoding:NSUTF8StringEncoding] autorelease];
+                        if (raw) [self evalJS:[NSString stringWithFormat:@"if(window.onNativeWeather){window.onNativeWeather(%@);}", raw]];
+                    }
                 }
             }];
             return;
         }
-        NSString *raw = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-        if (raw) {
-            [self evalJS:[NSString stringWithFormat:@"if(window.onNativeWeather){window.onNativeWeather(%@);}", raw]];
+        id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        if ([parsed isKindOfClass:[NSDictionary class]]) {
+            NSString *raw = [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease];
+            if (raw) {
+                [self evalJS:[NSString stringWithFormat:@"if(window.onNativeWeather){window.onNativeWeather(%@);}", raw]];
+            }
         }
     }];
 }
 
-- (void)locationManager:(CLLocationManager *)manager didUpdateLocations:(NSArray *)locations {
-    CLLocation *loc = [locations lastObject];
-    if (!loc) return;
+- (void)handleLegacyLocationUpdate:(CLLocation *)loc {
+    if (!loc || loc.horizontalAccuracy < 0 || loc.horizontalAccuracy > 120.0) return;
     s_lastWeatherLat = loc.coordinate.latitude;
     s_lastWeatherLon = loc.coordinate.longitude;
-    double speedKmh = (loc.speed >= 0) ? (loc.speed * 3.6) : 0.0;
-    double course = loc.course;
+    double speedKmh = (loc.speed >= 0.8) ? (loc.speed * 3.6) : 0.0;
+    double course = (loc.course >= 0) ? loc.course : 0.0;
     NSString *js = [NSString stringWithFormat:@"if(window.onNativeGPS){window.onNativeGPS(%.1f, %.1f);}", speedKmh, course];
     [self evalJS:js];
     [self fetchWeatherForLat:s_lastWeatherLat lon:s_lastWeatherLon force:NO];
 }
 
+- (void)locationManager:(CLLocationManager *)manager didUpdateLocations:(NSArray *)locations {
+    [self handleLegacyLocationUpdate:[locations lastObject]];
+}
+
 - (void)locationManager:(CLLocationManager *)manager didUpdateToLocation:(CLLocation *)newLocation fromLocation:(CLLocation *)oldLocation {
-    if (!newLocation) return;
-    s_lastWeatherLat = newLocation.coordinate.latitude;
-    s_lastWeatherLon = newLocation.coordinate.longitude;
-    double speedKmh = (newLocation.speed >= 0) ? (newLocation.speed * 3.6) : 0.0;
-    double course = newLocation.course;
-    NSString *js = [NSString stringWithFormat:@"if(window.onNativeGPS){window.onNativeGPS(%.1f, %.1f);}", speedKmh, course];
-    [self evalJS:js];
-    [self fetchWeatherForLat:s_lastWeatherLat lon:s_lastWeatherLon force:NO];
+    [self handleLegacyLocationUpdate:newLocation];
 }
 
 
@@ -1464,13 +1552,14 @@ static double s_lastFetchedWeatherLon = 0.0;
 
 - (void)openLoginOverlay:(NSString *)provider {
     [self closeLoginOverlay];
-    _loginProvider = [provider copy];
+    self.loginProvider = provider;
     CGRect bounds = self.view.bounds;
     _loginOverlay = [[UIView alloc] initWithFrame:bounds];
     _loginOverlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     _loginOverlay.backgroundColor = [UIColor colorWithRed:0.08 green:0.08 blue:0.10 alpha:1.0];
 
-    UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 20, bounds.size.width, 42)];
+    CGFloat topOff = ([[[UIDevice currentDevice] systemVersion] floatValue] >= 7.0f) ? 20.0f : 0.0f;
+    UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, topOff, bounds.size.width, 42)];
     bar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     bar.backgroundColor = [UIColor colorWithRed:0.14 green:0.12 blue:0.11 alpha:1.0];
 
@@ -1530,6 +1619,7 @@ static double s_lastFetchedWeatherLon = 0.0;
         [_loginOverlay release];
         _loginOverlay = nil;
     }
+    self.loginProvider = nil;
 }
 
 - (void)finishLoginAndSync {
@@ -1581,14 +1671,17 @@ static double s_lastFetchedWeatherLon = 0.0;
                 if ([prof objectForKey:@"userId"]) uid = [NSString stringWithFormat:@"%@", [prof objectForKey:@"userId"]];
             }
         }
-        [[NSUserDefaults standardUserDefaults] setObject:nick forKey:@"htt_ne_nick"];
-        [[NSUserDefaults standardUserDefaults] setObject:uid forKey:@"htt_ne_uid"];
-        [[NSUserDefaults standardUserDefaults] synchronize];
         if (uid.length == 0) {
-            uid = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_ne_uid"] ?: @"";
+            NSString *savedUid = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_ne_uid"];
+            if (savedUid && savedUid.length > 0) uid = savedUid;
             NSString *savedNick = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_ne_nick"];
             if (savedNick.length > 0 && [nick isEqualToString:@"网易云用户"]) nick = savedNick;
         }
+        [[NSUserDefaults standardUserDefaults] setObject:nick forKey:@"htt_ne_nick"];
+        if (uid.length > 0) {
+            [[NSUserDefaults standardUserDefaults] setObject:uid forKey:@"htt_ne_uid"];
+        }
+        [[NSUserDefaults standardUserDefaults] synchronize];
         if (uid.length == 0) {
             [self evalJS:[NSString stringWithFormat:@"if(window.onLegacyLoginSynced){window.onLegacyLoginSynced('netease',true,'%@',[]);}", [self escapeJSString:nick]]];
             return;
@@ -1761,7 +1854,9 @@ static double s_lastFetchedWeatherLon = 0.0;
 }
 
 - (NSString *)md5Hex:(NSString *)input {
+    if (!input) return @"";
     const char *cStr = [input UTF8String];
+    if (!cStr) return @"";
     unsigned char digest[CC_MD5_DIGEST_LENGTH];
     CC_MD5(cStr, (CC_LONG)strlen(cStr), digest);
     NSMutableString *ms = [NSMutableString stringWithCapacity:CC_MD5_DIGEST_LENGTH * 2];
@@ -1772,15 +1867,35 @@ static double s_lastFetchedWeatherLon = 0.0;
 }
 
 static NSMutableArray *s_diagLogs = nil;
+- (NSString *)sanitizeDiagText:(NSString *)raw {
+    if (!raw || raw.length == 0) return @"";
+    NSMutableString *out = [NSMutableString stringWithString:raw];
+    NSArray *rules = @[
+        @[@"(MUSIC_U|__csrf|SAPISID|token|KugooID)=([^;\\s&]+)", @"$1=***"],
+        @[@"sk-[A-Za-z0-9_-]{8,}", @"sk-***"],
+        @[@"(Bearer\\s+)[A-Za-z0-9._-]+", @"$1***"]
+    ];
+    for (NSArray *r in rules) {
+        NSRegularExpression *rx = [NSRegularExpression regularExpressionWithPattern:[r objectAtIndex:0]
+                                                                           options:NSRegularExpressionCaseInsensitive
+                                                                             error:nil];
+        if (rx) {
+            [rx replaceMatchesInString:out options:0 range:NSMakeRange(0, out.length) withTemplate:[r objectAtIndex:1]];
+        }
+    }
+    return out;
+}
+
 - (void)logDiag:(NSString *)tag msg:(NSString *)msg {
     if (!s_diagLogs) s_diagLogs = [[NSMutableArray alloc] init];
-    NSString *line = [NSString stringWithFormat:@"[%ld] [%@] %@", (long)time(NULL), tag ?: @"APP", msg ?: @""];
+    NSString *safeMsg = [self sanitizeDiagText:(msg ?: @"")];
+    NSString *line = [NSString stringWithFormat:@"[%ld] [%@] %@", (long)time(NULL), tag ?: @"APP", safeMsg];
     [s_diagLogs addObject:line];
     if (s_diagLogs.count > 80) [s_diagLogs removeObjectAtIndex:0];
 }
 
 - (void)performLanSyncHost:(NSString *)host pin:(NSString *)pin {
-    NSString *cleanHost = [host stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlines]];
+    NSString *cleanHost = [host stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (cleanHost.length == 0) return;
     if ([cleanHost rangeOfString:@":"].location == NSNotFound) {
         cleanHost = [cleanHost stringByAppendingString:@":18923"];
@@ -2242,9 +2357,23 @@ static NSMutableArray *s_diagLogs = nil;
 }
 
 - (NSDictionary *)parseJSONPayloadFromQuery:(NSString *)query {
-    NSString *rawJson = [query stringByReplacingOccurrencesOfString:@"payload=" withString:@""];
-    rawJson = [rawJson stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
-    NSData *jd = [rawJson dataUsingEncoding:NSUTF8StringEncoding];
+    if (!query || query.length == 0) return nil;
+    NSString *rawVal = query;
+    if ([rawVal hasPrefix:@"payload="]) {
+        rawVal = [rawVal substringFromIndex:8];
+    } else {
+        NSRange r = [rawVal rangeOfString:@"&payload="];
+        if (r.location != NSNotFound) {
+            rawVal = [rawVal substringFromIndex:(r.location + r.length)];
+        }
+    }
+    NSRange amp = [rawVal rangeOfString:@"&"];
+    if (amp.location != NSNotFound) {
+        rawVal = [rawVal substringToIndex:amp.location];
+    }
+    NSString *decoded = [rawVal stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
+    if (!decoded || decoded.length == 0) return nil;
+    NSData *jd = [decoded dataUsingEncoding:NSUTF8StringEncoding];
     id obj = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:nil] : nil;
     return [obj isKindOfClass:[NSDictionary class]] ? (NSDictionary *)obj : nil;
 }
@@ -2393,9 +2522,9 @@ static NSMutableArray *s_diagLogs = nil;
         } else if ([host isEqualToString:@"p2pstop"]) {
             [self stopP2P];
         } else if ([host isEqualToString:@"p2psend"]) {
-            NSString *rawJson = [query stringByReplacingOccurrencesOfString:@"payload=" withString:@""];
-            rawJson = [rawJson stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
-            [self sendP2PText:rawJson];
+            NSString *rawVal = [query hasPrefix:@"payload="] ? [query substringFromIndex:8] : query;
+            NSString *rawJson = [rawVal stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
+            if (rawJson) [self sendP2PText:rawJson];
         } else if ([host isEqualToString:@"aichat"]) {
             NSDictionary *params = [self parseJSONPayloadFromQuery:query];
             if (params) [self handleCloudAIChat:params];
@@ -2408,7 +2537,17 @@ static NSMutableArray *s_diagLogs = nil;
 - (void)didReceiveMemoryWarning {
     [super didReceiveMemoryWarning];
     [[NSURLCache sharedURLCache] removeAllCachedResponses];
-    [self logDiag:@"Memory" msg:@"Purged NSURLCache on memory warning"];
+    self.tapWavData = nil;
+    self.chimeWavData = nil;
+    if (self.voicePlayer && !self.voicePlayer.isPlaying) {
+        [self.voicePlayer setDelegate:nil];
+        self.voicePlayer = nil;
+    }
+    if (self.sfxPlayer && !self.sfxPlayer.isPlaying) {
+        [self.sfxPlayer setDelegate:nil];
+        self.sfxPlayer = nil;
+    }
+    [self logDiag:@"Memory" msg:@"Purged NSURLCache & cached WAV buffers on memory warning"];
 }
 
 @end

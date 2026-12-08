@@ -1366,6 +1366,8 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
 
     @SuppressLint("MissingPermission")
     fun stopNetworking() {
+        timerRunnable?.let { mainHandler.removeCallbacks(it) }
+        timerRunnable = null
         if (activeConnectedRoomCode.isNotEmpty() && (_isHostingRoom.value || _isServerConnected.value || _connectedPeerNames.value.isNotEmpty())) {
             val leaveRaw = JSONObject().apply {
                 put("kind", "leaveRoom")

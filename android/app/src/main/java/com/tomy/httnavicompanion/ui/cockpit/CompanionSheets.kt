@@ -409,8 +409,7 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                     }
                 }
 
-                if (showAuthSyncType != null) {
-                    val authMode = showAuthSyncType!!
+                showAuthSyncType?.let { authMode ->
                     Dialog(onDismissRequest = { showAuthSyncType = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
                         Surface(
                             modifier = Modifier.fillMaxWidth(0.92f).fillMaxHeight(0.82f).clip(RoundedCornerShape(14.dp)),

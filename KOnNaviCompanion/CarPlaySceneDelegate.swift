@@ -31,12 +31,19 @@ class CarPlayMapViewController: UIViewController, MKMapViewDelegate {
 
     private var cancellables = Set<AnyCancellable>()
     private var lastSplitUpdateCoord: CLLocationCoordinate2D? = nil
+    private var lastCarPlayClosestIdx: Int = 0
     private var destAnnotation: MKPointAnnotation? = nil
     private static let etaDateFormatter: DateFormatter = {
         let df = DateFormatter()
         df.dateFormat = "HH:mm"
         return df
     }()
+
+    deinit {
+        autoRecenterWorkItem?.cancel()
+        cancellables.removeAll()
+        mapView.delegate = nil
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -256,19 +263,19 @@ class CarPlayMapViewController: UIViewController, MKMapViewDelegate {
             }
             .store(in: &cancellables)
 
-        Publishers.CombineLatest(mgr.$speedLimitKmh, mgr.$isOverspeeding)
+        Publishers.CombineLatest3(mgr.$speedLimitKmh, mgr.$isOverspeeding, mgr.$travelMode)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] lim, over in
+            .sink { [weak self] lim, over, mode in
                 guard let self = self else { return }
                 let v = Int(lim)
-                if v > 0 {
+                if mode.supportsSpeedLimit && v > 0 {
                     self.limitLabel.text = "限速 \(v)"
                     self.speedLimitSignView.isHidden = false
                     self.speedLimitSignLabel.text = "\(v)"
                     self.speedLimitSignView.backgroundColor = over ? UIColor(red: 1.0, green: 0.90, blue: 0.90, alpha: 1.0) : .white
                     self.speedLimitSignLabel.textColor = over ? UIColor(red: 0.85, green: 0.05, blue: 0.05, alpha: 1.0) : .black
                 } else {
-                    self.limitLabel.text = "无限速"
+                    self.limitLabel.text = mode.supportsSpeedLimit ? "无限速" : mode.title(mgr.language)
                     self.speedLimitSignView.isHidden = true
                 }
             }
@@ -374,9 +381,13 @@ class CarPlayMapViewController: UIViewController, MKMapViewDelegate {
                     }
                 }
                 if let route = mgr.activeRoute {
-                    let prev = self.lastSplitUpdateCoord
-                    let moved = prev == nil || CLLocation(latitude: coord.latitude, longitude: coord.longitude)
-                        .distance(from: CLLocation(latitude: prev!.latitude, longitude: prev!.longitude)) >= 12.0
+                    let moved: Bool
+                    if let prev = self.lastSplitUpdateCoord {
+                        moved = CLLocation(latitude: coord.latitude, longitude: coord.longitude)
+                            .distance(from: CLLocation(latitude: prev.latitude, longitude: prev.longitude)) >= 12.0
+                    } else {
+                        moved = true
+                    }
                     if moved {
                         self.lastSplitUpdateCoord = coord
                         self.renderSplitRouteOverlays(route: route, userCoord: coord)
@@ -390,6 +401,7 @@ class CarPlayMapViewController: UIViewController, MKMapViewDelegate {
             .sink { [weak self] route in
                 guard let self = self else { return }
                 self.lastSplitUpdateCoord = nil
+                self.lastCarPlayClosestIdx = 0
                 if let oldPin = self.destAnnotation {
                     self.mapView.removeAnnotation(oldPin)
                     self.destAnnotation = nil
@@ -422,14 +434,28 @@ class CarPlayMapViewController: UIViewController, MKMapViewDelegate {
         poly.getCoordinates(&coords, range: NSRange(location: 0, length: count))
 
         let userLoc = CLLocation(latitude: userCoord.latitude, longitude: userCoord.longitude)
-        var closestIdx = 0
+        var closestIdx = max(0, min(count - 1, lastCarPlayClosestIdx))
         var minDist = Double.greatestFiniteMagnitude
-        for i in 0..<count {
+        let winStart = max(0, lastCarPlayClosestIdx - 3)
+        let winEnd = min(count - 1, lastCarPlayClosestIdx + 45)
+        for i in winStart...winEnd {
             let d = userLoc.distance(from: CLLocation(latitude: coords[i].latitude, longitude: coords[i].longitude))
             if d < minDist {
                 minDist = d
                 closestIdx = i
             }
+        }
+        if minDist > 85.0 {
+            for i in 0..<count {
+                let d = userLoc.distance(from: CLLocation(latitude: coords[i].latitude, longitude: coords[i].longitude))
+                if d < minDist {
+                    minDist = d
+                    closestIdx = i
+                }
+            }
+        }
+        if minDist < 120.0 {
+            lastCarPlayClosestIdx = closestIdx
         }
 
         mapView.removeOverlays(mapView.overlays)

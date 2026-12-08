@@ -153,11 +153,16 @@ class VoiceInputManager(private val context: Context) {
                             return
                         }
                         if (onFallbackDialog != null) {
+                            val fb = onFallbackDialog
+                            onTextCallback = null
+                            onFallbackDialog = null
                             _statusMessage.value = "已调用系统语音录入（支持粤语/多语言）"
-                            onFallbackDialog?.invoke(buildRecognizerIntent())
+                            fb?.invoke(buildRecognizerIntent())
                             return
                         }
                     }
+                    onTextCallback = null
+                    onFallbackDialog = null
                     _statusMessage.value = when (error) {
                         SpeechRecognizer.ERROR_NO_MATCH -> "未听清内容，请靠近麦克风重试"
                         SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "未检测到说话"
@@ -168,7 +173,10 @@ class VoiceInputManager(private val context: Context) {
                 }
                 override fun onResults(results: Bundle?) {
                     val best = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                    if (best.isNotBlank()) onTextCallback?.invoke(best)
+                    val cb = onTextCallback
+                    onTextCallback = null
+                    onFallbackDialog = null
+                    if (best.isNotBlank()) cb?.invoke(best)
                     destroyRecognizerSync()
                 }
                 override fun onPartialResults(partialResults: Bundle?) {
@@ -190,6 +198,8 @@ class VoiceInputManager(private val context: Context) {
             try {
                 speechRecognizer?.stopListening()
             } catch (_: Exception) {
+                onTextCallback = null
+                onFallbackDialog = null
                 destroyRecognizerSync()
             }
         }
@@ -197,6 +207,8 @@ class VoiceInputManager(private val context: Context) {
 
     fun stopRecording() {
         mainHandler.post {
+            onTextCallback = null
+            onFallbackDialog = null
             destroyRecognizerSync()
         }
     }

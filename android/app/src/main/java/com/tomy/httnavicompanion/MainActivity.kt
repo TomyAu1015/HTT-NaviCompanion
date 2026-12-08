@@ -127,6 +127,7 @@ class MainActivity : ComponentActivity() {
                 val cb = object : LocationCallback() {
                     override fun onLocationResult(result: LocationResult) {
                         result.lastLocation?.let { loc ->
+                            hasReceivedRealLocation = true
                             val spd = if (loc.hasSpeed()) loc.speed else -1f
                             HTTNaviApp.instance.audioPlayerManager.updateRealLocation(
                                 loc.latitude, loc.longitude, spd, loc.bearing, if (loc.hasAccuracy()) loc.accuracy else 25f
@@ -174,7 +175,8 @@ class MainActivity : ComponentActivity() {
                 try {
                     lm.getLastKnownLocation(prov)?.let { loc ->
                         if (kotlin.math.abs(System.currentTimeMillis() - loc.time) < 7 * 86400_000L) {
-                            if (bestCached == null || loc.time > bestCached!!.time) {
+                            val prevBest = bestCached
+                            if (prevBest == null || loc.time > prevBest.time) {
                                 bestCached = loc
                             }
                         }
@@ -315,12 +317,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        try { HTTNaviApp.instance.audioPlayerManager.onRequestRelocate = null } catch (_: Throwable) {}
+        locationUpdatesStarted = false
         locationCallback?.let {
             try { fusedLocationClient?.removeLocationUpdates(it) } catch (_: Throwable) {}
         }
+        locationCallback = null
         systemLocationListener?.let {
             try { systemLocationManager?.removeUpdates(it) } catch (_: Throwable) {}
         }
+        systemLocationListener = null
     }
 
     private fun startOverlayService() {

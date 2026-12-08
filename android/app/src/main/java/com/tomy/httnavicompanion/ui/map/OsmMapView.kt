@@ -393,11 +393,13 @@ fun OsmMapView(
             userMarkerHolder[0]?.apply {
                 position = userGeo
                 rotation = if (camMode == NavigationCameraMode.HEADING_UP) 0f else -heading.toFloat()
-                if (navArrowBmp != null && navArrowBmp !== lastArrowBmp[0]) {
-                    lastArrowBmp[0] = navArrowBmp
-                    val targetPx = (64f * context.resources.displayMetrics.density).toInt().coerceAtLeast(110)
-                    val scaled = android.graphics.Bitmap.createScaledBitmap(navArrowBmp!!, targetPx, targetPx, true)
-                    icon = BitmapDrawable(context.resources, scaled)
+                navArrowBmp?.let { arrowBmp ->
+                    if (arrowBmp !== lastArrowBmp[0]) {
+                        lastArrowBmp[0] = arrowBmp
+                        val targetPx = (64f * context.resources.displayMetrics.density).toInt().coerceAtLeast(110)
+                        val scaled = android.graphics.Bitmap.createScaledBitmap(arrowBmp, targetPx, targetPx, true)
+                        icon = BitmapDrawable(context.resources, scaled)
+                    }
                 }
             }
 
@@ -405,9 +407,10 @@ fun OsmMapView(
 
             // 3. Update Route Polylines ONLY when route/transitSegments/tileCoordSystem actually changed (eliminates GC stutter!)
             val hasNav = manager.hasActiveNavigation.value
+            val prevSplit = lastGraySplitCoord[0]
             val movedForGraySplit = hasNav && transitSegments.size < 3 && routePoints.isNotEmpty() && (
-                lastGraySplitCoord[0] == null ||
-                CoordinateConverter.distanceMeters(lastGraySplitCoord[0]!!, userCoord) >= 15.0
+                prevSplit == null ||
+                CoordinateConverter.distanceMeters(prevSplit, userCoord) >= 15.0
             )
             if (movedForGraySplit) lastGraySplitCoord[0] = userCoord
             if (lastRouteKey[0] !== routePoints || lastTransitKey[0] !== transitSegments || lastUseAmap[0] != useAmapTiles || movedForGraySplit) {

@@ -8998,7 +8998,7 @@ struct KOnDoudizhuSheetView: View {
                     }
                     
                     HStack(spacing: 6) {
-                        TextField("wss://azusa.online/ddz", text: $ddz.customServerURL)
+                        TextField("wss://<VPS_DOMAIN>/ddz", text: $ddz.customServerURL)
                             .font(.system(size: 11, weight: .bold, design: .monospaced))
                             .foregroundColor(.white)
                             .padding(.horizontal, 8)
@@ -10217,7 +10217,7 @@ struct KOnMahjongSheetView: View {
                             }
                         } else {
                             HStack(spacing: 6) {
-                                TextField("wss://azusa.online/ddz", text: $mj.customServerURL)
+                                TextField("wss://<VPS_DOMAIN>/ddz", text: $mj.customServerURL)
                                     .font(.system(size: 11, design: .monospaced)).foregroundColor(.white)
                                     .padding(6).background(Color.white.opacity(0.12)).cornerRadius(6)
                                 Button(action: { mj.connectOnlineServerRoom() }) {
@@ -11810,7 +11810,7 @@ struct KOnRummikubSheetView: View {
                             }
                         } else {
                             HStack(spacing: 6) {
-                                TextField("wss://azusa.online/ddz", text: $rmk.customServerURL)
+                                TextField("wss://<VPS_DOMAIN>/ddz", text: $rmk.customServerURL)
                                     .font(.system(size: 11, design: .monospaced)).foregroundColor(.white)
                                     .padding(6).background(Color.white.opacity(0.12)).cornerRadius(6)
                                 Button(action: { rmk.connectOnlineServerRoom() }) {
@@ -13717,10 +13717,9 @@ final class KOnUndercoverController: ObservableObject {
     private let kCustomWordsKey = "htt_undercover_custom_words_v1"
     private let kUsedKeysKey = "htt_undercover_used_keys_v1"
     private let kLastSyncKey = "htt_undercover_last_sync_v1"
-    private let remoteURLs = [
-        "https://azusa.online/party/undercover_words.json",
-        "https://raw.githubusercontent.com/TomyAu1015/HTT-NaviCompanion/main/party_words/undercover_words.json"
-    ]
+    private var remoteURLs: [String] {
+        KOnServerConfig.undercoverWordsURLs()
+    }
 
     static let builtInPairs: [KOnUndercoverWordPair] = [
         // 美食

@@ -962,7 +962,7 @@ body {
       <div class="cr-sec">
         <div class="cr-sec-title" id="crRoomSecTitle" data-i18n="cr_sec2">2. 面对面 / 在线房间</div>
         <div id="crWsRow" style="display:none;margin-bottom:5px;">
-          <input class="inp" id="crWsUrl" value="wss://azusa.online/ddz" placeholder="wss://azusa.online/ddz">
+          <input class="inp" id="crWsUrl" value="wss://<VPS_DOMAIN>/ddz" placeholder="wss://<VPS_DOMAIN>/ddz">
         </div>
         <table style="width:100%;border-collapse:collapse;margin-bottom:6px;">
           <tr>
@@ -2460,7 +2460,11 @@ function connectCRRoom(role, code) {
     callNative('p2pstart?payload=' + encodeURIComponent(JSON.stringify({ mode: role, service: svc, nick: nick, room: code })));
     document.getElementById('crBanner').innerHTML = (role === 'host' ? '已创建面对面房间 [' : '正在扫描加入面对面房间 [') + code + ']...';
   } else {
-    var wsUrl = document.getElementById('crWsUrl').value || 'wss://azusa.online/ddz';
+    var wsUrl = (document.getElementById('crWsUrl').value || 'wss://<VPS_DOMAIN>/ddz').replace(/^\s+|\s+$/g, '');
+    if (wsUrl.indexOf('<VPS_DOMAIN>') >= 0) {
+      document.getElementById('crBanner').innerHTML = '当前未配置在线联机域名，先点击下方开始面对面或 AI 陪打吧♪';
+      return;
+    }
     var isLan = (wsUrl.indexOf('://192.168.') >= 0 || wsUrl.indexOf('://10.') >= 0 || wsUrl.indexOf('://172.') >= 0);
     if (!isLan && !qqState.token) {
       document.getElementById('crBanner').innerHTML = '远程在线服务器联机需先点击右上角【绑定QQ】！未绑定可使用面对面或直接开始AI对局。';

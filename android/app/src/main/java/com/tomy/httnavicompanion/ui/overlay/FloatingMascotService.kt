@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.provider.Settings
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -28,8 +29,14 @@ class FloatingMascotService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_NOT_STICKY
+
     override fun onCreate() {
         super.onCreate()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+            stopSelf()
+            return
+        }
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         setupFloatingWindow()
     }
@@ -95,7 +102,9 @@ class FloatingMascotService : Service() {
                 btnTea?.setTextColor(if (curAct == MascotActionState.TEA_CAKE) gold else cream)
 
                 if (curAct == MascotActionState.WALK_LEFT || curAct == MascotActionState.WALK_RIGHT) {
-                    params.x = (params.x + if (curAct == MascotActionState.WALK_RIGHT) 3 else -3).coerceIn(20, 700)
+                    val viewW = (floatView?.width ?: 180).coerceAtLeast(120)
+                    val maxX = (resources.displayMetrics.widthPixels - viewW).coerceAtLeast(20)
+                    params.x = (params.x + if (curAct == MascotActionState.WALK_RIGHT) 3 else -3).coerceIn(0, maxX)
                     try { windowManager?.updateViewLayout(floatView, params) } catch (_: Exception) {}
                 }
 
@@ -157,8 +166,10 @@ class FloatingMascotService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         updateRunnable?.let { handler.removeCallbacks(it) }
+        updateRunnable = null
         floatView?.let { v ->
             try { windowManager?.removeView(v) } catch (_: Exception) {}
         }
+        floatView = null
     }
 }

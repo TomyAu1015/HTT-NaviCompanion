@@ -401,6 +401,7 @@ class AudioPlayerManager(
     private val TAG = "AudioPlayerManager"
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private var mediaPlayer: MediaPlayer? = null
+    private var activeAudioFocusRequest: AudioFocusRequest? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
     // App & Language State
@@ -2225,14 +2226,15 @@ class AudioPlayerManager(
         }
 
         // 中文导航转弯/偏航/到达指令优先用已配置的云端 CosyVoice2 / Sherpa 轻音语音清晰读出
-        val isCnNavPrompt = customQuote != null && (
-            customQuote.contains("前方") || customQuote.contains("右转") || customQuote.contains("左转") ||
-            customQuote.contains("调头") || customQuote.contains("偏离") || customQuote.contains("到达") ||
-            customQuote.contains("红绿灯")
+        val quoteText = customQuote
+        val isCnNavPrompt = quoteText != null && (
+            quoteText.contains("前方") || quoteText.contains("右转") || quoteText.contains("左转") ||
+            quoteText.contains("调头") || quoteText.contains("偏离") || quoteText.contains("到达") ||
+            quoteText.contains("红绿灯")
         )
         val llm = try { HTTNaviApp.instance.localLLMManager } catch (_: Exception) { null }
-        if (isCnNavPrompt && llm != null && (llm.effectiveCloudTtsEndpoint().isNotBlank() || llm.activeVoicePackName.value.isNotBlank())) {
-            val cleanText = customQuote!!.replace(Regex("[📍↪️🎉🔄🚦✨]"), "").trim()
+        if (isCnNavPrompt && quoteText != null && llm != null && (llm.effectiveCloudTtsEndpoint().isNotBlank() || llm.activeVoicePackName.value.isNotBlank())) {
+            val cleanText = quoteText.replace(Regex("[📍↪️🎉🔄🚦✨]"), "").trim()
             llm.speakPartyLine(cleanText)
             return
         }
@@ -2240,8 +2242,8 @@ class AudioPlayerManager(
         val audioBytes = assetDecryptor.decryptVoiceChunk(safeId)
         if (audioBytes != null) {
             playAudioData(audioBytes)
-        } else if (isCnNavPrompt && llm != null) {
-            llm.speakPartyLine(customQuote!!.replace(Regex("[📍↪️🎉🔄🚦✨]"), "").trim())
+        } else if (isCnNavPrompt && quoteText != null && llm != null) {
+            llm.speakPartyLine(quoteText.replace(Regex("[📍↪️🎉🔄🚦✨]"), "").trim())
         }
     }
 
@@ -2279,8 +2281,11 @@ class AudioPlayerManager(
     fun stopAudio() {
         voiceQueue.clear()
         try { mediaPlayer?.stop() } catch (_: Exception) {}
+        try { mediaPlayer?.release() } catch (_: Exception) {}
+        mediaPlayer = null
         _isPlaying.value = false
         _currentPlayingId.value = null
+        abandonAudioFocus()
         HTTNaviApp.instance.musicManager.duckForVoice(false)
     }
 
@@ -2304,20 +2309,26 @@ class AudioPlayerManager(
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                             .build()
                     )
-                    setOnCompletionListener {
+                    setOnCompletionListener { player ->
                         try { tempFile.delete() } catch (_: Exception) {}
+                        try { player.release() } catch (_: Exception) {}
+                        if (mediaPlayer === player) mediaPlayer = null
                         if (voiceQueue.isNotEmpty()) {
                             val next = voiceQueue.removeAt(0)
                             playVoice(next.first, next.second, clearQueue = false)
                         } else {
                             _isPlaying.value = false
                             _currentPlayingId.value = null
+                            abandonAudioFocus()
                             HTTNaviApp.instance.musicManager.duckForVoice(false)
                         }
                     }
-                    setOnErrorListener { _, _, _ ->
+                    setOnErrorListener { player, _, _ ->
                         try { tempFile.delete() } catch (_: Exception) {}
+                        try { player.release() } catch (_: Exception) {}
+                        if (mediaPlayer === player) mediaPlayer = null
                         _isPlaying.value = false
+                        abandonAudioFocus()
                         HTTNaviApp.instance.musicManager.duckForVoice(false)
                         true
                     }
@@ -2328,6 +2339,7 @@ class AudioPlayerManager(
             } catch (e: Exception) {
                 Log.e(TAG, "Error playing voice audio", e)
                 _isPlaying.value = false
+                abandonAudioFocus()
                 HTTNaviApp.instance.musicManager.duckForVoice(false)
             }
         }
@@ -2335,6 +2347,7 @@ class AudioPlayerManager(
 
     private fun requestAudioFocus() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            abandonAudioFocus()
             val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                 .setAudioAttributes(
                     AudioAttributes.Builder()
@@ -2343,7 +2356,17 @@ class AudioPlayerManager(
                         .build()
                 )
                 .build()
+            activeAudioFocusRequest = req
             audioManager.requestAudioFocus(req)
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            activeAudioFocusRequest?.let { req ->
+                runCatching { audioManager.abandonAudioFocusRequest(req) }
+            }
+            activeAudioFocusRequest = null
         }
     }
 }

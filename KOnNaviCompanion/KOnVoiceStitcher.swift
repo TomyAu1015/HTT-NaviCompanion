@@ -71,7 +71,7 @@ final class KOnVoiceStitcher {
     private var endObserver: NSObjectProtocol? = nil
     private var onPlaybackFinished: (() -> Void)? = nil
     private let extractLock = NSLock()
-    private let packVersion = "v1_430_emotion"
+    private let packVersion = "v2_1250_emotion"
 
     private init() {}
 
@@ -115,15 +115,33 @@ final class KOnVoiceStitcher {
         return count
     }
 
-    private func resolveAtomURL(lang: KOnVoiceLang, char: KOnVoiceChar, key: String) -> URL? {
-        let rel = "\(lang.rawValue)/\(char.rawValue)/\(key).mp3"
-        if let docFile = clonedVoicesDirURL?.appendingPathComponent(rel),
-           FileManager.default.fileExists(atPath: docFile.path) {
-            return docFile
+    private func resolveAtomURL(lang: KOnVoiceLang, char: KOnVoiceChar, key: String, allowVariant: Bool = false) -> URL? {
+        let candidates: [String]
+        if allowVariant {
+            let existingVariants = ["_v3", "_v2", ""].compactMap { suffix -> URL? in
+                resolveSingleAtomURL(lang: lang, char: char, key: key + suffix)
+            }
+            if !existingVariants.isEmpty {
+                return existingVariants.randomElement()
+            }
+            return nil
+        } else {
+            candidates = [key]
+            return resolveSingleAtomURL(lang: lang, char: char, key: candidates[0])
         }
-        if let bundleURL = Bundle.main.resourceURL?.appendingPathComponent("ClonedVoices/\(rel)"),
-           FileManager.default.fileExists(atPath: bundleURL.path) {
-            return bundleURL
+    }
+
+    private func resolveSingleAtomURL(lang: KOnVoiceLang, char: KOnVoiceChar, key: String) -> URL? {
+        for ext in ["mp3", "wav", "m4a", "ogg"] {
+            let rel = "\(lang.rawValue)/\(char.rawValue)/\(key).\(ext)"
+            if let docFile = clonedVoicesDirURL?.appendingPathComponent(rel),
+               FileManager.default.fileExists(atPath: docFile.path) {
+                return docFile
+            }
+            if let bundleURL = Bundle.main.resourceURL?.appendingPathComponent("ClonedVoices/\(rel)"),
+               FileManager.default.fileExists(atPath: bundleURL.path) {
+                return bundleURL
+            }
         }
         return nil
     }
@@ -202,15 +220,26 @@ final class KOnVoiceStitcher {
             keys.append(dKey)
         }
         keys.append(maneuverKey)
-        return playSequence(lang: lang, char: char, keys: keys, onFinished: onFinished)
+        return playSequence(lang: lang, char: char, keys: keys, allowVariantLast: true, onFinished: onFinished)
     }
 
     @discardableResult
-    func playSequence(lang: KOnVoiceLang, char: KOnVoiceChar, keys: [String], onFinished: (() -> Void)? = nil) -> Bool {
-        var urls = keys.compactMap { resolveAtomURL(lang: lang, char: char, key: $0) }
+    func playEvent(lang: KOnVoiceLang, char: KOnVoiceChar, eventKey: String, allowVariant: Bool = true, onFinished: (() -> Void)? = nil) -> Bool {
+        return playSequence(lang: lang, char: char, keys: [eventKey], allowVariantLast: allowVariant, onFinished: onFinished)
+    }
+
+    @discardableResult
+    func playSequence(lang: KOnVoiceLang, char: KOnVoiceChar, keys: [String], allowVariantLast: Bool = false, onFinished: (() -> Void)? = nil) -> Bool {
+        func lookup(_ list: [String]) -> [URL] {
+            return list.enumerated().compactMap { (idx, key) in
+                let useVar = allowVariantLast && (idx == list.count - 1)
+                return resolveAtomURL(lang: lang, char: char, key: key, allowVariant: useVar)
+            }
+        }
+        var urls = lookup(keys)
         if urls.count != keys.count {
             ensureBuiltInVoicePackExtracted()
-            urls = keys.compactMap { resolveAtomURL(lang: lang, char: char, key: $0) }
+            urls = lookup(keys)
         }
         guard urls.count == keys.count, !urls.isEmpty else { return false }
 
@@ -237,18 +266,21 @@ final class KOnVoiceStitcher {
     }
 
     func stop() {
-        if let obs = endObserver {
-            NotificationCenter.default.removeObserver(obs)
-            endObserver = nil
+        let work = {
+            if let obs = self.endObserver {
+                NotificationCenter.default.removeObserver(obs)
+                self.endObserver = nil
+            }
+            self.queuePlayer?.pause()
+            self.queuePlayer?.removeAllItems()
+            self.queuePlayer = nil
+            AudioSessionCoordinator.shared.releaseDuck(reason: "cloned_voice_stitch")
+            KOnMusicManager.shared.duckForVoice(duck: false)
+            let cb = self.onPlaybackFinished
+            self.onPlaybackFinished = nil
+            cb?()
         }
-        queuePlayer?.pause()
-        queuePlayer?.removeAllItems()
-        queuePlayer = nil
-        AudioSessionCoordinator.shared.releaseDuck(reason: "cloned_voice_stitch")
-        KOnMusicManager.shared.duckForVoice(duck: false)
-        let cb = onPlaybackFinished
-        onPlaybackFinished = nil
-        cb?()
+        if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
     }
 
     /// 零依赖纯 Swift ZIP 解压（解析 Central Directory + zlib DEFLATE）
@@ -264,7 +296,9 @@ final class KOnVoiceStitcher {
             guard dataStart >= 0, compSize >= 0, dataEnd <= total else { return }
             let lower = entryName.lowercased()
             if entryName.hasSuffix("/") || entryName.contains("__MACOSX") || entryName.contains("..") { return }
-            guard lower.hasSuffix(".mp3"), uncompSize > 0, uncompSize < 20_000_000 else { return }
+            let isManifest = lower.hasSuffix("manifest.json")
+            let isAudio = lower.hasSuffix(".mp3") || lower.hasSuffix(".wav") || lower.hasSuffix(".m4a") || lower.hasSuffix(".ogg")
+            guard (isAudio || isManifest), uncompSize > 0, uncompSize < 20_000_000 else { return }
 
             let compData = data[dataStart..<dataEnd]
             var outData: Data? = nil

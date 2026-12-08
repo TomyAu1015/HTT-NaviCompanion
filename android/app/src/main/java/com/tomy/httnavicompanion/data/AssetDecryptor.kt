@@ -98,12 +98,7 @@ class AssetDecryptor(private val context: Context) {
                 val count = ByteBuffer.wrap(countBuf).order(ByteOrder.LITTLE_ENDIAN).int
 
                 val tableBuf = ByteArray(count * 8)
-                var readTotal = 0
-                while (readTotal < tableBuf.size) {
-                    val r = stream.read(tableBuf, readTotal, tableBuf.size - readTotal)
-                    if (r == -1) break
-                    readTotal += r
-                }
+                readFully(stream, tableBuf)
 
                 val bb = ByteBuffer.wrap(tableBuf).order(ByteOrder.LITTLE_ENDIAN)
                 voiceEntries.clear()
@@ -134,7 +129,7 @@ class AssetDecryptor(private val context: Context) {
                 spriteEntries.clear()
                 for (i in 0 until spriteCount) {
                     val entryBuf = ByteArray(40)
-                    stream.read(entryBuf)
+                    if (readFully(stream, entryBuf) < 40) break
                     val nameRaw = String(entryBuf, 0, 32, Charsets.US_ASCII).trimEnd(0.toChar())
                     val bb = ByteBuffer.wrap(entryBuf, 32, 8).order(ByteOrder.LITTLE_ENDIAN)
                     val off = bb.int.toLong() and 0xFFFFFFFFL
@@ -145,7 +140,7 @@ class AssetDecryptor(private val context: Context) {
                 mascotVoiceEntries.clear()
                 for (i in 0 until voiceCount) {
                     val vBuf = ByteArray(12)
-                    stream.read(vBuf)
+                    if (readFully(stream, vBuf) < 12) break
                     val bb = ByteBuffer.wrap(vBuf).order(ByteOrder.LITTLE_ENDIAN)
                     val cid = bb.int
                     val off = bb.int.toLong() and 0xFFFFFFFFL
@@ -206,7 +201,7 @@ class AssetDecryptor(private val context: Context) {
                     }
                 }
             }
-            Log.d(TAG, "Loaded \${doudizhuCardCache.size} Doudizhu card sprites into cache")
+            Log.d(TAG, "Loaded ${doudizhuCardCache.size} Doudizhu card sprites into cache")
         } catch (e: Exception) {
             Log.e(TAG, "Failed loading doudizhu_cards.zip", e)
         }
@@ -235,12 +230,7 @@ class AssetDecryptor(private val context: Context) {
             context.assets.open("voice_assets.dat").use { stream ->
                 skipFully(stream, voicePayloadStart + entry.offset)
                 val chunk = ByteArray(entry.length)
-                var readTotal = 0
-                while (readTotal < chunk.size) {
-                    val r = stream.read(chunk, readTotal, chunk.size - readTotal)
-                    if (r == -1) break
-                    readTotal += r
-                }
+                if (readFully(stream, chunk) < entry.length) return null
                 decryptAesGcm(chunk)
             }
         } catch (e: Exception) {
@@ -254,12 +244,7 @@ class AssetDecryptor(private val context: Context) {
             context.assets.open("mascot_assets.dat").use { stream ->
                 skipFully(stream, mascotPayloadStart + entry.offset)
                 val chunk = ByteArray(entry.length)
-                var readTotal = 0
-                while (readTotal < chunk.size) {
-                    val r = stream.read(chunk, readTotal, chunk.size - readTotal)
-                    if (r == -1) break
-                    readTotal += r
-                }
+                if (readFully(stream, chunk) < entry.length) return null
                 decryptAesGcm(chunk)
             }
         } catch (e: Exception) {
@@ -278,12 +263,7 @@ class AssetDecryptor(private val context: Context) {
                 context.assets.open("mascot_assets.dat").use { stream ->
                     skipFully(stream, mascotPayloadStart + entry.offset)
                     val chunk = ByteArray(entry.length)
-                    var readTotal = 0
-                    while (readTotal < chunk.size) {
-                        val r = stream.read(chunk, readTotal, chunk.size - readTotal)
-                        if (r == -1) break
-                        readTotal += r
-                    }
+                    if (readFully(stream, chunk) < entry.length) return null
                     val pngBytes = decryptAesGcm(chunk) ?: return null
                     val opts = BitmapFactory.Options().apply { inScaled = false }
                     val bmp = BitmapFactory.decodeByteArray(pngBytes, 0, pngBytes.size, opts)
@@ -332,7 +312,7 @@ class AssetDecryptor(private val context: Context) {
      * Composites desk00 (chairs, petals, steam) + seated girls from yui00..azusa00 + desk01 (wooden table & teacups) + Yui's crossed arms!
      */
     fun renderTeaPartySceneFrame(includedCharIds: Set<Int> = setOf(1, 2, 3, 4, 5), tick: Int = 0): Bitmap? {
-        val t = tick % 4
+        val t = ((tick % 4) + 4) % 4
         if (includedCharIds.size == 5 && cachedTeaPartyFrames.size == 4) {
             return cachedTeaPartyFrames[t]
         }
@@ -519,9 +499,10 @@ class AssetDecryptor(private val context: Context) {
         val oddStripIdx = if (outfit == RM500ArrowOutfit.TONCHAN) 51 else (charBlock + outfit.rawValue * 2)
         val stripIdx = oddStripIdx + stepBit
 
-        var rel = (headingDeg - cameraHeadingDeg) % 360.0
-        if (rel < 0) rel += 360.0
-        val clockSector = (((rel + 15.0) / 30.0).toInt()) % 12
+        val safeHeading = if (headingDeg.isFinite()) headingDeg else 0.0
+        val safeCam = if (cameraHeadingDeg.isFinite()) cameraHeadingDeg else 0.0
+        var rel = ((safeHeading - safeCam) % 360.0 + 360.0) % 360.0
+        val clockSector = ((((rel + 15.0) / 30.0).toInt() % 12) + 12) % 12
         val sectorToCell = intArrayOf(0, 11, 8, 3, 4, 7, 6, 5, 2, 9, 10, 1)
         val cellIdx = sectorToCell[clockSector]
 
@@ -688,6 +669,7 @@ class AssetDecryptor(private val context: Context) {
         croppedCache[cacheKey]?.let { return it }
         if (x < 0 || y < 0 || x + w > sheet.width || y + h > sheet.height) return null
         return try {
+            if (croppedCache.size > 240) croppedCache.clear()
             val bmp = Bitmap.createBitmap(sheet, x, y, w, h)
             croppedCache[cacheKey] = bmp
             bmp
@@ -696,12 +678,30 @@ class AssetDecryptor(private val context: Context) {
         }
     }
 
+    fun clearTransientCaches() {
+        croppedCache.clear()
+    }
+
+    private fun readFully(stream: java.io.InputStream, buf: ByteArray): Int {
+        var readTotal = 0
+        while (readTotal < buf.size) {
+            val r = stream.read(buf, readTotal, buf.size - readTotal)
+            if (r == -1) break
+            readTotal += r
+        }
+        return readTotal
+    }
+
     private fun skipFully(stream: java.io.InputStream, bytes: Long) {
         var remaining = bytes
         while (remaining > 0) {
             val s = stream.skip(remaining)
-            if (s <= 0) break
-            remaining -= s
+            if (s > 0) {
+                remaining -= s
+            } else {
+                if (stream.read() == -1) break
+                remaining -= 1
+            }
         }
     }
 

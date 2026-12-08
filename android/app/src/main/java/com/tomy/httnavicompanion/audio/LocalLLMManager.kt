@@ -1714,6 +1714,7 @@ ${personaRole}你们五人组成了“放课后茶会”(HTT)乐队。你正坐�
             if (token != ttsSessionToken) return@post
             try {
                 clonedMediaPlayer?.release()
+                AudioFocusCoordinator.acquireDuck("llm_tts")
                 val mp = MediaPlayer().apply {
                     setAudioAttributes(
                         AudioAttributes.Builder()
@@ -1722,12 +1723,19 @@ ${personaRole}你们五人组成了“放课后茶会”(HTT)乐队。你正坐�
                             .build()
                     )
                     setDataSource(wavFile.absolutePath)
-                    setOnCompletionListener {
+                    setOnCompletionListener { player ->
+                        runCatching { player.release() }
+                        if (clonedMediaPlayer === player) clonedMediaPlayer = null
                         if (token == ttsSessionToken) {
                             speakChunkQueue(chunks, index + 1, emotion, endpoint, token, fullFallback)
+                        } else {
+                            AudioFocusCoordinator.releaseDuck("llm_tts")
                         }
                     }
-                    setOnErrorListener { _, _, _ ->
+                    setOnErrorListener { player, _, _ ->
+                        runCatching { player.release() }
+                        if (clonedMediaPlayer === player) clonedMediaPlayer = null
+                        AudioFocusCoordinator.releaseDuck("llm_tts")
                         if (token == ttsSessionToken) _isTtsSpeaking.value = false
                         true
                     }
@@ -1736,6 +1744,7 @@ ${personaRole}你们五人组成了“放课后茶会”(HTT)乐队。你正坐�
                 }
                 clonedMediaPlayer = mp
             } catch (_: Throwable) {
+                AudioFocusCoordinator.releaseDuck("llm_tts")
                 speakAndroidEmotionProsody(fullFallback, emotion)
             }
         }
@@ -2058,6 +2067,7 @@ ${personaRole}你们五人组成了“放课后茶会”(HTT)乐队。你正坐�
             }
         }
         if (nextChunk == null) {
+            AudioFocusCoordinator.releaseDuck("llm_tts")
             mainHandler.post { if (token == ttsSessionToken) _isTtsSpeaking.value = false }
             return
         }
@@ -2093,6 +2103,7 @@ ${personaRole}你们五人组成了“放课后茶会”(HTT)乐队。你正坐�
                                 if (token != ttsSessionToken) return@post
                                 try {
                                     clonedMediaPlayer?.release()
+                                    AudioFocusCoordinator.acquireDuck("llm_tts")
                                     val mp = MediaPlayer().apply {
                                         setAudioAttributes(
                                             AudioAttributes.Builder()
@@ -2101,10 +2112,17 @@ ${personaRole}你们五人组成了“放课后茶会”(HTT)乐队。你正坐�
                                                 .build()
                                         )
                                         setDataSource(tmp.absolutePath)
-                                        setOnCompletionListener {
+                                        setOnCompletionListener { player ->
+                                            runCatching { player.release() }
+                                            if (clonedMediaPlayer === player) clonedMediaPlayer = null
                                             if (token == ttsSessionToken) playNextStreamingTTSChunk(token)
+                                            else AudioFocusCoordinator.releaseDuck("llm_tts")
                                         }
-                                        setOnErrorListener { _, _, _ ->
+                                        setOnErrorListener { player, _, _ ->
+                                            runCatching { player.release() }
+                                            if (clonedMediaPlayer === player) clonedMediaPlayer = null
+                                            synchronized(streamTtsLock) { streamTtsPlaying = false; streamTtsQueue.clear() }
+                                            AudioFocusCoordinator.releaseDuck("llm_tts")
                                             if (token == ttsSessionToken) _isTtsSpeaking.value = false
                                             true
                                         }
@@ -2114,6 +2132,8 @@ ${personaRole}你们五人组成了“放课后茶会”(HTT)乐队。你正坐�
                                     clonedMediaPlayer = mp
                                     return@post
                                 } catch (_: Throwable) {}
+                                synchronized(streamTtsLock) { streamTtsPlaying = false; streamTtsQueue.clear() }
+                                AudioFocusCoordinator.releaseDuck("llm_tts")
                                 if (token == ttsSessionToken) _isTtsSpeaking.value = false
                             }
                             return@Thread
@@ -2202,6 +2222,7 @@ ${personaRole}你们五人组成了“放课后茶会”(HTT)乐队。你正坐�
                             if (token != ttsSessionToken) return@post
                             try {
                                 clonedMediaPlayer?.release()
+                                AudioFocusCoordinator.acquireDuck("llm_tts")
                                 val mp = MediaPlayer().apply {
                                     setAudioAttributes(
                                         AudioAttributes.Builder()
@@ -2210,13 +2231,25 @@ ${personaRole}你们五人组成了“放课后茶会”(HTT)乐队。你正坐�
                                             .build()
                                     )
                                     setDataSource(wavFile.absolutePath)
-                                    setOnCompletionListener { playNextStreamingTTSChunk(token) }
-                                    setOnErrorListener { _, _, _ -> playNextStreamingTTSChunk(token); true }
+                                    setOnCompletionListener { player ->
+                                        runCatching { player.release() }
+                                        if (clonedMediaPlayer === player) clonedMediaPlayer = null
+                                        if (token == ttsSessionToken) playNextStreamingTTSChunk(token)
+                                        else AudioFocusCoordinator.releaseDuck("llm_tts")
+                                    }
+                                    setOnErrorListener { player, _, _ ->
+                                        runCatching { player.release() }
+                                        if (clonedMediaPlayer === player) clonedMediaPlayer = null
+                                        AudioFocusCoordinator.releaseDuck("llm_tts")
+                                        playNextStreamingTTSChunk(token)
+                                        true
+                                    }
                                     prepare()
                                     start()
                                 }
                                 clonedMediaPlayer = mp
                             } catch (_: Throwable) {
+                                AudioFocusCoordinator.releaseDuck("llm_tts")
                                 playNextStreamingTTSChunk(token)
                             }
                         }

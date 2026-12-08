@@ -1,6 +1,7 @@
 package com.tomy.httnavicompanion.audio
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.net.Uri
 import com.tomy.httnavicompanion.data.AudioFocusCoordinator
@@ -59,7 +60,7 @@ enum class NavVoiceLanguage(val code: String) {
 object KOnVoiceStitcher {
     private var activePlayer: MediaPlayer? = null
     val isPlaying: Boolean get() = activePlayer != null
-    private const val PACK_VERSION = "v1_430_emotion"
+    private const val PACK_VERSION = "v2_1250_emotion"
     private val extractLock = Any()
 
     fun ensureBuiltInVoicePackExtracted(context: Context) {
@@ -171,7 +172,18 @@ object KOnVoiceStitcher {
         }
     }
 
-    private fun resolveAtomFile(context: Context, lang: String, charId: String, key: String): File? {
+    private fun resolveAtomFile(context: Context, lang: String, charId: String, key: String, allowVariant: Boolean = false): File? {
+        if (allowVariant) {
+            val candidates = listOf("_v3", "_v2", "").mapNotNull { suffix ->
+                resolveSingleAtomFile(context, lang, charId, key + suffix)
+            }
+            if (candidates.isNotEmpty()) return candidates.random()
+            return null
+        }
+        return resolveSingleAtomFile(context, lang, charId, key)
+    }
+
+    private fun resolveSingleAtomFile(context: Context, lang: String, charId: String, key: String): File? {
         for (ext in listOf("mp3", "wav", "m4a", "ogg")) {
             val f = File(context.filesDir, "ClonedVoices/$lang/$charId/$key.$ext")
             if (f.exists() && f.length() > 1000) return f
@@ -230,14 +242,23 @@ object KOnVoiceStitcher {
             keys.add(it)
         }
         keys.add(maneuverKey)
-        return playSequence(context, lang, charId, keys, onFinished)
+        return playSequence(context, lang, charId, keys, allowVariantLast = true, onFinished = onFinished)
     }
 
-    fun playSequence(context: Context, lang: String, charId: String, keys: List<String>, onFinished: (() -> Unit)? = null): Boolean {
-        var files = keys.mapNotNull { resolveAtomFile(context, lang, charId, it) }
+    fun playEvent(context: Context, lang: String, charId: String, eventKey: String, allowVariant: Boolean = true, onFinished: (() -> Unit)? = null): Boolean {
+        return playSequence(context, lang, charId, listOf(eventKey), allowVariantLast = allowVariant, onFinished = onFinished)
+    }
+
+    fun playSequence(context: Context, lang: String, charId: String, keys: List<String>, allowVariantLast: Boolean = false, onFinished: (() -> Unit)? = null): Boolean {
+        fun lookup(list: List<String>): List<File> =
+            list.mapIndexedNotNull { idx, k ->
+                val useVar = allowVariantLast && (idx == list.lastIndex)
+                resolveAtomFile(context, lang, charId, k, allowVariant = useVar)
+            }
+        var files = lookup(keys)
         if (files.size != keys.size) {
             ensureBuiltInVoicePackExtracted(context)
-            files = keys.mapNotNull { resolveAtomFile(context, lang, charId, it) }
+            files = lookup(keys)
         }
         if (files.size != keys.size || files.isEmpty()) return false
         stop()
@@ -253,7 +274,14 @@ object KOnVoiceStitcher {
             return
         }
         runCatching {
-            val mp = MediaPlayer()
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+            }
             activePlayer = mp
             mp.setDataSource(files[idx].absolutePath)
             mp.setOnCompletionListener {

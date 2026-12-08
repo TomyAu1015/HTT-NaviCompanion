@@ -3203,12 +3203,13 @@ struct KOnNeteaseQRLoginSheet: View {
             }
             DispatchQueue.main.async {
                 qrKey = key
-                qrImage = generateQRCode(from: "https://music.163.com/login?codekey=\(key)")
-                tipText = "请用手机【网易云音乐 App】扫码确认登录"
-                pollTimer?.invalidate()
-                pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
-                    checkQRStatus()
-                }
+                    qrImage = generateQRCode(from: "https://music.163.com/login?codekey=\(key)")
+                    tipText = "请用手机【网易云音乐 App】扫码确认登录♪"
+                    pollTimer?.invalidate()
+                    pollTimer = nil
+                    pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
+                        checkQRStatus()
+                    }
             }
         }.resume()
     }
@@ -3231,11 +3232,18 @@ struct KOnNeteaseQRLoginSheet: View {
                 }
                 DispatchQueue.main.async {
                     pollTimer?.invalidate()
+                    pollTimer = nil
                     musicManager.saveNeteaseLogin(cookie: cookieStr)
                     presentationMode.wrappedValue.dismiss()
                 }
             } else if code == 802 {
-                DispatchQueue.main.async { tipText = "已扫码，请在手机网易云点【确认登录】" }
+                DispatchQueue.main.async { tipText = "已扫码，请在手机网易云点【确认登录】♪" }
+            } else if code == 800 {
+                DispatchQueue.main.async {
+                    pollTimer?.invalidate()
+                    pollTimer = nil
+                    tipText = "二维码已过期啦，点下方按钮重新刷一个吧♪"
+                }
             }
         }.resume()
     }

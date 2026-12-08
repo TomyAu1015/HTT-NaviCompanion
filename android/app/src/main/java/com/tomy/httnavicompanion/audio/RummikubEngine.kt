@@ -1305,6 +1305,8 @@ class RummikubEngine(
     }
 
     fun leaveRoomAndResetLobby() {
+        dealAnimToken += 1
+        _isDealingAnimation.value = false
         aiRunnable?.let { mainHandler.removeCallbacks(it) }
         timerRunnable?.let { mainHandler.removeCallbacks(it) }
         val wc = wireRoomCode()
@@ -1558,12 +1560,16 @@ class RummikubEngine(
         mainHandler.postDelayed(r, 1000L)
     }
 
+    @Volatile private var dealAnimToken: Int = 0
+
     fun trigger15sDealAnimation() {
+        val myToken = ++dealAnimToken
         _isDealingAnimation.value = true
         _dealingVisibleCount.value = 0
         val myDealt = _rackSlots.value.filterNotNull()
         for (step in 1..14) {
             mainHandler.postDelayed({
+                if (myToken != dealAnimToken) return@postDelayed
                 _dealingVisibleCount.value = step
                 val t = myDealt.getOrNull(step - 1)
                 if (t?.isJoker == true) {

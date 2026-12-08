@@ -14,6 +14,40 @@ import Network
 import CoreLocation
 import AVFoundation
 
+// MARK: - 0. Centralized Configurable Server Endpoint (Security Sanitized)
+enum KOnServerConfig {
+    static let placeholderDomain = "<VPS_DOMAIN>"
+    private static let domainDefaultsKey = "htt_vps_domain"
+
+    static var domain: String {
+        let saved = (UserDefaults.standard.string(forKey: domainDefaultsKey) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return saved.isEmpty ? placeholderDomain : saved
+    }
+
+    static var isConfigured: Bool {
+        let d = domain
+        return !d.isEmpty && !d.contains("<") && !d.contains("VPS_DOMAIN")
+    }
+
+    static var httpsBase: String { "https://\(domain)" }
+    static var wssDdzURL: String { isConfigured ? "wss://\(domain)/ddz" : "wss://\(placeholderDomain)/ddz" }
+
+    static func urlIfConfigured(_ pathAndQuery: String) -> URL? {
+        guard isConfigured else { return nil }
+        return URL(string: "\(httpsBase)\(pathAndQuery)")
+    }
+
+    static func undercoverWordsURLs() -> [String] {
+        var list: [String] = []
+        if isConfigured {
+            list.append("\(httpsBase)/party/undercover_words.json")
+        }
+        list.append("https://raw.githubusercontent.com/TomyAu1015/HTT-NaviCompanion/main/party_words/undercover_words.json")
+        return list
+    }
+}
+
 // MARK: - 1. Typed Music Result & Explicit Error Mapping (一.3)
 enum KOnMusicError: Error {
     case notLoggedIn(String)
@@ -49,15 +83,19 @@ final class KOnDiagnostics {
     private let queue = DispatchQueue(label: "com.htt.diagnostics", qos: .utility)
     private var entries: [String] = []
     private let maxEntries = 100
+    private let timeFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "HH:mm:ss"
+        return df
+    }()
 
     private init() {}
 
     func log(_ tag: String, _ message: String) {
         let safeMsg = sanitize(message)
-        let df = DateFormatter()
-        df.dateFormat = "HH:mm:ss"
-        let line = "[\(df.string(from: Date()))] [\(tag)] \(safeMsg)"
+        let now = Date()
         queue.async {
+            let line = "[\(self.timeFormatter.string(from: now))] [\(tag)] \(safeMsg)"
             self.entries.append(line)
             if self.entries.count > self.maxEntries {
                 self.entries.removeFirst(self.entries.count - self.maxEntries)
@@ -67,15 +105,15 @@ final class KOnDiagnostics {
 
     func sanitize(_ text: String) -> String {
         var out = text
-        let patterns = [
-            #"(MUSIC_U|__csrf|SAPISID|__Secure-3PAPISID|token|t|KugooID|dfid|kg_mid)=([^;\s&]+)"#,
-            #"(sk-[A-Za-z0-9_-]{8,})"#,
-            #"(Bearer\s+)[A-Za-z0-9._-]+"#
+        let rules: [(String, String)] = [
+            (#"(MUSIC_U|__csrf|SAPISID|__Secure-3PAPISID|token|t|KugooID|dfid|kg_mid)=([^;\s&]+)"#, "$1=***"),
+            (#"sk-[A-Za-z0-9_-]{8,}"#, "sk-***"),
+            (#"(Bearer\s+)[A-Za-z0-9._-]+"#, "$1***")
         ]
-        for pat in patterns {
+        for (pat, tmpl) in rules {
             if let rx = try? NSRegularExpression(pattern: pat, options: .caseInsensitive) {
                 let range = NSRange(out.startIndex..., in: out)
-                out = rx.stringByReplacingMatches(in: out, options: [], range: range, withTemplate: "$1=***")
+                out = rx.stringByReplacingMatches(in: out, options: [], range: range, withTemplate: tmpl)
             }
         }
         return out
@@ -245,8 +283,9 @@ final class KOnLanSyncServer: ObservableObject {
     func start() {
         stop()
         let pin = String(format: "%04d", Int.random(in: 1000...9999))
+        guard let port = NWEndpoint.Port(rawValue: 18923) else { return }
         do {
-            let l = try NWListener(using: .tcp, on: NWEndpoint.Port(rawValue: 18923)!)
+            let l = try NWListener(using: .tcp, on: port)
             l.stateUpdateHandler = { [weak self] st in
                 DispatchQueue.main.async {
                     if case .ready = st {

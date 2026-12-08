@@ -716,7 +716,7 @@ object KOnConvoyManager {
                             }
                         }
                     }
-                    handler.postDelayed(heartbeatRunnable!!, 3500L)
+                    heartbeatRunnable?.let { handler.postDelayed(it, 3500L) }
                 }
             }
 

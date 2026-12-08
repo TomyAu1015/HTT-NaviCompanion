@@ -40,13 +40,25 @@ final class AudioSessionCoordinator {
         applyCategory(duckOthers: shouldDuck)
     }
 
+    func invalidateCachedCategory() {
+        lock.lock()
+        lastConfiguredDuck = nil
+        lock.unlock()
+    }
+
     private func applyCategory(duckOthers: Bool) {
-        if lastConfiguredDuck == duckOthers { return }
+        lock.lock()
+        if lastConfiguredDuck == duckOthers {
+            lock.unlock()
+            return
+        }
         lastConfiguredDuck = duckOthers
+        lock.unlock()
         let session = AVAudioSession.sharedInstance()
+        // Never include .allowBluetooth here (causes HFP mono drop on earbuds); keep .allowBluetoothA2DP only
         let opts: AVAudioSession.CategoryOptions = duckOthers
-            ? [.mixWithOthers, .duckOthers, .allowBluetooth, .allowBluetoothA2DP]
-            : [.mixWithOthers, .allowBluetooth, .allowBluetoothA2DP]
+            ? [.mixWithOthers, .duckOthers, .allowBluetoothA2DP]
+            : [.mixWithOthers, .allowBluetoothA2DP]
         try? session.setCategory(.playback, mode: .default, options: opts)
         try? session.setActive(true)
     }
@@ -131,8 +143,8 @@ enum KOnLyricParser {
             guard !trimmed.isEmpty, let rx = rx else { continue }
             let ns = trimmed as NSString
             let matches = rx.matches(in: trimmed, range: NSRange(location: 0, length: ns.length))
-            guard !matches.isEmpty else { continue }
-            let lastEnd = matches.last!.range.location + matches.last!.range.length
+            guard let lastMatch = matches.last else { continue }
+            let lastEnd = lastMatch.range.location + lastMatch.range.length
             let lyricText = ns.substring(from: lastEnd).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !lyricText.isEmpty else { continue }
             for m in matches {
@@ -185,6 +197,12 @@ enum KOnLocalBackupManager {
         return str
     }
 
+    private static let allowedImportKeys: Set<String> = [
+        "htt_ne_nick", "htt_ne_uid", "htt_selected_character",
+        "htt_use_rm500_skin", "htt_music_play_mode", "htt_travel_journal_entries",
+        "htt_nav_voice_lang", "htt_active_voice_pack"
+    ]
+
     @discardableResult
     static func importBackupJSON(_ jsonStr: String) -> Bool {
         guard let data = jsonStr.data(using: .utf8),
@@ -193,11 +211,13 @@ enum KOnLocalBackupManager {
             return false
         }
         let ud = UserDefaults.standard
-        for (k, v) in prefs {
+        var imported = 0
+        for (k, v) in prefs where allowedImportKeys.contains(k) {
             ud.set(v, forKey: k)
+            imported += 1
         }
         ud.set(currentSchemaVersion, forKey: "htt_schema_version")
-        KOnDiagnostics.shared.log("Backup", "Imported .httbackup with \(prefs.count) keys")
-        return true
+        KOnDiagnostics.shared.log("Backup", "Imported .httbackup with \(imported) whitelisted keys")
+        return imported > 0
     }
 }

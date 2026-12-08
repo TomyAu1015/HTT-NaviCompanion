@@ -1932,7 +1932,8 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
     }
 
     var voicePacksDirectoryURL: URL {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
         let dir = docs.appendingPathComponent("VoicePacks", isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path) {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -1948,13 +1949,14 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
     func effectiveCloudTtsEndpoint() -> String {
         let custom = customTtsEndpointUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         if !custom.isEmpty { return custom }
+        guard KOnServerConfig.isConfigured else { return "" }
         let sec = cloudTtsSecretOrKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if sec.isEmpty { return "" }
         let enc = sec.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? sec
         if sec.hasPrefix("sk-") {
-            return "https://azusa.online/tts/clone?sf_key=\(enc)"
+            return "\(KOnServerConfig.httpsBase)/tts/clone?sf_key=\(enc)"
         }
-        return "https://azusa.online/tts/clone?secret=\(enc)"
+        return "\(KOnServerConfig.httpsBase)/tts/clone?secret=\(enc)"
     }
 
     func saveCloudTtsSecret(_ secretOrKey: String) {
@@ -2374,6 +2376,21 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
         stopAllSpeech()
     }
 
+    private func normalizeTtsPolyphones(_ text: String, isCantonese: Bool) -> String {
+        var out = text
+        if isCantonese {
+            let yueRules: [(String, String)] = [("重新", "從新"), ("調頭", "掉頭"), ("调头", "掉頭")]
+            for (k, v) in yueRules { out = out.replacingOccurrences(of: k, with: v) }
+        } else {
+            let zhRules: [(String, String)] = [
+                ("重新", "虫新"), ("调头", "掉头"), ("单行道", "单形道"),
+                ("换乘", "换程"), ("泊车", "博车"), ("行车", "形车"), ("长途", "常途")
+            ]
+            for (k, v) in zhRules { out = out.replacingOccurrences(of: k, with: v) }
+        }
+        return out
+    }
+
     private func speakOfflineTTSOnly(_ text: String) {
         guard enableVoiceBroadcast else {
             DispatchQueue.main.async { self.isTtsSpeaking = false }
@@ -2391,11 +2408,13 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
         else if text.contains("慌张") || text.contains("吐槽") || text.contains("急") { emotion = "慌张" }
         else if text.contains("元气") || text.contains("兴奋") || text.contains("耶") { emotion = "元气" }
 
+        let isYue = (AudioPlayerManager.shared.navVoiceLanguage == .cantonese)
+        let phoneticClean = normalizeTtsPolyphones(clean, isCantonese: isYue)
         let endpoint = effectiveCloudTtsEndpoint()
-        let chunks = splitIntoShortChunks(clean, maxLen: 22)
+        let chunks = splitIntoShortChunks(phoneticClean, maxLen: 22)
         if !endpoint.isEmpty || !activeVoicePackName.isEmpty {
             guard !chunks.isEmpty else {
-                playInterjectionThenSystemSpeech(clean: clean, emotion: emotion)
+                playInterjectionThenSystemSpeech(clean: phoneticClean, emotion: emotion)
                 return
             }
             DispatchQueue.main.async {
@@ -2405,12 +2424,12 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
                 self.ttsChunkEndpoint = endpoint
                 self.ttsChunkQueue = Array(chunks.dropFirst())
                 self.isTtsSpeaking = true
-                self.speakNextTTSChunk(chunks[0], emotion: emotion, endpoint: endpoint, sessionToken: token, fullFallbackText: clean)
+                self.speakNextTTSChunk(chunks[0], emotion: emotion, endpoint: endpoint, sessionToken: token, fullFallbackText: phoneticClean)
             }
             return
         }
 
-        playInterjectionThenSystemSpeech(clean: clean, emotion: emotion)
+        playInterjectionThenSystemSpeech(clean: phoneticClean, emotion: emotion)
     }
 
     private func speakNextTTSChunk(_ chunk: String, emotion: String, endpoint: String, sessionToken: Int, fullFallbackText: String? = nil) {

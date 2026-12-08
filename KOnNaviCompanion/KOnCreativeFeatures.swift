@@ -633,7 +633,10 @@ final class KOnConvoyManager: ObservableObject {
         }
         roomCode = "\(num)"
         leaveRoom()
-        guard let url = URL(string: "wss://azusa.online/ddz") else { return }
+        guard KOnServerConfig.isConfigured, let url = URL(string: KOnServerConfig.wssDdzURL) else {
+            statusText = "⚠️ 请先配置车队服务器域名后再试哦♪"
+            return
+        }
         let ws = URLSession.shared.webSocketTask(with: url)
         wsTask = ws
         ws.resume()
@@ -641,7 +644,7 @@ final class KOnConvoyManager: ObservableObject {
         statusText = "🌐 正在连接车队 #\(num)..."
         receiveLoop(ws)
 
-        // 按 azusa.online/ddz 协议：先发 kind=joinRequest 注册房间，再发坐标包
+        // 按轻音联机网关协议：先发 kind=joinRequest 注册房间，再发坐标包
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
             guard let self = self, self.isConnected else { return }
             self.sendPayload("joinRequest")
@@ -1162,12 +1165,13 @@ private struct KOnRehearsalStudioSubView: View {
             isRunning = true; beatIdx = 0
             let factor = (beatUnit == 8) ? 0.5 : 1.0
             let interval = (60.0 / Double(max(40, min(220, bpm)))) * factor
+            let safeBar = max(1, beatsPerBar)
             beatTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { _ in
-                let cur = beatIdx % beatsPerBar
+                let cur = beatIdx % safeBar
                 let isStrong = (cur == 0)
-                let isSubStrong = (beatsPerBar == 4 && cur == 2) || (beatsPerBar == 6 && cur == 3)
+                let isSubStrong = (safeBar == 4 && cur == 2) || (safeBar == 6 && cur == 3)
                 AudioServicesPlaySystemSound(isStrong ? 1104 : (isSubStrong ? 1105 : 1103))
-                beatIdx = (beatIdx + 1) % beatsPerBar
+                beatIdx = (beatIdx + 1) % safeBar
             }
         }
     }
@@ -1250,7 +1254,11 @@ private struct KOnRehearsalStudioSubView: View {
                 }
             }.padding(14)
         }
-        .onDisappear { beatTimer?.invalidate(); beatTimer = nil }
+        .onDisappear {
+            beatTimer?.invalidate()
+            beatTimer = nil
+            isRunning = false
+        }
     }
 }
 
@@ -1589,10 +1597,10 @@ private struct KOnFoodBlindBoxSubView: View {
 
         DispatchQueue.global(qos: .userInitiated).async {
             var found: [KOnFoodPlace] = []
-            // 0. Primary: Self-hosted Amap POI Proxy (works reliably in Mainland China & HK)
+            // 0. Primary: Optional self-hosted Amap POI Proxy (when VPS domain is configured)
             let amapKw = cuisine == "全部" ? "餐厅" : cuisine
             if let encKw = amapKw.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-               let amapUrl = URL(string: "https://azusa.online/api/poi/search?keywords=\(encKw)&location=\(lon),\(lat)") {
+               let amapUrl = KOnServerConfig.urlIfConfigured("/api/poi/search?keywords=\(encKw)&location=\(lon),\(lat)") {
                 var req = URLRequest(url: amapUrl, timeoutInterval: 5.5)
                 let sem = DispatchSemaphore(value: 0)
                 URLSession.shared.dataTask(with: req) { data, _, _ in
@@ -1618,7 +1626,7 @@ private struct KOnFoodBlindBoxSubView: View {
             // 0.5 Retry with generic "餐厅" if specific cuisine returned 0 from Amap proxy
             if found.isEmpty && cuisine != "全部" {
                 if let encFb = "餐厅".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-                   let fbUrl = URL(string: "https://azusa.online/api/poi/search?keywords=\(encFb)&location=\(lon),\(lat)") {
+                   let fbUrl = KOnServerConfig.urlIfConfigured("/api/poi/search?keywords=\(encFb)&location=\(lon),\(lat)") {
                     let req = URLRequest(url: fbUrl, timeoutInterval: 5.0)
                     let sem = DispatchSemaphore(value: 0)
                     URLSession.shared.dataTask(with: req) { data, _, _ in
@@ -1708,7 +1716,12 @@ private struct KOnFoodBlindBoxSubView: View {
                             for o in arr {
                                 if let laStr = o["lat"] as? String, let loStr = o["lon"] as? String,
                                    let la = Double(laStr), let lo = Double(loStr) {
-                                    let name = (o["name"] as? String)?.isEmpty == false ? (o["name"] as! String) : ((o["display_name"] as? String)?.components(separatedBy: ",").first ?? "")
+                                    let name: String
+                                    if let rawName = o["name"] as? String, !rawName.isEmpty {
+                                        name = rawName
+                                    } else {
+                                        name = (o["display_name"] as? String)?.components(separatedBy: ",").first ?? ""
+                                    }
                                     if !name.isEmpty {
                                         found.append(KOnFoodPlace(name: name, cuisine: cuisine, lat: la, lon: lo, distMeters: Int(konHaversineMeters(lat, lon, la, lo))))
                                     }

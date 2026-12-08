@@ -885,44 +885,41 @@ class PlaceSearchEngine: NSObject, ObservableObject, MKLocalSearchCompleterDeleg
             }
         }
 
-        // 小店铺全量补全：并行请求官方高德 v5 代理 (https://azusa.online/api/poi/search)，专门补全 Apple 地图漏掉的街边小店/琴行/工作室
-        if let enc = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-            let locStr = "\(center.longitude),\(center.latitude)"
-            let urlStr = "https://azusa.online/api/poi/search?keywords=\(enc)&location=\(locStr)"
-            if let url = URL(string: urlStr) {
-                let reqAmap = URLRequest(url: url, timeoutInterval: 3.5)
-                URLSession.shared.dataTask(with: reqAmap) { [weak self] data, _, _ in
-                    guard let self = self, let data = data,
-                          let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                          (root["status"] as? String) == "1",
-                          let poiList = root["pois"] as? [[String: Any]] else { return }
-                    var amapItems: [MKMapItem] = []
-                    for poi in poiList {
-                        let name = (poi["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                        let locParts = (poi["location"] as? String ?? "").components(separatedBy: ",")
-                        if !name.isEmpty, locParts.count >= 2,
-                           let gcjLon = Double(locParts[0]), let gcjLat = Double(locParts[1]), gcjLat > 1.0, gcjLon > 70.0 {
-                            let coord = CLLocationCoordinate2D(latitude: gcjLat, longitude: gcjLon)
-                            let addr = (poi["address"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                            let city = (poi["cityname"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                            var addrDict: [String: Any] = [:]
-                            if !addr.isEmpty { addrDict["Street"] = addr }
-                            if !city.isEmpty { addrDict["City"] = city }
-                            let pm = MKPlacemark(coordinate: coord, addressDictionary: addrDict.isEmpty ? nil : addrDict)
-                            let mi = MKMapItem(placemark: pm)
-                            mi.name = name
-                            amapItems.append(mi)
-                        }
+        // 小店铺全量补全：若配置了自建高德代理域名，则并行补全街边小店/琴行/工作室
+        if let enc = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+           let url = KOnServerConfig.urlIfConfigured("/api/poi/search?keywords=\(enc)&location=\(center.longitude),\(center.latitude)") {
+            let reqAmap = URLRequest(url: url, timeoutInterval: 3.5)
+            URLSession.shared.dataTask(with: reqAmap) { [weak self] data, _, _ in
+                guard let self = self, let data = data,
+                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      (root["status"] as? String) == "1",
+                      let poiList = root["pois"] as? [[String: Any]] else { return }
+                var amapItems: [MKMapItem] = []
+                for poi in poiList {
+                    let name = (poi["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let locParts = (poi["location"] as? String ?? "").components(separatedBy: ",")
+                    if !name.isEmpty, locParts.count >= 2,
+                       let gcjLon = Double(locParts[0]), let gcjLat = Double(locParts[1]), gcjLat > 1.0, gcjLon > 70.0 {
+                        let coord = CLLocationCoordinate2D(latitude: gcjLat, longitude: gcjLon)
+                        let addr = (poi["address"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        let city = (poi["cityname"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        var addrDict: [String: Any] = [:]
+                        if !addr.isEmpty { addrDict["Street"] = addr }
+                        if !city.isEmpty { addrDict["City"] = city }
+                        let pm = MKPlacemark(coordinate: coord, addressDictionary: addrDict.isEmpty ? nil : addrDict)
+                        let mi = MKMapItem(placemark: pm)
+                        mi.name = name
+                        amapItems.append(mi)
                     }
-                    if !amapItems.isEmpty {
-                        DispatchQueue.main.async {
-                            guard self.searchToken == myToken else { return }
-                            self.isSearching = false
-                            mergeAndSort(amapItems)
-                        }
+                }
+                if !amapItems.isEmpty {
+                    DispatchQueue.main.async {
+                        guard self.searchToken == myToken else { return }
+                        self.isSearching = false
+                        mergeAndSort(amapItems)
                     }
-                }.resume()
-            }
+                }
+            }.resume()
         }
     }
     
@@ -8411,7 +8408,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         } else {
             self.amapLiveDurationSec = 0.0
             let strategy = drivingAvoidOptions.contains(.avoidTolls) ? "1" : "32"
-            if let amapRouteUrl = URL(string: "https://azusa.online/api/route/driving?origin=\(userCoordinate.longitude),\(userCoordinate.latitude)&destination=\(destCoord.longitude),\(destCoord.latitude)&strategy=\(strategy)") {
+            if let amapRouteUrl = KOnServerConfig.urlIfConfigured("/api/route/driving?origin=\(userCoordinate.longitude),\(userCoordinate.latitude)&destination=\(destCoord.longitude),\(destCoord.latitude)&strategy=\(strategy)") {
                 URLSession.shared.dataTask(with: URLRequest(url: amapRouteUrl, timeoutInterval: 4.0)) { [weak self] data, _, _ in
                     guard let self = self, let data = data,
                           let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -8537,7 +8534,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         let wgsStart = CoordinateConverter.gcj02ToWGS84(self.userCoordinate)
         let wgsEnd = CoordinateConverter.gcj02ToWGS84(destCoord)
         let costing = (self.travelMode == .ebike) ? "bicycle" : ((self.travelMode == .walking) ? "pedestrian" : "auto")
-        guard let url = URL(string: "https://azusa.online/valhalla/route") else {
+        guard let url = KOnServerConfig.urlIfConfigured("/valhalla/route") else {
             let dKm = CLLocation(latitude: self.userCoordinate.latitude, longitude: self.userCoordinate.longitude)
                 .distance(from: CLLocation(latitude: destCoord.latitude, longitude: destCoord.longitude)) / 1000.0
             let spd = (self.travelMode == .walking) ? 4.5 : ((self.travelMode == .ebike) ? 16.0 : 35.0)
@@ -9072,7 +9069,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
                 }.resume()
             }
 
-            if sampledShape.count >= 2, let vURL = URL(string: "https://azusa.online/valhalla/trace_attributes") {
+            if sampledShape.count >= 2, let vURL = KOnServerConfig.urlIfConfigured("/valhalla/trace_attributes") {
                 var vReq = URLRequest(url: vURL, timeoutInterval: 4.5)
                 vReq.httpMethod = "POST"
                 vReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -11289,8 +11286,8 @@ final class KOnQQCoinBinder: ObservableObject {
 
     func requestCode(qq: String) {
         let clean = qq.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard clean.count >= 5, let url = URL(string: "https://azusa.online/club/bind_code") else {
-            statusText = "请输入正确的 QQ 号"
+        guard let url = KOnServerConfig.urlIfConfigured("/club/bind_code"), clean.count >= 5 else {
+            statusText = KOnServerConfig.isConfigured ? "请输入正确的 QQ 号" : "⚠️ 开源默认构建未配置远程绑定服务器，可直接使用离线与局域网功能♪"
             return
         }
         isBusy = true
@@ -11319,7 +11316,11 @@ final class KOnQQCoinBinder: ObservableObject {
     func verifyCode(qq: String, code: String, completion: @escaping (Bool) -> Void) {
         let cleanQq = qq.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: "https://azusa.online/club/bind_verify") else { completion(false); return }
+        guard let url = KOnServerConfig.urlIfConfigured("/club/bind_verify") else {
+            statusText = "⚠️ 请先配置服务器域名再进行云端绑定♪"
+            completion(false)
+            return
+        }
         isBusy = true
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
@@ -11351,7 +11352,7 @@ final class KOnQQCoinBinder: ObservableObject {
         let strictQueryAllowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
         guard !qqToken.isEmpty,
               let enc = qqToken.addingPercentEncoding(withAllowedCharacters: strictQueryAllowed),
-              let url = URL(string: "https://azusa.online/club/coins?token=\(enc)&_t=\(Int(Date().timeIntervalSince1970 * 1000))") else { return }
+              let url = KOnServerConfig.urlIfConfigured("/club/coins?token=\(enc)&_t=\(Int(Date().timeIntervalSince1970 * 1000))") else { return }
         if manual {
             DispatchQueue.main.async {
                 self.isBusy = true
@@ -11548,7 +11549,13 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
             }
         }
     }
-    @Published var customServerURL: String = (UserDefaults.standard.string(forKey: "kon_ddz_server_url") ?? "").replacingOccurrences(of: "psp.azusa.online", with: "azusa.online").isEmpty ? "wss://azusa.online/ddz" : (UserDefaults.standard.string(forKey: "kon_ddz_server_url") ?? "wss://azusa.online/ddz").replacingOccurrences(of: "psp.azusa.online", with: "azusa.online") {
+    @Published var customServerURL: String = {
+        let saved = (UserDefaults.standard.string(forKey: "kon_ddz_server_url") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if saved.isEmpty || !KOnServerConfig.isConfigured && !saved.hasPrefix("ws://192.168.") && !saved.hasPrefix("ws://10.") && !saved.hasPrefix("ws://172.") {
+            return KOnServerConfig.wssDdzURL
+        }
+        return saved
+    }() {
         didSet {
             UserDefaults.standard.set(customServerURL, forKey: "kon_ddz_server_url")
         }
@@ -11632,6 +11639,13 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
     private var wsPingTimer: Timer?
     private var peerCharIds: [String: Int] = [:]
     private var orderedRoomPeers: [DoudizhuRoomPeer] = []
+
+    deinit {
+        aiTurnWorkItem?.cancel()
+        turnCountdownTimer?.invalidate()
+        wsPingTimer?.invalidate()
+        webSocketTask?.cancel(with: .goingAway, reason: nil)
+    }
     
     override init() {
         super.init()
@@ -11782,6 +11796,10 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
     
     func connectOnlineServerRoom() {
         let hostTrim = customServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if hostTrim.contains("<VPS_DOMAIN>") {
+            statusBanner = "⚠️ 当前未配置在线联机服务器地址，先用面对面 P2P 或轻音 AI 陪打玩一局吧♪"
+            return
+        }
         let isLanBridge = hostTrim.contains("://192.168.") || hostTrim.contains("://10.") || hostTrim.contains("://172.")
         if !isLanBridge && !KOnQQCoinBinder.shared.isBound {
             statusBanner = "🔒 远程服务器联机需先绑定登录 QQ 账号，未登录仅可使用面对面或 AI 游玩！"
@@ -13597,7 +13615,7 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
 
 
     @Published var networkMode: KOnDoudizhuManager.NetworkMode = .faceToFaceP2P
-    @Published var customServerURL: String = "wss://azusa.online/ddz"
+    @Published var customServerURL: String = KOnServerConfig.wssDdzURL
     @Published var roomCode: String = "" {
         didSet {
             let trimmed = roomCode.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -13701,6 +13719,13 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
     private var wsPingTimer: Timer?
     private var peerCharIds: [String: Int] = [:]
     private var orderedRoomPeers: [DoudizhuRoomPeer] = []
+
+    deinit {
+        aiWorkItem?.cancel()
+        turnTimer?.invalidate()
+        wsPingTimer?.invalidate()
+        webSocketTask?.cancel(with: .goingAway, reason: nil)
+    }
 
     override init() {
         super.init()
@@ -13835,6 +13860,10 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
 
     func connectOnlineServerRoom() {
         let hostTrim = customServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if hostTrim.contains("<VPS_DOMAIN>") {
+            statusBanner = "⚠️ 当前未配置在线联机服务器地址，先用面对面 P2P 或红中 AI 麻将开桌吧♪"
+            return
+        }
         let isLanBridge = hostTrim.contains("://192.168.") || hostTrim.contains("://10.") || hostTrim.contains("://172.")
         if !isLanBridge && !KOnQQCoinBinder.shared.isBound {
             statusBanner = "🔒 远程服务器联机需先绑定登录 QQ 账号，未登录仅可使用面对面或 AI 游玩！"
@@ -15607,7 +15636,7 @@ final class RummikubEngine: NSObject, ObservableObject {
 
     @Published var networkMode: NetworkMode = .onlineServer
     @Published var roomCode: String = ""
-    @Published var customServerURL: String = "wss://azusa.online/ddz"
+    @Published var customServerURL: String = KOnServerConfig.wssDdzURL
     @Published var isOnlineConnected: Bool = false
     @Published var isHostingRoom: Bool = false
     @Published var isBrowsingRooms: Bool = false
@@ -15673,6 +15702,14 @@ final class RummikubEngine: NSObject, ObservableObject {
         if myNickname == "轻音车友" && !dev.isEmpty && dev != "iPhone" { myNickname = dev }
         myPeerName = "\(cleanNick())#\(Int.random(in: 100...999))"
         rebuildLobbySeats()
+    }
+
+    deinit {
+        aiWorkItem?.cancel()
+        turnTimer?.invalidate()
+        dealAnimTimer?.invalidate()
+        wsPingTimer?.invalidate()
+        webSocketTask?.cancel(with: .goingAway, reason: nil)
     }
 
     private func cleanNick() -> String {
@@ -15999,6 +16036,10 @@ final class RummikubEngine: NSObject, ObservableObject {
 
     func connectOnlineServerRoom() {
         let hostTrim = customServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if hostTrim.contains("<VPS_DOMAIN>") {
+            statusBanner = "⚠️ 当前未配置在线联机服务器地址，先用面对面局域网或 AI 陪打开一局拉密吧♪"
+            return
+        }
         let isLanBridge = hostTrim.contains("://192.168.") || hostTrim.contains("://10.") || hostTrim.contains("://172.")
         if !isLanBridge && !KOnQQCoinBinder.shared.isBound {
             statusBanner = "🔒 远程服务器联机需先绑定登录 QQ 账号，未登录仅可使用面对面或 AI 游玩！"
@@ -16034,7 +16075,11 @@ final class RummikubEngine: NSObject, ObservableObject {
 
     func leaveCurrentRoomAndReset() {
         aiWorkItem?.cancel()
+        aiWorkItem = nil
         turnTimer?.invalidate()
+        turnTimer = nil
+        dealAnimTimer?.invalidate()
+        dealAnimTimer = nil
         if (isOnlineConnected || isHostingRoom || !connectedPeerNames.isEmpty), !wireRoomCode().isEmpty {
             sendPacket(RmkNetPacket(kind: .leaveRoom, roomCode: wireRoomCode(), senderPeerName: myPeerName, senderCharId: myCharacter.charId))
         }

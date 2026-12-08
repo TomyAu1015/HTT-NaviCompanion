@@ -48,8 +48,9 @@ object KOnDiagnostics {
     }
 
     fun log(tag: String, message: String) {
-        val line = "[${timeFmt.format(Date())}] [$tag] ${sanitize(message)}"
+        val safeMsg = sanitize(message)
         synchronized(lock) {
+            val line = "[${timeFmt.format(Date())}] [$tag] $safeMsg"
             entries.addLast(line)
             while (entries.size > MAX_ENTRIES) entries.removeFirst()
         }
@@ -135,17 +136,21 @@ object AudioFocusCoordinator {
     private val lock = Any()
 
     fun acquireDuck(reason: String): Boolean {
-        synchronized(lock) {
+        val shouldDuck = synchronized(lock) {
             activeDuckReasons.add(reason)
-            return activeDuckReasons.isNotEmpty()
+            activeDuckReasons.isNotEmpty()
         }
+        runCatching { com.tomy.httnavicompanion.HTTNaviApp.instance.musicManager.duckForVoice(shouldDuck) }
+        return shouldDuck
     }
 
     fun releaseDuck(reason: String): Boolean {
-        synchronized(lock) {
+        val shouldDuck = synchronized(lock) {
             activeDuckReasons.remove(reason)
-            return activeDuckReasons.isNotEmpty()
+            activeDuckReasons.isNotEmpty()
         }
+        runCatching { com.tomy.httnavicompanion.HTTNaviApp.instance.musicManager.duckForVoice(shouldDuck) }
+        return shouldDuck
     }
 }
 
@@ -444,7 +449,9 @@ object KOnPolyphoneNormalizer {
         "调头" to "掉头",
         "单行道" to "单形道",
         "换乘" to "换程",
-        "泊车" to "博车"
+        "泊车" to "博车",
+        "行车" to "形车",
+        "长途" to "常途"
     )
 
     private val cantoneseRules = listOf(
