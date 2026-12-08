@@ -2226,15 +2226,15 @@ class AudioPlayerManager(
         }
 
         // 中文导航转弯/偏航/到达指令优先用已配置的云端 CosyVoice2 / Sherpa 轻音语音清晰读出
-        val quoteText = customQuote
-        val isCnNavPrompt = quoteText != null && (
-            quoteText.contains("前方") || quoteText.contains("右转") || quoteText.contains("左转") ||
-            quoteText.contains("调头") || quoteText.contains("偏离") || quoteText.contains("到达") ||
-            quoteText.contains("红绿灯")
+        val rawCustom = customQuote
+        val isCnNavPrompt = rawCustom != null && (
+            rawCustom.contains("前方") || rawCustom.contains("右转") || rawCustom.contains("左转") ||
+            rawCustom.contains("调头") || rawCustom.contains("偏离") || rawCustom.contains("到达") ||
+            rawCustom.contains("红绿灯")
         )
         val llm = try { HTTNaviApp.instance.localLLMManager } catch (_: Exception) { null }
-        if (isCnNavPrompt && quoteText != null && llm != null && (llm.effectiveCloudTtsEndpoint().isNotBlank() || llm.activeVoicePackName.value.isNotBlank())) {
-            val cleanText = quoteText.replace(Regex("[📍↪️🎉🔄🚦✨]"), "").trim()
+        if (isCnNavPrompt && rawCustom != null && llm != null && (llm.effectiveCloudTtsEndpoint().isNotBlank() || llm.activeVoicePackName.value.isNotBlank())) {
+            val cleanText = rawCustom.replace(Regex("[📍↪️🎉🔄🚦✨]"), "").trim()
             llm.speakPartyLine(cleanText)
             return
         }
@@ -2242,8 +2242,8 @@ class AudioPlayerManager(
         val audioBytes = assetDecryptor.decryptVoiceChunk(safeId)
         if (audioBytes != null) {
             playAudioData(audioBytes)
-        } else if (isCnNavPrompt && quoteText != null && llm != null) {
-            llm.speakPartyLine(quoteText.replace(Regex("[📍↪️🎉🔄🚦✨]"), "").trim())
+        } else if (isCnNavPrompt && rawCustom != null && llm != null) {
+            llm.speakPartyLine(rawCustom.replace(Regex("[📍↪️🎉🔄🚦✨]"), "").trim())
         }
     }
 

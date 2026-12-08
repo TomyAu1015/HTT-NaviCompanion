@@ -2,6 +2,7 @@ package com.tomy.httnavicompanion.audio
 
 import android.app.ActivityManager
 import android.content.Context
+import com.tomy.httnavicompanion.data.AudioFocusCoordinator
 import com.tomy.httnavicompanion.data.KOnPolyphoneNormalizer
 import com.tomy.httnavicompanion.data.ServerConfig
 import android.net.Uri
