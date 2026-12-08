@@ -32,6 +32,9 @@ fun VehicleAndPlateSettingsDialog(onDismiss: () -> Unit) {
     val bodyType by manager.vehicleBodyType.collectAsState()
     val avoids by manager.drivingAvoidOptions.collectAsState()
     val tileMode by manager.mapTileMode.collectAsState()
+    val routeStrategy by manager.routeStrategy.collectAsState()
+    val cyclingType by manager.cyclingVehicleType.collectAsState()
+    val lang by manager.language.collectAsState()
 
     var plateInput by remember(plate) { mutableStateOf(plate) }
 
@@ -154,6 +157,47 @@ fun VehicleAndPlateSettingsDialog(onDismiss: () -> Unit) {
                             contentAlignment = Alignment.Center
                         ) {
                             Text(opt.label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                // 6. Route Strategy Preference (对齐 iOS RouteStrategyPreference)
+                Text("6. 驾车路线策略偏好", color = Color(0xFFE0B861), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    RouteStrategyPreference.values().forEach { strat ->
+                        val sel = routeStrategy == strat
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (sel) Color(0xFFA61E2E) else Color(0xFF202431))
+                                .border(1.dp, if (sel) Color(0xFFE0B861) else Color.Transparent, RoundedCornerShape(8.dp))
+                                .clickable { manager.setRouteStrategy(strat) }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(strat.title(lang), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                // 7. Cycling Default Vehicle Type (对齐 iOS CyclingVehicleType)
+                Text("7. 骑行默认载具类型", color = Color(0xFFE0B861), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CyclingVehicleType.values().forEach { cType ->
+                        val sel = cyclingType == cType
+                        val emoji = if (cType == CyclingVehicleType.BICYCLE) "🚲" else "⚡"
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (sel) Color(0xFF0F766E) else Color(0xFF202431))
+                                .border(1.dp, if (sel) Color(0xFFE0B861) else Color.Transparent, RoundedCornerShape(8.dp))
+                                .clickable { manager.setCyclingVehicleType(cType) }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("$emoji ${cType.title(lang)}", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }

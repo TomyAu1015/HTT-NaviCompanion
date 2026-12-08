@@ -2,6 +2,7 @@ package com.tomy.httnavicompanion.ui.cockpit
 
 import com.tomy.httnavicompanion.data.KOnAudioDiskCache
 import com.tomy.httnavicompanion.data.KOnDiagnostics
+import com.tomy.httnavicompanion.data.KOnLanSyncServer
 import com.tomy.httnavicompanion.data.KOnLocalBackupManager
 
 import android.content.ClipData
@@ -1071,7 +1072,30 @@ fun AboutAndFeedbackContent(manager: AudioPlayerManager) {
                 }
             }
 
-            // 端侧黑匣子诊断与本地缓存状态卡片
+            // 端侧黑匣子诊断、局域网互传、自定义语音包与本地缓存工具箱（1:1 对齐 iOS KOnCoreModules）
+            val lanRunning by KOnLanSyncServer.isRunning.collectAsState()
+            val lanPin by KOnLanSyncServer.pinCode.collectAsState()
+            val lanEndpoint by KOnLanSyncServer.localEndpointText.collectAsState()
+            val lanLog by KOnLanSyncServer.lastSyncLog.collectAsState()
+            var cacheStats by remember { mutableStateOf(KOnAudioDiskCache.cacheStatsText(context)) }
+            var voicePackStatus by remember { mutableStateOf("") }
+            var showBackupImportDialog by remember { mutableStateOf(false) }
+            var backupImportDraft by remember { mutableStateOf("") }
+
+            val voiceZipLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri: Uri? ->
+                if (uri != null) {
+                    thread {
+                        val (_, msg) = KOnVoiceStitcher.importCustomVoicePack(context, uri)
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            voicePackStatus = msg
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1080,12 +1104,81 @@ fun AboutAndFeedbackContent(manager: AudioPlayerManager) {
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("端侧工具箱 · 黑匣子诊断", color = SheetGold, fontWeight = FontWeight.Black, fontSize = 12.sp)
-                Text(
-                    "本地音频缓存：${KOnAudioDiskCache.cacheStatsText(context)}",
-                    color = Color.LightGray,
-                    fontSize = 10.5.sp
-                )
+                Text("端侧工具箱 · 局域网互传 / 语音包 / 黑匣子诊断", color = SheetGold, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("本地音频缓存：$cacheStats", color = Color.LightGray, fontSize = 10.5.sp)
+                    Text(
+                        "清空缓存",
+                        color = Color(0xFFFF9AA5),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .clickable {
+                                val n = KOnAudioDiskCache.clearAll(context)
+                                cacheStats = KOnAudioDiskCache.cacheStatsText(context)
+                                Toast.makeText(context, "已清理 $n 个缓存音频文件", Toast.LENGTH_SHORT).show()
+                            }
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+
+                // 局域网零服务器互传（18923 端口 + 4 位 PIN，对齐 iOS KOnLanSyncServer）
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF152033))
+                        .border(1.dp, if (lanRunning) Color(0xFF5EE394) else SheetGold.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("📡 局域网零服务器互传 (端口 18923)", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            Text("同 Wi-Fi 下向怀旧机/副机同步歌单与登录态", color = Color(0xFF9CA3AF), fontSize = 10.sp)
+                        }
+                        Button(
+                            onClick = { KOnLanSyncServer.toggle() },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (lanRunning) Color(0xFFB91C1C) else Color(0xFF15803D),
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.height(30.dp)
+                        ) {
+                            Text(if (lanRunning) "停止主机" else "开启互传", fontSize = 10.5.sp, fontWeight = FontWeight.Black)
+                        }
+                    }
+                    if (lanRunning) {
+                        Text("地址：$lanEndpoint   ·   4位PIN：$lanPin", color = Color(0xFF5EE394), fontSize = 11.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace)
+                    }
+                    if (lanLog.isNotEmpty()) {
+                        Text(lanLog, color = Color(0xFFCBD5E1), fontSize = 10.sp)
+                    }
+                }
+
+                // 自定义离线语音包 ZIP 导入（对齐 iOS KOnVoiceStitcher.importCustomVoicePack）
+                Button(
+                    onClick = { voiceZipLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6D28D9), contentColor = Color.White),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("🎙️ 导入自定义离线语音包 (.zip · 支持 manifest.json)", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+                if (voicePackStatus.isNotEmpty()) {
+                    Text(voicePackStatus, color = SheetGold, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                }
+
                 Button(
                     onClick = {
                         val txt = KOnDiagnostics.exportReportText(context)
@@ -1101,21 +1194,64 @@ fun AboutAndFeedbackContent(manager: AudioPlayerManager) {
                 ) {
                     Text("导出脱敏诊断日志（自动抹除 Cookie/Token）", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
-                Button(
-                    onClick = {
-                        val bak = KOnLocalBackupManager.exportBackupJson(context)
-                        val share = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, bak)
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        context.startActivity(Intent.createChooser(share, "导出 .httbackup 本地备份").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF196F6B), contentColor = Color.White),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("导出 .httbackup 本地配置与歌单备份", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            val bak = KOnLocalBackupManager.exportBackupJson(context)
+                            val share = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, bak)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            context.startActivity(Intent.createChooser(share, "导出 .httbackup 本地备份").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF196F6B), contentColor = Color.White),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("导出 .httbackup", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Button(
+                        onClick = { showBackupImportDialog = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF334155), contentColor = SheetGold),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("导入恢复备份", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
+            }
+
+            if (showBackupImportDialog) {
+                AlertDialog(
+                    onDismissRequest = { showBackupImportDialog = false },
+                    title = { Text("导入 .httbackup JSON 配置") },
+                    text = {
+                        OutlinedTextField(
+                            value = backupImportDraft,
+                            onValueChange = { backupImportDraft = it },
+                            label = { Text("粘贴 .httbackup JSON 内容") },
+                            minLines = 4,
+                            maxLines = 8,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            val ok = KOnLocalBackupManager.importBackupJson(context, backupImportDraft)
+                            Toast.makeText(
+                                context,
+                                if (ok) "✅ 配置已恢复，重启或切换页面即可生效" else "⚠️ JSON 格式无效，导入失败",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            if (ok) {
+                                backupImportDraft = ""
+                                showBackupImportDialog = false
+                            }
+                        }) { Text("确认恢复") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showBackupImportDialog = false }) { Text("取消") }
+                    }
+                )
             }
         }
 

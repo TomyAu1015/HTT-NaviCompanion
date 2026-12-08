@@ -88,6 +88,17 @@ fun CockpitScreen(
     var showCreativeHubDialog by remember { mutableStateOf(false) }
     var showAIChatDialog by remember { mutableStateOf(false) }
     var showVehicleDialog by remember { mutableStateOf(false) }
+    val cockpitCtx = LocalContext.current
+    var showSelfCheckDialog by remember {
+        val done = cockpitCtx.getSharedPreferences("HTT_CockpitPrefs", android.content.Context.MODE_PRIVATE)
+            .getBoolean("htt_first_check_done", false)
+        mutableStateOf(!done)
+    }
+    var showDeparturePickerDialog by remember { mutableStateOf(false) }
+    var showTransitPlanDialog by remember { mutableStateOf(false) }
+    var showTrainScheduleDialog by remember { mutableStateOf(false) }
+    var showFlightScheduleDialog by remember { mutableStateOf(false) }
+    var showLivePortalDialog by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -113,7 +124,13 @@ fun CockpitScreen(
                 musicMgr = musicMgr,
                 isLandscape = isLandscape,
                 onOpenSearch = { showSearchDialog = true },
-                onOpenMusic = { showMusicDialog = true }
+                onOpenMusic = { showMusicDialog = true },
+                onOpenDeparturePicker = { showDeparturePickerDialog = true },
+                onOpenTransitPlan = { showTransitPlanDialog = true },
+                onOpenTrains = { showTrainScheduleDialog = true },
+                onOpenFlights = { showFlightScheduleDialog = true },
+                onOpenVehicle = { showVehicleDialog = true },
+                onOpenLivePortal = { showLivePortalDialog = true }
             )
         } else if (isLandscape) {
             // Landscape Dual-Column Cockpit matching iOS ContentView.swift
@@ -139,7 +156,9 @@ fun CockpitScreen(
                     onOpenGameRoom = { showGameRoomDialog = true },
                     onOpenParty = { showPartyDialog = true },
                     onOpenCreativeHub = { showCreativeHubDialog = true },
-                    onOpenVehicle = { showVehicleDialog = true }
+                    onOpenVehicle = { showVehicleDialog = true },
+                    onOpenLivePortal = { showLivePortalDialog = true },
+                    onOpenSelfCheck = { showSelfCheckDialog = true }
                 )
 
                 Row(
@@ -216,7 +235,9 @@ fun CockpitScreen(
                         onOpenGameRoom = { showGameRoomDialog = true },
                     onOpenParty = { showPartyDialog = true },
                     onOpenCreativeHub = { showCreativeHubDialog = true },
-                        onOpenVehicle = { showVehicleDialog = true }
+                        onOpenVehicle = { showVehicleDialog = true },
+                        onOpenLivePortal = { showLivePortalDialog = true },
+                        onOpenSelfCheck = { showSelfCheckDialog = true }
                     )
                     SpeedometerCockpit(manager = manager, isCompact = false)
                     MainStageOrMapSection(
@@ -290,6 +311,48 @@ fun CockpitScreen(
         if (showVehicleDialog) {
             VehicleAndPlateSettingsDialog(onDismiss = { showVehicleDialog = false })
         }
+        if (showSelfCheckDialog) {
+            KOnSelfCheckDialog(
+                manager = manager,
+                onOpenMusic = { showMusicDialog = true },
+                onDismiss = { showSelfCheckDialog = false }
+            )
+        }
+        if (showDeparturePickerDialog) {
+            RouteDepartureTimePickerDialog(
+                manager = manager,
+                onDismiss = { showDeparturePickerDialog = false }
+            )
+        }
+        if (showTransitPlanDialog) {
+            InAppTransitPlanDialog(
+                manager = manager,
+                onOpenDeparturePicker = { showDeparturePickerDialog = true },
+                onOpenTrains = { showTrainScheduleDialog = true },
+                onOpenFlights = { showFlightScheduleDialog = true },
+                onDismiss = { showTransitPlanDialog = false }
+            )
+        }
+        if (showTrainScheduleDialog) {
+            InAppTrainTicketScheduleDialog(
+                manager = manager,
+                onDismiss = { showTrainScheduleDialog = false }
+            )
+        }
+        if (showFlightScheduleDialog) {
+            InAppFlightTicketScheduleDialog(
+                manager = manager,
+                onDismiss = { showFlightScheduleDialog = false }
+            )
+        }
+        if (showLivePortalDialog) {
+            GaoDeLiveWebPortalDialog(
+                manager = manager,
+                onOpenTrains = { showTrainScheduleDialog = true },
+                onOpenFlights = { showFlightScheduleDialog = true },
+                onDismiss = { showLivePortalDialog = false }
+            )
+        }
     }
 }
 
@@ -305,7 +368,9 @@ fun TopBezelBar(
     onOpenGameRoom: () -> Unit,
     onOpenParty: () -> Unit,
     onOpenCreativeHub: () -> Unit,
-    onOpenVehicle: () -> Unit
+    onOpenVehicle: () -> Unit,
+    onOpenLivePortal: () -> Unit,
+    onOpenSelfCheck: () -> Unit
 ) {
     val showMapMode by manager.showMapMode.collectAsState()
     val isMusicPlaying by musicMgr.isPlaying.collectAsState()
@@ -595,6 +660,51 @@ fun TopBezelBar(
                 Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
             }
             Text("相册/车标", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black, maxLines = 1)
+        }
+
+        // 8. Vehicle & Plate Settings Button (对齐 iOS VehicleAndPlateSettingsSheetView)
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFF1E293B))
+                .border(1.dp, HTTGold.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                .clickable { onOpenVehicle() }
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(Icons.Default.DirectionsCar, contentDescription = null, tint = HTTGold, modifier = Modifier.size(13.dp))
+            Text("车辆", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+
+        // 9. Live Travel & Dining Portal (对齐 iOS GaoDeLiveWebPortalSheetView)
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFF0F4C5C))
+                .border(1.dp, HTTGold.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                .clickable { onOpenLivePortal() }
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text("⚡", fontSize = 11.sp)
+            Text("出行聚合", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+
+        // 10. 30-Second Self-Check Card (对齐 iOS KOnSelfCheckSheetView)
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFF14532D))
+                .border(1.dp, Color(0xFF5EE394).copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                .clickable { onOpenSelfCheck() }
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = Color(0xFF5EE394), modifier = Modifier.size(12.dp))
+            Text("自检", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         }
     }
 }
@@ -1904,8 +2014,15 @@ fun EnlargedNavigationHUDView(
     musicMgr: KOnMusicManager,
     isLandscape: Boolean,
     onOpenSearch: () -> Unit,
-    onOpenMusic: () -> Unit
+    onOpenMusic: () -> Unit,
+    onOpenDeparturePicker: () -> Unit,
+    onOpenTransitPlan: () -> Unit,
+    onOpenTrains: () -> Unit,
+    onOpenFlights: () -> Unit,
+    onOpenVehicle: () -> Unit,
+    onOpenLivePortal: () -> Unit
 ) {
+    val lang by manager.language.collectAsState()
     val stepInstruction by manager.currentStepInstruction.collectAsState()
     val distMeters by manager.distanceToNextStepMeters.collectAsState()
     val speed by manager.currentSpeedKmh.collectAsState()
@@ -1918,6 +2035,11 @@ fun EnlargedNavigationHUDView(
     val candidateRoutes by manager.candidateRoutes.collectAsState()
     val isRoutePreviewing by manager.isRoutePreviewing.collectAsState()
     val transitFirstLegUseBike by manager.transitFirstLegUseBike.collectAsState()
+    val cyclingVehicleType by manager.cyclingVehicleType.collectAsState()
+    val routeStrategy by manager.routeStrategy.collectAsState()
+    val isIntercityRoute by manager.isIntercityRoute.collectAsState()
+    val roadLanes by manager.currentRoadLanes.collectAsState()
+    val upcomingFacility by manager.upcomingRoadFacility.collectAsState()
     val drivingAvoids by manager.drivingAvoidOptions.collectAsState()
     val destName by manager.destinationName.collectAsState()
     val tlCountdown by manager.trafficLightCountdown.collectAsState()
@@ -1964,98 +2086,110 @@ fun EnlargedNavigationHUDView(
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (!hasNav || isRoutePreviewing) {
-            // Row 1: 4 Travel Mode Pills (开车 / 骑车 / 步行 / 公交/地铁) matching iOS
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                NavigationTravelMode.values().forEach { mode ->
-                    val sel = travelMode == mode
-                    val (icon, title) = when (mode) {
-                        NavigationTravelMode.DRIVING -> Icons.Default.DirectionsCar to "开车"
-                        NavigationTravelMode.EBIKE -> Icons.Default.TwoWheeler to "骑车"
-                        NavigationTravelMode.WALKING -> Icons.Default.DirectionsWalk to "步行"
-                        NavigationTravelMode.TRANSIT -> Icons.Default.DirectionsTransit to "公交/地铁"
-                    }
             val mapCtx = LocalContext.current
             val napCoord by manager.userCoordinate.collectAsState()
             LaunchedEffect(napCoord.latitude, napCoord.longitude) {
                 KOnTransitNapManager.checkLocation(mapCtx, napCoord)
             }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (KOnConvoyManager.isConnected) Color(0xFF6B2D9E) else Color(0xFF141824).copy(alpha = 0.88f))
-                        .border(1.dp, HTTGold.copy(alpha = 0.8f), RoundedCornerShape(10.dp))
-                        .clickable { KOnConvoyManager.showSetupDialog = true }
-                        .padding(horizontal = 8.dp, vertical = 5.dp)
+
+            if (!hasNav || isRoutePreviewing) {
+                // Row 1: 4 Travel Mode Pills (开车 / 骑车 / 步行 / 公交/地铁) matching iOS
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        if (KOnConvoyManager.isConnected) "🚗 #${KOnConvoyManager.roomCode}(${KOnConvoyManager.members.size})" else "🚗 车队",
-                        color = if (KOnConvoyManager.isConnected) Color.White else HTTGold,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Black
-                    )
+                    NavigationTravelMode.values().forEach { mode ->
+                        val sel = travelMode == mode
+                        val (icon, title) = when (mode) {
+                            NavigationTravelMode.DRIVING -> Icons.Default.DirectionsCar to "开车"
+                            NavigationTravelMode.EBIKE -> Icons.Default.TwoWheeler to "骑车"
+                            NavigationTravelMode.WALKING -> Icons.Default.DirectionsWalk to "步行"
+                            NavigationTravelMode.TRANSIT -> Icons.Default.DirectionsTransit to "公交/地铁"
+                        }
+                        Row(
+                            modifier = Modifier
+                                .weight(if (mode == NavigationTravelMode.TRANSIT) 1.25f else 1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (sel) HTTCrimson else Color(0xFF141824).copy(alpha = 0.88f))
+                                .border(1.dp, if (sel) HTTGold else Color.White.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
+                                .clickable { manager.setTravelMode(mode) }
+                                .padding(vertical = 7.dp, horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text(title, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        }
+                    }
                 }
-                if (KOnConvoyManager.isConnected) {
-                    Box(
-                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFF2E7D32))
-                            .clickable { KOnConvoyManager.sendShout(manager, "出发啦！") }
-                            .padding(horizontal = 7.dp, vertical = 5.dp)
-                    ) { Text("出发!", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
-                    Box(
-                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFFE65100))
-                            .clickable { KOnConvoyManager.sendShout(manager, "稍等我一下！") }
-                            .padding(horizontal = 7.dp, vertical = 5.dp)
-                    ) { Text("等我!", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
-                    Box(
-                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFF4A148C))
-                            .clickable { KOnConvoyManager.showSetupDialog = true }
-                            .padding(horizontal = 7.dp, vertical = 5.dp)
-                    ) { Text("🎙️ 对讲", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
-                }
-                if (travelMode == NavigationTravelMode.TRANSIT) {
+
+                // Row 1.5: Convoy / Transit Nap / Live Portal quick strip (rendered once below travel modes!)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (KOnTransitNapManager.isArmed) Color(0xFF2E7D32) else Color(0xFF141824).copy(alpha = 0.88f))
+                            .background(if (KOnConvoyManager.isConnected) Color(0xFF6B2D9E) else Color(0xFF141824).copy(alpha = 0.88f))
                             .border(1.dp, HTTGold.copy(alpha = 0.8f), RoundedCornerShape(10.dp))
-                            .clickable { KOnTransitNapManager.showConfigDialog = true }
+                            .clickable { KOnConvoyManager.showSetupDialog = true }
                             .padding(horizontal = 8.dp, vertical = 5.dp)
                     ) {
                         Text(
-                            if (KOnTransitNapManager.isArmed) "😴 闹钟已开" else "😴 防坐过站",
-                            color = if (KOnTransitNapManager.isArmed) Color.White else HTTGold,
+                            if (KOnConvoyManager.isConnected) "🚗 #${KOnConvoyManager.roomCode}(${KOnConvoyManager.members.size})" else "🚗 车队",
+                            color = if (KOnConvoyManager.isConnected) Color.White else HTTGold,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Black
                         )
                     }
-                }
-            }
-                    Row(
+                    if (KOnConvoyManager.isConnected) {
+                        Box(
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFF2E7D32))
+                                .clickable { KOnConvoyManager.sendShout(manager, "出发啦！") }
+                                .padding(horizontal = 7.dp, vertical = 5.dp)
+                        ) { Text("出发!", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                        Box(
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFFE65100))
+                                .clickable { KOnConvoyManager.sendShout(manager, "稍等我一下！") }
+                                .padding(horizontal = 7.dp, vertical = 5.dp)
+                        ) { Text("等我!", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                        Box(
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFF4A148C))
+                                .clickable { KOnConvoyManager.showSetupDialog = true }
+                                .padding(horizontal = 7.dp, vertical = 5.dp)
+                        ) { Text("🎙️ 对讲", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                    }
+                    if (travelMode == NavigationTravelMode.TRANSIT) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (KOnTransitNapManager.isArmed) Color(0xFF2E7D32) else Color(0xFF141824).copy(alpha = 0.88f))
+                                .border(1.dp, HTTGold.copy(alpha = 0.8f), RoundedCornerShape(10.dp))
+                                .clickable { KOnTransitNapManager.showConfigDialog = true }
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                if (KOnTransitNapManager.isArmed) "😴 闹钟已开" else "😴 防坐过站",
+                                color = if (KOnTransitNapManager.isArmed) Color.White else HTTGold,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Black
+                            )
+                        }
+                    }
+                    Box(
                         modifier = Modifier
-                            .weight(if (mode == NavigationTravelMode.TRANSIT) 1.25f else 1f)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (sel) HTTCrimson else Color(0xFF141824).copy(alpha = 0.88f))
-                            .border(1.dp, if (sel) HTTGold else Color.White.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
-                            .clickable { manager.setTravelMode(mode) }
-                            .padding(vertical = 7.dp, horizontal = 4.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
+                            .background(Color(0xFF0F4C5C).copy(alpha = 0.92f))
+                            .border(1.dp, HTTGold.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+                            .clickable { onOpenLivePortal() }
+                            .padding(horizontal = 8.dp, vertical = 5.dp)
                     ) {
-                        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(3.dp))
-                        Text(title, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        Text("⚡ 打车/票务", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
-            }
-
             }
 
             // Active Turn-by-Turn Banner at VERY TOP (1:1 iOS Layout — never blocks center map!)
@@ -2133,11 +2267,8 @@ fun EnlargedNavigationHUDView(
                 }
             }
 
-            // Lane Guidance Strip + Traffic Light Countdown Pill (1:1 iOS Parity during active navigation)
+            // Lane Guidance Strip + Traffic Light Countdown Pill + Facility Badge (1:1 iOS Parity during active navigation)
             if (hasNav && !isRoutePreviewing) {
-                val isLeftTurn = stepInstruction.contains("左") && !stepInstruction.contains("右")
-                val isRightTurn = stepInstruction.contains("右") && !stepInstruction.contains("左")
-                val isStraight = !isLeftTurn && !isRightTurn
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -2148,27 +2279,29 @@ fun EnlargedNavigationHUDView(
                             .clip(RoundedCornerShape(10.dp))
                             .background(Color(0xFF141824).copy(alpha = 0.92f))
                             .border(1.dp, HTTGold.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                            .padding(horizontal = 7.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        listOf(
-                            Triple(Icons.Default.TurnLeft, "左转", isLeftTurn),
-                            Triple(Icons.Default.ArrowUpward, "直行", isStraight),
-                            Triple(Icons.Default.TurnRight, "右转", isRightTurn)
-                        ).forEach { (ic, lbl, active) ->
+                        roadLanes.forEach { lane ->
+                            val ic = when (lane.arrowCode) {
+                                "U" -> Icons.Default.UTurnLeft
+                                "L", "SL" -> Icons.Default.TurnLeft
+                                "R", "SR" -> Icons.Default.TurnRight
+                                else -> Icons.Default.ArrowUpward
+                            }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(
                                     ic,
                                     contentDescription = null,
-                                    tint = if (active) Color(0xFF4ADE80) else Color.Gray.copy(alpha = 0.65f),
+                                    tint = if (lane.isRecommended) Color(0xFF4ADE80) else Color.Gray.copy(alpha = 0.65f),
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
-                                    lbl,
-                                    color = if (active) Color.White else Color.Gray,
+                                    lane.label,
+                                    color = if (lane.isRecommended) Color.White else Color.Gray,
                                     fontSize = 8.5.sp,
-                                    fontWeight = if (active) FontWeight.Black else FontWeight.Normal
+                                    fontWeight = if (lane.isRecommended) FontWeight.Black else FontWeight.Normal
                                 )
                             }
                         }
@@ -2204,6 +2337,17 @@ fun EnlargedNavigationHUDView(
                     ) {
                         Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(tlDot))
                         Text(tlLabel, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                if (upcomingFacility.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF1E293B).copy(alpha = 0.92f))
+                            .border(1.dp, HTTGold.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(upcomingFacility, color = HTTGold, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -2443,9 +2587,41 @@ fun EnlargedNavigationHUDView(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            // 计划出发时间 & 车辆设置胶囊（对齐 iOS）
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0xFF1E3A5F))
+                                    .border(1.dp, HTTGold.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                                    .clickable { onOpenDeparturePicker() }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text("🕒 ${manager.formattedDepartureLabel()}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0xFF334155))
+                                    .clickable { onOpenVehicle() }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text("🚗 车辆/限行", color = HTTGold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                            RouteStrategyPreference.values().forEach { strat ->
+                                val active = routeStrategy == strat
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (active) HTTCrimson else Color.White.copy(alpha = 0.08f))
+                                        .border(1.dp, if (active) HTTGold else Color.White.copy(alpha = 0.18f), RoundedCornerShape(8.dp))
+                                        .clickable { manager.setRouteStrategy(strat) }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text(strat.title(lang), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
                             listOf(
                                 DrivingAvoidanceOption.AVOID_CONGESTION to "躲避拥堵",
-                                DrivingAvoidanceOption.AVOID_HIGHWAY to "不走高速",
                                 DrivingAvoidanceOption.AVOID_TOLL to "少收费"
                             ).forEach { (opt, label) ->
                                 val active = drivingAvoids.contains(opt)
@@ -2461,6 +2637,46 @@ fun EnlargedNavigationHUDView(
                                 }
                             }
                         }
+                    }
+
+                    // 骑行双子型切换（对齐 iOS Apple Maps 1:1 单车 / 电动单车胶囊 + 橙色步行提示）
+                    if (travelMode == NavigationTravelMode.EBIKE) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CyclingVehicleType.values().forEach { cType ->
+                                val sel = cyclingVehicleType == cType
+                                val emoji = if (cType == CyclingVehicleType.BICYCLE) "🚲" else "⚡"
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (sel) Color(0xFF0F766E) else Color.White.copy(alpha = 0.1f))
+                                        .border(1.dp, if (sel) HTTGold else Color.White.copy(alpha = 0.18f), RoundedCornerShape(10.dp))
+                                        .clickable { manager.setCyclingVehicleType(cType) }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text("$emoji ${cType.title(lang)} ⌄", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Black)
+                                }
+                            }
+                            Spacer(Modifier.weight(1f))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0xFF1E3A5F))
+                                    .clickable { onOpenDeparturePicker() }
+                                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                            ) {
+                                Text("🕒 ${manager.formattedDepartureLabel()}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Text(
+                            "! 路线在最接近目的地的道路上完结。可能需要步行。",
+                            color = Color(0xFFFB923C),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
 
                     if (travelMode == NavigationTravelMode.TRANSIT) {
@@ -2497,6 +2713,48 @@ fun EnlargedNavigationHUDView(
                                 ) {
                                     Text("骑行 ${bikeM}分", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(HTTCrimson)
+                                    .border(1.dp, HTTGold, RoundedCornerShape(6.dp))
+                                    .clickable { onOpenTransitPlan() }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text("📋 完整换乘详情", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(0xFF1E3A5F))
+                                    .clickable { onOpenDeparturePicker() }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text("🕒 ${manager.formattedDepartureLabel()}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                            if (isIntercityRoute) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0xFF1D4ED8))
+                                        .clickable { onOpenTrains() }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) { Text("🚄 高铁", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0xFF0284C7))
+                                        .clickable { onOpenFlights() }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) { Text("✈️ 航班", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
                             }
                         }
 

@@ -266,6 +266,123 @@ enum class DrivingAvoidanceOption(val label: String) {
     AVOID_FERRY("不走轮渡")
 }
 
+// 对齐 iOS CyclingVehicleType（单车 / 电动单车）
+enum class CyclingVehicleType(val code: String, val speedKmh: Double) {
+    BICYCLE("bicycle", 14.5),
+    ELECTRIC_SCOOTER("electricScooter", 24.0);
+
+    fun title(lang: AppLanguage): String = when (this) {
+        BICYCLE -> when (lang) {
+            AppLanguage.ZH_HANS -> "单车"
+            AppLanguage.ZH_HANT -> "單車"
+            AppLanguage.EN -> "Bicycle"
+        }
+        ELECTRIC_SCOOTER -> when (lang) {
+            AppLanguage.ZH_HANS -> "电动单车"
+            AppLanguage.ZH_HANT -> "電動單車"
+            AppLanguage.EN -> "E-Bike"
+        }
+    }
+
+    companion object {
+        fun fromCode(code: String?): CyclingVehicleType =
+            values().firstOrNull { it.code == code } ?: BICYCLE
+    }
+}
+
+// 对齐 iOS RouteStrategyPreference（高德推荐 / 不走高速 / 高速优先 / 距离最短）
+enum class RouteStrategyPreference(val code: String) {
+    RECOMMENDED("recommended"),
+    AVOID_HIGHWAY("avoidHighway"),
+    HIGHWAY_FIRST("highwayFirst"),
+    SHORTEST("shortest");
+
+    fun title(lang: AppLanguage): String = when (this) {
+        RECOMMENDED -> when (lang) {
+            AppLanguage.ZH_HANS -> "智能推荐"
+            AppLanguage.ZH_HANT -> "智能推薦"
+            AppLanguage.EN -> "Recommended"
+        }
+        AVOID_HIGHWAY -> when (lang) {
+            AppLanguage.ZH_HANS -> "不走高速"
+            AppLanguage.ZH_HANT -> "不走高速"
+            AppLanguage.EN -> "No Highway"
+        }
+        HIGHWAY_FIRST -> when (lang) {
+            AppLanguage.ZH_HANS -> "高速优先"
+            AppLanguage.ZH_HANT -> "高速優先"
+            AppLanguage.EN -> "Highway First"
+        }
+        SHORTEST -> when (lang) {
+            AppLanguage.ZH_HANS -> "距离最短"
+            AppLanguage.ZH_HANT -> "距離最短"
+            AppLanguage.EN -> "Shortest"
+        }
+    }
+
+    companion object {
+        fun fromCode(code: String?): RouteStrategyPreference =
+            values().firstOrNull { it.code == code } ?: RECOMMENDED
+    }
+}
+
+// 对齐 iOS TransitSortStrategy & TransitVehicleMode
+enum class TransitSortStrategy {
+    RECOMMENDED, FEWEST_TRANSFERS, LEAST_WALKING, SHORTEST_TIME;
+
+    fun title(lang: AppLanguage): String = when (this) {
+        RECOMMENDED -> if (lang == AppLanguage.EN) "Recommended" else if (lang == AppLanguage.ZH_HANT) "推薦方案" else "推荐方案"
+        FEWEST_TRANSFERS -> if (lang == AppLanguage.EN) "Fewest Transfers" else if (lang == AppLanguage.ZH_HANT) "少換乘" else "少换乘"
+        LEAST_WALKING -> if (lang == AppLanguage.EN) "Less Walking" else if (lang == AppLanguage.ZH_HANT) "少步行" else "少步行"
+        SHORTEST_TIME -> if (lang == AppLanguage.EN) "Fastest" else if (lang == AppLanguage.ZH_HANT) "時間短" else "时间短"
+    }
+}
+
+enum class TransitVehicleMode {
+    ALL, SUBWAY_ONLY, BUS_ONLY, SUBWAY_AND_BUS;
+
+    fun title(lang: AppLanguage): String = when (this) {
+        ALL -> if (lang == AppLanguage.EN) "All" else "全部"
+        SUBWAY_ONLY -> if (lang == AppLanguage.EN) "Subway" else if (lang == AppLanguage.ZH_HANT) "僅地鐵" else "仅地铁"
+        BUS_ONLY -> if (lang == AppLanguage.EN) "Bus" else if (lang == AppLanguage.ZH_HANT) "僅公車" else "仅公交"
+        SUBWAY_AND_BUS -> if (lang == AppLanguage.EN) "Subway+Bus" else if (lang == AppLanguage.ZH_HANT) "地鐵+公車" else "地铁+公交"
+    }
+}
+
+enum class TransitStepKind { WALK, BIKE, SUBWAY, BUS, INTERCITY }
+
+data class TransitStepItem(
+    val kind: TransitStepKind,
+    val title: String,
+    val detail: String,
+    val lineBadge: String = "",
+    val lineColorHex: Long = 0xFF1976D2,
+    val durationMinutes: Int = 5,
+    val stopCount: Int = 0,
+    val stops: List<String> = emptyList(),
+    val exitHint: String = ""
+)
+
+data class TransitPlanOption(
+    val id: String,
+    val title: String,
+    val badge: String,
+    val totalMinutes: Int,
+    val walkMinutes: Int,
+    val transferCount: Int,
+    val fareYuan: Int,
+    val lineBadges: List<Pair<String, Long>>,
+    val steps: List<TransitStepItem>,
+    val vehicleMode: TransitVehicleMode = TransitVehicleMode.ALL
+)
+
+// 对齐 iOS RoadLaneItem（多车道方向引导）
+data class RoadLaneItem(
+    val label: String,
+    val isRecommended: Boolean,
+    val arrowCode: String // "L", "S", "R", "SL", "SR", "U"
+)
+
 data class PlaceSearchItem(
     val name: String,
     val address: String,
@@ -522,6 +639,51 @@ class AudioPlayerManager(
 
     private val _transitFirstLegUseBike = MutableStateFlow(false)
     val transitFirstLegUseBike: StateFlow<Boolean> = _transitFirstLegUseBike
+
+    // 对齐 iOS：骑行双子型、路线策略、计划出发时间、公交详细方案与多车道引导
+    private val _cyclingVehicleType = MutableStateFlow(
+        CyclingVehicleType.fromCode(cockpitPrefs.getString("kon_cycling_vehicle_type", CyclingVehicleType.BICYCLE.code))
+    )
+    val cyclingVehicleType: StateFlow<CyclingVehicleType> = _cyclingVehicleType
+
+    private val _routeStrategy = MutableStateFlow(
+        RouteStrategyPreference.fromCode(cockpitPrefs.getString("kon_route_strategy", RouteStrategyPreference.RECOMMENDED.code))
+    )
+    val routeStrategy: StateFlow<RouteStrategyPreference> = _routeStrategy
+
+    private val _transitSortStrategy = MutableStateFlow(TransitSortStrategy.RECOMMENDED)
+    val transitSortStrategy: StateFlow<TransitSortStrategy> = _transitSortStrategy
+
+    private val _transitVehicleMode = MutableStateFlow(TransitVehicleMode.ALL)
+    val transitVehicleMode: StateFlow<TransitVehicleMode> = _transitVehicleMode
+
+    private val _transitPlanOptions = MutableStateFlow<List<TransitPlanOption>>(emptyList())
+    val transitPlanOptions: StateFlow<List<TransitPlanOption>> = _transitPlanOptions
+
+    private val _selectedTransitPlanIndex = MutableStateFlow(0)
+    val selectedTransitPlanIndex: StateFlow<Int> = _selectedTransitPlanIndex
+
+    private val _isCustomDepartureTime = MutableStateFlow(false)
+    val isCustomDepartureTime: StateFlow<Boolean> = _isCustomDepartureTime
+
+    private val _routeDepartureEpochMs = MutableStateFlow(System.currentTimeMillis())
+    val routeDepartureEpochMs: StateFlow<Long> = _routeDepartureEpochMs
+
+    private val _currentRoadLanes = MutableStateFlow(
+        listOf(
+            RoadLaneItem("左转", false, "L"),
+            RoadLaneItem("直行", true, "S"),
+            RoadLaneItem("直行", true, "S"),
+            RoadLaneItem("直右", false, "SR")
+        )
+    )
+    val currentRoadLanes: StateFlow<List<RoadLaneItem>> = _currentRoadLanes
+
+    private val _upcomingRoadFacility = MutableStateFlow("")
+    val upcomingRoadFacility: StateFlow<String> = _upcomingRoadFacility
+
+    private val _isIntercityRoute = MutableStateFlow(false)
+    val isIntercityRoute: StateFlow<Boolean> = _isIntercityRoute
 
     private val _selectedRouteIndex = MutableStateFlow(0)
     val selectedRouteIndex: StateFlow<Int> = _selectedRouteIndex
@@ -1185,8 +1347,28 @@ class AudioPlayerManager(
             )
             mainHandler.post {
                 isRecalculatingRoute = false
-                _candidateRoutes.value = routes
+                val adjustedRoutes = if (mode == NavigationTravelMode.EBIKE) {
+                    applyCyclingVehicleSpeed(routes, _cyclingVehicleType.value)
+                } else {
+                    routes
+                }
+                _candidateRoutes.value = adjustedRoutes
                 selectRoute(0)
+                val firstDistKm = (adjustedRoutes.firstOrNull()?.totalDistanceMeters ?: 0.0) / 1000.0
+                _isIntercityRoute.value = firstDistKm >= 60.0
+                if (mode == NavigationTravelMode.TRANSIT) {
+                    _transitPlanOptions.value = MapAndRouteEngine.buildTransitPlanOptions(
+                        startWgs = start,
+                        destWgs = destCoord,
+                        destName = destName,
+                        firstLegUseBike = _transitFirstLegUseBike.value,
+                        sortStrategy = _transitSortStrategy.value,
+                        vehicleMode = _transitVehicleMode.value
+                    )
+                    _selectedTransitPlanIndex.value = 0
+                } else {
+                    _transitPlanOptions.value = emptyList()
+                }
                 if (!isReroute) {
                     _isRoutePreviewing.value = true
                 } else {
@@ -1225,8 +1407,146 @@ class AudioPlayerManager(
         }.start()
         currentRouteStepIdx = if (r.steps.size > 1 && (r.steps[0].instruction.contains("出发"))) 1 else 0
         val activeStep = r.steps.getOrNull(currentRouteStepIdx) ?: r.steps.firstOrNull()
-        _currentStepInstruction.value = activeStep?.instruction ?: "沿规划路线前往 ${_destinationName.value}"
+        val instr = activeStep?.instruction ?: "沿规划路线前往 ${_destinationName.value}"
+        _currentStepInstruction.value = instr
         _distanceToNextStepMeters.value = activeStep?.distanceMeters?.toInt() ?: r.totalDistanceMeters.toInt()
+        updateRoadLanesAndFacility(instr, r.totalDistanceMeters / 1000.0)
+    }
+
+    private fun applyCyclingVehicleSpeed(routes: List<ComputedRoute>, type: CyclingVehicleType): List<ComputedRoute> {
+        val mps = (type.speedKmh * 1000.0) / 3600.0
+        val label = type.title(_language.value)
+        return routes.mapIndexed { idx, r ->
+            val secs = (r.totalDistanceMeters / mps).coerceAtLeast(60.0)
+            val badge = when (idx) {
+                0 -> "建议路线 · $label"
+                1 -> "最快 · $label"
+                else -> "最简单 · $label"
+            }
+            r.copy(name = badge, durationSeconds = secs)
+        }
+    }
+
+    private fun updateRoadLanesAndFacility(instruction: String, totalKm: Double) {
+        val isUturn = instruction.contains("调头") || instruction.contains("掉头")
+        val isLeft = instruction.contains("左") && !instruction.contains("右")
+        val isRight = instruction.contains("右") && !instruction.contains("左")
+        _currentRoadLanes.value = when {
+            isUturn -> listOf(
+                RoadLaneItem("掉头/左", true, "U"),
+                RoadLaneItem("直行", false, "S"),
+                RoadLaneItem("直行", false, "S"),
+                RoadLaneItem("右转", false, "R")
+            )
+            isLeft -> listOf(
+                RoadLaneItem("左转", true, "L"),
+                RoadLaneItem("左直", true, "SL"),
+                RoadLaneItem("直行", false, "S"),
+                RoadLaneItem("右转", false, "R")
+            )
+            isRight -> listOf(
+                RoadLaneItem("左转", false, "L"),
+                RoadLaneItem("直行", false, "S"),
+                RoadLaneItem("直右", true, "SR"),
+                RoadLaneItem("右转", true, "R")
+            )
+            else -> listOf(
+                RoadLaneItem("左转", false, "L"),
+                RoadLaneItem("直行", true, "S"),
+                RoadLaneItem("直行", true, "S"),
+                RoadLaneItem("直右", false, "SR")
+            )
+        }
+        _upcomingRoadFacility.value = when {
+            _travelMode.value != NavigationTravelMode.DRIVING -> ""
+            totalKm >= 35.0 -> "⛽ 前方高速服务区 · 收费站提醒已开启"
+            totalKm >= 12.0 -> "🛣️ 快速路/主辅路车道监控中"
+            else -> ""
+        }
+    }
+
+    fun setCyclingVehicleType(type: CyclingVehicleType) {
+        _cyclingVehicleType.value = type
+        cockpitPrefs.edit().putString("kon_cycling_vehicle_type", type.code).apply()
+        if (_travelMode.value == NavigationTravelMode.EBIKE && _candidateRoutes.value.isNotEmpty()) {
+            val updated = applyCyclingVehicleSpeed(_candidateRoutes.value, type)
+            _candidateRoutes.value = updated
+            val cur = updated.getOrNull(_selectedRouteIndex.value) ?: updated.first()
+            _remainingRouteMinutes.value = (cur.durationSeconds / 60.0).toInt().coerceAtLeast(1)
+        }
+    }
+
+    fun setRouteStrategy(strategy: RouteStrategyPreference) {
+        _routeStrategy.value = strategy
+        cockpitPrefs.edit().putString("kon_route_strategy", strategy.code).apply()
+        val avoids = _drivingAvoidOptions.value.toMutableSet()
+        when (strategy) {
+            RouteStrategyPreference.AVOID_HIGHWAY -> avoids.add(DrivingAvoidanceOption.AVOID_HIGHWAY)
+            RouteStrategyPreference.HIGHWAY_FIRST -> avoids.remove(DrivingAvoidanceOption.AVOID_HIGHWAY)
+            else -> {}
+        }
+        _drivingAvoidOptions.value = avoids
+        val dest = _destinationCoord.value
+        if (dest != null && _hasActiveNavigation.value && _travelMode.value == NavigationTravelMode.DRIVING) {
+            startRouteToPlace(_destinationName.value, dest)
+        }
+    }
+
+    fun setTransitSortStrategy(strategy: TransitSortStrategy) {
+        _transitSortStrategy.value = strategy
+        refreshTransitPlanOptions()
+    }
+
+    fun setTransitVehicleMode(mode: TransitVehicleMode) {
+        _transitVehicleMode.value = mode
+        refreshTransitPlanOptions()
+    }
+
+    fun selectTransitPlan(index: Int) {
+        val list = _transitPlanOptions.value
+        if (index in list.indices) {
+            _selectedTransitPlanIndex.value = index
+            _remainingRouteMinutes.value = list[index].totalMinutes.coerceAtLeast(1)
+        }
+    }
+
+    private fun refreshTransitPlanOptions() {
+        val dest = _destinationCoord.value ?: return
+        _transitPlanOptions.value = MapAndRouteEngine.buildTransitPlanOptions(
+            startWgs = _userCoordinate.value,
+            destWgs = dest,
+            destName = _destinationName.value.ifBlank { "目的地" },
+            firstLegUseBike = _transitFirstLegUseBike.value,
+            sortStrategy = _transitSortStrategy.value,
+            vehicleMode = _transitVehicleMode.value
+        )
+        _selectedTransitPlanIndex.value = 0
+    }
+
+    fun applyDepartureTimeSelection(customEpochMs: Long?) {
+        if (customEpochMs == null) {
+            _isCustomDepartureTime.value = false
+            _routeDepartureEpochMs.value = System.currentTimeMillis()
+        } else {
+            _isCustomDepartureTime.value = true
+            _routeDepartureEpochMs.value = customEpochMs
+        }
+    }
+
+    fun formattedDepartureLabel(): String {
+        if (!_isCustomDepartureTime.value) {
+            return when (_language.value) {
+                AppLanguage.ZH_HANS -> "现在出发"
+                AppLanguage.ZH_HANT -> "現在出發"
+                AppLanguage.EN -> "Depart Now"
+            }
+        }
+        val fmt = java.text.SimpleDateFormat("MM/dd HH:mm", java.util.Locale.getDefault())
+        return fmt.format(java.util.Date(_routeDepartureEpochMs.value))
+    }
+
+    fun playRandomCharacterGreeting() {
+        triggerDepartureGreeting()
     }
 
     fun calibrateTrafficLight() {

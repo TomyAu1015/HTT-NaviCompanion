@@ -2,7 +2,9 @@ package com.tomy.httnavicompanion.audio
 
 import android.content.Context
 import android.media.MediaPlayer
+import android.net.Uri
 import com.tomy.httnavicompanion.data.AudioFocusCoordinator
+import com.tomy.httnavicompanion.data.KOnDiagnostics
 import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.ZipInputStream
@@ -107,9 +109,74 @@ object KOnVoiceStitcher {
         }
     }
 
+    /**
+     * 对齐 iOS KOnVoiceStitcher.importCustomVoicePack & SPEC_PART2_CLIENTS.md VoicePack_v2：
+     * 导入用户本地 ZIP 语音包，自动校验 manifest.json（如存在）并安全解压音频词条到 ClonedVoices。
+     */
+    fun importCustomVoicePack(context: Context, uri: Uri): Pair<Int, String> {
+        synchronized(extractLock) {
+            val destDir = File(context.filesDir, "ClonedVoices").apply { mkdirs() }
+            val canonicalRoot = destDir.canonicalPath
+            var count = 0
+            var manifestInfo = ""
+            return try {
+                context.contentResolver.openInputStream(uri)?.use { rawIn ->
+                    ZipInputStream(rawIn).use { zis ->
+                        val buf = ByteArray(16384)
+                        while (true) {
+                            val entry = zis.nextEntry ?: break
+                            val name = entry.name.replace("\\", "/")
+                            val lower = name.lowercase()
+                            if (!entry.isDirectory && !name.contains("__MACOSX") && !name.contains("..")) {
+                                if (lower.endsWith("manifest.json")) {
+                                    val bytes = zis.readBytes()
+                                    val json = org.json.JSONObject(String(bytes, Charsets.UTF_8))
+                                    val charId = json.optString("char_id", json.optString("character", ""))
+                                    val lang = json.optString("lang", json.optString("language", ""))
+                                    val ver = json.optString("version", "")
+                                    manifestInfo = listOf(charId, lang, ver).filter { it.isNotBlank() }.joinToString(" · ")
+                                } else if (lower.endsWith(".mp3") || lower.endsWith(".wav") || lower.endsWith(".ogg") || lower.endsWith(".m4a")) {
+                                    val parts = name.split("/").filter { it.isNotBlank() }
+                                    val rel = if (parts.size >= 3) parts.takeLast(3).joinToString("/") else parts.joinToString("/")
+                                    val outFile = File(destDir, rel)
+                                    if (outFile.canonicalPath.startsWith(canonicalRoot)) {
+                                        outFile.parentFile?.mkdirs()
+                                        FileOutputStream(outFile).use { fos ->
+                                            while (true) {
+                                                val n = zis.read(buf)
+                                                if (n <= 0) break
+                                                fos.write(buf, 0, n)
+                                            }
+                                        }
+                                        count++
+                                    }
+                                }
+                            }
+                            zis.closeEntry()
+                        }
+                    }
+                }
+                if (count > 0) {
+                    File(destDir, ".pack_version").writeText("custom_${System.currentTimeMillis()}")
+                    KOnDiagnostics.log("VoicePack", "Imported $count custom voice clips ($manifestInfo)")
+                    val detail = if (manifestInfo.isNotBlank()) "（$manifestInfo）" else ""
+                    count to "✅ 成功导入 $count 条离线语音$detail"
+                } else {
+                    0 to "⚠️ 压缩包中未检测到可用的语音音频（.mp3 / .wav / .ogg / .m4a）"
+                }
+            } catch (e: Exception) {
+                KOnDiagnostics.log("VoicePack", "Import failed: ${e.message}")
+                0 to "⚠️ 导入语音包失败：${e.message ?: "文件无法读取"}"
+            }
+        }
+    }
+
     private fun resolveAtomFile(context: Context, lang: String, charId: String, key: String): File? {
-        val f = File(context.filesDir, "ClonedVoices/$lang/$charId/$key.mp3")
-        return if (f.exists() && f.length() > 1000) f else null
+        for (ext in listOf("mp3", "wav", "m4a", "ogg")) {
+            val f = File(context.filesDir, "ClonedVoices/$lang/$charId/$key.$ext")
+            if (f.exists() && f.length() > 1000) return f
+        }
+        return null
     }
 
     fun hasClonedVoicePack(context: Context, lang: String, charId: String): Boolean {

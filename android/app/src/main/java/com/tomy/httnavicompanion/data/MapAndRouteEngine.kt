@@ -5,6 +5,11 @@ import android.location.Geocoder
 import android.util.Log
 import com.tomy.httnavicompanion.audio.NavigationTravelMode
 import com.tomy.httnavicompanion.audio.PlaceSearchItem
+import com.tomy.httnavicompanion.audio.TransitPlanOption
+import com.tomy.httnavicompanion.audio.TransitSortStrategy
+import com.tomy.httnavicompanion.audio.TransitStepItem
+import com.tomy.httnavicompanion.audio.TransitStepKind
+import com.tomy.httnavicompanion.audio.TransitVehicleMode
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -1181,5 +1186,234 @@ object MapAndRouteEngine {
             } catch (_: Exception) {}
         }
         return null
+    }
+
+    // 对齐 iOS AudioPlayerManager.szStationsDatabase（大湾区/深圳地铁高精度站点与换乘拓扑）
+    data class StationCoord(val name: String, val exit: String, val lat: Double, val lon: Double, val line: String)
+
+    val szStationsDatabase: List<StationCoord> = listOf(
+        // 1号线 (罗宝线)
+        StationCoord("罗湖", "A2口", 22.531, 114.116, "1号线"),
+        StationCoord("国贸", "E口", 22.539, 114.118, "1号线"),
+        StationCoord("老街", "G口", 22.545, 114.118, "1号线/3号线"),
+        StationCoord("大剧院", "B口", 22.544, 114.108, "1号线/2号线"),
+        StationCoord("科学馆", "B口", 22.542, 114.096, "1号线/6号线"),
+        StationCoord("华强路", "A口", 22.541, 114.086, "1号线"),
+        StationCoord("岗厦", "A口", 22.538, 114.068, "1号线"),
+        StationCoord("会展中心", "A1口", 22.535, 114.059, "1号线/4号线"),
+        StationCoord("购物公园", "B口", 22.534, 114.052, "1号线/3号线"),
+        StationCoord("香蜜湖", "B口", 22.538, 114.037, "1号线"),
+        StationCoord("车公庙", "J1口", 22.535, 114.025, "1号线/11号线"),
+        StationCoord("竹子林", "B1口", 22.534, 114.009, "1号线"),
+        StationCoord("世界之窗", "C1口", 22.536, 113.974, "1号线/2号线"),
+        StationCoord("高新园", "B口", 22.541, 113.955, "1号线"),
+        StationCoord("深大", "A3口", 22.537, 113.944, "1号线"),
+        StationCoord("前海湾", "B口", 22.535, 113.903, "1号线/5号线/11号线"),
+        StationCoord("宝安中心", "B口", 22.553, 113.882, "1号线/5号线"),
+        StationCoord("机场东", "C口", 22.651, 113.824, "1号线/12号线"),
+        // 3号线 (龙岗线)
+        StationCoord("双龙", "A口", 22.726, 114.281, "3号线"),
+        StationCoord("龙城广场", "D口", 22.716, 114.252, "3号线"),
+        StationCoord("大运", "C口", 22.688, 114.228, "3号线/14号线"),
+        StationCoord("荷坳", "A口", 22.669, 114.218, "3号线"),
+        StationCoord("永湖", "A2口", 22.658, 114.212, "3号线"),
+        StationCoord("横岗", "C口", 22.651, 114.208, "3号线"),
+        StationCoord("塘坑", "B口", 22.636, 114.195, "3号线"),
+        StationCoord("六约", "C口", 22.624, 114.180, "3号线"),
+        StationCoord("丹竹头", "A口", 22.611, 114.156, "3号线"),
+        StationCoord("大芬", "A1口", 22.607, 114.143, "3号线"),
+        StationCoord("木棉湾", "B1口", 22.604, 114.131, "3号线"),
+        StationCoord("布吉", "东广场口", 22.602, 114.120, "3号线/14号线/5号线"),
+        StationCoord("草埔", "D3口", 22.585, 114.116, "3号线"),
+        StationCoord("水贝", "B口", 22.573, 114.124, "3号线"),
+        StationCoord("田贝", "C口", 22.564, 114.128, "3号线"),
+        StationCoord("翠竹", "B2口", 22.555, 114.128, "3号线"),
+        StationCoord("华强北", "A口", 22.547, 114.086, "3号线"),
+        StationCoord("少年宫", "D口", 22.549, 114.060, "3号线/4号线"),
+        StationCoord("福田", "31口", 22.538, 114.055, "3号线/11号线"),
+        StationCoord("石厦", "A口", 22.529, 114.053, "3号线/7号线"),
+        StationCoord("益田", "B口", 22.518, 114.051, "3号线"),
+        StationCoord("福保", "B口", 22.508, 114.050, "3号线"),
+        // 4/11/14号线
+        StationCoord("福田口岸", "A口", 22.516, 114.064, "4号线/10号线"),
+        StationCoord("市民中心", "B口", 22.543, 114.060, "4号线/2号线"),
+        StationCoord("深圳北站", "A口", 22.609, 114.029, "4号线/5号线"),
+        StationCoord("罗湖北", "B口", 22.569, 114.108, "14号线"),
+        StationCoord("黄木岗", "C口", 22.556, 114.088, "14号线"),
+        StationCoord("岗厦北", "16口", 22.541, 114.067, "14号线/11号线"),
+        StationCoord("红树湾南", "A口", 22.529, 113.974, "11号线"),
+        StationCoord("后海", "E口", 22.518, 113.938, "11号线")
+    )
+
+    private fun metroLineColor(line: String): Long = when {
+        line.contains("1号线") -> 0xFF00A650
+        line.contains("2号线") -> 0xFFD97706
+        line.contains("3号线") -> 0xFF0284C7
+        line.contains("4号线") -> 0xFFDC2626
+        line.contains("5号线") -> 0xFF9333EA
+        line.contains("6号线") -> 0xFF0D9488
+        line.contains("7号线") -> 0xFF1D4ED8
+        line.contains("10号线") -> 0xFFEC4899
+        line.contains("11号线") -> 0xFF6B21A8
+        line.contains("14号线") -> 0xFFEAB308
+        else -> 0xFF2563EB
+    }
+
+    private fun findNearestSzStation(coord: LatLng): Pair<StationCoord, Double>? {
+        val best = szStationsDatabase.minByOrNull { CoordinateConverter.distanceMeters(coord, LatLng(it.lat, it.lon)) } ?: return null
+        val d = CoordinateConverter.distanceMeters(coord, LatLng(best.lat, best.lon))
+        return if (d <= 25_000.0) best to d else null
+    }
+
+    /**
+     * 对齐 iOS InAppTransitPlanSheetView：生成含深圳/大湾区地铁拓扑 + 公交 + 换乘详情的多方案列表
+     */
+    fun buildTransitPlanOptions(
+        startWgs: LatLng,
+        destWgs: LatLng,
+        destName: String,
+        firstLegUseBike: Boolean,
+        sortStrategy: TransitSortStrategy,
+        vehicleMode: TransitVehicleMode
+    ): List<TransitPlanOption> {
+        val straightMeters = CoordinateConverter.distanceMeters(startWgs, destWgs).coerceAtLeast(400.0)
+        val straightKm = straightMeters / 1000.0
+        val startStPair = findNearestSzStation(startWgs)
+        val destStPair = findNearestSzStation(destWgs)
+        val plans = mutableListOf<TransitPlanOption>()
+
+        val firstLegKind = if (firstLegUseBike) TransitStepKind.BIKE else TransitStepKind.WALK
+        val firstLegLabel = if (firstLegUseBike) "骑行接驳" else "步行前往"
+
+        if (startStPair != null && destStPair != null && startStPair.first.name != destStPair.first.name) {
+            val sSt = startStPair.first
+            val eSt = destStPair.first
+            val walk1M = startStPair.second.toInt().coerceAtLeast(120)
+            val walk2M = destStPair.second.toInt().coerceAtLeast(120)
+            val leg1Min = (walk1M / (if (firstLegUseBike) 240.0 else 75.0)).toInt().coerceAtLeast(2)
+            val leg2Min = (walk2M / 75.0).toInt().coerceAtLeast(2)
+            val sLines = sSt.line.split("/")
+            val eLines = eSt.line.split("/")
+            val commonLine = sLines.firstOrNull { eLines.contains(it) }
+            val rideKm = CoordinateConverter.distanceMeters(LatLng(sSt.lat, sSt.lon), LatLng(eSt.lat, eSt.lon)) / 1000.0
+            val stopsEst = (rideKm / 1.35).toInt().coerceIn(2, 22)
+            val subwayMin = (stopsEst * 2.4).toInt().coerceAtLeast(6)
+            val fare = when {
+                rideKm <= 4.0 -> 2
+                rideKm <= 12.0 -> 4
+                rideKm <= 24.0 -> 6
+                else -> 8
+            }
+
+            if (commonLine != null) {
+                val color = metroLineColor(commonLine)
+                plans.add(
+                    TransitPlanOption(
+                        id = "metro_direct",
+                        title = "地铁直达 · $commonLine",
+                        badge = "推荐 · 免换乘",
+                        totalMinutes = leg1Min + subwayMin + leg2Min,
+                        walkMinutes = (if (firstLegUseBike) 0 else leg1Min) + leg2Min,
+                        transferCount = 0,
+                        fareYuan = fare,
+                        lineBadges = listOf(commonLine to color),
+                        steps = listOf(
+                            TransitStepItem(firstLegKind, "$firstLegLabel ${sSt.name}站（${sSt.exit}）", "约 ${walk1M} 米 · ${leg1Min} 分钟", durationMinutes = leg1Min, exitHint = sSt.exit),
+                            TransitStepItem(TransitStepKind.SUBWAY, "乘坐地铁 $commonLine（${sSt.name} → ${eSt.name}）", "约 $stopsEst 站 · ${eSt.exit} 出站", lineBadge = commonLine, lineColorHex = color, durationMinutes = subwayMin, stopCount = stopsEst, stops = listOf(sSt.name, "沿途约 $stopsEst 站", eSt.name), exitHint = eSt.exit),
+                            TransitStepItem(TransitStepKind.WALK, "步行至 $destName", "约 ${walk2M} 米 · ${leg2Min} 分钟", durationMinutes = leg2Min)
+                        ),
+                        vehicleMode = TransitVehicleMode.SUBWAY_ONLY
+                    )
+                )
+            } else {
+                val lineA = sLines.first()
+                val lineB = eLines.first()
+                val hub = when {
+                    lineA.contains("3号线") || lineB.contains("3号线") -> "老街"
+                    lineA.contains("14号线") || lineB.contains("14号线") -> "岗厦北"
+                    else -> "会展中心"
+                }
+                val half1 = (stopsEst / 2).coerceAtLeast(2)
+                val half2 = (stopsEst - half1).coerceAtLeast(2)
+                plans.add(
+                    TransitPlanOption(
+                        id = "metro_transfer",
+                        title = "$lineA → $lineB",
+                        badge = "推荐 · 地铁快线",
+                        totalMinutes = leg1Min + subwayMin + 5 + leg2Min,
+                        walkMinutes = (if (firstLegUseBike) 0 else leg1Min) + 5 + leg2Min,
+                        transferCount = 1,
+                        fareYuan = fare,
+                        lineBadges = listOf(lineA to metroLineColor(lineA), lineB to metroLineColor(lineB)),
+                        steps = listOf(
+                            TransitStepItem(firstLegKind, "$firstLegLabel ${sSt.name}站（${sSt.exit}）", "约 ${walk1M} 米 · ${leg1Min} 分钟", durationMinutes = leg1Min, exitHint = sSt.exit),
+                            TransitStepItem(TransitStepKind.SUBWAY, "乘坐 $lineA（${sSt.name} → $hub）", "约 $half1 站 · 站内换乘 $lineB", lineBadge = lineA, lineColorHex = metroLineColor(lineA), durationMinutes = (half1 * 2.3).toInt().coerceAtLeast(4), stopCount = half1, stops = listOf(sSt.name, hub)),
+                            TransitStepItem(TransitStepKind.WALK, "站内换乘通道（$hub 站）", "步行约 220 米 · 5 分钟", durationMinutes = 5),
+                            TransitStepItem(TransitStepKind.SUBWAY, "换乘 $lineB（$hub → ${eSt.name}）", "约 $half2 站 · ${eSt.exit} 出站", lineBadge = lineB, lineColorHex = metroLineColor(lineB), durationMinutes = (half2 * 2.3).toInt().coerceAtLeast(4), stopCount = half2, stops = listOf(hub, eSt.name), exitHint = eSt.exit),
+                            TransitStepItem(TransitStepKind.WALK, "步行至 $destName", "约 ${walk2M} 米 · ${leg2Min} 分钟", durationMinutes = leg2Min)
+                        ),
+                        vehicleMode = TransitVehicleMode.SUBWAY_ONLY
+                    )
+                )
+            }
+        }
+
+        // 方案 2: 常规公交/巴士直达或接驳
+        val busStops = (straightKm / 0.85).toInt().coerceIn(2, 26)
+        val busMin = (straightKm / 18.0 * 60.0).toInt().coerceAtLeast(10)
+        plans.add(
+            TransitPlanOption(
+                id = "bus_direct",
+                title = "城市公交快线 · 少步行",
+                badge = "少步行 · ¥2",
+                totalMinutes = busMin + 8,
+                walkMinutes = 6,
+                transferCount = if (straightKm > 15.0) 1 else 0,
+                fareYuan = if (straightKm > 15.0) 3 else 2,
+                lineBadges = listOf("快线巴士" to 0xFF15803D),
+                steps = listOf(
+                    TransitStepItem(firstLegKind, "$firstLegLabel 附近公交站", "约 260 米 · 3 分钟", durationMinutes = 3),
+                    TransitStepItem(TransitStepKind.BUS, "乘坐城市快线巴士前往 $destName 方向", "约 $busStops 站 · 实时防坐过站提醒可用", lineBadge = "快线巴士", lineColorHex = 0xFF15803D, durationMinutes = busMin, stopCount = busStops),
+                    TransitStepItem(TransitStepKind.WALK, "下车步行至 $destName", "约 240 米 · 3 分钟", durationMinutes = 3)
+                ),
+                vehicleMode = TransitVehicleMode.BUS_ONLY
+            )
+        )
+
+        // 方案 3: 地铁 + 公交组合方案
+        val comboMin = (straightKm / 26.0 * 60.0).toInt().coerceAtLeast(14) + 10
+        plans.add(
+            TransitPlanOption(
+                id = "metro_bus_combo",
+                title = "地铁 + 接驳微巴",
+                badge = "均衡方案",
+                totalMinutes = comboMin,
+                walkMinutes = 5,
+                transferCount = 1,
+                fareYuan = if (straightKm > 12.0) 6 else 4,
+                lineBadges = listOf("地铁主线" to 0xFF0284C7, "微巴接驳" to 0xFF0D9488),
+                steps = listOf(
+                    TransitStepItem(firstLegKind, "$firstLegLabel 轨道站点", "约 300 米 · 4 分钟", durationMinutes = 4),
+                    TransitStepItem(TransitStepKind.SUBWAY, "乘坐轨道交通主线", "快速跨越拥堵路段 · 约 ${(comboMin * 0.6).toInt().coerceAtLeast(6)} 分钟", lineBadge = "地铁主线", lineColorHex = 0xFF0284C7, durationMinutes = (comboMin * 0.6).toInt().coerceAtLeast(6), stopCount = (straightKm / 1.5).toInt().coerceIn(2, 16)),
+                    TransitStepItem(TransitStepKind.BUS, "换乘社区微巴直达 $destName 门口", "约 3 站 · 门到门少步行", lineBadge = "微巴接驳", lineColorHex = 0xFF0D9488, durationMinutes = 8, stopCount = 3),
+                    TransitStepItem(TransitStepKind.WALK, "步行至 $destName", "约 120 米 · 2 分钟", durationMinutes = 2)
+                ),
+                vehicleMode = TransitVehicleMode.SUBWAY_AND_BUS
+            )
+        )
+
+        val filtered = when (vehicleMode) {
+            TransitVehicleMode.ALL -> plans
+            TransitVehicleMode.SUBWAY_ONLY -> plans.filter { it.vehicleMode == TransitVehicleMode.SUBWAY_ONLY }.ifEmpty { plans }
+            TransitVehicleMode.BUS_ONLY -> plans.filter { it.vehicleMode == TransitVehicleMode.BUS_ONLY }.ifEmpty { plans }
+            TransitVehicleMode.SUBWAY_AND_BUS -> plans.filter { it.vehicleMode != TransitVehicleMode.BUS_ONLY }.ifEmpty { plans }
+        }
+
+        return when (sortStrategy) {
+            TransitSortStrategy.RECOMMENDED -> filtered
+            TransitSortStrategy.FEWEST_TRANSFERS -> filtered.sortedWith(compareBy<TransitPlanOption> { it.transferCount }.thenBy { it.totalMinutes })
+            TransitSortStrategy.LEAST_WALKING -> filtered.sortedWith(compareBy<TransitPlanOption> { it.walkMinutes }.thenBy { it.totalMinutes })
+            TransitSortStrategy.SHORTEST_TIME -> filtered.sortedBy { it.totalMinutes }
+        }
     }
 }

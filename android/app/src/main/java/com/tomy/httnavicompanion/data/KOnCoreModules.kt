@@ -105,6 +105,16 @@ object KOnAudioDiskCache {
         return String.format(Locale.US, "%.1f MB (%d 首)", total / (1024.0 * 1024.0), files.size)
     }
 
+    fun clearAll(context: Context): Int {
+        val files = dir(context).listFiles() ?: return 0
+        var removed = 0
+        for (f in files) {
+            if (f.delete()) removed++
+        }
+        KOnDiagnostics.log("AudioCache", "Cleared $removed cached audio files")
+        return removed
+    }
+
     private fun trimIfNeeded(context: Context) {
         val files = (dir(context).listFiles() ?: return).sortedBy { it.lastModified() }
         var total = files.sumOf { it.length() }
@@ -201,22 +211,200 @@ object KOnLyricParser {
     }
 }
 
-// 8. 版本化 .httbackup 本地备份管理器
+// 8. 版本化 .httbackup 本地备份管理器（对齐 iOS KOnAudioAndBackupKit.swift）
 object KOnLocalBackupManager {
     const val CURRENT_SCHEMA_VERSION = 2
 
     fun exportBackupJson(context: Context): String {
-        val auth = context.getSharedPreferences("htt_music_auth", Context.MODE_PRIVATE)
+        val musicAuth = context.getSharedPreferences("htt_online_music_auth", Context.MODE_PRIVATE)
+        val cockpit = context.getSharedPreferences("HTT_CockpitPrefs", Context.MODE_PRIVATE)
+        val navVoice = context.getSharedPreferences("htt_cockpit_prefs", Context.MODE_PRIVATE)
         val root = org.json.JSONObject()
         root.put("schemaVersion", CURRENT_SCHEMA_VERSION)
+        root.put("platform", "android")
         root.put("exportedAt", System.currentTimeMillis())
         val prefs = org.json.JSONObject()
         for (k in listOf("ne_nick", "ne_uid")) {
-            val v = auth.getString(k, "")
+            val v = musicAuth.getString(k, "")
             if (!v.isNullOrEmpty()) prefs.put(k, v)
         }
+        prefs.put("stage_char_id", cockpit.getInt("stage_char_id", 0))
+        prefs.put("show_map_mode", cockpit.getBoolean("show_map_mode", false))
+        prefs.put("kon_cycling_vehicle_type", cockpit.getString("kon_cycling_vehicle_type", "bicycle") ?: "bicycle")
+        prefs.put("kon_route_strategy", cockpit.getString("kon_route_strategy", "recommended") ?: "recommended")
+        prefs.put("kon_app_language", cockpit.getString("kon_app_language", "zhHans") ?: "zhHans")
+        prefs.put("htt_nav_voice_language", navVoice.getString("htt_nav_voice_language", "ja") ?: "ja")
         root.put("prefs", prefs)
+        KOnDiagnostics.log("Backup", "Exported .httbackup v$CURRENT_SCHEMA_VERSION")
         return root.toString(2)
+    }
+
+    fun importBackupJson(context: Context, jsonStr: String): Boolean {
+        return try {
+            val root = org.json.JSONObject(jsonStr.trim())
+            val prefs = root.optJSONObject("prefs") ?: return false
+            val cockpitEditor = context.getSharedPreferences("HTT_CockpitPrefs", Context.MODE_PRIVATE).edit()
+            val navVoiceEditor = context.getSharedPreferences("htt_cockpit_prefs", Context.MODE_PRIVATE).edit()
+            val musicEditor = context.getSharedPreferences("htt_online_music_auth", Context.MODE_PRIVATE).edit()
+            var count = 0
+            if (prefs.has("stage_char_id")) {
+                cockpitEditor.putInt("stage_char_id", prefs.optInt("stage_char_id", 0)); count++
+            }
+            if (prefs.has("show_map_mode")) {
+                cockpitEditor.putBoolean("show_map_mode", prefs.optBoolean("show_map_mode", false)); count++
+            }
+            if (prefs.has("kon_cycling_vehicle_type")) {
+                cockpitEditor.putString("kon_cycling_vehicle_type", prefs.optString("kon_cycling_vehicle_type", "bicycle")); count++
+            }
+            if (prefs.has("kon_route_strategy")) {
+                cockpitEditor.putString("kon_route_strategy", prefs.optString("kon_route_strategy", "recommended")); count++
+            }
+            if (prefs.has("kon_app_language")) {
+                cockpitEditor.putString("kon_app_language", prefs.optString("kon_app_language", "zhHans")); count++
+            }
+            if (prefs.has("htt_nav_voice_language")) {
+                navVoiceEditor.putString("htt_nav_voice_language", prefs.optString("htt_nav_voice_language", "ja")); count++
+            }
+            if (prefs.has("ne_nick")) {
+                musicEditor.putString("ne_nick", prefs.optString("ne_nick", "")); count++
+            }
+            if (prefs.has("ne_uid")) {
+                musicEditor.putString("ne_uid", prefs.optString("ne_uid", "")); count++
+            }
+            cockpitEditor.apply()
+            navVoiceEditor.apply()
+            musicEditor.apply()
+            KOnDiagnostics.log("Backup", "Imported .httbackup with $count keys")
+            count > 0
+        } catch (e: Exception) {
+            KOnDiagnostics.log("Backup", "Import failed: ${e.message}")
+            false
+        }
+    }
+}
+
+// 8.5 局域网零服务器互传主机（对齐 iOS KOnLanSyncServer，端口 18923 + 4 位 PIN，支持向怀旧机同步歌单与登录态）
+object KOnLanSyncServer {
+    const val DEFAULT_PORT = 18923
+
+    private val _isRunning = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val isRunning: kotlinx.coroutines.flow.StateFlow<Boolean> = _isRunning
+
+    private val _pinCode = kotlinx.coroutines.flow.MutableStateFlow("")
+    val pinCode: kotlinx.coroutines.flow.StateFlow<String> = _pinCode
+
+    private val _localEndpointText = kotlinx.coroutines.flow.MutableStateFlow("")
+    val localEndpointText: kotlinx.coroutines.flow.StateFlow<String> = _localEndpointText
+
+    private val _lastSyncLog = kotlinx.coroutines.flow.MutableStateFlow("")
+    val lastSyncLog: kotlinx.coroutines.flow.StateFlow<String> = _lastSyncLog
+
+    @Volatile private var serverSocket: java.net.ServerSocket? = null
+    @Volatile private var workerThread: Thread? = null
+
+    fun toggle() {
+        if (_isRunning.value) stop() else start()
+    }
+
+    fun start() {
+        stop()
+        val pin = String.format(Locale.US, "%04d", kotlin.random.Random.nextInt(1000, 10000))
+        workerThread = Thread {
+            try {
+                val ss = java.net.ServerSocket(DEFAULT_PORT)
+                serverSocket = ss
+                val ip = getLocalWiFiIp() ?: "请查看手机Wi-Fi IP"
+                _pinCode.value = pin
+                _localEndpointText.value = "http://$ip:$DEFAULT_PORT"
+                _isRunning.value = true
+                _lastSyncLog.value = "局域网互传已启动，等待怀旧机或同网设备连接"
+                KOnDiagnostics.log("LANSync", "Started on $ip:$DEFAULT_PORT")
+                while (_isRunning.value && !ss.isClosed) {
+                    val sock = try { ss.accept() } catch (_: Exception) { break }
+                    Thread { handleClient(sock, pin) }.start()
+                }
+            } catch (e: Exception) {
+                _isRunning.value = false
+                _lastSyncLog.value = "启动失败：${e.message ?: "端口被占用"}"
+                KOnDiagnostics.log("LANSync", "Start failed: ${e.message}")
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    fun stop() {
+        _isRunning.value = false
+        runCatching { serverSocket?.close() }
+        serverSocket = null
+        workerThread = null
+        _pinCode.value = ""
+        _localEndpointText.value = ""
+    }
+
+    private fun handleClient(sock: java.net.Socket, expectedPin: String) {
+        try {
+            sock.soTimeout = 5000
+            val reader = sock.getInputStream().bufferedReader(Charsets.UTF_8)
+            val firstLine = reader.readLine().orEmpty()
+            val pinMatch = Regex("pin=([0-9]{4})").find(firstLine)
+            val authorized = pinMatch?.groupValues?.getOrNull(1) == expectedPin
+            val payload = org.json.JSONObject()
+            if (authorized) {
+                val mm = com.tomy.httnavicompanion.HTTNaviApp.instance.musicManager
+                val nePls = org.json.JSONArray()
+                mm.neteasePlaylists.value.forEach { (id, name) ->
+                    nePls.put(org.json.JSONObject().put("id", id).put("name", name))
+                }
+                val kgPls = org.json.JSONArray()
+                mm.kugouPlaylists.value.forEach { (id, name) ->
+                    kgPls.put(org.json.JSONObject().put("id", id).put("name", name))
+                }
+                payload.put("ok", true)
+                    .put("ne_cookie", mm.neteaseCookie.value)
+                    .put("ne_nick", mm.neteaseNick.value)
+                    .put("ne_uid", mm.neteaseUid.value)
+                    .put("ne_playlists", nePls)
+                    .put("kg_cookie", mm.kugouCookie.value)
+                    .put("kg_playlists", kgPls)
+                _lastSyncLog.value = "✅ 已成功向局域网设备同步歌单与登录态"
+                KOnDiagnostics.log("LANSync", "Synced session snapshot to peer device")
+            } else {
+                payload.put("ok", false).put("error", "PIN 不匹配")
+            }
+            val body = payload.toString().toByteArray(Charsets.UTF_8)
+            val header = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n"
+            val out = sock.getOutputStream()
+            out.write(header.toByteArray(Charsets.UTF_8))
+            out.write(body)
+            out.flush()
+        } catch (_: Exception) {
+        } finally {
+            runCatching { sock.close() }
+        }
+    }
+
+    fun getLocalWiFiIp(): String? {
+        return try {
+            val ifaces = java.net.NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+            var fallback: String? = null
+            for (ni in ifaces) {
+                if (!ni.isUp || ni.isLoopback) continue
+                for (addr in ni.inetAddresses.toList()) {
+                    if (addr is java.net.Inet4Address && !addr.isLoopbackAddress) {
+                        val ip = addr.hostAddress ?: continue
+                        if (ni.name.startsWith("wlan") || ni.name.startsWith("ap") || ni.name.startsWith("en")) {
+                            return ip
+                        }
+                        if (fallback == null) fallback = ip
+                    }
+                }
+            }
+            fallback
+        } catch (_: Exception) {
+            null
+        }
     }
 }
 
