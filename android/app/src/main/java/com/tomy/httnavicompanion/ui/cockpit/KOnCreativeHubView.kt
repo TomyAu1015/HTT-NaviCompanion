@@ -696,7 +696,11 @@ object KOnConvoyManager {
         }
         roomCode = num.toString()
         leaveRoom()
-        val req = Request.Builder().url("wss://azusa.online/ddz").build()
+        if (!com.tomy.httnavicompanion.data.ServerConfig.isConfigured) {
+            statusText = "⚠️ 尚未配置联机服务器域名（${com.tomy.httnavicompanion.data.ServerConfig.PLACEHOLDER_DOMAIN}）"
+            return
+        }
+        val req = Request.Builder().url(com.tomy.httnavicompanion.data.ServerConfig.wsUrl("/ddz")).build()
         ws = client.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 handler.post {
@@ -1387,12 +1391,12 @@ private fun KOnFoodBoxTab(manager: AudioPlayerManager, onDismiss: () -> Unit) {
             val found = mutableListOf<KOnFoodPlace>()
             val lat = userCoord.latitude
             val lon = userCoord.longitude
-            // 0. Primary: Self-hosted Amap POI Proxy (works reliably in Mainland China & HK)
-            try {
+            // 0. Primary: Optional Self-hosted Amap POI Proxy
+            if (com.tomy.httnavicompanion.data.ServerConfig.isConfigured) try {
                 val amapKw = if (cuisine == "全部") "餐厅" else cuisine
                 val gcjUser = CoordinateConverter.wgs84ToGCJ02(LatLng(lat, lon))
                 val encKw = URLEncoder.encode(amapKw, "UTF-8")
-                val amapUrl = "https://azusa.online/api/poi/search?keywords=$encKw&location=${gcjUser.longitude},${gcjUser.latitude}"
+                val amapUrl = com.tomy.httnavicompanion.data.ServerConfig.httpUrl("/api/poi/search?keywords=$encKw&location=${gcjUser.longitude},${gcjUser.latitude}")
                 val conn = (URL(amapUrl).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 5500; readTimeout = 5500
                 }
@@ -1417,11 +1421,11 @@ private fun KOnFoodBoxTab(manager: AudioPlayerManager, onDismiss: () -> Unit) {
             } catch (_: Exception) {}
 
             // 0.5 Retry with generic "餐厅" if specific cuisine returned 0
-            if (found.isEmpty() && cuisine != "全部") {
+            if (found.isEmpty() && cuisine != "全部" && com.tomy.httnavicompanion.data.ServerConfig.isConfigured) {
                 try {
                     val gcjUser = CoordinateConverter.wgs84ToGCJ02(LatLng(lat, lon))
                     val encFb = URLEncoder.encode("餐厅", "UTF-8")
-                    val fbUrl = "https://azusa.online/api/poi/search?keywords=$encFb&location=${gcjUser.longitude},${gcjUser.latitude}"
+                    val fbUrl = com.tomy.httnavicompanion.data.ServerConfig.httpUrl("/api/poi/search?keywords=$encFb&location=${gcjUser.longitude},${gcjUser.latitude}")
                     val conn = (URL(fbUrl).openConnection() as HttpURLConnection).apply {
                         connectTimeout = 5000; readTimeout = 5000
                     }

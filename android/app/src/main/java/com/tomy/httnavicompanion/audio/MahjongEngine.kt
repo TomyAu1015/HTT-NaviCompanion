@@ -395,7 +395,7 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
     private val _networkMode = MutableStateFlow(DoudizhuNetworkMode.FACE_TO_FACE_P2P)
     val networkMode: StateFlow<DoudizhuNetworkMode> = _networkMode
 
-    private val _serverUrl = MutableStateFlow("wss://azusa.online/ddz")
+    private val _serverUrl = MutableStateFlow(com.tomy.httnavicompanion.data.ServerConfig.wsUrl("/ddz"))
     val serverUrl: StateFlow<String> = _serverUrl
 
     private val _directConnectIp = MutableStateFlow("")
@@ -843,6 +843,10 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
         val code = _roomCode.value.trim()
         if (code.isEmpty()) { _statusBanner.value = "⚠️ 请先填写房号！"; return }
         val url = _serverUrl.value.trim()
+        if ((!url.startsWith("ws://") && !url.startsWith("wss://")) || !com.tomy.httnavicompanion.data.ServerConfig.isUsableUrl(url)) {
+            _statusBanner.value = "⚠️ 请先填写有效的联机服务器地址（ws:// 或 wss://，不能含占位符）"
+            return
+        }
         stopNetworking()
         activeConnectedRoomCode = code
         _currentRound.value = 1

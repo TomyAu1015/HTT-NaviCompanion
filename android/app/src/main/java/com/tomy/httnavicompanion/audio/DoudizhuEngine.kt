@@ -219,7 +219,7 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
     private val _networkMode = MutableStateFlow(DoudizhuNetworkMode.FACE_TO_FACE_P2P)
     val networkMode: StateFlow<DoudizhuNetworkMode> = _networkMode
 
-    private val _serverUrl = MutableStateFlow("wss://azusa.online/ddz")
+    private val _serverUrl = MutableStateFlow(com.tomy.httnavicompanion.data.ServerConfig.wsUrl("/ddz"))
     val serverUrl: StateFlow<String> = _serverUrl
 
     private val _directConnectIp = MutableStateFlow("")
@@ -1286,8 +1286,8 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
         }
         _roomCode.value = code
         val url = _serverUrl.value.trim()
-        if (!url.startsWith("ws://") && !url.startsWith("wss://")) {
-            _statusBanner.value = "⚠️ 服务器地址无效，请使用 ws:// 或 wss:// 开头"
+        if ((!url.startsWith("ws://") && !url.startsWith("wss://")) || !com.tomy.httnavicompanion.data.ServerConfig.isUsableUrl(url)) {
+            _statusBanner.value = "⚠️ 请先填写有效的联机服务器地址（ws:// 或 wss://，不能含占位符）"
             return
         }
         stopNetworking()

@@ -1,0 +1,29 @@
+# Keystores & Signing Secrets
+htt_release.jks
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+
+# Environment & Local Secrets
+.env
+.env.*
+local.properties
+android/local.properties
+
+# Gradle & Android Build Outputs
+.gradle/
+android/.gradle/
+android/build/
+android/app/build/
+android/app/libs/*.aar
+android/app/src/main/cpp/llama.cpp/
+android/app/src/main/assets/mascot_assets.dat
+android/app/src/main/assets/voice_assets.dat
+output_apks/
+
+# IDE & OS
+.idea/
+*.iml
+.DS_Store
+Thumbs.db

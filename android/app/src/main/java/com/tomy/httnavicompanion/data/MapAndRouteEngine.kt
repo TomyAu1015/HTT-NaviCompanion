@@ -149,12 +149,12 @@ object MapAndRouteEngine {
                 it.category.contains(trimmed, ignoreCase = true)
         }.forEach { addUnique(it) }
 
-        // 1.5 Official Amap v5 Proxy via HK Kwrt (https://azusa.online/api/poi/search — 稳定高德官方全量商户/小店/地铁口)
+        // 1.5 Optional Self-Hosted Amap v5 Proxy (https://<VPS_DOMAIN>/api/poi/search)
         val gcjUser = CoordinateConverter.wgs84ToGCJ02(userLoc)
-        try {
+        if (ServerConfig.isConfigured) try {
             val encoded = URLEncoder.encode(trimmed, "UTF-8")
             val locParam = if (CoordinateConverter.isInMainlandChina(userLoc.latitude, userLoc.longitude)) "&location=${gcjUser.longitude},${gcjUser.latitude}" else ""
-            val proxyUrl = "https://azusa.online/api/poi/search?keywords=$encoded$locParam"
+            val proxyUrl = ServerConfig.httpUrl("/api/poi/search?keywords=$encoded$locParam")
             val conn = (URL(proxyUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 2800
                 readTimeout = 2800
@@ -510,7 +510,7 @@ object MapAndRouteEngine {
         )
 
         val routes = ArrayList<ComputedRoute>()
-        if (travelMode == NavigationTravelMode.DRIVING && isChina) {
+        if (travelMode == NavigationTravelMode.DRIVING && isChina && ServerConfig.isConfigured) {
             try {
                 val gcjStart = CoordinateConverter.wgs84ToGCJ02(startWgs)
                 val gcjDest = CoordinateConverter.wgs84ToGCJ02(destWgs)
@@ -519,7 +519,7 @@ object MapAndRouteEngine {
                     avoidTolls -> "1"
                     else -> "32"
                 }
-                val proxyUrl = "https://azusa.online/api/route/driving?origin=${gcjStart.longitude},${gcjStart.latitude}&destination=${gcjDest.longitude},${gcjDest.latitude}&strategy=$strategy"
+                val proxyUrl = ServerConfig.httpUrl("/api/route/driving?origin=${gcjStart.longitude},${gcjStart.latitude}&destination=${gcjDest.longitude},${gcjDest.latitude}&strategy=$strategy")
                 val conn = (URL(proxyUrl).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 4000
                     readTimeout = 4000
@@ -883,7 +883,8 @@ object MapAndRouteEngine {
                         .put("action", "include")
                 )
 
-            val vConn = (URL("https://azusa.online/valhalla/trace_attributes").openConnection() as HttpURLConnection).apply {
+            if (!ServerConfig.isConfigured) throw IllegalStateException("VPS_DOMAIN not configured")
+            val vConn = (URL(ServerConfig.httpUrl("/valhalla/trace_attributes")).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 4000
                 readTimeout = 4500

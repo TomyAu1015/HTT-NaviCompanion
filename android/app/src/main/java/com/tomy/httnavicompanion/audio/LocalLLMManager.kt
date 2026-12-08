@@ -2,6 +2,8 @@ package com.tomy.httnavicompanion.audio
 
 import android.app.ActivityManager
 import android.content.Context
+import com.tomy.httnavicompanion.data.KOnPolyphoneNormalizer
+import com.tomy.httnavicompanion.data.ServerConfig
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -188,13 +190,14 @@ class LocalLLMManager(
     fun effectiveCloudTtsEndpoint(): String {
         val custom = _customTtsEndpointUrl.value.trim()
         if (custom.isNotEmpty()) return custom
+        if (!ServerConfig.isConfigured) return ""
         val sec = _cloudTtsSecretOrKey.value.trim()
         if (sec.isEmpty()) return ""
         val enc = URLEncoder.encode(sec, "UTF-8")
         return if (sec.startsWith("sk-")) {
-            "https://azusa.online/tts/clone?sf_key=$enc"
+            ServerConfig.httpUrl("/tts/clone?sf_key=$enc")
         } else {
-            "https://azusa.online/tts/clone?secret=$enc"
+            ServerConfig.httpUrl("/tts/clone?secret=$enc")
         }
     }
 
@@ -1593,8 +1596,9 @@ ${personaRole}你们五人组成了“放课后茶会”(HTT)乐队。你正坐�
 
     private fun speakOfflineTTS(text: String) {
         if (!_enableVoiceBroadcast.value) return
-        val clean = text.replace(Regex("\\[[^\\]]+]"), "").replace(Regex("【[^】]+】"), "").replace("（本地 GGUF 已加速）", "").trim()
-        if (clean.isEmpty()) return
+        val rawClean = text.replace(Regex("\\[[^\\]]+]"), "").replace(Regex("【[^】]+】"), "").replace("（本地 GGUF 已加速）", "").trim()
+        if (rawClean.isEmpty()) return
+        val clean = KOnPolyphoneNormalizer.normalizeForTts(rawClean, _ttsAccent.value == KOnAITTSAccent.CANTONESE)
         val emotion = when {
             text.contains("温柔") || text.contains("安慰") || text.contains("关心") -> "温柔"
             text.contains("撒娇") || text.contains("委屈") || text.contains("呜") -> "撒娇"
@@ -1761,7 +1765,8 @@ ${personaRole}你们五人组成了“放课后茶会”(HTT)乐队。你正坐�
                 tts?.language = _ttsAccent.value.locale
                 tts?.setPitch(pitch)
                 tts?.setSpeechRate(rate)
-                tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "htt_ai_${System.currentTimeMillis()}")
+                val spokenText = KOnPolyphoneNormalizer.normalizeForTts(clean, _ttsAccent.value == KOnAITTSAccent.CANTONESE)
+                tts?.speak(spokenText, TextToSpeech.QUEUE_FLUSH, null, "htt_ai_${System.currentTimeMillis()}")
             } catch (_: Throwable) {
                 _isTtsSpeaking.value = false
             }
@@ -2056,9 +2061,10 @@ ${personaRole}你们五人组成了“放课后茶会”(HTT)乐队。你正坐�
             mainHandler.post { if (token == ttsSessionToken) _isTtsSpeaking.value = false }
             return
         }
+        val spokenChunk = KOnPolyphoneNormalizer.normalizeForTts(nextChunk, _ttsAccent.value == KOnAITTSAccent.CANTONESE)
         val endpoint = streamTtsEndpoint.trim()
         val emotion = streamTtsEmotion
-        if (endpoint.isNotEmpty()) {
+        if (endpoint.isNotEmpty() && ServerConfig.isUsableUrl(endpoint)) {
             Thread {
                 try {
                     val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
@@ -2070,8 +2076,8 @@ ${personaRole}你们五人组成了“放课后茶会”(HTT)乐队。你正坐�
                     }
                     val charName = audioManager.selectedCharacter.value.displayName(AppLanguage.ZH_HANS)
                     val bodyJson = JSONObject()
-                        .put("input", nextChunk)
-                        .put("text", nextChunk)
+                        .put("input", spokenChunk)
+                        .put("text", spokenChunk)
                         .put("voice", charName)
                         .put("character", charName)
                         .put("emotion", emotion)
@@ -2138,7 +2144,7 @@ ${personaRole}你们五人组成了“放课后茶会”(HTT)乐队。你正坐�
                                 "温柔", "撒娇" -> 0.94f
                                 else -> 0.98f
                             }
-                            val normChunk = nextChunk
+                            val normChunk = spokenChunk
                                 .replace("～", "。").replace("~", "。")
                                 .replace("……", "。").replace("...", "。")
                             val subClauses = mutableListOf<Pair<String, Int>>()

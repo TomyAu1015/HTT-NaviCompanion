@@ -719,7 +719,7 @@ class RummikubEngine(
     private val _roomCode = MutableStateFlow("")
     val roomCode: StateFlow<String> = _roomCode.asStateFlow()
 
-    private val _serverUrl = MutableStateFlow("wss://azusa.online/ddz")
+    private val _serverUrl = MutableStateFlow(com.tomy.httnavicompanion.data.ServerConfig.wsUrl("/ddz"))
     val serverUrl: StateFlow<String> = _serverUrl.asStateFlow()
 
     private val _networkMode = MutableStateFlow(RmkNetworkMode.ONLINE_SERVER)
@@ -1261,12 +1261,17 @@ class RummikubEngine(
     fun connectOnlineServerRoom() {
         val code = _roomCode.value.trim()
         if (code.isEmpty()) { _statusBanner.value = "⚠️ 请先填写房号！"; return }
+        val url = _serverUrl.value.trim()
+        if ((!url.startsWith("ws://") && !url.startsWith("wss://")) || !com.tomy.httnavicompanion.data.ServerConfig.isUsableUrl(url)) {
+            _statusBanner.value = "⚠️ 请先填写有效的联机服务器地址（ws:// 或 wss://，不能含占位符）"
+            return
+        }
         stopNetworking()
         myPeerName = "${cleanNick()}#${Random.nextInt(100, 999)}"
         orderedRoomPeers = mutableListOf(Triple(myPeerName, _myCharacter.value.charId, cleanNick()))
         _isRoomAuthority.value = false
         _isServerConnected.value = true
-        val req = Request.Builder().url(_serverUrl.value.trim()).build()
+        val req = Request.Builder().url(url).build()
         webSocket = httpClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) { mainHandler.post { sendJoinRequest() } }
             override fun onMessage(ws: WebSocket, text: String) { mainHandler.post { handleIncomingJson(text) } }

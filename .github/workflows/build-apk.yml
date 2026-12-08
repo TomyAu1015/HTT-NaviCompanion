@@ -1,4 +1,4 @@
-name: Build Android APK (HTT-NaviCompanion)
+name: Build Android Debug APK (HTT-NaviCompanion)
 
 on:
   push:
@@ -9,7 +9,8 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-android:
+  build-android-debug:
+    name: Build Keyless Debug APK
     runs-on: ubuntu-latest
 
     steps:
@@ -29,11 +30,15 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Prepare Assets from iOS Directory
+      - name: Prepare Shared Assets (Read-Only Copy)
         run: |
           mkdir -p android/app/src/main/assets
-          cp -f KOnNaviCompanion/mascot_assets.dat android/app/src/main/assets/
-          cp -f KOnNaviCompanion/voice_assets.dat android/app/src/main/assets/
+          if [ -f KOnNaviCompanion/mascot_assets.dat ]; then
+            cp -f KOnNaviCompanion/mascot_assets.dat android/app/src/main/assets/
+          fi
+          if [ -f KOnNaviCompanion/voice_assets.dat ]; then
+            cp -f KOnNaviCompanion/voice_assets.dat android/app/src/main/assets/
+          fi
           ls -lh android/app/src/main/assets/
 
       - name: Fetch llama.cpp (b5046) Native Source for Android JNI
@@ -51,23 +56,6 @@ jobs:
           fi
           ls -lh android/app/libs/
 
-      - name: Generate Release Keystore (v1+v2+v3 Compatible for All Android OEMs)
-        working-directory: android
-        run: |
-          if [ ! -f htt_release.jks ]; then
-            keytool -genkeypair -v \
-              -keystore htt_release.jks \
-              -storepass htt_kon_release_2026 \
-              -keypass htt_kon_release_2026 \
-              -alias htt_release_key \
-              -keyalg RSA \
-              -keysize 2048 \
-              -storetype JKS \
-              -validity 7300 \
-              -dname "CN=HTT-NaviCompanion, OU=HoKagoTeaTime, O=HTT, L=Shenzhen, S=Guangdong, C=CN"
-          fi
-          ls -lh htt_release.jks
-
       - name: Compute Dynamic Daily Version (Asia/Shanghai)
         run: |
           BUILD_DATE=$(TZ=Asia/Shanghai date +"%d/%m/%Y")
@@ -75,37 +63,26 @@ jobs:
           YMD=$(TZ=Asia/Shanghai date +"%Y%m%d")
           DAILY_SEQ=$(git log --since="${TODAY_ISO} 00:00:00 +0800" --oneline -- android/ .github/workflows/build-apk.yml 2>/dev/null | wc -l | tr -d ' ')
           if [ -z "$DAILY_SEQ" ] || [ "$DAILY_SEQ" -lt 1 ]; then DAILY_SEQ=1; fi
-          if [ "$TODAY_ISO" = "2026-11-22" ] && [ "$DAILY_SEQ" -lt 2 ]; then DAILY_SEQ=2; fi
           VER_CODE=$((YMD * 100 + DAILY_SEQ))
           echo "APP_BUILD_DATE=${BUILD_DATE}" >> $GITHUB_ENV
           echo "APP_DAILY_SEQ=${DAILY_SEQ}" >> $GITHUB_ENV
           echo "APP_VERSION_CODE=${VER_CODE}" >> $GITHUB_ENV
-          echo "Android Version: ${DAILY_SEQ}.0 (v${BUILD_DATE}), versionCode=${VER_CODE}"
+          echo "Android Debug Version: ${DAILY_SEQ}.0 (v${BUILD_DATE}), versionCode=${VER_CODE}"
 
-      - name: Build Signed Release APK
+      - name: Build Keyless Debug APK
         working-directory: android
-        env:
-          KEYSTORE_PATH: ${{ github.workspace }}/android/htt_release.jks
-          KEYSTORE_PASSWORD: htt_kon_release_2026
-          KEY_ALIAS: htt_release_key
-          KEY_PASSWORD: htt_kon_release_2026
-        run: gradle assembleRelease --stacktrace --no-daemon
+        run: gradle assembleDebug --stacktrace --no-daemon
 
-      - name: Verify APK Signature (v1 + v2 + v3)
+      - name: Verify Debug APK Output
         working-directory: android
         run: |
-          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK_PATH"
           ls -lh "$APK_PATH"
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
-          if [ -n "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --verbose --print-certs "$APK_PATH"
-          else
-            jarsigner -verify -verbose "$APK_PATH" | tail -n 15
-          fi
 
-      - name: Upload Signed Android APK Artifact
+      - name: Upload Android Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: HTT-NaviCompanion-Android-APK
-          path: android/app/build/outputs/apk/release/app-release.apk
+          name: HTT-NaviCompanion-Android-Debug-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30

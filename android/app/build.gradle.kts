@@ -37,6 +37,8 @@ android {
         versionName = "${dailySeq}.0 (v${buildDateStr})"
         buildConfigField("String", "APP_BUILD_DATE", "\"${buildDateStr}\"")
         buildConfigField("String", "APP_SHORT_VER", "\"${dailySeq}.0\"")
+        val vpsDomain = (System.getenv("HTT_VPS_DOMAIN") ?: "<VPS_DOMAIN>").replace("\"", "")
+        buildConfigField("String", "VPS_DOMAIN", "\"${vpsDomain}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -52,38 +54,28 @@ android {
         }
     }
 
+    val releaseKsPath = System.getenv("KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+    val releaseKsPass = System.getenv("KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    val releaseKeyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() }
+    val releaseKeyPass = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+    val hasReleaseSigning = releaseKsPath != null &&
+        releaseKsPass != null &&
+        releaseKeyAlias != null &&
+        releaseKeyPass != null &&
+        file(releaseKsPath).exists()
+
     signingConfigs {
-        create("release") {
-            val ksFile = file(System.getenv("KEYSTORE_PATH") ?: "${rootDir}/htt_release.jks")
-            val ksPass = System.getenv("KEYSTORE_PASSWORD") ?: "htt_kon_release_2026"
-            val kAlias = System.getenv("KEY_ALIAS") ?: "htt_release_key"
-            val kPass = System.getenv("KEY_PASSWORD") ?: "htt_kon_release_2026"
-            if (!ksFile.exists()) {
-                ksFile.parentFile?.mkdirs()
-                val proc = ProcessBuilder(
-                    "keytool", "-genkeypair", "-v",
-                    "-keystore", ksFile.absolutePath,
-                    "-storepass", ksPass,
-                    "-keypass", kPass,
-                    "-alias", kAlias,
-                    "-keyalg", "RSA",
-                    "-keysize", "2048",
-                    "-storetype", "JKS",
-                    "-validity", "7300",
-                    "-dname", "CN=HTT-NaviCompanion, OU=HoKagoTeaTime, O=HTT, L=Shenzhen, S=Guangdong, C=CN"
-                ).redirectErrorStream(true).start()
-                proc.inputStream.bufferedReader().readText()
-                proc.waitFor()
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseKsPath!!)
+                storePassword = releaseKsPass
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPass
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = false
+                enableV4Signing = false
             }
-            storeFile = ksFile
-            storePassword = ksPass
-            keyAlias = kAlias
-            keyPassword = kPass
-            // Force v1 (META-INF) + v2 + v3 signing for Mainland China OPPO / OnePlus ColorOS 14-16 compatibility!
-            enableV1Signing = true
-            enableV2Signing = true
-            enableV3Signing = false
-            enableV4Signing = false
         }
     }
 
@@ -96,7 +88,9 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("release")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -104,7 +98,6 @@ android {
         }
         debug {
             applicationIdSuffix = ".debug"
-            signingConfig = signingConfigs.getByName("release")
         }
     }
 

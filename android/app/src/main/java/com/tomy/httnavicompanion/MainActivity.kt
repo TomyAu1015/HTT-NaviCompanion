@@ -246,9 +246,9 @@ class MainActivity : ComponentActivity() {
                 val raw = conn.inputStream.readBytes().toString(java.nio.charset.Charset.forName("GBK"))
                 val obj = JSONObject(raw)
                 val city = obj.optString("city", "").ifBlank { obj.optString("pro", "") }.trim()
-                if (city.isNotBlank() && !hasReceivedRealLocation) {
+                if (city.isNotBlank() && !hasReceivedRealLocation && com.tomy.httnavicompanion.data.ServerConfig.isConfigured) {
                     val enc = java.net.URLEncoder.encode(city, "UTF-8")
-                    val geoConn = (URL("https://azusa.online/api/poi/search?keywords=$enc").openConnection() as HttpURLConnection).apply {
+                    val geoConn = (URL(com.tomy.httnavicompanion.data.ServerConfig.httpUrl("/api/poi/search?keywords=$enc")).openConnection() as HttpURLConnection).apply {
                         connectTimeout = 3500; readTimeout = 3500
                     }
                     val gObj = JSONObject(geoConn.inputStream.bufferedReader().readText())
@@ -277,9 +277,9 @@ class MainActivity : ComponentActivity() {
                 }
                 val obj = JSONObject(conn.inputStream.bufferedReader().readText())
                 val city = obj.optString("city", "").ifBlank { obj.optString("province", "") }.trim()
-                if (city.isNotBlank() && !hasReceivedRealLocation) {
+                if (city.isNotBlank() && !hasReceivedRealLocation && com.tomy.httnavicompanion.data.ServerConfig.isConfigured) {
                     val enc = java.net.URLEncoder.encode(city, "UTF-8")
-                    val geoConn = (URL("https://azusa.online/api/poi/search?keywords=$enc").openConnection() as HttpURLConnection).apply {
+                    val geoConn = (URL(com.tomy.httnavicompanion.data.ServerConfig.httpUrl("/api/poi/search?keywords=$enc")).openConnection() as HttpURLConnection).apply {
                         connectTimeout = 3500; readTimeout = 3500
                     }
                     val gObj = JSONObject(geoConn.inputStream.bufferedReader().readText())

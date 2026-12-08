@@ -219,3 +219,58 @@ object KOnLocalBackupManager {
         return root.toString(2)
     }
 }
+
+// 9. 后端联机与接口域名配置（安全脱敏：默认使用占位符 <VPS_DOMAIN>，可通过环境变量 HTT_VPS_DOMAIN 注入）
+object ServerConfig {
+    const val PLACEHOLDER_DOMAIN = "<VPS_DOMAIN>"
+
+    val vpsDomain: String
+        get() = com.tomy.httnavicompanion.BuildConfig.VPS_DOMAIN.trim().ifEmpty { PLACEHOLDER_DOMAIN }
+
+    val isConfigured: Boolean
+        get() = vpsDomain.isNotBlank() &&
+            !vpsDomain.contains("<") &&
+            !vpsDomain.contains(">") &&
+            !vpsDomain.equals("example.com", ignoreCase = true)
+
+    fun isUsableUrl(url: String): Boolean {
+        val trimmed = url.trim()
+        return trimmed.isNotEmpty() && !trimmed.contains("<") && !trimmed.contains(">")
+    }
+
+    fun httpUrl(path: String): String {
+        val normalizedPath = if (path.startsWith("/")) path else "/$path"
+        return "https://$vpsDomain$normalizedPath"
+    }
+
+    fun wsUrl(path: String): String {
+        val normalizedPath = if (path.startsWith("/")) path else "/$path"
+        return "wss://$vpsDomain$normalizedPath"
+    }
+}
+
+// 10. 双语导航多音字强制纠偏器（对齐 SPEC_PART2_CLIENTS.md：仅用于语音合成层，不改动 UI 展示文案）
+object KOnPolyphoneNormalizer {
+    private val mandarinRules = listOf(
+        "重新" to "虫新",
+        "调头" to "掉头",
+        "单行道" to "单形道",
+        "换乘" to "换程",
+        "泊车" to "博车"
+    )
+
+    private val cantoneseRules = listOf(
+        "重新" to "從新",
+        "調頭" to "掉頭",
+        "调头" to "掉頭"
+    )
+
+    fun normalizeForTts(text: String, isCantonese: Boolean): String {
+        var out = text
+        val rules = if (isCantonese) cantoneseRules else mandarinRules
+        for ((from, to) in rules) {
+            out = out.replace(from, to)
+        }
+        return out
+    }
+}

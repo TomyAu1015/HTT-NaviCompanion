@@ -1,6 +1,7 @@
 package com.tomy.httnavicompanion.audio
 
 import android.content.Context
+import com.tomy.httnavicompanion.data.ServerConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -54,8 +55,12 @@ object QQCoinBinder {
     }
 
     suspend fun requestCode(qq: String): Boolean = withContext(Dispatchers.IO) {
+        if (!ServerConfig.isConfigured) {
+            _status.value = "⚠️ 尚未配置后端服务器域名（${ServerConfig.PLACEHOLDER_DOMAIN}）"
+            return@withContext false
+        }
         try {
-            val conn = (URL("https://azusa.online/club/bind_code").openConnection() as HttpURLConnection).apply {
+            val conn = (URL(ServerConfig.httpUrl("/club/bind_code")).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 8000; readTimeout = 8000
                 doOutput = true
@@ -74,8 +79,12 @@ object QQCoinBinder {
     }
 
     suspend fun verifyCode(context: Context, qq: String, code: String): Boolean = withContext(Dispatchers.IO) {
+        if (!ServerConfig.isConfigured) {
+            _status.value = "⚠️ 尚未配置后端服务器域名（${ServerConfig.PLACEHOLDER_DOMAIN}）"
+            return@withContext false
+        }
         try {
-            val conn = (URL("https://azusa.online/club/bind_verify").openConnection() as HttpURLConnection).apply {
+            val conn = (URL(ServerConfig.httpUrl("/club/bind_verify")).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 8000; readTimeout = 8000
                 doOutput = true
@@ -102,12 +111,12 @@ object QQCoinBinder {
     }
 
     suspend fun refreshCoins(context: Context, manual: Boolean = false) = withContext(Dispatchers.IO) {
-        if (_qqToken.value.isEmpty()) return@withContext
+        if (_qqToken.value.isEmpty() || !ServerConfig.isConfigured) return@withContext
         if (manual) _status.value = "🔄 正在同步最新 QQ 群金币..."
         try {
             val enc = URLEncoder.encode(_qqToken.value, "UTF-8")
             val ts = System.currentTimeMillis()
-            val conn = (URL("https://azusa.online/club/coins?token=$enc&_t=$ts").openConnection() as HttpURLConnection).apply {
+            val conn = (URL(ServerConfig.httpUrl("/club/coins?token=$enc&_t=$ts")).openConnection() as HttpURLConnection).apply {
                 useCaches = false
                 setRequestProperty("Cache-Control", "no-cache")
                 connectTimeout = 6000; readTimeout = 6000

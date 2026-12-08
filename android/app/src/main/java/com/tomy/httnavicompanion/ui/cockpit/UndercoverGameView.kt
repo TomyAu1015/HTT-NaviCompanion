@@ -73,8 +73,10 @@ private object UndercoverWordBank {
     private const val KEY_USED_KEYS = "used_pair_keys"
     private const val KEY_LAST_SYNC_MS = "last_sync_ms"
 
-    private val REMOTE_URLS = listOf(
-        "https://azusa.online/party/undercover_words.json",
+    private val REMOTE_URLS: List<String> = listOfNotNull(
+        if (com.tomy.httnavicompanion.data.ServerConfig.isConfigured) {
+            com.tomy.httnavicompanion.data.ServerConfig.httpUrl("/party/undercover_words.json")
+        } else null,
         "https://raw.githubusercontent.com/TomyAu1015/HTT-NaviCompanion/main/party_words/undercover_words.json"
     )
 
