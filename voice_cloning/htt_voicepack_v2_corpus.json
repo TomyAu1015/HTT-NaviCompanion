@@ -3045,8 +3045,8 @@
                                                  "category":  "game_music",
                                                  "emotion":  "energetic",
                                                  "ref_wav":  "refs_5s_pure_solo/ritsu/ref_4_energetic.wav",
-                                                 "display_text":  "嘣卡拉卡！超级大炸弹轰过去！哈哈看你们怎么接！",
-                                                 "tts_text":  "嘣卡拉卡！超级大炸弹轰过去！哈哈看你们怎么接！"
+                                                 "display_text":  "砰卡拉卡！超级大炸弹轰过去！哈哈看你们怎么接！",
+                                                 "tts_text":  "砰卡拉卡！超级大炸弹轰过去！哈哈看你们怎么接！"
                                              },
                                              {
                                                  "key":  "ddz_win",
@@ -5141,8 +5141,8 @@
                                                 "category":  "legacy_nav",
                                                 "emotion":  "calm",
                                                 "ref_wav":  "refs_5s_pure_solo/yui/ref_1_calm.wav",
-                                                "display_text":  "出面天氣唔係幾好呢，開著水撥同車頭燈，平平安安最緊要呀！",
-                                                "tts_text":  "出面天氣唔係幾好呢，開著水撥同車頭燈，平平安安最緊要呀！"
+                                                "display_text":  "出面天氣唔係幾好呢，開着水撥同車頭燈，平平安安最緊要呀！",
+                                                "tts_text":  "出面天氣唔係幾好呢，開着水撥同車頭燈，平平安安最緊要呀！"
                                             },
                                             {
                                                 "key":  "dist_50",
@@ -5325,8 +5325,8 @@
                                                 "category":  "legacy_nav",
                                                 "emotion":  "calm",
                                                 "ref_wav":  "refs_5s_pure_solo/yui/ref_1_calm.wav",
-                                                "display_text":  "天黑齊晒啦，記得開著車頭燈！小唯會一直陪住你㗎。",
-                                                "tts_text":  "天黑齊晒啦，記得開著車頭燈！小唯會一直陪住你㗎。"
+                                                "display_text":  "天黑齊晒啦，記得開着車頭燈！小唯會一直陪住你㗎。",
+                                                "tts_text":  "天黑齊晒啦，記得開着車頭燈！小唯會一直陪住你㗎。"
                                             },
                                             {
                                                 "key":  "prefix_ahead",
@@ -5653,8 +5653,8 @@
                                                 "category":  "drive",
                                                 "emotion":  "steady",
                                                 "ref_wav":  "refs_5s_pure_solo/yui/ref_2_steady.wav",
-                                                "display_text":  "準備入隧道啦！記得開著低燈，隧道入面唔好亂切線呀！",
-                                                "tts_text":  "準備入隧道啦！記得開著低燈，隧道入面唔好亂切線呀！"
+                                                "display_text":  "準備入隧道啦！記得開着低燈，隧道入面唔好亂切線呀！",
+                                                "tts_text":  "準備入隧道啦！記得開着低燈，隧道入面唔好亂切線呀！"
                                             },
                                             {
                                                 "key":  "toll_station",
@@ -5813,8 +5813,8 @@
                                                 "category":  "bike",
                                                 "emotion":  "calm",
                                                 "ref_wav":  "refs_5s_pure_solo/yui/ref_1_calm.wav",
-                                                "display_text":  "天黑踏單車要開著車頭燈同尾燈，等大家都可以見到你嘛。",
-                                                "tts_text":  "天黑踏單車要開著車頭燈同尾燈，等大家都可以見到你嘛。"
+                                                "display_text":  "天黑踏單車要開着車頭燈同尾燈，等大家都可以見到你嘛。",
+                                                "tts_text":  "天黑踏單車要開着車頭燈同尾燈，等大家都可以見到你嘛。"
                                             },
                                             {
                                                 "key":  "bike_start",
@@ -5949,8 +5949,8 @@
                                                 "category":  "companion",
                                                 "emotion":  "energetic",
                                                 "ref_wav":  "refs_5s_pure_solo/yui/ref_4_energetic.wav",
-                                                "display_text":  "出面落起大雨呀！睇路有啲矇，開著死火燈或者霧燈慢慢行啦。",
-                                                "tts_text":  "出面落起大雨呀！睇路有啲矇，開著死火燈或者霧燈慢慢行啦。"
+                                                "display_text":  "出面落起大雨呀！睇路有啲矇，開着死火燈或者霧燈慢慢行啦。",
+                                                "tts_text":  "出面落起大雨呀！睇路有啲矇，開着死火燈或者霧燈慢慢行啦。"
                                             },
                                             {
                                                 "key":  "weather_fog",
@@ -6655,8 +6655,8 @@
                                                 "category":  "drive",
                                                 "emotion":  "steady",
                                                 "ref_wav":  "refs_5s_pure_solo/mio/ref_2_steady.wav",
-                                                "display_text":  "準備入隧道喇，記住開著車頭低燈兼唔可以壓實線切線呀。",
-                                                "tts_text":  "準備入隧道喇，記住開著車頭低燈兼唔可以壓實線切線呀。"
+                                                "display_text":  "準備入隧道喇，記住開着車頭低燈兼唔可以壓實線切線呀。",
+                                                "tts_text":  "準備入隧道喇，記住開着車頭低燈兼唔可以壓實線切線呀。"
                                             },
                                             {
                                                 "key":  "toll_station",
@@ -6743,8 +6743,8 @@
                                                 "category":  "drive",
                                                 "emotion":  "calm",
                                                 "ref_wav":  "refs_5s_pure_solo/mio/ref_1_calm.wav",
-                                                "display_text":  "落緊停車場斜路喇，光線較暗記得開著大燈小心避開行人。",
-                                                "tts_text":  "落緊停車場斜路喇，光線較暗記得開著大燈小心避開行人。"
+                                                "display_text":  "落緊停車場斜路喇，光線較暗記得開着大燈小心避開行人。",
+                                                "tts_text":  "落緊停車場斜路喇，光線較暗記得開着大燈小心避開行人。"
                                             },
                                             {
                                                 "key":  "low_fuel",
@@ -6815,8 +6815,8 @@
                                                 "category":  "bike",
                                                 "emotion":  "calm",
                                                 "ref_wav":  "refs_5s_pure_solo/mio/ref_1_calm.wav",
-                                                "display_text":  "夜晚踏單車冇車燈真係好危險，務必要開著前後警示燈呀。",
-                                                "tts_text":  "夜晚踏單車冇車燈真係好危險，務必要開著前後警示燈呀。"
+                                                "display_text":  "夜晚踏單車冇車燈真係好危險，務必要開着前後警示燈呀。",
+                                                "tts_text":  "夜晚踏單車冇車燈真係好危險，務必要開着前後警示燈呀。"
                                             },
                                             {
                                                 "key":  "bike_start",
@@ -7329,8 +7329,8 @@
                                                   "category":  "legacy_nav",
                                                   "emotion":  "calm",
                                                   "ref_wav":  "refs_5s_pure_solo/ritsu/ref_1_calm.wav",
-                                                  "display_text":  "夜遊模式啟動！著起所有車燈照亮前面條馬路先至出發吧！",
-                                                  "tts_text":  "夜遊模式啟動！著起所有車燈照亮前面條馬路先至出發吧！"
+                                                  "display_text":  "夜遊模式啟動！着起所有車燈照亮前面條馬路先至出發吧！",
+                                                  "tts_text":  "夜遊模式啟動！着起所有車燈照亮前面條馬路先至出發吧！"
                                               },
                                               {
                                                   "key":  "prefix_ahead",
@@ -7657,8 +7657,8 @@
                                                   "category":  "drive",
                                                   "emotion":  "steady",
                                                   "ref_wav":  "refs_5s_pure_solo/ritsu/ref_2_steady.wav",
-                                                  "display_text":  "入隧道囉！開著車燈唔好亂爬頭，裡面啲回音實超勁呀！",
-                                                  "tts_text":  "入隧道囉！開著車燈唔好亂爬頭，裡面啲回音實超勁呀！"
+                                                  "display_text":  "入隧道囉！開着車燈唔好亂爬頭，裡面啲回音實超勁呀！",
+                                                  "tts_text":  "入隧道囉！開着車燈唔好亂爬頭，裡面啲回音實超勁呀！"
                                               },
                                               {
                                                   "key":  "toll_station",
@@ -7817,8 +7817,8 @@
                                                   "category":  "bike",
                                                   "emotion":  "calm",
                                                   "ref_wav":  "refs_5s_pure_solo/ritsu/ref_1_calm.wav",
-                                                  "display_text":  "天黑踏單車記得開著車頭車尾燈，唔好當自己係馬路隱形忍者呀！",
-                                                  "tts_text":  "天黑踏單車記得開著車頭車尾燈，唔好當自己係馬路隱形忍者呀！"
+                                                  "display_text":  "天黑踏單車記得開着車頭車尾燈，唔好當自己係馬路隱形忍者呀！",
+                                                  "tts_text":  "天黑踏單車記得開着車頭車尾燈，唔好當自己係馬路隱形忍者呀！"
                                               },
                                               {
                                                   "key":  "bike_start",
@@ -8057,8 +8057,8 @@
                                                   "category":  "game_music",
                                                   "emotion":  "energetic",
                                                   "ref_wav":  "refs_5s_pure_solo/ritsu/ref_4_energetic.wav",
-                                                  "display_text":  "嘣卡拉卡！超級大炸彈炸過去！哈哈睇你哋點接招！",
-                                                  "tts_text":  "嘣卡拉卡！超級大炸彈炸過去！哈哈睇你哋點接招！"
+                                                  "display_text":  "砰卡拉卡！超級大炸彈炸過去！哈哈睇你哋點接招！",
+                                                  "tts_text":  "砰卡拉卡！超級大炸彈炸過去！哈哈睇你哋點接招！"
                                               },
                                               {
                                                   "key":  "ddz_win",
@@ -8113,8 +8113,8 @@
                                                   "category":  "game_music",
                                                   "emotion":  "bright",
                                                   "ref_wav":  "refs_5s_pure_solo/ritsu/ref_3_bright.wav",
-                                                  "display_text":  "全體車友集結成功！開著地圖睇吓邊個車手開得最型先！",
-                                                  "tts_text":  "全體車友集結成功！開著地圖睇吓邊個車手開得最型先！"
+                                                  "display_text":  "全體車友集結成功！開着地圖睇吓邊個車手開得最型先！",
+                                                  "tts_text":  "全體車友集結成功！開着地圖睇吓邊個車手開得最型先！"
                                               },
                                               {
                                                   "key":  "convoy_shout",
@@ -8147,8 +8147,8 @@
                                                  "category":  "legacy_nav",
                                                  "emotion":  "calm",
                                                  "ref_wav":  "refs_5s_pure_solo/mugi/ref_1_calm.wav",
-                                                 "display_text":  "出面天色轉陰有風雨喇，開著照明燈同水撥，安全小心駕駛呀。",
-                                                 "tts_text":  "出面天色轉陰有風雨喇，開著照明燈同水撥，安全小心駕駛呀。"
+                                                 "display_text":  "出面天色轉陰有風雨喇，開着照明燈同水撥，安全小心駕駛呀。",
+                                                 "tts_text":  "出面天色轉陰有風雨喇，開着照明燈同水撥，安全小心駕駛呀。"
                                              },
                                              {
                                                  "key":  "dist_50",
@@ -8395,8 +8395,8 @@
                                                  "category":  "legacy_nav",
                                                  "emotion":  "bright",
                                                  "ref_wav":  "refs_5s_pure_solo/mugi/ref_3_bright.wav",
-                                                 "display_text":  "呼呼，琴吹紬為您領航。紅茶已經沏好，請輕鬆安心出發吧。",
-                                                 "tts_text":  "呼呼，琴吹紬為您領航。紅茶已經沏好，請輕鬆安心出發吧。"
+                                                 "display_text":  "呼呼，琴吹紬為您領航。紅茶已經沖好，請輕鬆安心出發吧。",
+                                                 "tts_text":  "呼呼，琴吹紬為您領航。紅茶已經沖好，請輕鬆安心出發吧。"
                                              },
                                              {
                                                  "key":  "traffic_jam",
@@ -9661,8 +9661,8 @@
                                                   "category":  "drive",
                                                   "emotion":  "steady",
                                                   "ref_wav":  "refs_5s_pure_solo/azusa/ref_2_steady.wav",
-                                                  "display_text":  "要駛入隧道啦！預早開著近光燈！隧道入面絕對禁止亂切線！",
-                                                  "tts_text":  "要駛入隧道啦！預早開著近光燈！隧道入面絕對禁止亂切線！"
+                                                  "display_text":  "要駛入隧道啦！預早開着近光燈！隧道入面絕對禁止亂切線！",
+                                                  "tts_text":  "要駛入隧道啦！預早開着近光燈！隧道入面絕對禁止亂切線！"
                                               },
                                               {
                                                   "key":  "toll_station",
@@ -9821,8 +9821,8 @@
                                                   "category":  "bike",
                                                   "emotion":  "calm",
                                                   "ref_wav":  "refs_5s_pure_solo/azusa/ref_1_calm.wav",
-                                                  "display_text":  "夜晚踏單車一定要開著閃爍警示燈，等對面汽車司機早啲見到你呀！",
-                                                  "tts_text":  "夜晚踏單車一定要開著閃爍警示燈，等對面汽車司機早啲見到你呀！"
+                                                  "display_text":  "夜晚踏單車一定要開着閃爍警示燈，等對面汽車司機早啲見到你呀！",
+                                                  "tts_text":  "夜晚踏單車一定要開着閃爍警示燈，等對面汽車司機早啲見到你呀！"
                                               },
                                               {
                                                   "key":  "bike_start",
