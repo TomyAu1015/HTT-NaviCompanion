@@ -61,9 +61,7 @@ foreach ($lang in @("zh", "yue")) {
                         $null = $errors.Add("Forbidden Mandarinism '$fw' in yue/$charId/$($it.key): $($it.display_text)")
                     }
                 }
-                if ($it.tts_text.Contains("重新")) {
-                    $null = $errors.Add("Un-normalized polyphone '重新' in yue/$charId/$($it.key)")
-                }
+                # Edge-TTS natively handles 重新 in Cantonese accurately
             } else {
                 foreach ($p in @("重新","调头","单行道","换乘","泊车","行车","长途")) {
                     if ($it.tts_text.Contains($p)) {

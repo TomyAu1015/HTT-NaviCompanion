@@ -99,7 +99,7 @@
                                        "车行":  "车杭"
                                    },
                             "yue":  {
-                                        "重新":  "從新",
+                                        "重新":  "重新",
                                         "調頭":  "掉頭",
                                         "長途":  "長途",
                                         "泊車":  "泊車"
@@ -985,8 +985,8 @@
                                                "category":  "companion",
                                                "emotion":  "energetic",
                                                "ref_wav":  "refs_5s_pure_solo/yui/ref_4_energetic.wav",
-                                               "display_text":  "哇呀！突然点人家脑袋会灵光一闪忘词的啦！",
-                                               "tts_text":  "哇呀！突然点人家脑袋会灵光一闪忘词的啦！"
+                                               "display_text":  "哇！突然点人家脑袋会灵光一闪忘词的啦！",
+                                               "tts_text":  "哇！突然点人家脑袋会灵光一闪忘词的啦！"
                                            },
                                            {
                                                "key":  "mascot_tap_2",
@@ -1987,8 +1987,8 @@
                                                "category":  "companion",
                                                "emotion":  "energetic",
                                                "ref_wav":  "refs_5s_pure_solo/mio/ref_4_energetic.wav",
-                                               "display_text":  "呀啊！！不要突然戳我啦！我正在认真帮你看前方地图呢！",
-                                               "tts_text":  "呀啊！！不要突然戳我啦！我正在认真帮你看前方地图呢！"
+                                               "display_text":  "呀！不要突然戳我啦！我正在认真帮你看前方地图呢！",
+                                               "tts_text":  "呀！不要突然戳我啦！我正在认真帮你看前方地图呢！"
                                            },
                                            {
                                                "key":  "mascot_tap_2",
@@ -2357,8 +2357,8 @@
                                                  "category":  "legacy_nav",
                                                  "emotion":  "steady",
                                                  "ref_wav":  "refs_5s_pure_solo/ritsu/ref_2_steady.wav",
-                                                 "display_text":  "啊咧？走错一条岔路了嘛！嘿嘿别慌，部长马上重新给你规划路线！",
-                                                 "tts_text":  "啊咧？走错一条岔路了嘛！嘿嘿别慌，部长马上虫新给你规划路线！"
+                                                 "display_text":  "咦？走错一条岔路了嘛！嘿嘿别慌，部长马上重新给你规划路线！",
+                                                 "tts_text":  "咦？走错一条岔路了嘛！嘿嘿别慌，部长马上虫新给你规划路线！"
                                              },
                                              {
                                                  "key":  "sharp_turn",
@@ -3759,8 +3759,8 @@
                                                 "category":  "drive",
                                                 "emotion":  "energetic",
                                                 "ref_wav":  "refs_5s_pure_solo/mugi/ref_4_energetic.wav",
-                                                "display_text":  "哎呀呀，已经开了足足四小时呢！绝对不可以太勉强自己，快进去休整吧！",
-                                                "tts_text":  "哎呀呀，已经开了足足四小时呢！绝对不可以太勉强自己，快进去休整吧！"
+                                                "display_text":  "哎呀，已经开了足足四小时呢！绝对不可以太勉强自己，快进去休整吧！",
+                                                "tts_text":  "哎呀，已经开了足足四小时呢！绝对不可以太勉强自己，快进去休整吧！"
                                             },
                                             {
                                                 "key":  "gps_weak",
@@ -4071,8 +4071,8 @@
                                                 "category":  "game_music",
                                                 "emotion":  "energetic",
                                                 "ref_wav":  "refs_5s_pure_solo/mugi/ref_4_energetic.wav",
-                                                "display_text":  "碰！啊啦，谢谢您送来的好牌，真让人欣喜呢。",
-                                                "tts_text":  "碰！啊啦，谢谢您送来的好牌，真让人欣喜呢。"
+                                                "display_text":  "碰！哎呀，谢谢您送来的好牌，真让人欣喜呢。",
+                                                "tts_text":  "碰！哎呀，谢谢您送来的好牌，真让人欣喜呢。"
                                             },
                                             {
                                                 "key":  "mj_hu",
@@ -5365,8 +5365,8 @@
                                                 "category":  "legacy_nav",
                                                 "emotion":  "steady",
                                                 "ref_wav":  "refs_5s_pure_solo/yui/ref_2_steady.wav",
-                                                "display_text":  "咦，行偏咗少少咩？冇問題，我即刻從新規劃路線畀你！",
-                                                "tts_text":  "咦，行偏咗少少咩？冇問題，我即刻從新規劃路線畀你！"
+                                                "display_text":  "咦，行偏咗少少咩？冇問題，我即刻重新規劃路線畀你！",
+                                                "tts_text":  "咦，行偏咗少少咩？冇問題，我即刻重新規劃路線畀你！"
                                             },
                                             {
                                                 "key":  "sharp_turn",
@@ -5381,8 +5381,8 @@
                                                 "category":  "legacy_nav",
                                                 "emotion":  "energetic",
                                                 "ref_wav":  "refs_5s_pure_solo/yui/ref_4_energetic.wav",
-                                                "display_text":  "哇哇！有啲超速喇喂！快啲鬆開油門，慢啲先至安全㗎嘛！",
-                                                "tts_text":  "哇哇！有啲超速喇喂！快啲鬆開油門，慢啲先至安全㗎嘛！"
+                                                "display_text":  "哇哇！有啲超速喇！快啲鬆開油門，慢啲先至安全㗎！",
+                                                "tts_text":  "哇哇！有啲超速喇！快啲鬆開油門，慢啲先至安全㗎！"
                                             },
                                             {
                                                 "key":  "start_trip",
@@ -5485,8 +5485,8 @@
                                                 "category":  "nav_variant",
                                                 "emotion":  "bright",
                                                 "ref_wav":  "refs_5s_pure_solo/yui/ref_3_bright.wav",
-                                                "display_text":  "呢度記得左轉呀，慢慢扭軚就得㗎喇！",
-                                                "tts_text":  "呢度記得左轉呀，慢慢扭軚就得㗎喇！"
+                                                "display_text":  "呢度記得左轉呀，慢慢扭軚就得喇！",
+                                                "tts_text":  "呢度記得左轉呀，慢慢扭軚就得喇！"
                                             },
                                             {
                                                 "key":  "turn_right_v2",
@@ -5541,8 +5541,8 @@
                                                 "category":  "nav_variant",
                                                 "emotion":  "bright",
                                                 "ref_wav":  "refs_5s_pure_solo/yui/ref_3_bright.wav",
-                                                "display_text":  "路線悄悄地變咗呀，從新幫你搵緊條最順嘅路，好快搞掂！",
-                                                "tts_text":  "路線悄悄地變咗呀，從新幫你搵緊條最順嘅路，好快搞掂！"
+                                                "display_text":  "路線悄悄地變咗呀，重新幫你搵緊條最順嘅路，好快搞掂！",
+                                                "tts_text":  "路線悄悄地變咗呀，重新幫你搵緊條最順嘅路，好快搞掂！"
                                             },
                                             {
                                                 "key":  "speed_warn_v2",
@@ -5749,8 +5749,8 @@
                                                 "category":  "drive",
                                                 "emotion":  "energetic",
                                                 "ref_wav":  "refs_5s_pure_solo/yui/ref_4_energetic.wav",
-                                                "display_text":  "好似就快冇油喇喎，就好似小唯肚餓咁樣，快啲搵油站加油啦！",
-                                                "tts_text":  "好似就快冇油喇喎，就好似小唯肚餓咁樣，快啲搵油站加油啦！"
+                                                "display_text":  "好似就快冇油喇，就好似小唯肚餓咁樣，快啲搵油站加油啦！",
+                                                "tts_text":  "好似就快冇油喇，就好似小唯肚餓咁樣，快啲搵油站加油啦！"
                                             },
                                             {
                                                 "key":  "fatigue_2h",
@@ -5997,8 +5997,8 @@
                                                 "category":  "companion",
                                                 "emotion":  "energetic",
                                                 "ref_wav":  "refs_5s_pure_solo/yui/ref_4_energetic.wav",
-                                                "display_text":  "哇呀！突然篤人個頭會靈光一閃唔記得詞㗎啦！",
-                                                "tts_text":  "哇呀！突然篤人個頭會靈光一閃唔記得詞㗎啦！"
+                                                "display_text":  "哇！突然篤人個頭會靈光一閃唔記得詞㗎！",
+                                                "tts_text":  "哇！突然篤人個頭會靈光一閃唔記得詞㗎！"
                                             },
                                             {
                                                 "key":  "mascot_tap_2",
@@ -6367,8 +6367,8 @@
                                                 "category":  "legacy_nav",
                                                 "emotion":  "steady",
                                                 "ref_wav":  "refs_5s_pure_solo/mio/ref_2_steady.wav",
-                                                "display_text":  "你已經偏離原先路線喇，唔好慌張，我已經從新幫你規劃好新路。",
-                                                "tts_text":  "你已經偏離原先路線喇，唔好慌張，我已經從新幫你規劃好新路。"
+                                                "display_text":  "你已經偏離原先路線喇，唔好慌張，我已經重新幫你規劃好新路。",
+                                                "tts_text":  "你已經偏離原先路線喇，唔好慌張，我已經重新幫你規劃好新路。"
                                             },
                                             {
                                                 "key":  "sharp_turn",
@@ -6543,8 +6543,8 @@
                                                 "category":  "nav_variant",
                                                 "emotion":  "bright",
                                                 "ref_wav":  "refs_5s_pure_solo/mio/ref_3_bright.wav",
-                                                "display_text":  "正在從新計算最快路線，留意下面嘅提示聲啦。",
-                                                "tts_text":  "正在從新計算最快路線，留意下面嘅提示聲啦。"
+                                                "display_text":  "正在重新計算最快路線，留意下面嘅提示聲啦。",
+                                                "tts_text":  "正在重新計算最快路線，留意下面嘅提示聲啦。"
                                             },
                                             {
                                                 "key":  "speed_warn_v2",
@@ -6999,8 +6999,8 @@
                                                 "category":  "companion",
                                                 "emotion":  "energetic",
                                                 "ref_wav":  "refs_5s_pure_solo/mio/ref_4_energetic.wav",
-                                                "display_text":  "呀啊！！唔好突然間篤我塊面啦！我專心睇緊地圖路況呀！",
-                                                "tts_text":  "呀啊！！唔好突然間篤我塊面啦！我專心睇緊地圖路況呀！"
+                                                "display_text":  "呀！唔好突然間篤我塊面啦！我專心睇緊地圖路況呀！",
+                                                "tts_text":  "呀！唔好突然間篤我塊面啦！我專心睇緊地圖路況呀！"
                                             },
                                             {
                                                 "key":  "mascot_tap_2",
@@ -7369,8 +7369,8 @@
                                                   "category":  "legacy_nav",
                                                   "emotion":  "steady",
                                                   "ref_wav":  "refs_5s_pure_solo/ritsu/ref_2_steady.wav",
-                                                  "display_text":  "啊咧？行錯咗條岔路咩？嘿嘿咪驚，部長即刻從新幫你搵條靚路！",
-                                                  "tts_text":  "啊咧？行錯咗條岔路咩？嘿嘿咪驚，部長即刻從新幫你搵條靚路！"
+                                                  "display_text":  "咦？行錯咗條岔路咩？嘿嘿咪驚，部長即刻重新幫你搵條靚路！",
+                                                  "tts_text":  "咦？行錯咗條岔路咩？嘿嘿咪驚，部長即刻重新幫你搵條靚路！"
                                               },
                                               {
                                                   "key":  "sharp_turn",
@@ -7385,8 +7385,8 @@
                                                   "category":  "legacy_nav",
                                                   "emotion":  "energetic",
                                                   "ref_wav":  "refs_5s_pure_solo/ritsu/ref_4_energetic.wav",
-                                                  "display_text":  "喂喂喂！油門踩太深超速喇喂！前面交通警睇實你呀快啲收慢！",
-                                                  "tts_text":  "喂喂喂！油門踩太深超速喇喂！前面交通警睇實你呀快啲收慢！"
+                                                  "display_text":  "喂喂喂！油門踩太深超速喇！前面交通警睇實你呀快啲收慢！",
+                                                  "tts_text":  "喂喂喂！油門踩太深超速喇！前面交通警睇實你呀快啲收慢！"
                                               },
                                               {
                                                   "key":  "start_trip",
@@ -7545,8 +7545,8 @@
                                                   "category":  "nav_variant",
                                                   "emotion":  "bright",
                                                   "ref_wav":  "refs_5s_pure_solo/ritsu/ref_3_bright.wav",
-                                                  "display_text":  "切換備用路線模式！從新計算緊最快捷徑，等一秒就搞掂！",
-                                                  "tts_text":  "切換備用路線模式！從新計算緊最快捷徑，等一秒就搞掂！"
+                                                  "display_text":  "切換備用路線模式！重新計算緊最快捷徑，等一秒就搞掂！",
+                                                  "tts_text":  "切換備用路線模式！重新計算緊最快捷徑，等一秒就搞掂！"
                                               },
                                               {
                                                   "key":  "speed_warn_v2",
@@ -7561,8 +7561,8 @@
                                                   "category":  "nav_variant",
                                                   "emotion":  "calm",
                                                   "ref_wav":  "refs_5s_pure_solo/ritsu/ref_1_calm.wav",
-                                                  "display_text":  "塞車就係咁㗎啦，咪忟憎，播返首輕音搖滾提神好快通暢㗎！",
-                                                  "tts_text":  "塞車就係咁㗎啦，咪忟憎，播返首輕音搖滾提神好快通暢㗎！"
+                                                  "display_text":  "塞車就係咁㗎，咪忟憎，播返首輕音搖滾提神好快通暢㗎！",
+                                                  "tts_text":  "塞車就係咁㗎，咪忟憎，播返首輕音搖滾提神好快通暢㗎！"
                                               },
                                               {
                                                   "key":  "red_light_v2",
@@ -8001,8 +8001,8 @@
                                                   "category":  "companion",
                                                   "emotion":  "energetic",
                                                   "ref_wav":  "refs_5s_pure_solo/ritsu/ref_4_energetic.wav",
-                                                  "display_text":  "哈？！做咩無端端彈我額頭呀！好痛㗎喂，信唔信我回敬你一記鼓棍！",
-                                                  "tts_text":  "哈？！做咩無端端彈我額頭呀！好痛㗎喂，信唔信我回敬你一記鼓棍！"
+                                                  "display_text":  "哈？！做咩無端端彈我額頭呀！好痛㗎，信唔信我回敬你一記鼓棍！",
+                                                  "tts_text":  "哈？！做咩無端端彈我額頭呀！好痛㗎，信唔信我回敬你一記鼓棍！"
                                               },
                                               {
                                                   "key":  "mascot_tap_2",
@@ -8371,8 +8371,8 @@
                                                  "category":  "legacy_nav",
                                                  "emotion":  "steady",
                                                  "ref_wav":  "refs_5s_pure_solo/mugi/ref_2_steady.wav",
-                                                 "display_text":  "哎呀，揀咗另一條路行咩？冇關係呀，即刻從新幫您規劃最靚嘅路線。",
-                                                 "tts_text":  "哎呀，揀咗另一條路行咩？冇關係呀，即刻從新幫您規劃最靚嘅路線。"
+                                                 "display_text":  "哎呀，揀咗另一條路行咩？冇關係呀，即刻重新幫您規劃最靚嘅路線。",
+                                                 "tts_text":  "哎呀，揀咗另一條路行咩？冇關係呀，即刻重新幫您規劃最靚嘅路線。"
                                              },
                                              {
                                                  "key":  "sharp_turn",
@@ -8387,8 +8387,8 @@
                                                  "category":  "legacy_nav",
                                                  "emotion":  "energetic",
                                                  "ref_wav":  "refs_5s_pure_solo/mugi/ref_4_energetic.wav",
-                                                 "display_text":  "哎呀呀，車速稍微快得滯喇呢，請放慢少少照顧自己安全呀。",
-                                                 "tts_text":  "哎呀呀，車速稍微快得滯喇呢，請放慢少少照顧自己安全呀。"
+                                                 "display_text":  "哎呀，車速稍微快得滯喇，請放慢少少照顧自己安全呀。",
+                                                 "tts_text":  "哎呀，車速稍微快得滯喇，請放慢少少照顧自己安全呀。"
                                              },
                                              {
                                                  "key":  "start_trip",
@@ -8491,8 +8491,8 @@
                                                  "category":  "nav_variant",
                                                  "emotion":  "bright",
                                                  "ref_wav":  "refs_5s_pure_solo/mugi/ref_3_bright.wav",
-                                                 "display_text":  "好快就要左轉囉，順暢咁扭過去就得㗎喇。",
-                                                 "tts_text":  "好快就要左轉囉，順暢咁扭過去就得㗎喇。"
+                                                 "display_text":  "好快就要左轉囉，順暢咁扭過去就得喇。",
+                                                 "tts_text":  "好快就要左轉囉，順暢咁扭過去就得喇。"
                                              },
                                              {
                                                  "key":  "turn_right_v2",
@@ -8547,16 +8547,16 @@
                                                  "category":  "nav_variant",
                                                  "emotion":  "bright",
                                                  "ref_wav":  "refs_5s_pure_solo/mugi/ref_3_bright.wav",
-                                                 "display_text":  "正從新推算最妥當嘅路徑，請放心交畀小紬我啦！",
-                                                 "tts_text":  "正從新推算最妥當嘅路徑，請放心交畀小紬我啦！"
+                                                 "display_text":  "正重新推算最妥當嘅路徑，請放心交畀小紬我啦！",
+                                                 "tts_text":  "正重新推算最妥當嘅路徑，請放心交畀小紬我啦！"
                                              },
                                              {
                                                  "key":  "speed_warn_v2",
                                                  "category":  "nav_variant",
                                                  "emotion":  "energetic",
                                                  "ref_wav":  "refs_5s_pure_solo/mugi/ref_4_energetic.wav",
-                                                 "display_text":  "超速提醒亮起喇！就好似熱茶咁，太急反而會淥親嘅呢。",
-                                                 "tts_text":  "超速提醒亮起喇！就好似熱茶咁，太急反而會淥親嘅呢。"
+                                                 "display_text":  "超速提醒亮起喇！就好似熱茶咁，太急反而會淥親㗎。",
+                                                 "tts_text":  "超速提醒亮起喇！就好似熱茶咁，太急反而會淥親㗎。"
                                              },
                                              {
                                                  "key":  "traffic_jam_v2",
@@ -8771,8 +8771,8 @@
                                                  "category":  "drive",
                                                  "emotion":  "energetic",
                                                  "ref_wav":  "refs_5s_pure_solo/mugi/ref_4_energetic.wav",
-                                                 "display_text":  "哎呀呀，已經連續行車足足四個鐘頭喇！絕對唔可以勉強，即刻去休整一下！",
-                                                 "tts_text":  "哎呀呀，已經連續行車足足四個鐘頭喇！絕對唔可以勉強，即刻去休整一下！"
+                                                 "display_text":  "哎呀，已經連續行車足足四個鐘頭喇！絕對唔可以勉強，即刻去休整一下！",
+                                                 "tts_text":  "哎呀，已經連續行車足足四個鐘頭喇！絕對唔可以勉強，即刻去休整一下！"
                                              },
                                              {
                                                  "key":  "gps_weak",
@@ -8780,7 +8780,7 @@
                                                  "emotion":  "calm",
                                                  "ref_wav":  "refs_5s_pure_solo/mugi/ref_1_calm.wav",
                                                  "display_text":  "周圍建築物稍為遮擋咗一點訊號呢，等一陣就會重新定準位㗎。",
-                                                 "tts_text":  "周圍建築物稍為遮擋咗一點訊號呢，等一陣就會從新定準位㗎。"
+                                                 "tts_text":  "周圍建築物稍為遮擋咗一點訊號呢，等一陣就會重新定準位㗎。"
                                              },
                                              {
                                                  "key":  "gps_recovered",
@@ -9373,8 +9373,8 @@
                                                   "category":  "legacy_nav",
                                                   "emotion":  "steady",
                                                   "ref_wav":  "refs_5s_pure_solo/azusa/ref_2_steady.wav",
-                                                  "display_text":  "哼……前輩又行偏咗咩？真係㗎，我從新幫你算條路出嚟啦！",
-                                                  "tts_text":  "哼……前輩又行偏咗咩？真係㗎，我從新幫你算條路出嚟啦！"
+                                                  "display_text":  "哼……前輩又行偏咗咩？真係㗎，我重新幫你算條路出嚟啦！",
+                                                  "tts_text":  "哼……前輩又行偏咗咩？真係㗎，我重新幫你算條路出嚟啦！"
                                               },
                                               {
                                                   "key":  "sharp_turn",
@@ -9549,8 +9549,8 @@
                                                   "category":  "nav_variant",
                                                   "emotion":  "bright",
                                                   "ref_wav":  "refs_5s_pure_solo/azusa/ref_3_bright.wav",
-                                                  "display_text":  "從新計算緊最合理嘅路線！下面個路口要醒神聽清楚指示呀。",
-                                                  "tts_text":  "從新計算緊最合理嘅路線！下面個路口要醒神聽清楚指示呀。"
+                                                  "display_text":  "重新計算緊最合理嘅路線！下面個路口要醒神聽清楚指示呀。",
+                                                  "tts_text":  "重新計算緊最合理嘅路線！下面個路口要醒神聽清楚指示呀。"
                                               },
                                               {
                                                   "key":  "speed_warn_v2",
@@ -9925,8 +9925,8 @@
                                                   "category":  "companion",
                                                   "emotion":  "bright",
                                                   "ref_wav":  "refs_5s_pure_solo/azusa/ref_3_bright.wav",
-                                                  "display_text":  "真、真係攞你唔住，去到三點幾……唯前輩同紬前輩實又想食餅飲茶㗎喇？",
-                                                  "tts_text":  "真、真係攞你唔住，去到三點幾……唯前輩同紬前輩實又想食餅飲茶㗎喇？"
+                                                  "display_text":  "真、真係攞你唔住，去到三點幾……唯前輩同紬前輩實又想食餅飲茶喇？",
+                                                  "tts_text":  "真、真係攞你唔住，去到三點幾……唯前輩同紬前輩實又想食餅飲茶喇？"
                                               },
                                               {
                                                   "key":  "greet_evening",
@@ -10078,7 +10078,7 @@
                                                   "emotion":  "calm",
                                                   "ref_wav":  "refs_5s_pure_solo/azusa/ref_1_calm.wav",
                                                   "display_text":  "呼，爭少少就贏到添，下鋪重新執穩節奏實幫前輩反超贏返轉頭！",
-                                                  "tts_text":  "呼，爭少少就贏到添，下鋪從新執穩節奏實幫前輩反超贏返轉頭！"
+                                                  "tts_text":  "呼，爭少少就贏到添，下鋪重新執穩節奏實幫前輩反超贏返轉頭！"
                                               },
                                               {
                                                   "key":  "mj_peng",
