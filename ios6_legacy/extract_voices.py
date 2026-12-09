@@ -134,3 +134,4 @@ if legacy_zip.exists():
 
 (vdir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 print("Extracted voices:", {k: len(v) for k, v in manifest.items()})
+# VoicePack v2 legacy packaging ready
