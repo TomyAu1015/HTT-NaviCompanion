@@ -10,7 +10,7 @@ on:
 
 jobs:
   build-ios6:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
