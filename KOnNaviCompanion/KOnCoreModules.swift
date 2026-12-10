@@ -18,11 +18,19 @@ import AVFoundation
 enum KOnServerConfig {
     static let placeholderDomain = "<VPS_DOMAIN>"
     private static let domainDefaultsKey = "htt_vps_domain"
+    private static let sharedWssKey = "kon_ddz_server_url"
 
     static var domain: String {
         let saved = (UserDefaults.standard.string(forKey: domainDefaultsKey) ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return saved.isEmpty ? placeholderDomain : saved
+        if !saved.isEmpty && !saved.contains("<") && !saved.contains("VPS_DOMAIN") {
+            return saved
+        }
+        if let wss = UserDefaults.standard.string(forKey: sharedWssKey),
+           let host = extractHost(from: wss), !host.isEmpty {
+            return host
+        }
+        return placeholderDomain
     }
 
     static var isConfigured: Bool {
@@ -31,7 +39,50 @@ enum KOnServerConfig {
     }
 
     static var httpsBase: String { "https://\(domain)" }
-    static var wssDdzURL: String { isConfigured ? "wss://\(domain)/ddz" : "wss://\(placeholderDomain)/ddz" }
+
+    static var wssDdzURL: String {
+        if let saved = UserDefaults.standard.string(forKey: sharedWssKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !saved.isEmpty, !saved.contains("<"), !saved.contains("VPS_DOMAIN") {
+            return normalizeWssURL(saved)
+        }
+        return isConfigured ? "wss://\(domain)/ddz" : "wss://\(placeholderDomain)/ddz"
+    }
+
+    static func extractHost(from raw: String) -> String? {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty, !s.contains("<"), !s.contains("VPS_DOMAIN") else { return nil }
+        let withScheme = (s.contains("://")) ? s : "wss://\(s)"
+        if let comps = URLComponents(string: withScheme), let host = comps.host, !host.isEmpty {
+            if let port = comps.port { return "\(host):\(port)" }
+            return host
+        }
+        return nil
+    }
+
+    static func normalizeWssURL(_ raw: String, defaultPath: String = "/ddz") -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return "" }
+        if s.hasPrefix("https://") { s = "wss://" + s.dropFirst("https://".count) }
+        else if s.hasPrefix("http://") { s = "ws://" + s.dropFirst("http://".count) }
+        else if !s.hasPrefix("wss://") && !s.hasPrefix("ws://") {
+            s = "wss://" + s
+        }
+        if let comps = URLComponents(string: s), comps.path.isEmpty || comps.path == "/" {
+            s = s.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + defaultPath
+        }
+        return s
+    }
+
+    static func saveServerURL(_ raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains("<"), !trimmed.contains("VPS_DOMAIN") else { return }
+        let normalized = normalizeWssURL(trimmed)
+        UserDefaults.standard.set(normalized, forKey: sharedWssKey)
+        if let host = extractHost(from: normalized), !host.isEmpty {
+            UserDefaults.standard.set(host, forKey: domainDefaultsKey)
+        }
+    }
 
     static func urlIfConfigured(_ pathAndQuery: String) -> URL? {
         guard isConfigured else { return nil }

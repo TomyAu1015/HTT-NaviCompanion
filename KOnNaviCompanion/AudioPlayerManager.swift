@@ -7182,14 +7182,15 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
     }
 
     func updateSnappedRouteCoordinate(for rawCoord: CLLocationCoordinate2D, course: CLLocationDirection = -1.0) {
-        guard let route = activeRoute, isNavigatingFocused || hasActiveNavigation else {
+        let targetPoly: MKPolyline? = activeRoute?.polyline ?? customTransitPolyline
+        guard let poly = targetPoly, isNavigatingFocused || hasActiveNavigation else {
             snappedRouteCoordinate = nil
             snappedRouteHeading = nil
             return
         }
         
-        let pts = route.polyline.points()
-        let ptCount = route.polyline.pointCount
+        let pts = poly.points()
+        let ptCount = poly.pointCount
         guard ptCount >= 2 else { return }
         
         var minScore: Double = 999999.0
@@ -9764,9 +9765,9 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             return
         }
         
-        // 3. OFF-ROUTE DYNAMIC REROUTING (Bug #10 Fix: 统一遵守 NavHysteresisSpec 滞回防抖规范，屏蔽低精度 GPS 漂移与静止误报)
+        // 3. OFF-ROUTE DYNAMIC REROUTING (优先使用 MKMapView 瓦片对齐坐标，杜绝国内偏移误判；同时修复步行低速不触发重算)
         if (hasActiveNavigation || isNavigatingFocused) && !isRecalculatingRoute && travelMode != .transit, let dest = destinationCoord {
-            let rawMapCoord = CoordinateConverter.wgs84ToGCJ02(location.coordinate)
+            let rawMapCoord = self.hasMapUserLocation ? self.userCoordinate : CoordinateConverter.wgs84ToGCJ02(location.coordinate)
             let pts = route.polyline.points()
             let ptCount = route.polyline.pointCount
             var minSegDist: Double = 999999.0
@@ -9779,16 +9780,17 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
                 minSegDist = lastRoutePerpendicularDistance
             }
 
-            let offThreshold: Double = (travelMode == .walking) ? 42.0 : ((travelMode == .ebike) ? 48.0 : 58.0)
+            let offThreshold: Double = (travelMode == .walking) ? 32.0 : ((travelMode == .ebike) ? 45.0 : 55.0)
             let accuracyReliable = isDemoSimulating || (location.horizontalAccuracy >= 0 && location.horizontalAccuracy <= 45.0)
-            let isActuallyMoving = isDemoSimulating || currentSpeedKmh >= 4.0 || minSegDist > 90.0
+            let isActuallyMoving = isDemoSimulating || travelMode == .walking || currentSpeedKmh >= 3.5 || minSegDist > 80.0
             if accuracyReliable && isActuallyMoving && minSegDist > offThreshold {
-                consecutiveOffRouteCount += (minSegDist > 90.0 ? 2 : 1)
+                consecutiveOffRouteCount += (minSegDist > 75.0 ? 2 : 1)
             } else {
                 consecutiveOffRouteCount = 0
             }
 
-            if consecutiveOffRouteCount >= 4 && Date().timeIntervalSince(lastRerouteTime) > 10.0 {
+            let requiredStrikes = (travelMode == .walking) ? 3 : 4
+            if consecutiveOffRouteCount >= requiredStrikes && Date().timeIntervalSince(lastRerouteTime) > 10.0 {
                 consecutiveOffRouteCount = 0
                 lastRerouteTime = Date()
                 let rerouteMsg = "🔄 你已偏离路线，正在为您重新规划路线..."
@@ -10121,10 +10123,13 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
                 self.isOverspeeding = false
             }
             
-            let rawMapCoord = CoordinateConverter.wgs84ToGCJ02(loc.coordinate)
-            self.updateSnappedRouteCoordinate(for: rawMapCoord, course: loc.course)
+            // 当 MKMapView 已接管国内对齐定位 (hasMapUserLocation == true) 时，严禁再用 CLLocationManager 覆盖 userCoordinate，彻底消除 iOS 导航定位偏移！
+            let effectiveBaseCoord = self.hasMapUserLocation ? self.userCoordinate : CoordinateConverter.wgs84ToGCJ02(loc.coordinate)
+            if !self.hasMapUserLocation {
+                self.updateSnappedRouteCoordinate(for: effectiveBaseCoord, course: loc.course)
+            }
             if self.hasActiveNavigation && self.travelMode.supportsSpeedLimit {
-                let curCLLoc = CLLocation(latitude: rawMapCoord.latitude, longitude: rawMapCoord.longitude)
+                let curCLLoc = CLLocation(latitude: effectiveBaseCoord.latitude, longitude: effectiveBaseCoord.longitude)
                 var nearestCamDist: Double = 99999.0
                 var nearestCamLimit: Int = 0
                 for hz in self.routeHazards where hz.kind == .speedCamera {
@@ -10149,11 +10154,13 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
                 if let snapH = self.snappedRouteHeading, self.currentSpeedKmh > 2.0 {
                     self.headingDegrees = snapH
                 }
-            } else if loc.horizontalAccuracy >= 0 && loc.horizontalAccuracy <= 65.0 {
-                self.userCoordinate = rawMapCoord
+            } else if !self.hasMapUserLocation && loc.horizontalAccuracy >= 0 && loc.horizontalAccuracy <= 65.0 {
+                self.userCoordinate = effectiveBaseCoord
                 if loc.course >= 0.0 && loc.courseAccuracy >= 0.0 && loc.courseAccuracy <= 35.0 && self.currentSpeedKmh > 6.0 {
                     self.headingDegrees = loc.course
                 }
+            } else if loc.course >= 0.0 && loc.courseAccuracy >= 0.0 && loc.courseAccuracy <= 35.0 && self.currentSpeedKmh > 6.0 {
+                self.headingDegrees = loc.course
             }
             self.updateNavigationProgress(location: loc)
         }
@@ -10260,6 +10267,55 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         }
     }
 
+    private func voiceCharForFilter(_ filter: CharacterFilter) -> KOnVoiceChar {
+        switch filter {
+        case .yui: return .yui
+        case .mio: return .mio
+        case .ritsu: return .ritsu
+        case .mugi: return .mugi
+        case .azusa: return .azusa
+        case .all:
+            let cur = activeAllMemberChar
+            switch cur {
+            case .mio: return .mio
+            case .ritsu: return .ritsu
+            case .mugi: return .mugi
+            case .azusa: return .azusa
+            default: return .yui
+            }
+        }
+    }
+
+    @discardableResult
+    func playVoicePackEvent(_ key: String, character: CharacterFilter? = nil, bubbleText: String? = nil, fallbackToMascot: Bool = true) -> Bool {
+        let targetFilter = character ?? selectedCharacter
+        if let stitchLang = navVoiceLanguage.stitchLang {
+            let vChar = voiceCharForFilter(targetFilter)
+            let ok = KOnVoiceStitcher.shared.playEvent(lang: stitchLang, char: vChar, eventKey: key, allowVariant: true) { [weak self] in
+                DispatchQueue.main.async {
+                    self?.isPlaying = false
+                }
+            }
+            if ok {
+                let speakerFilter: CharacterFilter = (targetFilter == .all) ? activeAllMemberChar : targetFilter
+                let speakerName = speakerFilter.displayName(language)
+                DispatchQueue.main.async {
+                    if speakerFilter != .all { self.activeAllMemberChar = speakerFilter }
+                    self.isPlaying = true
+                    if let bt = bubbleText, !bt.isEmpty {
+                        self.currentSpeechBubble = "[\(speakerName) · \(self.navVoiceLanguage.shortLabel(self.language))] \(bt)"
+                    }
+                }
+                return true
+            }
+        }
+        if fallbackToMascot {
+            playMascotVoice(for: targetFilter, customQuote: bubbleText, forceOriginalJapanese: true)
+            return true
+        }
+        return false
+    }
+
     func playVoice(id: Int, customQuote: String? = nil, clearQueue: Bool = true) {
         if UIApplication.shared.applicationState != .active && !hasActiveNavigation && !isCruiseModeActive {
             return
@@ -10270,11 +10326,32 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             let offset = (safeId - 157) % 48
             let q = customQuote ?? ""
             var mappedKey: String? = nil
-            if offset == 43 || q.contains("偏离") || q.contains("リルート") { mappedKey = "reroute" }
+            if q.contains("学校") || q.contains("學校") { mappedKey = "school_zone" }
+            else if q.contains("隧道") { mappedKey = "tunnel_ahead" }
+            else if q.contains("收费站") || q.contains("收費站") { mappedKey = "toll_station" }
+            else if q.contains("服务区") || q.contains("服務區") { mappedKey = "service_area" }
+            else if q.contains("闯红灯") || q.contains("衝紅燈") { mappedKey = "red_light_cam" }
+            else if q.contains("测速") || q.contains("測速") || q.contains("电子眼") { mappedKey = "camera_ahead" }
+            else if q.contains("斑马线") || q.contains("斑馬線") || q.contains("行人") { mappedKey = "pedestrian_cross" }
+            else if q.contains("停车场") || q.contains("停車場") || q.contains("泊车") || q.contains("泊車") { mappedKey = "parking_found" }
+            else if q.contains("疲劳") || q.contains("疲勞") || q.contains("连续") || q.contains("休息") { mappedKey = "fatigue_2h" }
+            else if q.contains("信号") || q.contains("信號") || q.contains("GPS") { mappedKey = q.contains("恢复") || q.contains("恢復") ? "gps_recovered" : "gps_weak" }
+            else if q.contains("堵车") || q.contains("塞車") || q.contains("拥堵") { mappedKey = "traffic_jam" }
+            else if q.contains("大雨") || q.contains("暴雨") { mappedKey = "weather_heavy_rain" }
+            else if q.contains("下雨") || q.contains("雨") { mappedKey = "weather_rain" }
+            else if q.contains("雾") || q.contains("霧") { mappedKey = "weather_fog" }
+            else if q.contains("早安") || q.contains("早上好") || q.contains("早晨") { mappedKey = "greet_morning" }
+            else if q.contains("午安") || q.contains("中午") { mappedKey = "greet_noon" }
+            else if q.contains("下午茶") || q.contains("三点") { mappedKey = "greet_afternoon_tea" }
+            else if q.contains("晚上") || q.contains("夜") { mappedKey = "night_care" }
+            else if q.contains("下车") || q.contains("落車") { mappedKey = "prepare_alight" }
+            else if q.contains("换乘") || q.contains("轉車") { mappedKey = "transit_metro_transfer" }
+            else if q.contains("生日") { mappedKey = "birthday_wish" }
+            else if offset == 43 || q.contains("偏离") || q.contains("リルート") { mappedKey = "reroute" }
             else if offset == 37 || offset == 38 || q.contains("到达") || q.contains("到着") { mappedKey = "arrived_dest" }
             else if offset == 39 || q.contains("出发") || q.contains("出発") { mappedKey = "start_trip" }
             else if offset == 47 || offset == 22 || q.contains("超速") || q.contains("限速") || q.contains("スピード") { mappedKey = "speed_warn" }
-            else if offset == 18 || q.contains("红绿灯") { mappedKey = "red_light" }
+            else if offset == 18 || q.contains("红绿灯") || q.contains("紅綠燈") { mappedKey = "red_light" }
             else if offset == 21 { mappedKey = "turn_uturn" }
             else if offset == 20 { mappedKey = "exit_highway" }
             else if offset == 19 { mappedKey = "enter_highway" }
@@ -10332,11 +10409,17 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         }
     }
     
-    func playMascotVoice(for character: CharacterFilter? = nil, customQuote: String? = nil) {
+    func playMascotVoice(for character: CharacterFilter? = nil, customQuote: String? = nil, forceOriginalJapanese: Bool = false) {
         if UIApplication.shared.applicationState != .active && !hasActiveNavigation && !isCruiseModeActive {
             return
         }
         voiceQueue.removeAll()
+        if !forceOriginalJapanese && navVoiceLanguage != .japanese {
+            let tapKey = ["mascot_tap_1", "mascot_tap_2", "mascot_tap_3", "encourage_1", "encourage_2"].randomElement() ?? "mascot_tap_1"
+            if playVoicePackEvent(tapKey, character: character, bubbleText: customQuote, fallbackToMascot: false) {
+                return
+            }
+        }
         guard let handle = mascotFileHandle, !mascotVoices.isEmpty else { return }
         let targetChar = character ?? selectedCharacter
         let matching: [MascotVoiceEntry]
@@ -11551,13 +11634,16 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
     }
     @Published var customServerURL: String = {
         let saved = (UserDefaults.standard.string(forKey: "kon_ddz_server_url") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if saved.isEmpty || !KOnServerConfig.isConfigured && !saved.hasPrefix("ws://192.168.") && !saved.hasPrefix("ws://10.") && !saved.hasPrefix("ws://172.") {
-            return KOnServerConfig.wssDdzURL
+        if !saved.isEmpty && !saved.contains("<VPS_DOMAIN>") {
+            return saved
         }
-        return saved
+        return KOnServerConfig.wssDdzURL
     }() {
         didSet {
-            UserDefaults.standard.set(customServerURL, forKey: "kon_ddz_server_url")
+            let t = customServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty && !t.contains("<VPS_DOMAIN>") {
+                KOnServerConfig.saveServerURL(t)
+            }
         }
     }
     
@@ -12328,7 +12414,12 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         lastPlaySeat = actor
         hintIndex = 0
         
-        AudioPlayerManager.shared.playMascotVoice(for: characterFilter(for: seats[actor].characterId))
+        let actorChar = characterFilter(for: seats[actor].characterId)
+        if eval.category == .bomb || eval.category == .rocket {
+            AudioPlayerManager.shared.playVoicePackEvent("ddz_bomb", character: actorChar, bubbleText: "💥 炸弹！")
+        } else {
+            AudioPlayerManager.shared.playVoicePackEvent("ddz_your_turn", character: actorChar)
+        }
         
         // Check win condition
         if seats[actor].hand.isEmpty {
@@ -12347,6 +12438,7 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
             statusBanner = "🎉 牌局结束：[\(seats[actor].name)] 出完手牌，\(roleTitle) (倍数 x\(multiplier))"
             let mySideWon = (mySeatIndex < seats.count) ? (seats[mySeatIndex].isLandlord == landlordWon) : (actor == mySeatIndex)
             let myDelta = (mySeatIndex < seats.count && seats[mySeatIndex].isLandlord) ? (delta * 2) : delta
+            AudioPlayerManager.shared.playVoicePackEvent(mySideWon ? "ddz_win" : "ddz_lose", character: myCharacter, bubbleText: roleTitle)
             KOnLocalLLMManager.shared.recordGameOutcome(gameName: "放课后斗地主", didWin: mySideWon, detail: "\(roleTitle) 倍数 x\(multiplier)，\(mySideWon ? "+" : "-")\(myDelta)分")
             broadcastFullState()
             return
@@ -13615,7 +13707,17 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
 
 
     @Published var networkMode: KOnDoudizhuManager.NetworkMode = .faceToFaceP2P
-    @Published var customServerURL: String = KOnServerConfig.wssDdzURL
+    @Published var customServerURL: String = {
+        let saved = (UserDefaults.standard.string(forKey: "kon_ddz_server_url") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return (!saved.isEmpty && !saved.contains("<VPS_DOMAIN>")) ? saved : KOnServerConfig.wssDdzURL
+    }() {
+        didSet {
+            let t = customServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty && !t.contains("<VPS_DOMAIN>") {
+                KOnServerConfig.saveServerURL(t)
+            }
+        }
+    }
     @Published var roomCode: String = "" {
         didSet {
             let trimmed = roomCode.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -14332,7 +14434,7 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
             currentTurnSeat = seatIdx
             turnRemainingSeconds = turnTimeLimit > 0 ? turnTimeLimit : 20
             statusBanner = "💥 [\(seats[seatIdx].name)] 碰了 \(claim.tile.fullName)！请出牌"
-            AudioPlayerManager.shared.playMascotVoice(for: characterFilter(for: seats[seatIdx].characterId))
+            AudioPlayerManager.shared.playVoicePackEvent("mj_peng", character: characterFilter(for: seats[seatIdx].characterId), bubbleText: "碰！")
             broadcastFullState()
             scheduleAIActionIfNeeded()
             return
@@ -14424,7 +14526,9 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
         phase = .roundOver
         seats[winner].lastActionText = "🎉 自摸胡!"
         statusBanner = "🎉 恭喜 [\(seats[winner].name)] \(winReason)！"
-        AudioPlayerManager.shared.triggerBirthdaySpecialVoice()
+        if !AudioPlayerManager.shared.playVoicePackEvent("mj_hu", character: characterFilter(for: seats[winner].characterId), bubbleText: winReason, fallbackToMascot: false) {
+            AudioPlayerManager.shared.triggerBirthdaySpecialVoice()
+        }
         KOnLocalLLMManager.shared.recordGameOutcome(gameName: "广东红中麻将", didWin: winner == mySeatIndex, detail: "\(winReason)，+\(pts * 3)分")
         broadcastFullState()
     }
@@ -15636,7 +15740,17 @@ final class RummikubEngine: NSObject, ObservableObject {
 
     @Published var networkMode: NetworkMode = .onlineServer
     @Published var roomCode: String = ""
-    @Published var customServerURL: String = KOnServerConfig.wssDdzURL
+    @Published var customServerURL: String = {
+        let saved = (UserDefaults.standard.string(forKey: "kon_ddz_server_url") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return (!saved.isEmpty && !saved.contains("<VPS_DOMAIN>")) ? saved : KOnServerConfig.wssDdzURL
+    }() {
+        didSet {
+            let t = customServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty && !t.contains("<VPS_DOMAIN>") {
+                KOnServerConfig.saveServerURL(t)
+            }
+        }
+    }
     @Published var isOnlineConnected: Bool = false
     @Published var isHostingRoom: Bool = false
     @Published var isBrowsingRooms: Bool = false
@@ -16036,18 +16150,21 @@ final class RummikubEngine: NSObject, ObservableObject {
 
     func connectOnlineServerRoom() {
         let hostTrim = customServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if hostTrim.contains("<VPS_DOMAIN>") {
+        if hostTrim.isEmpty || hostTrim.contains("<VPS_DOMAIN>") {
             statusBanner = "⚠️ 当前未配置在线联机服务器地址，先用面对面局域网或 AI 陪打开一局拉密吧♪"
             return
         }
-        let isLanBridge = hostTrim.contains("://192.168.") || hostTrim.contains("://10.") || hostTrim.contains("://172.")
+        KOnServerConfig.saveServerURL(hostTrim)
+        let normalizedURLStr = KOnServerConfig.normalizeWssURL(hostTrim)
+        if normalizedURLStr != customServerURL { customServerURL = normalizedURLStr }
+        let isLanBridge = normalizedURLStr.contains("://192.168.") || normalizedURLStr.contains("://10.") || normalizedURLStr.contains("://172.")
         if !isLanBridge && !KOnQQCoinBinder.shared.isBound {
             statusBanner = "🔒 远程服务器联机需先绑定登录 QQ 账号，未登录仅可使用面对面或 AI 游玩！"
             return
         }
         let code = roomCode.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !code.isEmpty, let url = URL(string: customServerURL.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-            statusBanner = "⚠️ 请先填写房号！"
+        guard !code.isEmpty, let url = URL(string: normalizedURLStr) else {
+            statusBanner = "⚠️ 请先填写房号与有效的服务器地址！"
             return
         }
         stopNetworking()
@@ -16891,9 +17008,17 @@ final class RummikubEngine: NSObject, ObservableObject {
         if seatIdx == mySeatIndex || lastTurnHighlightedTileIds.isEmpty {
             lastTurnHighlightedTileIds = Set(playedHandIds)
         }
+        let wasUnbroken = !seats[seatIdx].hasBrokenIce
+        let usedJoker = newMelds.flatMap { $0.tiles }.contains { $0.isJoker && playedHandIds.contains($0.id) }
         seats[seatIdx].hand.removeAll { playedHandIds.contains($0.id) }
         seats[seatIdx].hasBrokenIce = true
         isEditingTable = false
+        let rmkChar = AudioPlayerManager.shared.selectedCharacter
+        if wasUnbroken {
+            AudioPlayerManager.shared.playVoicePackEvent("rmk_ice_break", character: rmkChar, bubbleText: "破冰成功！")
+        } else if usedJoker {
+            AudioPlayerManager.shared.playVoicePackEvent("rmk_joker", character: rmkChar, bubbleText: "百搭出牌！")
+        }
 
         if seats[seatIdx].hand.isEmpty {
             finishRound(winner: seatIdx)

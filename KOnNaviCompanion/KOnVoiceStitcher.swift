@@ -71,7 +71,7 @@ final class KOnVoiceStitcher {
     private var endObserver: NSObjectProtocol? = nil
     private var onPlaybackFinished: (() -> Void)? = nil
     private let extractLock = NSLock()
-    private let packVersion = "v2_1250_emotion"
+    private let packVersion = "v2_1250_seedvc_final"
 
     private init() {}
 

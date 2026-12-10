@@ -2,8 +2,10 @@ package com.tomy.httnavicompanion.ui.cockpit
 
 import com.tomy.httnavicompanion.data.CoordinateConverter
 
+import android.Manifest
 import android.content.ContentValues
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -12,6 +14,9 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.media.ToneGenerator
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
@@ -20,9 +25,13 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.provider.MediaStore
 import android.speech.tts.TextToSpeech
+import android.util.Base64
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -36,13 +45,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
+import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.util.MapTileIndex
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.Marker
 import com.tomy.httnavicompanion.HTTNaviApp
 import com.tomy.httnavicompanion.audio.AudioPlayerManager
 import com.tomy.httnavicompanion.data.LatLng
@@ -668,26 +685,95 @@ fun KOnTransitNapDialog(manager: AudioPlayerManager, onDismiss: () -> Unit) {
 }
 
 // ============================================================================
-// 5. 放课后车队 1-99999 共享管理器（直接渲染到地图 + 对讲机）
+// 5. 放课后车队 1-99999 共享管理器（可配置服务器 + 实时地图定位 + 真实按住对讲机）
 // ============================================================================
-data class KOnConvoyMember(val id: String, val name: String, val character: String, val lat: Double, val lon: Double, val speed: Int, val msg: String)
+data class KOnConvoyMember(
+    val id: String,
+    val name: String,
+    val character: String,
+    val lat: Double,
+    val lon: Double,
+    val speed: Int,
+    val msg: String,
+    val lastUpdatedMs: Long = System.currentTimeMillis()
+)
 
 object KOnConvoyManager {
+    var serverUrlInput by mutableStateOf("")
     var roomCode by mutableStateOf("1015")
     var myNick by mutableStateOf("轻音车主")
     var isConnected by mutableStateOf(false)
-    var statusText by mutableStateOf("输入 1-99999 房号加入车队，地图实时可见队友")
+    var statusText by mutableStateOf("填写车队服务器地址并输入 1-99999 房号加入，实时查看自己与队友位置 + 语音对讲")
     var lastShoutBubble by mutableStateOf("")
     var showSetupDialog by mutableStateOf(false)
+    var isRecordingPtt by mutableStateOf(false)
+    var isPlayingPtt by mutableStateOf(false)
+    var pttHint by mutableStateOf("按住下方对讲键说话，松开自动发送给车队全员")
+    var focusedLatLng by mutableStateOf<LatLng?>(null)
+    var focusTrigger by mutableIntStateOf(0)
     val members = mutableStateMapOf<String, KOnConvoyMember>()
+    val pttLogs = mutableStateListOf<String>()
 
+    private var prefsLoaded = false
     private var ws: WebSocket? = null
     private val myId = "convoy_" + UUID.randomUUID().toString().take(8)
     private val client = OkHttpClient.Builder().pingInterval(15, java.util.concurrent.TimeUnit.SECONDS).build()
     private val handler = Handler(Looper.getMainLooper())
     private var heartbeatRunnable: Runnable? = null
+    private var pttMaxRunnable: Runnable? = null
+    private var mediaRecorder: MediaRecorder? = null
+    private var pttPlayer: MediaPlayer? = null
+    private var pttStartMs: Long = 0L
+    private var pttFile: File? = null
+
+    fun ensurePrefsLoaded(context: Context) {
+        if (prefsLoaded) {
+            if (serverUrlInput.isBlank() && com.tomy.httnavicompanion.data.ServerConfig.isConfigured) {
+                serverUrlInput = com.tomy.httnavicompanion.data.ServerConfig.savedGameWsUrl(context)
+            }
+            return
+        }
+        prefsLoaded = true
+        val p = context.getSharedPreferences("kon_convoy_prefs", Context.MODE_PRIVATE)
+        p.getString("nick", null)?.takeIf { it.isNotBlank() }?.let { myNick = it }
+        p.getString("room", null)?.takeIf { it.isNotBlank() }?.let { roomCode = it }
+        if (com.tomy.httnavicompanion.data.ServerConfig.isConfigured) {
+            serverUrlInput = com.tomy.httnavicompanion.data.ServerConfig.savedGameWsUrl(context)
+        }
+    }
+
+    fun saveServerSetting(context: Context) {
+        val raw = serverUrlInput.trim()
+        if (!com.tomy.httnavicompanion.data.ServerConfig.isUsableUrl(raw)) {
+            statusText = "⚠️ 请输入有效的车队服务器地址（例：wss://你的域名/ddz 或域名）"
+            return
+        }
+        val normalized = com.tomy.httnavicompanion.data.ServerConfig.saveServerUrl(raw, context)
+        serverUrlInput = normalized
+        statusText = "✅ 已保存车队服务器：$normalized"
+    }
+
+    fun focusOn(coord: LatLng) {
+        focusedLatLng = coord
+        focusTrigger += 1
+    }
+
+    private fun appendLog(line: String) {
+        val ts = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+        pttLogs.add(0, "[$ts] $line")
+        while (pttLogs.size > 8) pttLogs.removeAt(pttLogs.lastIndex)
+    }
+
+    private fun playRogerBeep(high: Boolean) {
+        runCatching {
+            val tg = ToneGenerator(AudioManager.STREAM_MUSIC, 72)
+            tg.startTone(if (high) ToneGenerator.TONE_PROP_BEEP else ToneGenerator.TONE_PROP_ACK, 110)
+            handler.postDelayed({ runCatching { tg.release() } }, 180L)
+        }
+    }
 
     fun joinRoom(context: Context, manager: AudioPlayerManager) {
+        ensurePrefsLoaded(context)
         val digits = roomCode.filter { it.isDigit() }
         val num = digits.toIntOrNull()
         if (num == null || num !in 1..99999) {
@@ -695,28 +781,46 @@ object KOnConvoyManager {
             return
         }
         roomCode = num.toString()
+        val cleanNick = myNick.trim().ifBlank { "轻音车主" }
+        myNick = cleanNick
+        context.getSharedPreferences("kon_convoy_prefs", Context.MODE_PRIVATE).edit()
+            .putString("nick", cleanNick)
+            .putString("room", roomCode)
+            .apply()
+
+        val rawUrl = serverUrlInput.trim()
+        if (com.tomy.httnavicompanion.data.ServerConfig.isUsableUrl(rawUrl)) {
+            serverUrlInput = com.tomy.httnavicompanion.data.ServerConfig.saveServerUrl(rawUrl, context)
+        } else if (com.tomy.httnavicompanion.data.ServerConfig.isConfigured) {
+            serverUrlInput = com.tomy.httnavicompanion.data.ServerConfig.savedGameWsUrl(context)
+        }
+
         leaveRoom()
         if (!com.tomy.httnavicompanion.data.ServerConfig.isConfigured) {
-            statusText = "⚠️ 尚未配置联机服务器域名（${com.tomy.httnavicompanion.data.ServerConfig.PLACEHOLDER_DOMAIN}）"
+            statusText = "⚠️ 请先在上方填写车队服务器地址（例：wss://你的域名/ddz）并保存后再加入哦♪"
             return
         }
-        val req = Request.Builder().url(com.tomy.httnavicompanion.data.ServerConfig.wsUrl("/ddz")).build()
+        val targetWsUrl = com.tomy.httnavicompanion.data.ServerConfig.savedGameWsUrl(context)
+        statusText = "🌐 正在连接车队 #$num (${com.tomy.httnavicompanion.data.ServerConfig.vpsDomain})..."
+        val req = Request.Builder().url(targetWsUrl).build()
         ws = client.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 handler.post {
                     isConnected = true
-                    statusText = "✅ 已加入车队 #$num · 地图同步中"
+                    statusText = "✅ 已加入车队 #$num · 实时共享自己与队友位置"
                     sendPayload(manager, "joinRequest", "")
                     sendPayload(manager, "convoy_pos", "")
+                    focusOn(manager.userCoordinate.value)
+                    manager.playVoicePackEvent("convoy_join", bubbleText = "🚗 已加入放课后车队 #$num！")
                     heartbeatRunnable = object : Runnable {
                         override fun run() {
                             if (isConnected) {
                                 sendPayload(manager, "convoy_pos", "")
-                                handler.postDelayed(this, 3500L)
+                                handler.postDelayed(this, 3000L)
                             }
                         }
                     }
-                    heartbeatRunnable?.let { handler.postDelayed(it, 3500L) }
+                    heartbeatRunnable?.let { handler.postDelayed(it, 3000L) }
                 }
             }
 
@@ -725,23 +829,48 @@ object KOnConvoyManager {
                     val o = JSONObject(text)
                     val t = o.optString("type").ifBlank { o.optString("kind") }
                     val sid = o.optString("sender").ifBlank { o.optString("senderPeerName") }
-                    if ((t == "convoy_pos" || t == "convoy_shout" || t == "joinRequest") && sid.isNotEmpty() && sid != myId) {
-                        val m = KOnConvoyMember(
-                            id = sid,
-                            name = o.optString("name", "队友"),
-                            character = o.optString("char", "YUI"),
-                            lat = o.optDouble("lat", manager.userCoordinate.value.latitude),
-                            lon = o.optDouble("lon", manager.userCoordinate.value.longitude),
-                            speed = o.optInt("speed", 0),
-                            msg = o.optString("msg", "")
-                        )
-                        handler.post {
-                            members[sid] = m
-                            if (t == "joinRequest") sendPayload(manager, "convoy_pos", "")
-                            if (t == "convoy_shout" && m.msg.isNotEmpty()) {
-                                lastShoutBubble = "📣 ${m.name}：${m.msg}"
-                                statusText = lastShoutBubble
-                                KOnCreativeSpeechHelper.speak(context, "车队队友 ${m.name} 说：${m.msg}")
+                    if (sid.isNotEmpty() && sid != myId) {
+                        if (t == "convoy_pos" || t == "convoy_shout" || t == "joinRequest") {
+                            val rawLat = o.optDouble("lat", Double.NaN)
+                            val rawLon = o.optDouble("lon", Double.NaN)
+                            val coordSys = o.optString("coordSys", "wgs84")
+                            val wgsCoord = if (!rawLat.isNaN() && !rawLon.isNaN() && (abs(rawLat) > 0.01 || abs(rawLon) > 0.01)) {
+                                if (coordSys == "gcj02") CoordinateConverter.gcj02ToWGS84(LatLng(rawLat, rawLon))
+                                else LatLng(rawLat, rawLon)
+                            } else {
+                                manager.userCoordinate.value
+                            }
+                            val m = KOnConvoyMember(
+                                id = sid,
+                                name = o.optString("name", "队友"),
+                                character = o.optString("char", "YUI"),
+                                lat = wgsCoord.latitude,
+                                lon = wgsCoord.longitude,
+                                speed = o.optInt("speed", 0),
+                                msg = o.optString("msg", ""),
+                                lastUpdatedMs = System.currentTimeMillis()
+                            )
+                            handler.post {
+                                members[sid] = m
+                                if (t == "joinRequest") {
+                                    sendPayload(manager, "convoy_pos", "")
+                                    appendLog("👋 ${m.name} 加入了车队")
+                                }
+                                if (t == "convoy_shout" && m.msg.isNotEmpty()) {
+                                    val entry = "📣 ${m.name}：${m.msg}"
+                                    lastShoutBubble = entry
+                                    statusText = entry
+                                    appendLog(entry)
+                                    manager.playVoicePackEvent("convoy_shout", bubbleText = entry, fallbackToMascot = false)
+                                    KOnCreativeSpeechHelper.speak(context, "车队队友 ${m.name} 说：${m.msg}")
+                                }
+                            }
+                        } else if (t == "convoy_ptt") {
+                            val senderName = o.optString("name", "队友")
+                            val b64 = o.optString("audio", "")
+                            val dur = o.optDouble("duration", 1.0)
+                            if (b64.isNotBlank()) {
+                                playReceivedPtt(context, b64, senderName, dur)
                             }
                         }
                     }
@@ -752,7 +881,7 @@ object KOnConvoyManager {
             override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) = handleRawMsg(bytes.utf8())
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                handler.post { isConnected = false; statusText = "⚠️ 车队连接已断开" }
+                handler.post { isConnected = false; statusText = "⚠️ 车队连接已断开，请检查服务器地址后重试" }
             }
         })
     }
@@ -761,11 +890,152 @@ object KOnConvoyManager {
         val clean = msg.trim()
         if (clean.isEmpty() || !isConnected) return
         sendPayload(manager, "convoy_shout", clean)
-        lastShoutBubble = "📣 我：$clean"
-        statusText = lastShoutBubble
+        val entry = "📣 我：$clean"
+        lastShoutBubble = entry
+        statusText = entry
+        appendLog(entry)
     }
 
-    private fun sendPayload(manager: AudioPlayerManager, type: String, msg: String) {
+    // 真实按住对讲（Push-to-Talk，与 iOS 端 convoy_ptt 协议 100% 互通）
+    fun startPtt(context: Context, manager: AudioPlayerManager) {
+        if (!isConnected) {
+            pttHint = "⚠️ 请先加入车队房间后再使用对讲机"
+            return
+        }
+        if (isRecordingPtt) return
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pttHint = "⚠️ 需要麦克风权限才能对讲"
+            return
+        }
+        try {
+            val outFile = File(context.cacheDir, "kon_convoy_ptt.m4a")
+            if (outFile.exists()) outFile.delete()
+            val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MediaRecorder(context)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaRecorder()
+            }
+            rec.setAudioSource(MediaRecorder.AudioSource.MIC)
+            rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            rec.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            rec.setAudioSamplingRate(16000)
+            rec.setAudioEncodingBitRate(24000)
+            rec.setAudioChannels(1)
+            rec.setOutputFile(outFile.absolutePath)
+            rec.prepare()
+            rec.start()
+            mediaRecorder = rec
+            pttFile = outFile
+            pttStartMs = System.currentTimeMillis()
+            isRecordingPtt = true
+            pttHint = "🎙️ 正在对讲录音中... 松开即可发送（最长15秒）"
+            playRogerBeep(high = true)
+            pttMaxRunnable?.let { handler.removeCallbacks(it) }
+            val r = Runnable { stopAndSendPtt(manager) }
+            pttMaxRunnable = r
+            handler.postDelayed(r, 15000L)
+        } catch (e: Exception) {
+            isRecordingPtt = false
+            pttHint = "⚠️ 录音启动失败：${e.message ?: "请检查麦克风占用"}"
+            runCatching { mediaRecorder?.release() }
+            mediaRecorder = null
+        }
+    }
+
+    fun cancelPtt() {
+        pttMaxRunnable?.let { handler.removeCallbacks(it) }
+        pttMaxRunnable = null
+        runCatching { mediaRecorder?.stop() }
+        runCatching { mediaRecorder?.release() }
+        mediaRecorder = null
+        isRecordingPtt = false
+    }
+
+    fun stopAndSendPtt(manager: AudioPlayerManager) {
+        if (!isRecordingPtt) return
+        pttMaxRunnable?.let { handler.removeCallbacks(it) }
+        pttMaxRunnable = null
+        val durSec = (System.currentTimeMillis() - pttStartMs) / 1000.0
+        runCatching { mediaRecorder?.stop() }
+        runCatching { mediaRecorder?.release() }
+        mediaRecorder = null
+        isRecordingPtt = false
+
+        if (durSec < 0.35) {
+            pttHint = "⚠️ 说话时间太短，请按住不放说话后再松开"
+            return
+        }
+        val f = pttFile
+        if (f == null || !f.exists() || f.length() <= 0L) {
+            pttHint = "⚠️ 录音文件为空，请重试"
+            return
+        }
+        if (f.length() > 350_000L) {
+            pttHint = "⚠️ 语音过长，请控制在 12 秒以内"
+            return
+        }
+        val b64 = Base64.encodeToString(f.readBytes(), Base64.NO_WRAP)
+        val roundedDur = kotlin.math.round(durSec * 10.0) / 10.0
+        sendPayload(
+            manager = manager,
+            type = "convoy_ptt",
+            msg = "对讲语音 ${String.format(Locale.US, "%.1fs", roundedDur)}",
+            extra = mapOf("audio" to b64, "format" to "m4a", "duration" to roundedDur)
+        )
+        playRogerBeep(high = false)
+        val entry = "🎙️ 我发送了语音（${String.format(Locale.US, "%.1fs", roundedDur)}）"
+        lastShoutBubble = entry
+        pttHint = "✅ 已发送对讲语音（${String.format(Locale.US, "%.1fs", roundedDur)}）"
+        appendLog(entry)
+    }
+
+    private fun playReceivedPtt(context: Context, base64: String, senderName: String, duration: Double) {
+        val bytes = runCatching { Base64.decode(base64, Base64.DEFAULT) }.getOrNull() ?: return
+        if (bytes.isEmpty()) return
+        handler.post {
+            try {
+                playRogerBeep(high = true)
+                val tmp = File(context.cacheDir, "kon_ptt_rx_${System.currentTimeMillis()}.m4a")
+                tmp.writeBytes(bytes)
+                runCatching { pttPlayer?.stop(); pttPlayer?.release() }
+                val mp = MediaPlayer().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    setDataSource(tmp.absolutePath)
+                    setOnCompletionListener {
+                        isPlayingPtt = false
+                        runCatching { HTTNaviApp.instance.musicManager.duckForVoice(false) }
+                        runCatching { it.release() }
+                        runCatching { tmp.delete() }
+                    }
+                    setOnErrorListener { player, _, _ ->
+                        isPlayingPtt = false
+                        runCatching { HTTNaviApp.instance.musicManager.duckForVoice(false) }
+                        runCatching { player.release() }
+                        true
+                    }
+                    prepare()
+                    runCatching { HTTNaviApp.instance.musicManager.duckForVoice(true) }
+                    start()
+                }
+                pttPlayer = mp
+                isPlayingPtt = true
+                val entry = "📻 收到 $senderName 的对讲语音（${String.format(Locale.US, "%.1fs", maxOf(0.5, duration))}）"
+                lastShoutBubble = entry
+                statusText = entry
+                appendLog(entry)
+            } catch (_: Exception) {
+                isPlayingPtt = false
+            }
+        }
+    }
+
+    private fun sendPayload(manager: AudioPlayerManager, type: String, msg: String, extra: Map<String, Any> = emptyMap()) {
         val o = JSONObject().apply {
             put("kind", type)
             put("type", type)
@@ -778,13 +1048,16 @@ object KOnConvoyManager {
             put("char", manager.selectedCharacter.value.name)
             put("lat", manager.userCoordinate.value.latitude)
             put("lon", manager.userCoordinate.value.longitude)
+            put("coordSys", "wgs84")
             put("speed", manager.currentSpeedKmh.value.toInt())
             put("msg", msg)
+            extra.forEach { (k, v) -> put(k, v) }
         }
         ws?.send(o.toString())
     }
 
     fun leaveRoom() {
+        cancelPtt()
         heartbeatRunnable?.let { handler.removeCallbacks(it) }
         heartbeatRunnable = null
         ws?.close(1000, "leave")
@@ -796,55 +1069,363 @@ object KOnConvoyManager {
 }
 
 @Composable
-fun KOnConvoySetupDialog(manager: AudioPlayerManager, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    var shoutText by remember { mutableStateOf("") }
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(color = Color(0xFF140B24), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().border(1.5.dp, Color(0xFFFAD048), RoundedCornerShape(18.dp))) {
-            Column(modifier = Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("🚗 放课后车队（房号 1～99999）", color = Color(0xFFFAD048), fontSize = 15.sp, fontWeight = FontWeight.Black)
-                    TextButton(onClick = onDismiss) { Text("完成", color = Color.White) }
+private fun KOnConvoyMiniMap(
+    myCoord: LatLng,
+    myNick: String,
+    members: List<KOnConvoyMember>,
+    focusedCoord: LatLng?,
+    focusTrigger: Int
+) {
+    val useAmap = CoordinateConverter.isInMainlandChina(myCoord.latitude, myCoord.longitude)
+    val lastFocus = remember { intArrayOf(-1) }
+    val hasFitted = remember { booleanArrayOf(false) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(205.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .border(1.dp, Color(0xFFFAD048).copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+    ) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                MapView(ctx).apply {
+                    val src = if (useAmap) {
+                        object : OnlineTileSourceBase(
+                            "AMapConvoyMini", 3, 18, 256, ".png",
+                            arrayOf(
+                                "https://webrd01.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8",
+                                "https://webrd02.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8"
+                            )
+                        ) {
+                            override fun getTileURLString(pMapTileIndex: Long): String {
+                                val z = MapTileIndex.getZoom(pMapTileIndex)
+                                val x = MapTileIndex.getX(pMapTileIndex)
+                                val y = MapTileIndex.getY(pMapTileIndex)
+                                return "$baseUrl&x=$x&y=$y&z=$z"
+                            }
+                        }
+                    } else {
+                        org.osmdroid.tileprovider.tilesource.TileSourceFactory.MAPNIK
+                    }
+                    setTileSource(src)
+                    setMultiTouchControls(true)
+                    val dispMe = if (useAmap) CoordinateConverter.wgs84ToGCJ02(myCoord) else myCoord
+                    controller.setZoom(15.5)
+                    controller.setCenter(GeoPoint(dispMe.latitude, dispMe.longitude))
                 }
-                Text(KOnConvoyManager.statusText, color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
+            },
+            update = { mv ->
+                mv.overlays.clear()
+                val dispMe = if (useAmap) CoordinateConverter.wgs84ToGCJ02(myCoord) else myCoord
+                val meMarker = Marker(mv).apply {
+                    position = GeoPoint(dispMe.latitude, dispMe.longitude)
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                    title = "📍 我（$myNick）"
+                    snippet = String.format(Locale.US, "%.5f, %.5f", myCoord.latitude, myCoord.longitude)
+                }
+                mv.overlays.add(meMarker)
+
+                members.forEach { m ->
+                    val raw = LatLng(m.lat, m.lon)
+                    val disp = if (useAmap) CoordinateConverter.wgs84ToGCJ02(raw) else raw
+                    val cm = Marker(mv).apply {
+                        position = GeoPoint(disp.latitude, disp.longitude)
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                        title = "🚗 ${m.name} (${m.character})"
+                        snippet = "${m.speed} km/h · " + String.format(Locale.US, "%.5f, %.5f", m.lat, m.lon)
+                    }
+                    mv.overlays.add(cm)
+                }
+
+                if (!hasFitted[0]) {
+                    hasFitted[0] = true
+                    mv.controller.setCenter(GeoPoint(dispMe.latitude, dispMe.longitude))
+                }
+                if (lastFocus[0] != focusTrigger && focusedCoord != null) {
+                    lastFocus[0] = focusTrigger
+                    val dispF = if (useAmap) CoordinateConverter.wgs84ToGCJ02(focusedCoord) else focusedCoord
+                    mv.controller.animateTo(GeoPoint(dispF.latitude, dispF.longitude), 16.0, 450L)
+                }
+                mv.invalidate()
+            }
+        )
+    }
+}
+
+@Composable
+private fun KOnConvoyPanelBody(
+    manager: AudioPlayerManager,
+    onOpenMainMap: () -> Unit
+) {
+    val context = LocalContext.current
+    val myCoord by manager.userCoordinate.collectAsState()
+    val mySpeed by manager.currentSpeedKmh.collectAsState()
+    val myChar by manager.selectedCharacter.collectAsState()
+    var shoutText by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        KOnConvoyManager.ensurePrefsLoaded(context)
+    }
+
+    val micPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        KOnConvoyManager.pttHint = if (granted) "✅ 麦克风已授权，请重新按住说话" else "⚠️ 未授予麦克风权限，无法使用语音对讲"
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(KOnConvoyManager.statusText, color = Color.White.copy(alpha = 0.88f), fontSize = 12.sp)
+
+        // 1. 车队服务器域名/地址配置（自动持久化，与棋牌室共用）
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.White.copy(alpha = 0.07f))
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                "🌐 车队联机服务器地址（自动保存，支持域名或 wss://.../ddz）",
+                color = Color(0xFFFAD048),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = KOnConvoyManager.serverUrlInput,
+                    onValueChange = { KOnConvoyManager.serverUrlInput = it },
+                    placeholder = { Text("wss://你的域名/ddz", fontSize = 12.sp) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                Button(
+                    onClick = { KOnConvoyManager.saveServerSetting(context) },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E88E5))
+                ) { Text("💾 保存", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+            }
+        }
+
+        // 2. 房号 & 昵称
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = KOnConvoyManager.roomCode,
+                onValueChange = { v -> KOnConvoyManager.roomCode = v.filter { it.isDigit() }.take(5) },
+                label = { Text("房号 1-99999") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            Button(onClick = { KOnConvoyManager.roomCode = (1000..99999).random().toString() }) { Text("随机") }
+        }
+        OutlinedTextField(
+            value = KOnConvoyManager.myNick,
+            onValueChange = { KOnConvoyManager.myNick = it },
+            label = { Text("我的车队昵称") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Button(
+            onClick = {
+                if (KOnConvoyManager.isConnected) KOnConvoyManager.leaveRoom()
+                else KOnConvoyManager.joinRoom(context, manager)
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = if (KOnConvoyManager.isConnected) Color(0xFFE53935) else Color(0xFFFAD048)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                if (KOnConvoyManager.isConnected) "🚪 退出车队" else "📡 加入车队（同步自己与队友位置）",
+                color = if (KOnConvoyManager.isConnected) Color.White else Color.Black,
+                fontWeight = FontWeight.Black
+            )
+        }
+
+        if (KOnConvoyManager.isConnected) {
+            // 3. 实时小地图（自己 + 队友）
+            KOnConvoyMiniMap(
+                myCoord = myCoord,
+                myNick = KOnConvoyManager.myNick,
+                members = KOnConvoyManager.members.values.toList(),
+                focusedCoord = KOnConvoyManager.focusedLatLng,
+                focusTrigger = KOnConvoyManager.focusTrigger
+            )
+
+            Button(
+                onClick = onOpenMainMap,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("🗺️ 打开主导航大地图查看车队", color = Color.White, fontWeight = FontWeight.Black) }
+
+            // 4. 我的实时定位卡片
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF00ACC1).copy(alpha = 0.18f))
+                    .padding(10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "📍 我的实时位置 · ${KOnConvoyManager.myNick} (${myChar.name})",
+                        color = Color(0xFF4DD0E1),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                    Text(
+                        String.format(Locale.US, "经纬度 %.5f, %.5f · 车速 %d km/h", myCoord.latitude, myCoord.longitude, mySpeed.toInt()),
+                        color = Color.White.copy(alpha = 0.9f),
+                        fontSize = 11.sp
+                    )
+                }
+                Button(
+                    onClick = { KOnConvoyManager.focusOn(myCoord) },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4DD0E1)),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) { Text("🎯 定位我", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+            }
+
+            // 5. 真实车队对讲机（按住说话 · 松开发送）+ 快捷文字喊话
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White.copy(alpha = 0.07f))
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("📻 车队实时对讲机", color = Color(0xFFFAD048), fontSize = 13.sp, fontWeight = FontWeight.Black)
+                    if (KOnConvoyManager.isPlayingPtt) {
+                        Text("🔊 正在播放队友语音...", color = Color(0xFF69F0AE), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Text(KOnConvoyManager.pttHint, color = Color.White.copy(alpha = 0.8f), fontSize = 11.sp)
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (KOnConvoyManager.isRecordingPtt) Color(0xFFE53935) else Color(0xFFFB8C00))
+                        .border(1.5.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                        .pointerInput(KOnConvoyManager.isConnected) {
+                            detectTapGestures(
+                                onPress = {
+                                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                                        micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        return@detectTapGestures
+                                    }
+                                    KOnConvoyManager.startPtt(context, manager)
+                                    try {
+                                        tryAwaitRelease()
+                                    } finally {
+                                        KOnConvoyManager.stopAndSendPtt(manager)
+                                    }
+                                }
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        if (KOnConvoyManager.isRecordingPtt) "🔴 正在对讲录音中... 松开发送" else "🎙️ 按住对讲说话 · 松开即发送给全员",
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
-                        value = KOnConvoyManager.roomCode,
-                        onValueChange = { v -> KOnConvoyManager.roomCode = v.filter { it.isDigit() }.take(5) },
-                        label = { Text("房号 1-99999") },
+                        value = shoutText,
+                        onValueChange = { shoutText = it },
+                        label = { Text("快捷文字喊话") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
-                    Button(onClick = { KOnConvoyManager.roomCode = (1000..99999).random().toString() }) { Text("随机") }
+                    Button(onClick = { KOnConvoyManager.sendShout(manager, shoutText); shoutText = "" }) { Text("发送") }
                 }
-                OutlinedTextField(value = KOnConvoyManager.myNick, onValueChange = { KOnConvoyManager.myNick = it }, label = { Text("我的车队昵称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Button(
-                    onClick = { if (KOnConvoyManager.isConnected) KOnConvoyManager.leaveRoom() else KOnConvoyManager.joinRoom(context, manager) },
-                    colors = ButtonDefaults.buttonColors(containerColor = if (KOnConvoyManager.isConnected) Color(0xFFE53935) else Color(0xFFFAD048)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(if (KOnConvoyManager.isConnected) "🚪 退出车队" else "📡 加入车队并在地图显示队友", color = if (KOnConvoyManager.isConnected) Color.White else Color.Black, fontWeight = FontWeight.Black)
-                }
-                if (KOnConvoyManager.isConnected) {
-                    Button(
-                        onClick = { manager.setMapEnlarged(true); onDismiss() },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("🗺️ 查看同行地图（实时定位队友）", color = Color.White, fontWeight = FontWeight.Black) }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(value = shoutText, onValueChange = { shoutText = it }, label = { Text("对讲机喊话") }, singleLine = true, modifier = Modifier.weight(1f))
-                        Button(onClick = { KOnConvoyManager.sendShout(manager, shoutText); shoutText = "" }) { Text("🎙️ 发送") }
-                    }
-                    Text("👥 在线队友（${KOnConvoyManager.members.size} 人）", color = Color(0xFFFAD048), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    KOnConvoyManager.members.values.forEach { m ->
-                        val d = konHaversineMeters(manager.userCoordinate.value.latitude, manager.userCoordinate.value.longitude, m.lat, m.lon)
-                        val dStr = if (d < 1000) "${d.toInt()}m" else String.format("%.1fkm", d / 1000.0)
-                        Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.08f)).padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("🚗 ${m.name} (${m.character})", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            Text("距你 $dStr · ${m.speed} km/h", color = Color(0xFFFAD048), fontSize = 12.sp)
+
+                if (KOnConvoyManager.pttLogs.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.Black.copy(alpha = 0.30f))
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        KOnConvoyManager.pttLogs.take(4).forEach { line ->
+                            Text(line, color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp)
                         }
                     }
                 }
+            }
+
+            // 6. 在线联机队友列表
+            Text("👥 在线联机队友（${KOnConvoyManager.members.size} 人）", color = Color(0xFFFAD048), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            if (KOnConvoyManager.members.isEmpty()) {
+                Text(
+                    "房间 #${KOnConvoyManager.roomCode} 暂无其他队友加入，分享房号给好友即可同屏查看位置与对讲♪",
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 11.sp,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.05f)).padding(10.dp)
+                )
+            } else {
+                KOnConvoyManager.members.values.sortedBy { it.name }.forEach { m ->
+                    val d = konHaversineMeters(myCoord.latitude, myCoord.longitude, m.lat, m.lon)
+                    val dStr = if (d < 1000) "${d.toInt()}m" else String.format(Locale.US, "%.2fkm", d / 1000.0)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .padding(10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("🚗 ${m.name} (${m.character})", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
+                            Text(
+                                String.format(Locale.US, "📍 %.5f, %.5f · 距你 %s · %d km/h", m.lat, m.lon, dStr, m.speed),
+                                color = Color(0xFFFAD048),
+                                fontSize = 11.sp
+                            )
+                        }
+                        Button(
+                            onClick = { KOnConvoyManager.focusOn(LatLng(m.lat, m.lon)) },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFAD048)),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) { Text("📍 定位", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun KOnConvoySetupDialog(manager: AudioPlayerManager, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            color = Color(0xFF140B24),
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier
+                .fillMaxWidth(0.95f)
+                .fillMaxHeight(0.90f)
+                .border(1.5.dp, Color(0xFFFAD048), RoundedCornerShape(18.dp))
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("🚗 放课后车队 · 实时定位与对讲", color = Color(0xFFFAD048), fontSize = 15.sp, fontWeight = FontWeight.Black)
+                    TextButton(onClick = onDismiss) { Text("完成", color = Color.White) }
+                }
+                KOnConvoyPanelBody(manager = manager, onOpenMainMap = { manager.setMapEnlarged(true); onDismiss() })
             }
         }
     }
@@ -1017,45 +1598,9 @@ private fun KOnPilgrimageTab(manager: AudioPlayerManager, onDismiss: () -> Unit)
 
 @Composable
 private fun KOnConvoyTab(manager: AudioPlayerManager, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    var shoutText by remember { mutableStateOf("") }
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("🚗 放课后车队（房号 1～99999 · 已同步至地图与对讲机）", color = Color(0xFFFAD048), fontSize = 14.sp, fontWeight = FontWeight.Bold)
-        Text(KOnConvoyManager.statusText, color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = KOnConvoyManager.roomCode,
-                onValueChange = { v -> KOnConvoyManager.roomCode = v.filter { it.isDigit() }.take(5) },
-                label = { Text("房号 1-99999") }, singleLine = true, modifier = Modifier.weight(1f)
-            )
-            Button(onClick = { KOnConvoyManager.roomCode = (1000..99999).random().toString() }) { Text("随机") }
-        }
-        OutlinedTextField(value = KOnConvoyManager.myNick, onValueChange = { KOnConvoyManager.myNick = it }, label = { Text("我的车队昵称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        Button(
-            onClick = { if (KOnConvoyManager.isConnected) KOnConvoyManager.leaveRoom() else KOnConvoyManager.joinRoom(context, manager) },
-            colors = ButtonDefaults.buttonColors(containerColor = if (KOnConvoyManager.isConnected) Color(0xFFE53935) else Color(0xFFFAD048)),
-            modifier = Modifier.fillMaxWidth()
-        ) { Text(if (KOnConvoyManager.isConnected) "🚪 退出车队" else "📡 加入车队（地图显示队友）", color = if (KOnConvoyManager.isConnected) Color.White else Color.Black, fontWeight = FontWeight.Black) }
-
-        if (KOnConvoyManager.isConnected) {
-            Button(
-                onClick = { manager.setMapEnlarged(true); onDismiss() },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("🗺️ 查看同行地图（实时定位队友）", color = Color.White, fontWeight = FontWeight.Black) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(value = shoutText, onValueChange = { shoutText = it }, label = { Text("对讲机喊话") }, singleLine = true, modifier = Modifier.weight(1f))
-                Button(onClick = { KOnConvoyManager.sendShout(manager, shoutText); shoutText = "" }) { Text("🎙️ 发送") }
-            }
-            KOnConvoyManager.members.values.forEach { m ->
-                val d = konHaversineMeters(manager.userCoordinate.value.latitude, manager.userCoordinate.value.longitude, m.lat, m.lon)
-                val dStr = if (d < 1000) "${d.toInt()}m" else String.format("%.1fkm", d / 1000.0)
-                Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.08f)).padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("🚗 ${m.name} (${m.character})", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Text("距你 $dStr · ${m.speed} km/h", color = Color(0xFFFAD048), fontSize = 12.sp)
-                }
-            }
-        }
+        Text("🚗 放课后车队（房号 1～99999 · 实时定位与按住对讲）", color = Color(0xFFFAD048), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        KOnConvoyPanelBody(manager = manager, onOpenMainMap = { manager.setMapEnlarged(true); onDismiss() })
     }
 }
 
@@ -1450,7 +1995,89 @@ private fun KOnFoodBoxTab(manager: AudioPlayerManager, onDismiss: () -> Unit) {
                 } catch (_: Exception) {}
             }
 
-            // 1. Overpass real nearby POI
+            // 0.75 国内直连高德 Web POI（无需自建服务器！修复安卓国内吃啥盲盒无结果问题）
+            if (found.size < 4) {
+                val gcjUser = CoordinateConverter.wgs84ToGCJ02(LatLng(lat, lon))
+                val kwList = if (cuisine == "全部") listOf("餐厅", "美食", "火锅", "奶茶") else listOf(cuisine, "$cuisine 美食", "餐厅")
+                for (kw in kwList) {
+                    if (found.size >= 10) break
+                    // A) 高德全量商户检索 poiInfo TQUERY（周边 3.5km 框选）
+                    try {
+                        val enc = URLEncoder.encode(kw, "UTF-8")
+                        val dLat = 0.032
+                        val dLon = 0.038
+                        val geoobj = "${gcjUser.longitude - dLon}|${gcjUser.latitude - dLat}|${gcjUser.longitude + dLon}|${gcjUser.latitude + dLat}"
+                        val poiUrl = "https://ditu.amap.com/service/poiInfo?query_type=TQUERY&pagesize=20&pagenum=1&qii=true&cluster_state=5&need_utd=true&utd_sceneid=1000&div=PC1000&addr_poi_merge=true&is_classify=true&zoom=15&keywords=$enc&geoobj=${URLEncoder.encode(geoobj, "UTF-8")}"
+                        val conn = (URL(poiUrl).openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 4000; readTimeout = 4000
+                            setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36")
+                            setRequestProperty("Referer", "https://ditu.amap.com/")
+                        }
+                        if (conn.responseCode == 200) {
+                            val root = JSONObject(conn.inputStream.bufferedReader().readText())
+                            val poiList = root.optJSONObject("data")?.optJSONArray("poi_list")
+                            if (poiList != null) {
+                                for (i in 0 until poiList.length()) {
+                                    val poi = poiList.getJSONObject(i)
+                                    val name = poi.optString("name", "").trim()
+                                    val gcjLo = poi.optString("longitude", "").toDoubleOrNull()
+                                    val gcjLa = poi.optString("latitude", "").toDoubleOrNull()
+                                    if (name.isNotEmpty() && gcjLa != null && gcjLo != null && gcjLa > 1.0 && gcjLo > 70.0) {
+                                        val wgs = CoordinateConverter.gcj02ToWGS84(LatLng(gcjLa, gcjLo))
+                                        val dist = konHaversineMeters(lat, lon, wgs.latitude, wgs.longitude).toInt()
+                                        if (dist <= 15000) {
+                                            found.add(KOnFoodPlace(name, if (kw == "餐厅") "附近餐厅" else cuisine, wgs.latitude, wgs.longitude, dist))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        conn.disconnect()
+                    } catch (_: Exception) {}
+
+                    // B) 高德实时联想 poiTipslite（带当前位置偏置）
+                    if (found.size < 6) {
+                        try {
+                            val enc = URLEncoder.encode(kw, "UTF-8")
+                            val tipUrl = "https://ditu.amap.com/service/poiTipslite?words=$enc&x=${gcjUser.longitude}&y=${gcjUser.latitude}&city="
+                            val conn = (URL(tipUrl).openConnection() as HttpURLConnection).apply {
+                                connectTimeout = 3500; readTimeout = 3500
+                                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36")
+                                setRequestProperty("Referer", "https://ditu.amap.com/")
+                            }
+                            if (conn.responseCode == 200) {
+                                val root = JSONObject(conn.inputStream.bufferedReader().readText())
+                                val tipList = root.optJSONObject("data")?.optJSONArray("tip_list")
+                                if (tipList != null) {
+                                    for (i in 0 until tipList.length()) {
+                                        val wrap = tipList.getJSONObject(i)
+                                        val tip = wrap.optJSONObject("tip") ?: wrap
+                                        val name = tip.optString("name", "").trim()
+                                        var gcjLo = tip.optString("x", "").toDoubleOrNull()
+                                        var gcjLa = tip.optString("y", "").toDoubleOrNull()
+                                        val locStr = tip.optString("location", "")
+                                        if ((gcjLo == null || gcjLa == null) && locStr.contains(",")) {
+                                            val pts = locStr.split(",")
+                                            gcjLo = pts.getOrNull(0)?.toDoubleOrNull()
+                                            gcjLa = pts.getOrNull(1)?.toDoubleOrNull()
+                                        }
+                                        if (name.isNotEmpty() && gcjLa != null && gcjLo != null && gcjLa > 1.0 && gcjLo > 70.0) {
+                                            val wgs = CoordinateConverter.gcj02ToWGS84(LatLng(gcjLa, gcjLo))
+                                            val dist = konHaversineMeters(lat, lon, wgs.latitude, wgs.longitude).toInt()
+                                            if (dist <= 15000) {
+                                                found.add(KOnFoodPlace(name, if (kw == "餐厅") "附近餐厅" else cuisine, wgs.latitude, wgs.longitude, dist))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            conn.disconnect()
+                        } catch (_: Exception) {}
+                    }
+                }
+            }
+
+            // 1. Overpass real nearby POI (海外/兜底)
             if (found.size < 3) {
             try {
                 val qAmenity = if (cuisine in listOf("奶茶", "咖啡", "甜品")) "cafe|ice_cream|fast_food" else "restaurant|fast_food|cafe"
@@ -1500,8 +2127,9 @@ private fun KOnFoodBoxTab(manager: AudioPlayerManager, onDismiss: () -> Unit) {
 
             }
 
-            val unique = found.distinctBy { it.name }
-            val pool = unique
+            val unique = found.distinctBy { it.name }.sortedBy { it.distMeters }
+            val near5k = unique.filter { it.distMeters <= 5000 }
+            val pool = if (near5k.isNotEmpty()) near5k else unique
 
             Handler(Looper.getMainLooper()).post {
                 if (mySeq != searchSeq) return@post

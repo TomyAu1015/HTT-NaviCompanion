@@ -591,7 +591,128 @@ final class KOnTransitNapManager: ObservableObject {
 }
 
 // ============================================================================
-// 5. 放课后车队 1-99999 共享管理器（直接渲染到导航地图 + 对讲机）
+// 4.5 专业 PCM 合成木鱼/节拍器 + 对讲机提示音引擎（无视静音键，修复 iOS 排练室无声）
+// ============================================================================
+final class KOnMetronomeAudioEngine {
+    static let shared = KOnMetronomeAudioEngine()
+    private var strongPool: [AVAudioPlayer] = []
+    private var subStrongPool: [AVAudioPlayer] = []
+    private var weakPool: [AVAudioPlayer] = []
+    private var rogerHighPlayer: AVAudioPlayer?
+    private var rogerLowPlayer: AVAudioPlayer?
+    private var poolIdx = 0
+    private var isPrepared = false
+
+    private func makeWoodblockWav(freq: Double, harmonicFreq: Double, durationSec: Double, gain: Double) -> Data {
+        let sampleRate = 44100
+        let count = Int(Double(sampleRate) * durationSec)
+        var pcm = [Int16](repeating: 0, count: count)
+        for i in 0..<count {
+            let t = Double(i) / Double(sampleRate)
+            let attack = min(1.0, t / 0.0015)
+            let decay = exp(-t * 48.0)
+            let env = attack * decay
+            let s1 = sin(2.0 * Double.pi * freq * t)
+            let s2 = 0.42 * sin(2.0 * Double.pi * harmonicFreq * t)
+            let clickNoise = (t < 0.003) ? (0.18 * sin(2.0 * Double.pi * 3400.0 * t)) : 0.0
+            let sample = max(-1.0, min(1.0, (s1 + s2 + clickNoise) * env * gain))
+            pcm[i] = Int16(sample * 32767.0)
+        }
+        return wrapPCMAsWav(pcm: pcm, sampleRate: sampleRate)
+    }
+
+    private func makeBeepWav(f1: Double, f2: Double) -> Data {
+        let sampleRate = 44100
+        let halfCount = Int(Double(sampleRate) * 0.065)
+        let total = halfCount * 2
+        var pcm = [Int16](repeating: 0, count: total)
+        for i in 0..<total {
+            let isSecond = i >= halfCount
+            let localIdx = isSecond ? (i - halfCount) : i
+            let t = Double(localIdx) / Double(sampleRate)
+            let freq = isSecond ? f2 : f1
+            let attack = min(1.0, t / 0.004)
+            let release = min(1.0, Double(halfCount - localIdx) / (Double(sampleRate) * 0.01))
+            let env = attack * release
+            let sample = sin(2.0 * Double.pi * freq * t) * env * 0.55
+            pcm[i] = Int16(max(-1.0, min(1.0, sample)) * 32767.0)
+        }
+        return wrapPCMAsWav(pcm: pcm, sampleRate: sampleRate)
+    }
+
+    private func wrapPCMAsWav(pcm: [Int16], sampleRate: Int) -> Data {
+        let dataSize = UInt32(pcm.count * 2)
+        let chunkSize = UInt32(36) + dataSize
+        var data = Data()
+        func appendLE<T: FixedWidthInteger>(_ v: T) {
+            var le = v.littleEndian
+            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+        }
+        data.append("RIFF".data(using: .ascii)!)
+        appendLE(chunkSize)
+        data.append("WAVE".data(using: .ascii)!)
+        data.append("fmt ".data(using: .ascii)!)
+        appendLE(UInt32(16))
+        appendLE(UInt16(1)) // PCM
+        appendLE(UInt16(1)) // Mono
+        appendLE(UInt32(sampleRate))
+        appendLE(UInt32(sampleRate * 2))
+        appendLE(UInt16(2))
+        appendLE(UInt16(16))
+        data.append("data".data(using: .ascii)!)
+        appendLE(dataSize)
+        pcm.withUnsafeBufferPointer { buf in
+            data.append(UnsafeBufferPointer(start: UnsafeRawPointer(buf.baseAddress)?.assumingMemoryBound(to: UInt8.self), count: pcm.count * 2))
+        }
+        return data
+    }
+
+    func prepareIfNeeded() {
+        guard !isPrepared else { return }
+        isPrepared = true
+        let strongWav = makeWoodblockWav(freq: 1580, harmonicFreq: 3160, durationSec: 0.085, gain: 0.96)
+        let subWav = makeWoodblockWav(freq: 1180, harmonicFreq: 2360, durationSec: 0.080, gain: 0.85)
+        let weakWav = makeWoodblockWav(freq: 860, harmonicFreq: 1720, durationSec: 0.075, gain: 0.72)
+        for _ in 0..<3 {
+            if let p = try? AVAudioPlayer(data: strongWav) { p.prepareToPlay(); strongPool.append(p) }
+            if let p = try? AVAudioPlayer(data: subWav) { p.prepareToPlay(); subStrongPool.append(p) }
+            if let p = try? AVAudioPlayer(data: weakWav) { p.prepareToPlay(); weakPool.append(p) }
+        }
+        if let rh = try? AVAudioPlayer(data: makeBeepWav(f1: 988, f2: 1318)) { rh.prepareToPlay(); rogerHighPlayer = rh }
+        if let rl = try? AVAudioPlayer(data: makeBeepWav(f1: 1318, f2: 880)) { rl.prepareToPlay(); rogerLowPlayer = rl }
+    }
+
+    func activatePlaybackSession() {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try session.setActive(true)
+        } catch {}
+    }
+
+    func playBeat(isStrong: Bool, isSubStrong: Bool) {
+        prepareIfNeeded()
+        activatePlaybackSession()
+        let pool = isStrong ? strongPool : (isSubStrong ? subStrongPool : weakPool)
+        guard !pool.isEmpty else { return }
+        let p = pool[poolIdx % pool.count]
+        poolIdx = (poolIdx + 1) % 300
+        p.currentTime = 0
+        p.volume = isStrong ? 1.0 : (isSubStrong ? 0.85 : 0.68)
+        p.play()
+    }
+
+    func playRogerBeep(high: Bool) {
+        prepareIfNeeded()
+        let p = high ? rogerHighPlayer : rogerLowPlayer
+        p?.currentTime = 0
+        p?.volume = 0.75
+        p?.play()
+    }
+}
+
+// ============================================================================
+// 5. 放课后车队 1-99999 共享管理器（可配置服务器 + 实时地图定位 + 真实按住对讲机）
 // ============================================================================
 struct KOnConvoyMember: Identifiable, Equatable {
     let id: String
@@ -601,28 +722,71 @@ struct KOnConvoyMember: Identifiable, Equatable {
     let lon: Double
     let speed: Int
     let msg: String
+    let lastUpdated: Date
 }
 
 final class KOnConvoyManager: ObservableObject {
     static let shared = KOnConvoyManager()
+    @Published var customServerURL: String = ""
     @Published var roomCode: String = "1015"
     @Published var myNick: String = "轻音车主"
     @Published var isConnected: Bool = false
-    @Published var statusText: String = "输入 1-99999 房号加入车队，地图实时可见队友"
+    @Published var statusText: String = "配置车队服务器并输入 1-99999 房号加入，实时查看自己与队友位置 + 语音对讲"
     @Published var members: [String: KOnConvoyMember] = [:]
     @Published var showSetupSheet: Bool = false
     @Published var lastShoutBubble: String = ""
+    @Published var isRecordingPTT: Bool = false
+    @Published var isPlayingPTT: Bool = false
+    @Published var pttHint: String = "按住下方对讲键说话，松开自动发送给车队全员"
+    @Published var pttLogs: [String] = []
+    @Published var focusedCoordinate: CLLocationCoordinate2D? = nil
+    @Published var focusTrigger: Int = 0
 
     private var wsTask: URLSessionWebSocketTask? = nil
     private var heartbeatTimer: Timer? = nil
     private var pingTimer: Timer? = nil
+    private var pttMaxTimer: Timer? = nil
+    private var audioRecorder: AVAudioRecorder? = nil
+    private var pttPlayer: AVAudioPlayer? = nil
+    private var pttStartDate: Date? = nil
     private let myId = "convoy_" + UUID().uuidString.prefix(8).description
+    private var pttRecordURL: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("kon_convoy_ptt.m4a")
+    }
+
+    private init() {
+        if KOnServerConfig.isConfigured {
+            customServerURL = KOnServerConfig.wssDdzURL
+        }
+        if let savedNick = UserDefaults.standard.string(forKey: "kon_convoy_nick"), !savedNick.isEmpty {
+            myNick = savedNick
+        }
+        if let savedRoom = UserDefaults.standard.string(forKey: "kon_convoy_room"), !savedRoom.isEmpty {
+            roomCode = savedRoom
+        }
+    }
 
     var isValidRoomCode: Bool {
         if let n = Int(roomCode.trimmingCharacters(in: .whitespaces)), (1...99999).contains(n) {
             return true
         }
         return false
+    }
+
+    func saveServerSetting() {
+        let trimmed = customServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains("<"), !trimmed.contains("VPS_DOMAIN") else {
+            statusText = "⚠️ 请输入有效的车队服务器地址（例：wss://你的域名/ddz 或域名）"
+            return
+        }
+        KOnServerConfig.saveServerURL(trimmed)
+        customServerURL = KOnServerConfig.wssDdzURL
+        statusText = "✅ 已保存车队服务器：\(customServerURL)"
+    }
+
+    func focusOn(coordinate: CLLocationCoordinate2D) {
+        focusedCoordinate = coordinate
+        focusTrigger += 1
     }
 
     func joinRoom() {
@@ -632,27 +796,44 @@ final class KOnConvoyManager: ObservableObject {
             return
         }
         roomCode = "\(num)"
+        UserDefaults.standard.set(roomCode, forKey: "kon_convoy_room")
+        let cleanNick = myNick.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanNick.isEmpty {
+            myNick = cleanNick
+            UserDefaults.standard.set(cleanNick, forKey: "kon_convoy_nick")
+        }
+
+        let trimmedInput = customServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedInput.isEmpty && !trimmedInput.contains("<") && !trimmedInput.contains("VPS_DOMAIN") {
+            KOnServerConfig.saveServerURL(trimmedInput)
+            customServerURL = KOnServerConfig.wssDdzURL
+        } else if KOnServerConfig.isConfigured {
+            customServerURL = KOnServerConfig.wssDdzURL
+        }
+
         leaveRoom()
         guard KOnServerConfig.isConfigured, let url = URL(string: KOnServerConfig.wssDdzURL) else {
-            statusText = "⚠️ 请先配置车队服务器域名后再试哦♪"
+            statusText = "⚠️ 请先在上方填写车队服务器地址（例：wss://你的域名/ddz）并保存后再试哦♪"
             return
         }
         let ws = URLSession.shared.webSocketTask(with: url)
         wsTask = ws
         ws.resume()
         isConnected = true
-        statusText = "🌐 正在连接车队 #\(num)..."
+        statusText = "🌐 正在连接车队 #\(num) (\(KOnServerConfig.domain))..."
         receiveLoop(ws)
 
-        // 按轻音联机网关协议：先发 kind=joinRequest 注册房间，再发坐标包
+        // 按轻音联机网关协议：先发 kind=joinRequest 注册房间，再发 WGS-84 坐标包
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
             guard let self = self, self.isConnected else { return }
             self.sendPayload("joinRequest")
             self.sendPayload("convoy_pos")
-            self.statusText = "✅ 已加入车队 #\(num) · 地图同步中"
+            self.statusText = "✅ 已加入车队 #\(num) · 实时共享自己与队友位置"
+            self.focusOn(coordinate: AudioPlayerManager.shared.userCoordinate)
+            AudioPlayerManager.shared.playVoicePackEvent("convoy_join", bubbleText: "🚗 已加入放课后车队 #\(num)！")
         }
 
-        let hb = Timer(timeInterval: 3.5, repeats: true) { [weak self] _ in
+        let hb = Timer(timeInterval: 3.0, repeats: true) { [weak self] _ in
             self?.sendPayload("convoy_pos")
         }
         RunLoop.main.add(hb, forMode: .common)
@@ -666,6 +847,7 @@ final class KOnConvoyManager: ObservableObject {
     }
 
     func leaveRoom() {
+        cancelPTT()
         heartbeatTimer?.invalidate()
         heartbeatTimer = nil
         pingTimer?.invalidate()
@@ -681,14 +863,159 @@ final class KOnConvoyManager: ObservableObject {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, isConnected else { return }
         sendPayload("convoy_shout", msg: clean)
-        lastShoutBubble = "📣 我：\(clean)"
-        statusText = lastShoutBubble
+        let entry = "📣 我：\(clean)"
+        lastShoutBubble = entry
+        statusText = entry
+        appendLog(entry)
     }
 
-    private func sendPayload(_ kindName: String, msg: String = "") {
+    private func appendLog(_ line: String) {
+        let df = DateFormatter()
+        df.dateFormat = "HH:mm:ss"
+        pttLogs.insert("[\(df.string(from: Date()))] \(line)", at: 0)
+        if pttLogs.count > 8 { pttLogs.removeLast(pttLogs.count - 8) }
+    }
+
+    // MARK: - 真实按住对讲（Push-to-Talk）
+    func startPTT() {
+        guard isConnected else {
+            pttHint = "⚠️ 请先加入车队房间后再使用对讲机"
+            return
+        }
+        guard !isRecordingPTT else { return }
+        let session = AVAudioSession.sharedInstance()
+        switch session.recordPermission {
+        case .denied:
+            pttHint = "⚠️ 未授予麦克风权限，请在系统设置中开启"
+            return
+        case .undetermined:
+            session.requestRecordPermission { [weak self] granted in
+                DispatchQueue.main.async {
+                    self?.pttHint = granted ? "✅ 麦克风已授权，请重新按住说话" : "⚠️ 未授予麦克风权限"
+                }
+            }
+            return
+        case .granted:
+            break
+        @unknown default:
+            break
+        }
+
+        do {
+            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth, .duckOthers])
+            try session.setActive(true)
+            try? FileManager.default.removeItem(at: pttRecordURL)
+            let settings: [String: Any] = [
+                AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+                AVSampleRateKey: 16000,
+                AVNumberOfChannelsKey: 1,
+                AVEncoderBitRateKey: 24000,
+                AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue
+            ]
+            let rec = try AVAudioRecorder(url: pttRecordURL, settings: settings)
+            rec.prepareToRecord()
+            rec.record()
+            audioRecorder = rec
+            pttStartDate = Date()
+            isRecordingPTT = true
+            pttHint = "🎙️ 正在对讲录音中... 松开即可发送（最长15秒）"
+            KOnMetronomeAudioEngine.shared.playRogerBeep(high: true)
+
+            pttMaxTimer?.invalidate()
+            let t = Timer(timeInterval: 15.0, repeats: false) { [weak self] _ in
+                self?.stopAndSendPTT()
+            }
+            RunLoop.main.add(t, forMode: .common)
+            pttMaxTimer = t
+        } catch {
+            pttHint = "⚠️ 录音启动失败：\(error.localizedDescription)"
+            isRecordingPTT = false
+        }
+    }
+
+    func cancelPTT() {
+        pttMaxTimer?.invalidate()
+        pttMaxTimer = nil
+        if let rec = audioRecorder {
+            rec.stop()
+            audioRecorder = nil
+        }
+        isRecordingPTT = false
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
+    }
+
+    func stopAndSendPTT() {
+        guard isRecordingPTT else { return }
+        pttMaxTimer?.invalidate()
+        pttMaxTimer = nil
+        let dur = Date().timeIntervalSince(pttStartDate ?? Date())
+        audioRecorder?.stop()
+        audioRecorder = nil
+        isRecordingPTT = false
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
+
+        if dur < 0.35 {
+            pttHint = "⚠️ 说话时间太短，请按住不放说话后再松开"
+            return
+        }
+        guard let data = try? Data(contentsOf: pttRecordURL), !data.isEmpty else {
+            pttHint = "⚠️ 录音文件为空，请重试"
+            return
+        }
+        if data.count > 350_000 {
+            pttHint = "⚠️ 语音过长，请控制在 12 秒以内"
+            return
+        }
+        let b64 = data.base64EncodedString()
+        sendPayload("convoy_ptt", msg: "对讲语音 \(String(format: "%.1fs", dur))", extra: [
+            "audio": b64,
+            "format": "m4a",
+            "duration": Double(round(dur * 10) / 10)
+        ])
+        KOnMetronomeAudioEngine.shared.playRogerBeep(high: false)
+        let entry = "🎙️ 我发送了语音（\(String(format: "%.1fs", dur))）"
+        lastShoutBubble = entry
+        pttHint = "✅ 已发送对讲语音（\(String(format: "%.1fs", dur))）"
+        appendLog(entry)
+    }
+
+    private func playReceivedPTT(base64: String, senderName: String, duration: Double) {
+        guard let data = Data(base64Encoded: base64), !data.isEmpty else { return }
+        DispatchQueue.main.async {
+            do {
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.playback, mode: .default, options: [.duckOthers])
+                try session.overrideOutputAudioPort(.speaker)
+                try session.setActive(true)
+                KOnMetronomeAudioEngine.shared.playRogerBeep(high: true)
+                let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("kon_ptt_rx_\(UUID().uuidString.prefix(6)).m4a")
+                try data.write(to: tmp)
+                let player = try AVAudioPlayer(contentsOf: tmp)
+                player.volume = 1.0
+                player.prepareToPlay()
+                self.pttPlayer = player
+                self.isPlayingPTT = true
+                player.play()
+                let entry = "📻 收到 \(senderName) 的对讲语音（\(String(format: "%.1fs", max(0.5, duration)))）"
+                self.lastShoutBubble = entry
+                self.statusText = entry
+                self.appendLog(entry)
+                DispatchQueue.main.asyncAfter(deadline: .now() + max(1.0, player.duration + 0.35)) { [weak self] in
+                    self?.isPlayingPTT = false
+                    try? FileManager.default.removeItem(at: tmp)
+                }
+            } catch {
+                self.pttHint = "⚠️ 对讲语音播放失败"
+            }
+        }
+    }
+
+    private func sendPayload(_ kindName: String, msg: String = "", extra: [String: Any] = [:]) {
         guard let ws = wsTask else { return }
         let mgr = AudioPlayerManager.shared
-        let dict: [String: Any] = [
+        // 统一以 WGS-84 发送坐标，确保 iOS 与 Android 跨平台车队 0m 精准对齐
+        let wgs = CoordinateConverter.gcj02ToWGS84(mgr.userCoordinate)
+        var dict: [String: Any] = [
             "kind": kindName,
             "type": kindName,
             "room": "convoy_\(roomCode)",
@@ -698,11 +1025,13 @@ final class KOnConvoyManager: ObservableObject {
             "sender": myId,
             "name": myNick,
             "char": mgr.selectedCharacter.rawValue,
-            "lat": mgr.userCoordinate.latitude,
-            "lon": mgr.userCoordinate.longitude,
+            "lat": wgs.latitude,
+            "lon": wgs.longitude,
+            "coordSys": "wgs84",
             "speed": Int(mgr.currentSpeedKmh),
             "msg": msg
         ]
+        for (k, v) in extra { dict[k] = v }
         if let d = try? JSONSerialization.data(withJSONObject: dict), let str = String(data: d, encoding: .utf8) {
             ws.send(.string(str)) { _ in }
         }
@@ -720,25 +1049,50 @@ final class KOnConvoyManager: ObservableObject {
                    let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
                     let t = (o["type"] as? String) ?? (o["kind"] as? String) ?? ""
                     let sid = (o["sender"] as? String) ?? (o["senderPeerName"] as? String) ?? ""
-                    if (t == "convoy_pos" || t == "convoy_shout" || t == "joinRequest"), !sid.isEmpty, sid != self.myId {
-                        let m = KOnConvoyMember(
-                            id: sid,
-                            name: o["name"] as? String ?? "队友",
-                            character: o["char"] as? String ?? "YUI",
-                            lat: o["lat"] as? Double ?? AudioPlayerManager.shared.userCoordinate.latitude,
-                            lon: o["lon"] as? Double ?? AudioPlayerManager.shared.userCoordinate.longitude,
-                            speed: o["speed"] as? Int ?? 0,
-                            msg: o["msg"] as? String ?? ""
-                        )
-                        DispatchQueue.main.async {
-                            self.members[sid] = m
-                            if t == "joinRequest" {
-                                self.sendPayload("convoy_pos")
+                    if !sid.isEmpty, sid != self.myId {
+                        let rawLat = o["lat"] as? Double
+                        let rawLon = o["lon"] as? Double
+                        let coordSys = (o["coordSys"] as? String) ?? "wgs84"
+                        let displayCoord: CLLocationCoordinate2D = {
+                            if let la = rawLat, let lo = rawLon, abs(la) > 0.01 || abs(lo) > 0.01 {
+                                let c = CLLocationCoordinate2D(latitude: la, longitude: lo)
+                                return (coordSys == "gcj02") ? c : CoordinateConverter.wgs84ToGCJ02(c)
                             }
-                            if t == "convoy_shout", !m.msg.isEmpty {
-                                self.lastShoutBubble = "📣 \(m.name)：\(m.msg)"
-                                self.statusText = self.lastShoutBubble
-                                KOnCreativeSpeechHelper.shared.speak("车队队友 \(m.name) 说：\(m.msg)")
+                            return AudioPlayerManager.shared.userCoordinate
+                        }()
+
+                        if t == "convoy_pos" || t == "convoy_shout" || t == "joinRequest" {
+                            let m = KOnConvoyMember(
+                                id: sid,
+                                name: o["name"] as? String ?? "队友",
+                                character: o["char"] as? String ?? "YUI",
+                                lat: displayCoord.latitude,
+                                lon: displayCoord.longitude,
+                                speed: o["speed"] as? Int ?? 0,
+                                msg: o["msg"] as? String ?? "",
+                                lastUpdated: Date()
+                            )
+                            DispatchQueue.main.async {
+                                self.members[sid] = m
+                                if t == "joinRequest" {
+                                    self.sendPayload("convoy_pos")
+                                    self.appendLog("👋 \(m.name) 加入了车队")
+                                }
+                                if t == "convoy_shout", !m.msg.isEmpty {
+                                    let entry = "📣 \(m.name)：\(m.msg)"
+                                    self.lastShoutBubble = entry
+                                    self.statusText = entry
+                                    self.appendLog(entry)
+                                    AudioPlayerManager.shared.playVoicePackEvent("convoy_shout", bubbleText: entry, fallbackToMascot: false)
+                                    KOnCreativeSpeechHelper.shared.speak("车队队友 \(m.name) 说：\(m.msg)")
+                                }
+                            }
+                        } else if t == "convoy_ptt" {
+                            let senderName = o["name"] as? String ?? "队友"
+                            let b64 = o["audio"] as? String ?? ""
+                            let dur = o["duration"] as? Double ?? 1.0
+                            if !b64.isEmpty {
+                                self.playReceivedPTT(base64: b64, senderName: senderName, duration: dur)
                             }
                         }
                     }
@@ -748,7 +1102,297 @@ final class KOnConvoyManager: ObservableObject {
                 DispatchQueue.main.async {
                     if self.isConnected {
                         self.isConnected = false
-                        self.statusText = "⚠️ 车队连接已断开，请重试"
+                        self.statusText = "⚠️ 车队连接已断开，请检查服务器地址后重试"
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 5.1 车队实时定位小地图（同屏显示自己 + 所有联机队友）
+// ============================================================================
+struct KOnConvoyLiveMapView: UIViewRepresentable {
+    let myCoord: CLLocationCoordinate2D
+    let myNick: String
+    let members: [KOnConvoyMember]
+    let focusedCoord: CLLocationCoordinate2D?
+    let focusTrigger: Int
+
+    class Coordinator: NSObject, MKMapViewDelegate {
+        var lastFocusTrigger: Int = -1
+        var hasFittedInitial: Bool = false
+        var lastMemberSig: String = ""
+
+        func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            if annotation is MKUserLocation { return nil }
+            let id = "ConvoyMiniPin"
+            let view = (mapView.dequeueReusableAnnotationView(withIdentifier: id) as? MKMarkerAnnotationView)
+                ?? MKMarkerAnnotationView(annotation: annotation, reuseIdentifier: id)
+            view.annotation = annotation
+            view.canShowCallout = true
+            view.displayPriority = .required
+            if (annotation.title ?? "")?.hasPrefix("📍 我") == true {
+                view.markerTintColor = UIColor.systemBlue
+                view.glyphText = "我"
+            } else {
+                view.markerTintColor = UIColor.systemOrange
+                view.glyphText = "🚗"
+            }
+            return view
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> MKMapView {
+        let mv = MKMapView()
+        mv.delegate = context.coordinator
+        mv.showsUserLocation = true
+        mv.showsCompass = true
+        mv.showsScale = true
+        mv.layer.cornerRadius = 12
+        mv.clipsToBounds = true
+        let region = MKCoordinateRegion(center: myCoord, latitudinalMeters: 1200, longitudinalMeters: 1200)
+        mv.setRegion(region, animated: false)
+        return mv
+    }
+
+    func updateUIView(_ mv: MKMapView, context: Context) {
+        let sig = "\(String(format: "%.5f,%.5f", myCoord.latitude, myCoord.longitude))|" +
+            members.sorted(by: { $0.id < $1.id })
+                .map { "\($0.id):\(String(format: "%.5f,%.5f", $0.lat, $0.lon)):\($0.speed)" }
+                .joined(separator: ";")
+        if context.coordinator.lastMemberSig != sig {
+            context.coordinator.lastMemberSig = sig
+            let old = mv.annotations.filter { !($0 is MKUserLocation) }
+            mv.removeAnnotations(old)
+
+            let mePin = MKPointAnnotation()
+            mePin.coordinate = myCoord
+            mePin.title = "📍 我（\(myNick)）"
+            mePin.subtitle = String(format: "%.5f, %.5f", myCoord.latitude, myCoord.longitude)
+            mv.addAnnotation(mePin)
+
+            for m in members {
+                let p = MKPointAnnotation()
+                p.coordinate = CLLocationCoordinate2D(latitude: m.lat, longitude: m.lon)
+                p.title = "🚗 \(m.name) (\(m.character))"
+                p.subtitle = "\(m.speed) km/h · " + String(format: "%.5f, %.5f", m.lat, m.lon)
+                mv.addAnnotation(p)
+            }
+
+            if !context.coordinator.hasFittedInitial || members.count > 0 {
+                var rect = MKMapRect.null
+                let myPt = MKMapPoint(myCoord)
+                rect = rect.union(MKMapRect(x: myPt.x, y: myPt.y, width: 1, height: 1))
+                for m in members {
+                    let pt = MKMapPoint(CLLocationCoordinate2D(latitude: m.lat, longitude: m.lon))
+                    rect = rect.union(MKMapRect(x: pt.x, y: pt.y, width: 1, height: 1))
+                }
+                if members.isEmpty {
+                    mv.setRegion(MKCoordinateRegion(center: myCoord, latitudinalMeters: 900, longitudinalMeters: 900), animated: true)
+                } else if !context.coordinator.hasFittedInitial {
+                    mv.setVisibleMapRect(rect, edgePadding: UIEdgeInsets(top: 40, left: 40, bottom: 40, right: 40), animated: true)
+                }
+                context.coordinator.hasFittedInitial = true
+            }
+        }
+
+        if context.coordinator.lastFocusTrigger != focusTrigger, let fc = focusedCoord {
+            context.coordinator.lastFocusTrigger = focusTrigger
+            mv.setRegion(MKCoordinateRegion(center: fc, latitudinalMeters: 650, longitudinalMeters: 650), animated: true)
+        }
+    }
+}
+
+// ============================================================================
+// 5.2 共用车队面板内容（服务器配置持久化 + 实时地图 + 自己/队友精确定位 + 按住对讲）
+// ============================================================================
+private struct KOnConvoyPanelBody: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject var convoy = KOnConvoyManager.shared
+    let onOpenMainMap: (() -> Void)?
+    @State private var shoutInput: String = ""
+    private let httGold = Color(red: 0.98, green: 0.80, blue: 0.28)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            Text("🚗 放课后车队 · 实时定位 + 对讲机（房号 1～99999）")
+                .font(.system(size: 14, weight: .heavy)).foregroundColor(httGold)
+            Text(convoy.statusText)
+                .font(.system(size: 12)).foregroundColor(.white.opacity(0.88))
+
+            // 1. 车队服务器域名/地址配置（自动持久化，与棋牌室共用）
+            VStack(alignment: .leading, spacing: 6) {
+                Text("🌐 车队联机服务器地址（自动保存，支持域名或 wss://.../ddz）")
+                    .font(.system(size: 11, weight: .bold)).foregroundColor(httGold.opacity(0.95))
+                HStack(spacing: 8) {
+                    TextField("输入服务器地址，如 wss://你的域名/ddz", text: $convoy.customServerURL)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                        .textFieldStyle(RoundedBorderTextFieldStyle())
+                    Button("💾 保存") { convoy.saveServerSetting() }
+                        .padding(.horizontal, 10).padding(.vertical, 8)
+                        .background(Color.blue).foregroundColor(.white).cornerRadius(8)
+                        .font(.system(size: 12, weight: .bold))
+                }
+            }
+            .padding(10)
+            .background(Color.white.opacity(0.07))
+            .cornerRadius(10)
+
+            // 2. 房号 & 昵称
+            HStack(spacing: 8) {
+                TextField("房号 1-99999", text: $convoy.roomCode)
+                    .keyboardType(.numberPad)
+                    .textFieldStyle(RoundedBorderTextFieldStyle())
+                    .onChange(of: convoy.roomCode) { v in
+                        let d = String(v.filter { $0.isNumber }.prefix(5))
+                        if d != v { convoy.roomCode = d }
+                    }
+                Button("随机") { convoy.roomCode = "\(Int.random(in: 1000...99999))" }
+                    .padding(.horizontal, 10).padding(.vertical, 8)
+                    .background(Color.purple).foregroundColor(.white).cornerRadius(8)
+                    .font(.system(size: 12, weight: .bold))
+            }
+            TextField("我的车队昵称", text: $convoy.myNick).textFieldStyle(RoundedBorderTextFieldStyle())
+
+            Button(action: {
+                if convoy.isConnected { convoy.leaveRoom() } else { convoy.joinRoom() }
+            }) {
+                Text(convoy.isConnected ? "🚪 退出车队" : "📡 加入车队（同步自己与队友位置）")
+                    .font(.system(size: 14, weight: .heavy))
+                    .foregroundColor(convoy.isConnected ? .white : .black)
+                    .frame(maxWidth: .infinity).frame(height: 44)
+                    .background(convoy.isConnected ? Color.red : httGold).cornerRadius(12)
+            }
+
+            if convoy.isConnected {
+                // 3. 实时小地图：同屏看到自己 + 全部联机队友
+                KOnConvoyLiveMapView(
+                    myCoord: manager.userCoordinate,
+                    myNick: convoy.myNick,
+                    members: Array(convoy.members.values),
+                    focusedCoord: convoy.focusedCoordinate,
+                    focusTrigger: convoy.focusTrigger
+                )
+                .frame(height: 210)
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(httGold.opacity(0.5), lineWidth: 1))
+
+                if let openMain = onOpenMainMap {
+                    Button(action: openMain) {
+                        Text("🗺️ 返回主导航大地图查看车队")
+                            .font(.system(size: 13, weight: .heavy)).foregroundColor(.white)
+                            .frame(maxWidth: .infinity).frame(height: 38)
+                            .background(Color.green.opacity(0.85)).cornerRadius(10)
+                    }
+                }
+
+                // 4. 我的实时定位卡片
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("📍 我的实时位置 · \(convoy.myNick) (\(manager.selectedCharacter.rawValue))")
+                            .font(.system(size: 12, weight: .heavy)).foregroundColor(.cyan)
+                        Text(String(format: "经纬度 %.5f, %.5f · 车速 %d km/h",
+                                    manager.userCoordinate.latitude,
+                                    manager.userCoordinate.longitude,
+                                    Int(manager.currentSpeedKmh)))
+                            .font(.system(size: 11, design: .monospaced)).foregroundColor(.white.opacity(0.88))
+                    }
+                    Spacer()
+                    Button("🎯 定位我") { convoy.focusOn(coordinate: manager.userCoordinate) }
+                        .font(.system(size: 11, weight: .bold)).foregroundColor(.black)
+                        .padding(.horizontal, 9).padding(.vertical, 6)
+                        .background(Color.cyan).cornerRadius(8)
+                }
+                .padding(10)
+                .background(Color.cyan.opacity(0.14))
+                .cornerRadius(10)
+
+                // 5. 真实按住对讲机（Push-to-Talk）+ 文字喊话
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("📻 车队实时对讲机").font(.system(size: 13, weight: .heavy)).foregroundColor(httGold)
+                        Spacer()
+                        if convoy.isPlayingPTT {
+                            Text("🔊 正在播放队友语音...").font(.system(size: 11, weight: .bold)).foregroundColor(.green)
+                        }
+                    }
+                    Text(convoy.pttHint).font(.system(size: 11)).foregroundColor(.white.opacity(0.8))
+
+                    Text(convoy.isRecordingPTT ? "🔴 正在对讲录音中... 松开发送" : "🎙️ 按住对讲说话 · 松开即发送给全员")
+                        .font(.system(size: 15, weight: .heavy))
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity).frame(height: 54)
+                        .background(convoy.isRecordingPTT ? Color.red : Color.orange)
+                        .cornerRadius(14)
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.4), lineWidth: 1.5))
+                        .gesture(
+                            DragGesture(minimumDistance: 0)
+                                .onChanged { _ in
+                                    if !convoy.isRecordingPTT { convoy.startPTT() }
+                                }
+                                .onEnded { _ in
+                                    if convoy.isRecordingPTT { convoy.stopAndSendPTT() }
+                                }
+                        )
+
+                    HStack(spacing: 8) {
+                        TextField("快捷文字喊话（例：前方服务区集合）", text: $shoutInput)
+                            .textFieldStyle(RoundedBorderTextFieldStyle())
+                        Button("发送") {
+                            convoy.sendShout(shoutInput)
+                            shoutInput = ""
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(Color.green).foregroundColor(.white).cornerRadius(8)
+                        .font(.system(size: 12, weight: .bold))
+                    }
+
+                    if !convoy.pttLogs.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            ForEach(convoy.pttLogs.prefix(4), id: \.self) { line in
+                                Text(line).font(.system(size: 11)).foregroundColor(.white.opacity(0.82))
+                            }
+                        }
+                        .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.black.opacity(0.28)).cornerRadius(8)
+                    }
+                }
+                .padding(10)
+                .background(Color.white.opacity(0.07))
+                .cornerRadius(12)
+
+                // 6. 在线联机队友具体定位列表
+                Text("👥 在线联机队友（\(convoy.members.count) 人）")
+                    .font(.system(size: 13, weight: .bold)).foregroundColor(httGold)
+                if convoy.members.isEmpty {
+                    Text("房间 #\(convoy.roomCode) 暂无其他队友加入，分享房号给好友即可同屏查看位置与对讲♪")
+                        .font(.system(size: 11)).foregroundColor(.white.opacity(0.7))
+                        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.white.opacity(0.05)).cornerRadius(10)
+                } else {
+                    ForEach(Array(convoy.members.values).sorted(by: { $0.name < $1.name })) { m in
+                        let d = konHaversineMeters(manager.userCoordinate.latitude, manager.userCoordinate.longitude, m.lat, m.lon)
+                        let dStr = d < 1000 ? "\(Int(d))m" : String(format: "%.2fkm", d / 1000.0)
+                        HStack(alignment: .center, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("🚗 \(m.name) (\(m.character))")
+                                    .foregroundColor(.white).font(.system(size: 12, weight: .heavy))
+                                Text(String(format: "📍 %.5f, %.5f · 距你 %@ · %d km/h", m.lat, m.lon, dStr, m.speed))
+                                    .foregroundColor(httGold).font(.system(size: 11, design: .monospaced))
+                            }
+                            Spacer()
+                            Button("📍 定位") {
+                                convoy.focusOn(coordinate: CLLocationCoordinate2D(latitude: m.lat, longitude: m.lon))
+                            }
+                            .font(.system(size: 11, weight: .bold)).foregroundColor(.black)
+                            .padding(.horizontal, 9).padding(.vertical, 6)
+                            .background(httGold).cornerRadius(8)
+                        }
+                        .padding(10).background(Color.white.opacity(0.08)).cornerRadius(10)
                     }
                 }
             }
@@ -757,9 +1401,8 @@ final class KOnConvoyManager: ObservableObject {
 }
 
 struct KOnConvoySetupSheetView: View {
-    @ObservedObject var convoy = KOnConvoyManager.shared
+    @ObservedObject var manager = AudioPlayerManager.shared
     @Environment(\.dismiss) var dismiss
-    @State private var shoutInput: String = ""
     private let httGold = Color(red: 0.98, green: 0.80, blue: 0.28)
 
     var body: some View {
@@ -767,64 +1410,10 @@ struct KOnConvoySetupSheetView: View {
             ZStack {
                 Color(red: 0.10, green: 0.06, blue: 0.18).ignoresSafeArea()
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("🚗 放课后车队（房号 1～99999）").font(.system(size: 15, weight: .heavy)).foregroundColor(httGold)
-                        Text(convoy.statusText).font(.system(size: 12)).foregroundColor(.white.opacity(0.85))
-                        HStack(spacing: 8) {
-                            TextField("房号 1-99999", text: $convoy.roomCode)
-                                .keyboardType(.numberPad)
-                                .textFieldStyle(RoundedBorderTextFieldStyle())
-                                .onChange(of: convoy.roomCode) { v in
-                                    let d = String(v.filter { $0.isNumber }.prefix(5))
-                                    if d != v { convoy.roomCode = d }
-                                }
-                            Button("随机") { convoy.roomCode = "\(Int.random(in: 1000...99999))" }
-                                .padding(.horizontal, 10).padding(.vertical, 8).background(Color.purple).foregroundColor(.white).cornerRadius(8).font(.system(size: 12, weight: .bold))
-                        }
-                        TextField("我的车队昵称", text: $convoy.myNick).textFieldStyle(RoundedBorderTextFieldStyle())
-
-                        Button(action: {
-                            if convoy.isConnected { convoy.leaveRoom() } else { convoy.joinRoom() }
-                        }) {
-                            Text(convoy.isConnected ? "🚪 退出车队" : "📡 加入车队并在地图显示队友")
-                                .font(.system(size: 14, weight: .heavy))
-                                .foregroundColor(convoy.isConnected ? .white : .black)
-                                .frame(maxWidth: .infinity).frame(height: 46)
-                                .background(convoy.isConnected ? Color.red : httGold).cornerRadius(12)
-                        }
-
-                        if convoy.isConnected {
-                            Button(action: {
-                                AudioPlayerManager.shared.isMapEnlarged = true
-                                dismiss()
-                            }) {
-                                Text("🗺️ 查看同行地图（实时定位队友）")
-                                    .font(.system(size: 14, weight: .heavy))
-                                    .foregroundColor(.white)
-                                    .frame(maxWidth: .infinity).frame(height: 44)
-                                    .background(Color.green.opacity(0.88)).cornerRadius(12)
-                            }
-                            HStack(spacing: 8) {
-                                TextField("对讲机喊话（例：前方服务区集合）", text: $shoutInput).textFieldStyle(RoundedBorderTextFieldStyle())
-                                Button("🎙️ 发送") {
-                                    convoy.sendShout(shoutInput)
-                                    shoutInput = ""
-                                }
-                                .padding(.horizontal, 12).padding(.vertical, 8).background(Color.green).foregroundColor(.white).cornerRadius(8).font(.system(size: 12, weight: .bold))
-                            }
-                            Text("👥 在线队友（\(convoy.members.count) 人）").font(.system(size: 13, weight: .bold)).foregroundColor(httGold)
-                            ForEach(Array(convoy.members.values)) { m in
-                                let d = konHaversineMeters(AudioPlayerManager.shared.userCoordinate.latitude, AudioPlayerManager.shared.userCoordinate.longitude, m.lat, m.lon)
-                                let dStr = d < 1000 ? "\(Int(d))m" : String(format: "%.1fkm", d / 1000.0)
-                                HStack {
-                                    Text("🚗 \(m.name) (\(m.character))").foregroundColor(.white).font(.system(size: 12, weight: .bold))
-                                    Spacer()
-                                    Text("距你 \(dStr) · \(m.speed) km/h").foregroundColor(httGold).font(.system(size: 12))
-                                }
-                                .padding(10).background(Color.white.opacity(0.08)).cornerRadius(10)
-                            }
-                        }
-                    }
+                    KOnConvoyPanelBody(manager: manager, onOpenMainMap: {
+                        manager.isMapEnlarged = true
+                        dismiss()
+                    })
                     .padding(14)
                 }
             }
@@ -1085,43 +1674,13 @@ private struct KOnPilgrimageRadarSubView: View {
 private struct KOnConvoyHubSubView: View {
     @ObservedObject var manager: AudioPlayerManager
     let onDismiss: () -> Void
-    @ObservedObject var convoy = KOnConvoyManager.shared
-    @State private var shoutInput: String = ""
-    private let httGold = Color(red: 0.98, green: 0.80, blue: 0.28)
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("🚗 放课后车队 · 地图实时可见 + 对讲机（房号 1～99999）").font(.system(size: 14, weight: .heavy)).foregroundColor(httGold)
-                Text(convoy.statusText).font(.system(size: 12)).foregroundColor(.white.opacity(0.85))
-                HStack(spacing: 8) {
-                    TextField("房号 1-99999", text: $convoy.roomCode).keyboardType(.numberPad).textFieldStyle(RoundedBorderTextFieldStyle())
-                    Button("随机") { convoy.roomCode = "\(Int.random(in: 1000...99999))" }
-                        .padding(.horizontal, 10).padding(.vertical, 8).background(Color.purple).foregroundColor(.white).cornerRadius(8).font(.system(size: 12, weight: .bold))
-                }
-                TextField("我的昵称", text: $convoy.myNick).textFieldStyle(RoundedBorderTextFieldStyle())
-                Button(action: { if convoy.isConnected { convoy.leaveRoom() } else { convoy.joinRoom() } }) {
-                    Text(convoy.isConnected ? "🚪 退出车队" : "📡 加入车队（导航地图同步显示）")
-                        .font(.system(size: 14, weight: .heavy)).foregroundColor(convoy.isConnected ? .white : .black)
-                        .frame(maxWidth: .infinity).frame(height: 44).background(convoy.isConnected ? Color.red : httGold).cornerRadius(12)
-                }
-                if convoy.isConnected {
-                    HStack(spacing: 8) {
-                        TextField("输入对讲喊话", text: $shoutInput).textFieldStyle(RoundedBorderTextFieldStyle())
-                        Button("🎙️ 喊话") { convoy.sendShout(shoutInput); shoutInput = "" }
-                            .padding(.horizontal, 12).padding(.vertical, 8).background(Color.green).foregroundColor(.white).cornerRadius(8).font(.system(size: 12, weight: .bold))
-                    }
-                    ForEach(Array(convoy.members.values)) { m in
-                        let d = konHaversineMeters(manager.userCoordinate.latitude, manager.userCoordinate.longitude, m.lat, m.lon)
-                        let dStr = d < 1000 ? "\(Int(d))m" : String(format: "%.1fkm", d / 1000.0)
-                        HStack {
-                            Text("🚗 \(m.name) (\(m.character))").foregroundColor(.white).font(.system(size: 12, weight: .bold))
-                            Spacer()
-                            Text("距你 \(dStr) · \(m.speed) km/h").foregroundColor(httGold).font(.system(size: 12))
-                        }
-                        .padding(10).background(Color.white.opacity(0.08)).cornerRadius(10)
-                    }
-                }
-            }.padding(14)
+            KOnConvoyPanelBody(manager: manager, onOpenMainMap: {
+                manager.isMapEnlarged = true
+                onDismiss()
+            })
+            .padding(14)
         }
     }
 }
@@ -1163,16 +1722,22 @@ private struct KOnRehearsalStudioSubView: View {
             beatTimer?.invalidate(); beatTimer = nil; isRunning = false
         } else {
             isRunning = true; beatIdx = 0
+            KOnMetronomeAudioEngine.shared.prepareIfNeeded()
+            KOnMetronomeAudioEngine.shared.activatePlaybackSession()
             let factor = (beatUnit == 8) ? 0.5 : 1.0
             let interval = (60.0 / Double(max(40, min(220, bpm)))) * factor
             let safeBar = max(1, beatsPerBar)
-            beatTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { _ in
-                let cur = beatIdx % safeBar
+            // 立刻敲响第一拍强音，灯阵与拍声完全同步
+            KOnMetronomeAudioEngine.shared.playBeat(isStrong: true, isSubStrong: false)
+            let t = Timer(timeInterval: interval, repeats: true) { _ in
+                beatIdx = (beatIdx + 1) % safeBar
+                let cur = beatIdx
                 let isStrong = (cur == 0)
                 let isSubStrong = (safeBar == 4 && cur == 2) || (safeBar == 6 && cur == 3)
-                AudioServicesPlaySystemSound(isStrong ? 1104 : (isSubStrong ? 1105 : 1103))
-                beatIdx = (beatIdx + 1) % safeBar
+                KOnMetronomeAudioEngine.shared.playBeat(isStrong: isStrong, isSubStrong: isSubStrong)
             }
+            RunLoop.main.add(t, forMode: .common)
+            beatTimer = t
         }
     }
 

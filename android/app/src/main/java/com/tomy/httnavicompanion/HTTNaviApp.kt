@@ -20,6 +20,7 @@ class HTTNaviApp : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        com.tomy.httnavicompanion.data.ServerConfig.init(this)
 
         assetDecryptor = AssetDecryptor(this)
         audioPlayerManager = AudioPlayerManager(this, assetDecryptor)

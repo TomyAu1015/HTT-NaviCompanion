@@ -10,6 +10,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.delay
 import android.net.Uri
 import android.widget.Toast
 import kotlin.concurrent.thread
@@ -416,6 +419,58 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                             color = SheetDarkBg
                         ) {
                             Column(modifier = Modifier.fillMaxSize()) {
+                                var kgUseQrMode by remember(authMode) { mutableStateOf(authMode == "kg") }
+                                var kgQrKey by remember(authMode) { mutableStateOf<String?>(null) }
+                                var kgQrBmp by remember(authMode) { mutableStateOf<Bitmap?>(null) }
+                                var kgQrStatus by remember(authMode) { mutableStateOf("正在生成酷狗概念版 VIP 扫码二维码...") }
+                                var kgQrRefreshSeq by remember(authMode) { mutableIntStateOf(0) }
+
+                                if (authMode == "kg" && kgUseQrMode) {
+                                    LaunchedEffect(kgQrRefreshSeq) {
+                                        kgQrStatus = "正在生成酷狗概念版 VIP 二维码..."
+                                        kgQrKey = null
+                                        kgQrBmp = null
+                                        musicMgr.createKugouQrCode { key, imgUrl, err ->
+                                            if (err != null || key.isNullOrBlank() || imgUrl.isNullOrBlank()) {
+                                                kgQrStatus = "⚠️ ${err ?: "二维码生成失败"}"
+                                            } else {
+                                                kgQrKey = key
+                                                kgQrStatus = "请用「酷狗概念版」或「酷狗音乐」App 扫描二维码（可截屏到相册扫码）"
+                                                thread(isDaemon = true) {
+                                                    val bmp = runCatching {
+                                                        val conn = java.net.URL(imgUrl).openConnection() as java.net.HttpURLConnection
+                                                        conn.connectTimeout = 8000; conn.readTimeout = 8000
+                                                        BitmapFactory.decodeStream(conn.inputStream)
+                                                    }.getOrNull()
+                                                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                                        kgQrBmp = bmp
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    LaunchedEffect(kgQrKey, kgUseQrMode) {
+                                        val activeKey = kgQrKey ?: return@LaunchedEffect
+                                        while (kgUseQrMode && showAuthSyncType == "kg" && kgQrKey == activeKey) {
+                                            delay(2000L)
+                                            musicMgr.pollKugouQrStatus(activeKey) { st, ck, nick ->
+                                                when (st) {
+                                                    0 -> kgQrStatus = "⚠️ 二维码已过期，请点击下方「刷新二维码」"
+                                                    2 -> kgQrStatus = "📱 已扫码，请在酷狗概念版 App 上点击「确认登录」"
+                                                    4 -> {
+                                                        if (!ck.isNullOrBlank()) {
+                                                            kgQrStatus = "✅ 扫码成功（${nick ?: "酷狗VIP"}），正在同步 VIP 权益..."
+                                                            musicMgr.saveKugouLogin(ck)
+                                                            showAuthSyncType = null
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -426,65 +481,123 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                                             val ck = CookieManager.getInstance().getCookie("https://music.163.com") ?: ""
                                             if (ck.isNotBlank()) musicMgr.saveNeteaseLogin(ck)
                                         } else if (authMode == "kg") {
-                                            val ck = CookieManager.getInstance().getCookie("https://m.kugou.com") ?: ""
-                                            musicMgr.saveKugouLogin(ck)
+                                            if (!kgUseQrMode) {
+                                                val ck = CookieManager.getInstance().getCookie("https://m.kugou.com") ?: ""
+                                                if (ck.isNotBlank()) musicMgr.saveKugouLogin(ck)
+                                            }
                                         } else {
                                             val ck = CookieManager.getInstance().getCookie("https://music.youtube.com") ?: ""
                                             val sap = Regex("(?:__Secure-3PAPISID|SAPISID)=([^;]+)").find(ck)?.groupValues?.get(1) ?: ""
                                             musicMgr.saveYouTubeLogin(ck, sap)
                                         }
                                         showAuthSyncType = null
-                                    }) { Text("同步并返回", color = SheetGold, fontWeight = FontWeight.Bold) }
+                                    }) { Text(if (authMode == "kg" && kgUseQrMode) "完成" else "同步并返回", color = SheetGold, fontWeight = FontWeight.Bold) }
                                     Text(
                                         when (authMode) {
                                             "ne" -> "登录网易云"
-                                            "kg" -> "登录酷狗音乐"
+                                            "kg" -> "登录酷狗 / 概念版 VIP"
                                             else -> "登录 YT Music"
                                         },
                                         color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold
                                     )
                                     TextButton(onClick = { showAuthSyncType = null }) { Text("取消", color = Color.White) }
                                 }
-                                AndroidView(
-                                    modifier = Modifier.fillMaxWidth().weight(1f),
-                                    factory = { ctx ->
-                                        WebView(ctx).apply {
-                                            settings.javaScriptEnabled = true
-                                            settings.domStorageEnabled = true
-                                            settings.userAgentString = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
-                                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                                            webViewClient = object : WebViewClient() {
-                                                override fun onPageFinished(view: WebView?, url: String?) {
-                                                    super.onPageFinished(view, url)
-                                                    val u = url ?: return
-                                                    if (authMode == "ne" && u.contains("music.163.com")) {
-                                                        val ck = CookieManager.getInstance().getCookie("https://music.163.com") ?: ""
-                                                        if (ck.contains("MUSIC_U=")) {
-                                                            musicMgr.saveNeteaseLogin(ck)
-                                                            showAuthSyncType = null
-                                                        }
-                                                    } else if (authMode == "kg" && u.contains("kugou.com")) {
-                                                        view?.evaluateJavascript("setTimeout(function(){var els=document.querySelectorAll('a,button,span,div');for(var i=0;i<els.length;i++){var t=(els[i].innerText||'').trim();if(t==='登录'||t==='立即登录'){els[i].click();break;}}},600);", null)
-                                                    } else if (authMode == "yt" && u.contains("music.youtube.com")) {
-                                                        val ck = CookieManager.getInstance().getCookie("https://music.youtube.com") ?: ""
-                                                        val sap = Regex("(?:__Secure-3PAPISID|SAPISID)=([^;]+)").find(ck)?.groupValues?.get(1) ?: ""
-                                                        if (sap.isNotBlank()) {
-                                                            musicMgr.saveYouTubeLogin(ck, sap)
-                                                            showAuthSyncType = null
+
+                                if (authMode == "kg") {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = { kgUseQrMode = true },
+                                            colors = ButtonDefaults.buttonColors(containerColor = if (kgUseQrMode) SheetGold else Color.White.copy(alpha = 0.12f)),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text("📱 概念版扫码 (VIP推荐)", color = if (kgUseQrMode) Color.Black else Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        Button(
+                                            onClick = { kgUseQrMode = false },
+                                            colors = ButtonDefaults.buttonColors(containerColor = if (!kgUseQrMode) SheetGold else Color.White.copy(alpha = 0.12f)),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text("🌐 网页登录", color = if (!kgUseQrMode) Color.Black else Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+
+                                if (authMode == "kg" && kgUseQrMode) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().weight(1f).padding(18.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.size(216.dp).clip(RoundedCornerShape(14.dp)).background(Color.White).padding(10.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            val bmp = kgQrBmp
+                                            if (bmp != null) {
+                                                Image(bitmap = bmp.asImageBitmap(), contentDescription = "酷狗概念版登录二维码", modifier = Modifier.fillMaxSize())
+                                            } else {
+                                                CircularProgressIndicator(color = SheetCrimson)
+                                            }
+                                        }
+                                        Spacer(Modifier.height(14.dp))
+                                        Text(kgQrStatus, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(
+                                            "💡 酷狗概念版 VIP 必须使用 App 扫码获取客户端 Token（网页版 m.kugou.com 无概念版 VIP 播歌权限）。扫码后自动保存并同步歌单！",
+                                            color = Color.White.copy(alpha = 0.72f),
+                                            fontSize = 11.sp
+                                        )
+                                        Spacer(Modifier.height(14.dp))
+                                        Button(
+                                            onClick = { kgQrRefreshSeq += 1 },
+                                            colors = ButtonDefaults.buttonColors(containerColor = SheetGold)
+                                        ) { Text("🔄 刷新二维码", color = Color.Black, fontWeight = FontWeight.Bold) }
+                                    }
+                                } else {
+                                    AndroidView(
+                                        modifier = Modifier.fillMaxWidth().weight(1f),
+                                        factory = { ctx ->
+                                            WebView(ctx).apply {
+                                                settings.javaScriptEnabled = true
+                                                settings.domStorageEnabled = true
+                                                settings.userAgentString = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+                                                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                                                webViewClient = object : WebViewClient() {
+                                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                                        super.onPageFinished(view, url)
+                                                        val u = url ?: return
+                                                        if (authMode == "ne" && u.contains("music.163.com")) {
+                                                            val ck = CookieManager.getInstance().getCookie("https://music.163.com") ?: ""
+                                                            if (ck.contains("MUSIC_U=")) {
+                                                                musicMgr.saveNeteaseLogin(ck)
+                                                                showAuthSyncType = null
+                                                            }
+                                                        } else if (authMode == "kg" && u.contains("kugou.com")) {
+                                                            view?.evaluateJavascript("setTimeout(function(){var els=document.querySelectorAll('a,button,span,div');for(var i=0;i<els.length;i++){var t=(els[i].innerText||'').trim();if(t==='登录'||t==='立即登录'){els[i].click();break;}}},600);", null)
+                                                        } else if (authMode == "yt" && u.contains("music.youtube.com")) {
+                                                            val ck = CookieManager.getInstance().getCookie("https://music.youtube.com") ?: ""
+                                                            val sap = Regex("(?:__Secure-3PAPISID|SAPISID)=([^;]+)").find(ck)?.groupValues?.get(1) ?: ""
+                                                            if (sap.isNotBlank()) {
+                                                                musicMgr.saveYouTubeLogin(ck, sap)
+                                                                showAuthSyncType = null
+                                                            }
                                                         }
                                                     }
                                                 }
+                                                loadUrl(
+                                                    when (authMode) {
+                                                        "ne" -> "https://music.163.com/#/login"
+                                                        "kg" -> "https://m.kugou.com/"
+                                                        else -> "https://music.youtube.com/"
+                                                    }
+                                                )
                                             }
-                                            loadUrl(
-                                                when (authMode) {
-                                                    "ne" -> "https://music.163.com/#/login"
-                                                    "kg" -> "https://m.kugou.com/"
-                                                    else -> "https://music.youtube.com/"
-                                                }
-                                            )
                                         }
-                                    }
-                                )
+                                    )
+                                }
                             }
                         }
                     }

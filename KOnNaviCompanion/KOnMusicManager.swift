@@ -1898,9 +1898,10 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         return URL(string: "\(base)?\(qParts.joined(separator: "&"))")
     }
 
-    private func signedKugouAndroidURL(_ base: String, params: [String: String], bodyStr: String = "") -> URL? {
+    private func signedKugouAndroidURL(_ base: String, params: [String: String], bodyStr: String = "", isLite: Bool = false) -> URL? {
+        let salt = isLite ? "LnT6xpN3khm36zse0QzvmgTZ3waWdRSA" : "OIlwieks28dk2k092lksi2UIkp"
         let sortedKeys = params.keys.sorted()
-        var raw = "OIlwieks28dk2k092lksi2UIkp"
+        var raw = salt
         var qParts: [String] = []
         for k in sortedKeys {
             let v = params[k] ?? ""
@@ -1909,7 +1910,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             qParts.append("\(k)=\(enc)")
         }
         raw += bodyStr
-        raw += "OIlwieks28dk2k092lksi2UIkp"
+        raw += salt
         let sig = kgMd5Hex(raw)
         qParts.append("signature=\(sig)")
         return URL(string: "\(base)?\(qParts.joined(separator: "&"))")
@@ -1951,10 +1952,12 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let tsSec = "\(Int(Date().timeIntervalSince1970))"
         let bodyStr = "{\"userid\":\"\(uid)\",\"token\":\"\(tok)\",\"type\":2,\"total_ver\":0}"
         let ckHeader = "token=\(tok); userid=\(uid); KUGOU_API_MID=\(mid); dfid=\(dfid)"
-        let attempts: [(url: String, appid: String, cver: String, router: String)] = [
-            ("https://gateway.kugou.com/v7/get_all_list", "1005", "12569", "cloudlist.service.kugou.com"),
-            ("https://cloudlist.service.kugou.com/v7/get_all_list", "1005", "12569", ""),
-            ("https://cloudlist.service.kugou.com/v7/get_all_list", "1014", "8131", "")
+        let attempts: [(url: String, appid: String, cver: String, router: String, isLite: Bool)] = [
+            ("https://gateway.kugou.com/v7/get_all_list", "3116", "11440", "cloudlist.service.kugou.com", true),
+            ("https://cloudlist.service.kugou.com/v7/get_all_list", "3116", "11440", "", true),
+            ("https://gateway.kugou.com/v7/get_all_list", "1005", "12569", "cloudlist.service.kugou.com", false),
+            ("https://cloudlist.service.kugou.com/v7/get_all_list", "1005", "12569", "", false),
+            ("https://cloudlist.service.kugou.com/v7/get_all_list", "1014", "8131", "", false)
         ]
         func tryAttempt(_ idx: Int) {
             guard idx < attempts.count else { return }
@@ -1963,7 +1966,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 "appid": att.appid, "clienttime": tsSec, "clientver": att.cver, "dfid": dfid,
                 "mid": mid, "token": tok, "userid": uid, "uuid": "-"
             ]
-            guard let url = self.signedKugouAndroidURL(att.url, params: params, bodyStr: bodyStr) else {
+            guard let url = self.signedKugouAndroidURL(att.url, params: params, bodyStr: bodyStr, isLite: att.isLite) else {
                 tryAttempt(idx + 1)
                 return
             }
@@ -2217,20 +2220,26 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                    let u2 = dataObj["play_url"] as? String, !u2.isEmpty,
                    let url2 = URL(string: u2) {
                     let isFreePart = (dataObj["is_free_part"] as? Int) == 1
-                    if !isFreePart || tok.isEmpty {
-                        finishWithURL(url2)
-                        return
+                    if isFreePart && !tok.isEmpty {
+                        DispatchQueue.main.async {
+                            self.libraryStatusMessage = "⚠️ 仅拿到试听片段：请在酷狗登录页使用【概念版App扫码登录】激活VIP完整音源"
+                        }
                     }
+                    finishWithURL(url2)
+                    return
                 }
                 tryAnonymousFallback()
             }.resume()
         }
 
-        func tryTrackerCdnV2() {
+        func tryTrackerCdnV2(_ appidIdx: Int = 0) {
             guard !tok.isEmpty, !uid.isEmpty else { tryWebPlayGetData(); return }
+            let trackerApps: [(String, String)] = [("3116", "411"), ("1005", "2"), ("1014", "4")]
+            guard appidIdx < trackerApps.count else { tryWebPlayGetData(); return }
+            let (appId, pid) = trackerApps[appidIdx]
             let tkKey = kgMd5Hex("\(lowerHash)kgcloudv2")
-            let tkStr = "http://trackercdn.kugou.com/i/v2/?cmd=26&pid=4&hash=\(hash)&key=\(tkKey)&appid=1014&vip=1&userid=\(uid)&token=\(tok)&behavior=play&mid=\(mid)&dfid=\(dfid)"
-            guard let tkUrl = URL(string: tkStr) else { tryWebPlayGetData(); return }
+            let tkStr = "http://trackercdn.kugou.com/i/v2/?cmd=26&pid=\(pid)&hash=\(hash)&key=\(tkKey)&appid=\(appId)&vip=1&userid=\(uid)&token=\(tok)&behavior=play&mid=\(mid)&dfid=\(dfid)"
+            guard let tkUrl = URL(string: tkStr) else { tryTrackerCdnV2(appidIdx + 1); return }
             var req = URLRequest(url: tkUrl, timeoutInterval: 8)
             req.setValue("Android15-1070-11083-46-0-DiscoveryCache-wifi", forHTTPHeaderField: "User-Agent")
             URLSession.shared.dataTask(with: req) { d, _, _ in
@@ -2242,32 +2251,45 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         return
                     }
                 }
-                tryWebPlayGetData()
+                tryTrackerCdnV2(appidIdx + 1)
             }.resume()
         }
 
+        // 优先尝试酷狗概念版 (appid=3116, salt=LnT6xpN3khm36zse0QzvmgTZ3waWdRSA) -> 标准版 (1005) -> 试听兜底
         if !tok.isEmpty && !uid.isEmpty {
-            let tsSec = "\(Int(Date().timeIntervalSince1970))"
-            let v5Key = kgMd5Hex("\(lowerHash)185672dd44712f60bb1736df5a377e821005\(mid)\(uid)")
-            let params: [String: String] = [
-                "album_id": albumId.isEmpty ? "0" : albumId,
-                "appid": "1005",
-                "area_code": "1",
-                "behavior": "play",
-                "clienttime": tsSec,
-                "clientver": "12569",
-                "dfid": dfid,
-                "hash": hash,
-                "key": v5Key,
-                "mid": mid,
-                "pid": "2",
-                "quality": "128",
-                "token": tok,
-                "userid": uid,
-                "uuid": "-",
-                "vipType": "6"
+            let v5Profiles: [(appid: String, cver: String, pid: String, freePart: String, isLite: Bool)] = [
+                ("3116", "11440", "411", "0", true),
+                ("3116", "10518", "2", "0", true),
+                ("1005", "12569", "2", "0", false),
+                ("3116", "11440", "411", "1", true)
             ]
-            if let v5Url = signedKugouAndroidURL("https://gateway.kugou.com/v5/url", params: params) {
+            func tryV5Profile(_ idx: Int) {
+                guard idx < v5Profiles.count else { tryTrackerCdnV2(0); return }
+                let prof = v5Profiles[idx]
+                let tsSec = "\(Int(Date().timeIntervalSince1970))"
+                let v5Key = kgMd5Hex("\(lowerHash)185672dd44712f60bb1736df5a377e82\(prof.appid)\(mid)\(uid)")
+                let params: [String: String] = [
+                    "album_id": albumId.isEmpty ? "0" : albumId,
+                    "appid": prof.appid,
+                    "area_code": "1",
+                    "behavior": "play",
+                    "clienttime": tsSec,
+                    "clientver": prof.cver,
+                    "dfid": dfid,
+                    "free_part": prof.freePart,
+                    "hash": hash,
+                    "key": v5Key,
+                    "mid": mid,
+                    "pid": prof.pid,
+                    "quality": "128",
+                    "token": tok,
+                    "userid": uid,
+                    "uuid": "-",
+                    "vipType": "6"
+                ]
+                guard let v5Url = signedKugouAndroidURL("https://gateway.kugou.com/v5/url", params: params, isLite: prof.isLite) else {
+                    tryV5Profile(idx + 1); return
+                }
                 var req = URLRequest(url: v5Url, timeoutInterval: 9)
                 req.setValue("Android15-1070-11083-46-0-DiscoveryCache-wifi", forHTTPHeaderField: "User-Agent")
                 req.setValue("tracker.kugou.com", forHTTPHeaderField: "x-router")
@@ -2281,11 +2303,10 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                             return
                         }
                     }
-                    tryTrackerCdnV2()
+                    tryV5Profile(idx + 1)
                 }.resume()
-                return
             }
-            tryTrackerCdnV2()
+            tryV5Profile(0)
             return
         }
         tryWebPlayGetData()
@@ -3522,17 +3543,144 @@ struct KOnKugouAuthSyncSheet: View {
     @ObservedObject var musicManager: KOnMusicManager
     @Environment(\.presentationMode) var presentationMode
     @State private var syncTrigger: Bool = false
+    @State private var loginTab: Int = 0
+    @State private var qrImage: UIImage? = nil
+    @State private var qrKey: String = ""
+    @State private var qrStatus: String = "点击生成二维码，用【酷狗概念版】扫码即可解锁 VIP 完整音源♪"
+    @State private var qrPollTimer: Timer? = nil
+
+    private func stopQrPoll() {
+        qrPollTimer?.invalidate()
+        qrPollTimer = nil
+    }
+
+    private func loadConceptQRCode() {
+        stopQrPoll()
+        qrImage = nil
+        qrStatus = "正在向酷狗服务器申请概念版扫码二维码..."
+        let txtEnc = "https://h5.kugou.com/apps/loginQRCode/html/index.html?appid=1001&".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        let urlStr = "https://login-user.kugou.com/v2/qrcode?appid=1001&type=1&plat=4&srcappid=2919&qrcode_txt=\(txtEnc)"
+        guard let url = URL(string: urlStr) else { return }
+        URLSession.shared.dataTask(with: url) { data, _, _ in
+            guard let data = data,
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let d = root["data"] as? [String: Any],
+                  let key = d["qrcode"] as? String, !key.isEmpty else {
+                DispatchQueue.main.async { self.qrStatus = "⚠️ 二维码获取失败，请点刷新或切换网页登录" }
+                return
+            }
+            var img: UIImage? = nil
+            if let imgStr = d["qrcode_img"] as? String, !imgStr.isEmpty {
+                let b64 = imgStr.components(separatedBy: ",").last ?? imgStr
+                if let imgData = Data(base64Encoded: b64) { img = UIImage(data: imgData) }
+            }
+            if img == nil, let filter = CIFilter(name: "CIQRCodeGenerator") {
+                let qrContent = "https://h5.kugou.com/apps/loginQRCode/html/index.html?appid=1001&qrcode=\(key)"
+                filter.setValue(Data(qrContent.utf8), forKey: "inputMessage")
+                if let ci = filter.outputImage {
+                    let scaled = ci.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
+                    img = UIImage(ciImage: scaled)
+                }
+            }
+            DispatchQueue.main.async {
+                self.qrKey = key
+                self.qrImage = img
+                self.qrStatus = "📱 请打开【酷狗概念版 App】扫一扫（可截屏后在酷狗相册识别）"
+                self.startQrPolling(key: key)
+            }
+        }.resume()
+    }
+
+    private func startQrPolling(key: String) {
+        stopQrPoll()
+        qrPollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
+            let pollStr = "https://login-user.kugou.com/v2/get_userinfo_qrcode?plat=4&appid=1001&srcappid=2919&qrcode=\(key)"
+            guard let url = URL(string: pollStr) else { return }
+            URLSession.shared.dataTask(with: url) { data, _, _ in
+                guard let data = data,
+                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let d = root["data"] as? [String: Any] else { return }
+                let st = (d["status"] as? Int) ?? 0
+                DispatchQueue.main.async {
+                    if st == 2 {
+                        self.qrStatus = "✅ 已扫码，请在酷狗概念版中点击【确认登录】..."
+                    } else if st == 4 {
+                        let tok = (d["token"] as? String) ?? ""
+                        let uid: String = {
+                            if let s = d["userid"] as? String { return s }
+                            if let n = d["userid"] as? Int { return "\(n)" }
+                            return ""
+                        }()
+                        if !tok.isEmpty && !uid.isEmpty {
+                            self.stopQrPoll()
+                            let ck = "t=\(tok); token=\(tok); KugooID=\(uid); userid=\(uid); kg_lite=1"
+                            self.musicManager.saveKugouLogin(cookie: ck)
+                            self.presentationMode.wrappedValue.dismiss()
+                        }
+                    } else if st == 0 {
+                        self.stopQrPoll()
+                        self.qrStatus = "⏰ 二维码已过期，请点击下方重新获取"
+                    }
+                }
+            }.resume()
+        }
+    }
 
     var body: some View {
         NavigationView {
-            KOnKugouWebView(syncTrigger: $syncTrigger) { cookieStr in
-                musicManager.saveKugouLogin(cookie: cookieStr)
-                presentationMode.wrappedValue.dismiss()
+            VStack(spacing: 10) {
+                Picker("登录方式", selection: $loginTab) {
+                    Text("📱 概念版扫码 (VIP推荐)").tag(0)
+                    Text("🌐 网页登录").tag(1)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 14)
+                .padding(.top, 8)
+
+                if loginTab == 0 {
+                    VStack(spacing: 14) {
+                        Spacer()
+                        if let uiImg = qrImage {
+                            Image(uiImage: uiImg)
+                                .interpolation(.none)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 210, height: 210)
+                                .padding(12)
+                                .background(Color.white)
+                                .cornerRadius(16)
+                        } else {
+                            ProgressView().scaleEffect(1.3).frame(width: 210, height: 210)
+                        }
+                        Text(qrStatus)
+                            .font(.system(size: 13, weight: .semibold))
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 20)
+                        Button("🔄 刷新二维码") { loadConceptQRCode() }
+                            .padding(.horizontal, 20).padding(.vertical, 10)
+                            .background(Color.blue).foregroundColor(.white).cornerRadius(10)
+                        Spacer()
+                    }
+                    .onAppear { loadConceptQRCode() }
+                    .onDisappear { stopQrPoll() }
+                } else {
+                    KOnKugouWebView(syncTrigger: $syncTrigger) { cookieStr in
+                        musicManager.saveKugouLogin(cookie: cookieStr)
+                        presentationMode.wrappedValue.dismiss()
+                    }
+                }
             }
-            .navigationBarTitle("登录酷狗音乐", displayMode: .inline)
+            .navigationBarTitle("登录酷狗音乐（支持概念版VIP）", displayMode: .inline)
             .navigationBarItems(
-                leading: Button("同步并返回") { syncTrigger = true },
-                trailing: Button("取消") { presentationMode.wrappedValue.dismiss() }
+                leading: Group {
+                    if loginTab == 1 {
+                        Button("同步并返回") { syncTrigger = true }
+                    }
+                },
+                trailing: Button("取消") {
+                    stopQrPoll()
+                    presentationMode.wrappedValue.dismiss()
+                }
             )
         }
     }

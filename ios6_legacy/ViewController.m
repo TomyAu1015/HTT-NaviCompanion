@@ -1098,10 +1098,11 @@ static NSString *const kHTTPlaceholderDomain = @"<VPS_DOMAIN>";
                 [self playStreamURL:vu title:title];
             } else {
                 NSString *tkKey = [self md5Hex:[NSString stringWithFormat:@"%@kgcloudv2", [hash lowercaseString]]];
-                NSString *tkUrl = [NSString stringWithFormat:@"http://trackercdn.kugou.com/i/v2/?cmd=26&pid=4&hash=%@&key=%@&appid=1014&vip=1&userid=%@&token=%@&behavior=play",
+                // 优先尝试酷狗概念版 (appid=3116, pid=411)，失败回退标准版/网页版
+                NSString *tkUrl = [NSString stringWithFormat:@"http://trackercdn.kugou.com/i/v2/?cmd=26&pid=411&hash=%@&key=%@&appid=3116&vip=1&userid=%@&token=%@&behavior=play",
                                    [self urlEncodeString:hash], tkKey, [self urlEncodeString:kgUid], [self urlEncodeString:kgTok]];
                 NSMutableURLRequest *tReq = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:tkUrl] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:8.0];
-                [tReq setValue:@"Mozilla/5.0" forHTTPHeaderField:@"User-Agent"];
+                [tReq setValue:@"Android15-1070-11440-130-0-DiscoveryCache-wifi" forHTTPHeaderField:@"User-Agent"];
                 [NSURLConnection sendAsynchronousRequest:tReq queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *tr, NSData *td, NSError *te) {
                     NSString *tu = nil;
                     if (td) {
@@ -1221,10 +1222,39 @@ static NSString *const kHTTPlaceholderDomain = @"<VPS_DOMAIN>";
     }
 }
 
+- (NSString *)currentVoiceLang {
+    NSString *lang = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_voice_lang"];
+    if ([lang isEqualToString:@"yue"] || [lang isEqualToString:@"ja"] || [lang isEqualToString:@"zh"]) {
+        return lang;
+    }
+    return @"zh";
+}
+
+- (void)playEventVoice:(NSString *)eventKey charId:(NSInteger)charId {
+    NSInteger safeId = (charId >= 1 && charId <= 5) ? charId : 1;
+    NSString *lang = [self currentVoiceLang];
+    if (![lang isEqualToString:@"ja"] && eventKey.length > 0) {
+        NSDictionary *events = [self.voiceManifest objectForKey:@"events"];
+        if ([events isKindOfClass:[NSDictionary class]]) {
+            NSString *lookup = [NSString stringWithFormat:@"%@_%ld_%@", lang, (long)safeId, eventKey];
+            NSString *fname = [events objectForKey:lookup];
+            if ([fname isKindOfClass:[NSString class]] && fname.length > 0) {
+                [self playBundledVoiceFile:fname];
+                return;
+            }
+        }
+    }
+    [self playCharVoice:safeId];
+}
+
 - (void)playCharVoice:(NSInteger)charId {
     NSInteger safeId = (charId >= 1 && charId <= 5) ? charId : 1;
-    NSString *key = [NSString stringWithFormat:@"char_%ld", (long)safeId];
-    NSArray *files = [self.voiceManifest objectForKey:key];
+    NSString *lang = [self currentVoiceLang];
+    NSString *langKey = [NSString stringWithFormat:@"%@_char_%ld", lang, (long)safeId];
+    NSArray *files = [self.voiceManifest objectForKey:langKey];
+    if (![files isKindOfClass:[NSArray class]] || files.count == 0) {
+        files = [self.voiceManifest objectForKey:[NSString stringWithFormat:@"char_%ld", (long)safeId]];
+    }
     if (files && files.count > 0) {
         static NSUInteger sCharIdx = 0;
         NSUInteger idx = sCharIdx++;
@@ -1237,7 +1267,11 @@ static NSString *const kHTTPlaceholderDomain = @"<VPS_DOMAIN>";
 }
 
 - (void)playTipVoice {
-    NSArray *files = [self.voiceManifest objectForKey:@"tips"];
+    NSString *lang = [self currentVoiceLang];
+    NSArray *files = [self.voiceManifest objectForKey:[NSString stringWithFormat:@"%@_tips", lang]];
+    if (![files isKindOfClass:[NSArray class]] || files.count == 0) {
+        files = [self.voiceManifest objectForKey:@"tips"];
+    }
     if (files && files.count > 0) {
         static NSUInteger sTipIdx = 0;
         NSUInteger idx = sTipIdx++;
@@ -2395,6 +2429,31 @@ static NSMutableArray *s_diagLogs = nil;
             [self playCharVoice:cid];
         } else if ([host isEqualToString:@"tipvoice"]) {
             [self playTipVoice];
+        } else if ([host isEqualToString:@"setvoicelang"]) {
+            NSString *lg = [[query stringByReplacingOccurrencesOfString:@"lang=" withString:@""] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            if ([lg isEqualToString:@"zh"] || [lg isEqualToString:@"yue"] || [lg isEqualToString:@"ja"]) {
+                [[NSUserDefaults standardUserDefaults] setObject:lg forKey:@"htt_voice_lang"];
+                [[NSUserDefaults standardUserDefaults] synchronize];
+            }
+        } else if ([host isEqualToString:@"eventvoice"]) {
+            NSDictionary *p = [self parseJSONPayloadFromQuery:query];
+            if (p) {
+                NSInteger cid = [[p objectForKey:@"char"] integerValue];
+                NSString *ek = [p objectForKey:@"key"];
+                [self playEventVoice:(ek ?: @"") charId:(cid >= 1 && cid <= 5 ? cid : 1)];
+            }
+        } else if ([host isEqualToString:@"savecrserver"]) {
+            NSDictionary *p = [self parseJSONPayloadFromQuery:query];
+            NSString *wsUrl = p ? [[p objectForKey:@"url"] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"";
+            if (wsUrl.length > 0 && [wsUrl rangeOfString:@"<"].location == NSNotFound && [wsUrl rangeOfString:@"VPS_DOMAIN"].location == NSNotFound) {
+                [[NSUserDefaults standardUserDefaults] setObject:wsUrl forKey:@"htt_cr_ws_url"];
+                NSURL *u = [NSURL URLWithString:wsUrl];
+                if (u.host.length > 0) {
+                    NSString *hostPort = u.port ? [NSString stringWithFormat:@"%@:%@", u.host, u.port] : u.host;
+                    [[NSUserDefaults standardUserDefaults] setObject:hostPort forKey:@"htt_vps_domain"];
+                }
+                [[NSUserDefaults standardUserDefaults] synchronize];
+            }
         } else if ([host isEqualToString:@"playmusic"]) {
             NSInteger idx = [[query stringByReplacingOccurrencesOfString:@"idx=" withString:@""] integerValue];
             [self playMusicAtIndex:idx];

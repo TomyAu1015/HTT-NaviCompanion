@@ -413,12 +413,79 @@ object KOnLanSyncServer {
     }
 }
 
-// 9. 后端联机与接口域名配置（安全脱敏：默认使用占位符 <VPS_DOMAIN>，可通过环境变量 HTT_VPS_DOMAIN 注入）
+// 9. 后端联机与接口域名配置（安全脱敏：默认使用占位符 <VPS_DOMAIN>，支持棋牌室/车队输入后持久化保存）
 object ServerConfig {
     const val PLACEHOLDER_DOMAIN = "<VPS_DOMAIN>"
+    private const val PREF_NAME = "kon_server_prefs"
+    private const val KEY_VPS_DOMAIN = "htt_vps_domain"
+    private const val KEY_GAME_WSS_URL = "kon_ddz_server_url"
+
+    @Volatile
+    private var appContext: Context? = null
+
+    fun init(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    private fun prefs(context: Context? = null) =
+        (context ?: appContext)?.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+
+    fun extractHost(raw: String): String? {
+        val s = raw.trim()
+        if (s.isEmpty() || s.contains("<") || s.contains(">") || s.contains("VPS_DOMAIN")) return null
+        val withScheme = if (s.contains("://")) s else "wss://$s"
+        return runCatching {
+            val uri = java.net.URI(withScheme)
+            val host = uri.host ?: return null
+            if (uri.port > 0) "$host:${uri.port}" else host
+        }.getOrNull()
+    }
+
+    fun normalizeWsUrl(raw: String, defaultPath: String = "/ddz"): String {
+        var s = raw.trim()
+        if (s.isEmpty()) return ""
+        s = when {
+            s.startsWith("https://", ignoreCase = true) -> "wss://" + s.substring(8)
+            s.startsWith("http://", ignoreCase = true) -> "ws://" + s.substring(7)
+            s.startsWith("wss://", ignoreCase = true) || s.startsWith("ws://", ignoreCase = true) -> s
+            else -> "wss://$s"
+        }
+        val path = runCatching { java.net.URI(s).path ?: "" }.getOrDefault("")
+        if (path.isEmpty() || path == "/") {
+            s = s.trimEnd('/') + (if (defaultPath.startsWith("/")) defaultPath else "/$defaultPath")
+        }
+        return s
+    }
+
+    fun saveServerUrl(raw: String, context: Context? = null): String {
+        val trimmed = raw.trim()
+        if (!isUsableUrl(trimmed)) return ""
+        val normalized = normalizeWsUrl(trimmed)
+        val host = extractHost(normalized)
+        prefs(context)?.edit()?.apply {
+            putString(KEY_GAME_WSS_URL, normalized)
+            if (!host.isNullOrBlank()) putString(KEY_VPS_DOMAIN, host)
+            apply()
+        }
+        return normalized
+    }
+
+    fun savedGameWsUrl(context: Context? = null): String {
+        val saved = prefs(context)?.getString(KEY_GAME_WSS_URL, null)?.trim().orEmpty()
+        if (isUsableUrl(saved)) return normalizeWsUrl(saved)
+        return wsUrl("/ddz")
+    }
 
     val vpsDomain: String
-        get() = com.tomy.httnavicompanion.BuildConfig.VPS_DOMAIN.trim().ifEmpty { PLACEHOLDER_DOMAIN }
+        get() {
+            val saved = prefs()?.getString(KEY_VPS_DOMAIN, null)?.trim().orEmpty()
+            if (saved.isNotEmpty() && !saved.contains("<") && !saved.contains(">") && !saved.equals("example.com", ignoreCase = true)) {
+                return saved
+            }
+            val savedWss = prefs()?.getString(KEY_GAME_WSS_URL, null)?.trim().orEmpty()
+            extractHost(savedWss)?.let { if (it.isNotBlank()) return it }
+            return com.tomy.httnavicompanion.BuildConfig.VPS_DOMAIN.trim().ifEmpty { PLACEHOLDER_DOMAIN }
+        }
 
     val isConfigured: Boolean
         get() = vpsDomain.isNotBlank() &&
@@ -428,7 +495,10 @@ object ServerConfig {
 
     fun isUsableUrl(url: String): Boolean {
         val trimmed = url.trim()
-        return trimmed.isNotEmpty() && !trimmed.contains("<") && !trimmed.contains(">")
+        return trimmed.isNotEmpty() &&
+            !trimmed.contains("<") &&
+            !trimmed.contains(">") &&
+            !trimmed.contains("VPS_DOMAIN", ignoreCase = true)
     }
 
     fun httpUrl(path: String): String {

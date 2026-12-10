@@ -101,13 +101,24 @@ if vdat.exists():
         (vdir / fname).write_bytes(plain)
         manifest["tips"].append(fname)
 
-# 3. Extract new VoicePack v2 (zh + yue, 1,250 cloned clips) for iOS 6-9 if present
+# 3. Extract new VoicePack v2 (zh + yue, 1,250 cloned clips) for iOS 6-9 with per-language + per-event manifest
 legacy_zip = Path("ios6_legacy/HTT_Cloned_VoicePack_iOS6_Legacy.zip")
+manifest["ja_tips"] = list(manifest.get("tips", []))
+for cid_str in ("1", "2", "3", "4", "5"):
+    manifest[f"ja_char_{cid_str}"] = list(manifest.get(f"char_{cid_str}", []))
+manifest["events"] = {}
+
 if legacy_zip.exists():
     char_to_id = {"yui": "1", "mio": "2", "ritsu": "3", "mugi": "4", "azusa": "5"}
-    cloned_char_files = {f"char_{v}": [] for v in char_to_id.values()}
-    cloned_tips = []
-    tip_prefixes = ("start_trip", "go_straight", "turn_", "speed_warn", "arrived_", "greet_", "bad_weather", "good_weather")
+    lang_char_files = {
+        f"{lg}_char_{cid}": []
+        for lg in ("zh", "yue")
+        for cid in char_to_id.values()
+    }
+    lang_tips = {"zh": [], "yue": []}
+    tip_prefixes = ("start_trip", "go_straight", "turn_", "speed_warn", "arrived_", "greet_", "weather_", "school_zone", "tunnel_ahead", "parking_")
+    mascot_prefixes = ("mascot_tap", "encourage", "greet_", "birthday_wish")
+    total_v2 = 0
     with zipfile.ZipFile(legacy_zip, "r") as zf:
         for info in sorted(zf.infolist(), key=lambda x: x.filename):
             if info.is_dir() or not info.filename.endswith(".mp3"):
@@ -116,22 +127,26 @@ if legacy_zip.exists():
             if len(parts) != 3:
                 continue
             lang, char_name, mp3_name = parts
-            if char_name not in char_to_id:
+            if lang not in ("zh", "yue") or char_name not in char_to_id:
                 continue
+            cid_str = char_to_id[char_name]
+            stem = Path(mp3_name).stem
             flat_name = f"v2_{lang}_{char_name}_{mp3_name}"
             (vdir / flat_name).write_bytes(zf.read(info.filename))
-            cid_key = f"char_{char_to_id[char_name]}"
-            cloned_char_files[cid_key].append(flat_name)
+            total_v2 += 1
+            manifest["events"][f"{lang}_{cid_str}_{stem}"] = flat_name
+            if mp3_name.startswith(mascot_prefixes):
+                lang_char_files[f"{lang}_char_{cid_str}"].append(flat_name)
             if mp3_name.startswith(tip_prefixes):
-                cloned_tips.append(flat_name)
-    # Prefer new cloned zh+yue voices first for every character & tip
-    for cid_key, flist in cloned_char_files.items():
+                lang_tips[lang].append(flat_name)
+    for k, flist in lang_char_files.items():
         if flist:
-            manifest[cid_key] = flist + manifest.get(cid_key, [])
-    if cloned_tips:
-        manifest["tips"] = cloned_tips + manifest.get("tips", [])
-    print(f"Extracted VoicePack v2 legacy clips from {legacy_zip}: {sum(len(v) for v in cloned_char_files.values())} clips")
+            manifest[k] = flist
+    for lg, tlist in lang_tips.items():
+        if tlist:
+            manifest[f"{lg}_tips"] = tlist
+    print(f"Extracted VoicePack v2 legacy clips from {legacy_zip}: {total_v2} clips, {len(manifest['events'])} event keys")
 
 (vdir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-print("Extracted voices:", {k: len(v) for k, v in manifest.items()})
+print("Extracted voices summary:", {k: len(v) for k, v in manifest.items() if k != "events"}, "events:", len(manifest["events"]))
 # VoicePack v2 legacy packaging ready

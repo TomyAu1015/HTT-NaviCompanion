@@ -435,6 +435,40 @@ class AudioPlayerManager(
     private var lastTripStartVoiceMs: Long = 0L
     private var pendingPostStartVoice: Triple<Int, String, String>? = null
 
+    fun playVoicePackEvent(
+        key: String,
+        character: CharacterFilter? = null,
+        bubbleText: String? = null,
+        fallbackToMascot: Boolean = true
+    ): Boolean {
+        val navLang = _navVoiceLanguage.value
+        val spk = if (character != null && character != CharacterFilter.ALL) character else activeClonedSpeaker()
+        if (navLang != NavVoiceLanguage.JAPANESE) {
+            val ok = KOnVoiceStitcher.playEvent(
+                context = context,
+                lang = navLang.code,
+                charId = spk.id,
+                eventKey = key,
+                allowVariant = true
+            ) {
+                _isPlaying.value = false
+            }
+            if (ok) {
+                _activeAllMemberChar.value = spk
+                refreshThemeBackground()
+                _isPlaying.value = true
+                if (!bubbleText.isNullOrBlank()) {
+                    _currentSpeechBubble.value = "[${spk.displayName(_language.value)} · ${navLang.shortLabel(_language.value)}] $bubbleText"
+                }
+                return true
+            }
+        }
+        if (fallbackToMascot) {
+            playMascotVoice(spk)
+        }
+        return false
+    }
+
     fun speakClonedNavigation(distanceMeters: Int = 0, key: String, bubbleText: String): Boolean {
         val navLang = _navVoiceLanguage.value
         if (navLang == NavVoiceLanguage.JAPANESE) return false
@@ -1203,16 +1237,20 @@ class AudioPlayerManager(
         }
 
         val offLimit = when (_travelMode.value) {
-            NavigationTravelMode.WALKING -> 42.0
-            NavigationTravelMode.EBIKE -> 48.0
+            NavigationTravelMode.WALKING -> 32.0
+            NavigationTravelMode.EBIKE -> 45.0
             else -> com.tomy.httnavicompanion.data.NavHysteresisSpec.OFF_ROUTE_DIST_M
         }
+        val requiredStrikes = if (_travelMode.value == NavigationTravelMode.WALKING) 3 else com.tomy.httnavicompanion.data.NavHysteresisSpec.OFF_ROUTE_STRIKES
         val accuracyReliable = _isDemoSimulating.value || (lastGpsAccuracyMeters <= com.tomy.httnavicompanion.data.NavHysteresisSpec.MIN_ACCURACY_M)
-        val isActuallyMoving = (_currentSpeedKmh.value >= com.tomy.httnavicompanion.data.NavHysteresisSpec.MIN_SPEED_KMH.toInt()) || _isDemoSimulating.value || (minSegDist > 90.0)
+        val isActuallyMoving = (_currentSpeedKmh.value >= com.tomy.httnavicompanion.data.NavHysteresisSpec.MIN_SPEED_KMH.toInt()) ||
+            _travelMode.value == NavigationTravelMode.WALKING ||
+            _isDemoSimulating.value ||
+            (minSegDist > 90.0)
         if (accuracyReliable && minSegDist > offLimit && isActuallyMoving && !_isRoutePreviewing.value && !isRecalculatingRoute) {
             offRouteStrikeCount += 1
             val now = System.currentTimeMillis()
-            if (offRouteStrikeCount >= com.tomy.httnavicompanion.data.NavHysteresisSpec.OFF_ROUTE_STRIKES && dest != null && now - lastRerouteMillis > 12000L) {
+            if (offRouteStrikeCount >= requiredStrikes && dest != null && now - lastRerouteMillis > 12000L) {
                 offRouteStrikeCount = 0
                 lastRerouteMillis = now
                 playVoice(id = activeBaseId() + 43, customQuote = "🔄 哎呀，好像走偏啦！正在重新规划路线，别着急哦♪", clearQueue = true)
@@ -2204,17 +2242,40 @@ class AudioPlayerManager(
         _currentPlayingId.value = safeId
         _currentSpeechBubble.value = "[${spk.displayName(_language.value)}] $quote (#$safeId)"
 
-        // 若用户选择了内置粤语/国语导航语音，优先使用离线拼接语音包播报
+        // 若用户选择了内置粤语/国语导航语音，优先使用离线 1250 条语音包自动识别播报
         if (_navVoiceLanguage.value != NavVoiceLanguage.JAPANESE) {
             val offset = (safeId - 157) % 48
             val q = customQuote ?: ""
             val mappedKey = when {
-                offset == 43 || q.contains("偏离") -> "reroute"
-                offset == 37 || offset == 38 || q.contains("到达") -> "arrived_dest"
-                offset == 39 || q.contains("出发") -> "start_trip"
+                q.contains("学校") || q.contains("學校") -> "school_zone"
+                q.contains("隧道") -> "tunnel_ahead"
+                q.contains("收费站") || q.contains("收費站") -> "toll_station"
+                q.contains("服务区") || q.contains("服務區") -> "service_area"
+                q.contains("电子眼") || q.contains("測速") || q.contains("测速") -> "camera_ahead"
+                q.contains("闯红灯") || q.contains("衝紅燈") -> "red_light_cam"
+                q.contains("斑马线") || q.contains("斑馬線") || q.contains("行人") -> "pedestrian_cross"
+                q.contains("停车") || q.contains("停車") || q.contains("泊车") -> "parking_found"
+                q.contains("疲劳") || q.contains("疲勞") || q.contains("休息") -> "fatigue_2h"
+                q.contains("信号弱") || q.contains("訊號弱") -> "gps_weak"
+                q.contains("信号恢复") || q.contains("訊號恢復") -> "gps_recovered"
+                q.contains("拥堵") || q.contains("塞车") || q.contains("塞車") -> "traffic_jam"
+                q.contains("大雨") || q.contains("暴雨") -> "weather_heavy_rain"
+                q.contains("下雨") || q.contains("雨天") -> "weather_rain"
+                q.contains("起雾") || q.contains("大雾") -> "weather_fog"
+                q.contains("早安") || q.contains("早上好") -> "greet_morning"
+                q.contains("中午") || q.contains("午安") -> "greet_noon"
+                q.contains("下午茶") -> "greet_afternoon_tea"
+                q.contains("晚上好") || q.contains("傍晚") -> "greet_evening"
+                q.contains("深夜") || q.contains("夜宵") -> "greet_late_night"
+                q.contains("下车") || q.contains("落車") -> "prepare_alight"
+                q.contains("换乘") || q.contains("轉車") -> "transit_metro_transfer"
+                q.contains("生日") -> "birthday_wish"
+                offset == 43 || q.contains("偏离") || q.contains("走偏") || q.contains("重新规划") -> "reroute"
+                offset == 37 || offset == 38 || q.contains("到达") || q.contains("抵達") -> "arrived_dest"
+                offset == 39 || q.contains("出发") || q.contains("出發") -> "start_trip"
                 offset == 42 || offset == 47 || q.contains("限速") || q.contains("超速") -> "speed_warn"
-                offset == 18 || q.contains("红绿灯") -> "red_light"
-                offset == 21 -> "turn_uturn"
+                offset == 18 || q.contains("红绿灯") || q.contains("紅綠燈") -> "red_light"
+                offset == 21 || q.contains("调头") || q.contains("掉头") -> "turn_uturn"
                 offset == 32 -> "turn_left"
                 offset == 33 -> "turn_right"
                 offset == 34 -> "go_straight"
@@ -2251,6 +2312,30 @@ class AudioPlayerManager(
         if (!isAppInForeground && !_hasActiveNavigation.value && !_isCruiseModeActive.value) return
         voiceQueue.clear()
         val target = character ?: if (_selectedCharacter.value == CharacterFilter.ALL) _activeAllMemberChar.value else _selectedCharacter.value
+
+        // 自动识别当前语音包语种：切换粤语/国语时，自动播放对应角色的 VoicePack v2 互动语音！
+        if (_navVoiceLanguage.value != NavVoiceLanguage.JAPANESE) {
+            val spk = if (target == CharacterFilter.ALL) CharacterFilter.fiveIndividuals.random() else target
+            val mascotKeys = listOf("mascot_tap_1", "mascot_tap_2", "mascot_tap_3", "encourage_1", "encourage_2")
+            val chosenKey = mascotKeys.random()
+            val ok = KOnVoiceStitcher.playEvent(
+                context = context,
+                lang = _navVoiceLanguage.value.code,
+                charId = spk.id,
+                eventKey = chosenKey,
+                allowVariant = true
+            ) {
+                _isPlaying.value = false
+            }
+            if (ok) {
+                _activeAllMemberChar.value = spk
+                refreshThemeBackground()
+                _isPlaying.value = true
+                _currentSpeechBubble.value = "[${spk.displayName(_language.value)} · ${_navVoiceLanguage.value.shortLabel(_language.value)}] 放课后茶会角色互动语音♪"
+                return
+            }
+        }
+
         val entries = if (target == CharacterFilter.ALL) {
             assetDecryptor.mascotVoiceEntries
         } else {

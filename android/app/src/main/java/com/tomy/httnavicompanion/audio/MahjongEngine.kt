@@ -395,7 +395,7 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
     private val _networkMode = MutableStateFlow(DoudizhuNetworkMode.FACE_TO_FACE_P2P)
     val networkMode: StateFlow<DoudizhuNetworkMode> = _networkMode
 
-    private val _serverUrl = MutableStateFlow(com.tomy.httnavicompanion.data.ServerConfig.wsUrl("/ddz"))
+    private val _serverUrl = MutableStateFlow(com.tomy.httnavicompanion.data.ServerConfig.savedGameWsUrl(context))
     val serverUrl: StateFlow<String> = _serverUrl
 
     private val _directConnectIp = MutableStateFlow("")
@@ -618,7 +618,13 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
             _networkMode.value = mode
         }
     }
-    fun setServerUrl(url: String) { _serverUrl.value = url }
+    fun setServerUrl(url: String) {
+        _serverUrl.value = url
+        val trimmed = url.trim()
+        if (com.tomy.httnavicompanion.data.ServerConfig.isUsableUrl(trimmed) && (trimmed.contains(".") || trimmed.startsWith("ws"))) {
+            com.tomy.httnavicompanion.data.ServerConfig.saveServerUrl(trimmed, context)
+        }
+    }
     fun setDirectConnectIp(ip: String) { _directConnectIp.value = ip }
     fun setRoomCode(code: String) {
         val trimmed = code.trim()
@@ -842,11 +848,17 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
         }
         val code = _roomCode.value.trim()
         if (code.isEmpty()) { _statusBanner.value = "⚠️ 请先填写房号！"; return }
-        val url = _serverUrl.value.trim()
-        if ((!url.startsWith("ws://") && !url.startsWith("wss://")) || !com.tomy.httnavicompanion.data.ServerConfig.isUsableUrl(url)) {
+        val rawUrl = _serverUrl.value.trim()
+        if (!com.tomy.httnavicompanion.data.ServerConfig.isUsableUrl(rawUrl)) {
             _statusBanner.value = "⚠️ 请先填写有效的联机服务器地址（ws:// 或 wss://，不能含占位符）"
             return
         }
+        val url = com.tomy.httnavicompanion.data.ServerConfig.saveServerUrl(rawUrl, context)
+        if (!url.startsWith("ws://") && !url.startsWith("wss://")) {
+            _statusBanner.value = "⚠️ 请先填写有效的联机服务器地址（ws:// 或 wss://，不能含占位符）"
+            return
+        }
+        _serverUrl.value = url
         stopNetworking()
         activeConnectedRoomCode = code
         _currentRound.value = 1
@@ -1430,7 +1442,7 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
             _currentTurnSeat.value = seatIdx
             _turnRemainingSeconds.value = if (_turnTimeLimit.value > 0) _turnTimeLimit.value else 25
             _statusBanner.value = "💥 [${s.name}] 碰了 ${cl.tile.fullName}！请出牌"
-            audioMgr.playMascotVoice(s.character)
+            audioMgr.playVoicePackEvent("mj_peng", s.character, "💥 [${s.name}] 碰了 ${cl.tile.fullName}！")
             broadcastFullStateSync()
             scheduleAIActionIfNeeded()
             return
@@ -1520,7 +1532,9 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
         _winReason.value = (if (laizi >= 4) "四红中自摸" else "自摸胡牌") + " (x$mult)" + horseDesc
         _phase.value = MahjongGamePhase.ROUND_OVER
         _statusBanner.value = "🎉 恭喜 [${settled[winner].name}] ${_winReason.value}！"
-        audioMgr.triggerBirthdaySpecialVoice()
+        if (!audioMgr.playVoicePackEvent("mj_hu", settled[winner].character, _statusBanner.value, fallbackToMascot = false)) {
+            audioMgr.triggerBirthdaySpecialVoice()
+        }
         runCatching {
             com.tomy.httnavicompanion.HTTNaviApp.instance.localLLMManager.recordGameOutcome(
                 "广东红中麻将",

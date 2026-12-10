@@ -1584,9 +1584,10 @@ class KOnMusicManager(private val context: Context) {
         return "$base?${qParts.joinToString("&")}"
     }
 
-    private fun signedKugouAndroidUrl(base: String, params: Map<String, String>, bodyStr: String = ""): String {
+    private fun signedKugouAndroidUrl(base: String, params: Map<String, String>, bodyStr: String = "", isLite: Boolean = false): String {
+        val salt = if (isLite) "LnT6xpN3khm36zse0QzvmgTZ3waWdRSA" else "OIlwieks28dk2k092lksi2UIkp"
         val sorted = params.keys.sorted()
-        val raw = StringBuilder("OIlwieks28dk2k092lksi2UIkp")
+        val raw = StringBuilder(salt)
         val qParts = mutableListOf<String>()
         for (k in sorted) {
             val v = params[k] ?: ""
@@ -1594,11 +1595,86 @@ class KOnMusicManager(private val context: Context) {
             qParts.add("$k=${java.net.URLEncoder.encode(v, "UTF-8")}")
         }
         raw.append(bodyStr)
-        raw.append("OIlwieks28dk2k092lksi2UIkp")
+        raw.append(salt)
         val md = java.security.MessageDigest.getInstance("MD5").digest(raw.toString().toByteArray(Charsets.UTF_8))
         val sig = md.joinToString("") { "%02x".format(it) }
         qParts.add("signature=$sig")
         return "$base?${qParts.joinToString("&")}"
+    }
+
+    /** 酷狗概念版 / 酷狗音乐 App 扫码登录：生成二维码 key 与图片 URL */
+    fun createKugouQrCode(onResult: (key: String?, imgUrl: String?, error: String?) -> Unit) {
+        kotlin.concurrent.thread(isDaemon = true) {
+            try {
+                val ts = System.currentTimeMillis().toString()
+                val params = mapOf(
+                    "appid" to "1001",
+                    "type" to "1",
+                    "plat" to "4",
+                    "qrcode_txt" to "https://h5.kugou.com/apps/loginQRCode/html/index.html?appid=1001&",
+                    "srcappid" to "2919",
+                    "clientver" to "1000",
+                    "mid" to kugouDeviceMid(),
+                    "uuid" to kugouDeviceMid(),
+                    "dfid" to kugouDeviceDfid(),
+                    "clienttime" to ts
+                )
+                val url = signedKugouUrl("https://login-user.kugou.com/v2/qrcode", params)
+                val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 9000; readTimeout = 9000
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+                }
+                val root = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
+                val data = root.optJSONObject("data")
+                val key = data?.optString("qrcode", "") ?: ""
+                val img = data?.optString("qrcode_img", "") ?: ""
+                mainHandler.post {
+                    if (key.isNotBlank() && img.isNotBlank()) onResult(key, img, null)
+                    else onResult(null, null, "二维码生成失败，请重试或切换网页登录")
+                }
+            } catch (e: Exception) {
+                mainHandler.post { onResult(null, null, "网络请求失败：${e.localizedMessage ?: "请重试"}") }
+            }
+        }
+    }
+
+    /** 轮询酷狗概念版 App 扫码状态：0=过期, 1=待扫, 2=待确认, 4=登录成功 */
+    fun pollKugouQrStatus(qrKey: String, onStatus: (status: Int, cookie: String?, nickname: String?) -> Unit) {
+        kotlin.concurrent.thread(isDaemon = true) {
+            try {
+                val ts = System.currentTimeMillis().toString()
+                val params = mapOf(
+                    "plat" to "4",
+                    "appid" to "1001",
+                    "srcappid" to "2919",
+                    "qrcode" to qrKey,
+                    "clientver" to "1000",
+                    "mid" to kugouDeviceMid(),
+                    "uuid" to kugouDeviceMid(),
+                    "dfid" to kugouDeviceDfid(),
+                    "clienttime" to ts
+                )
+                val url = signedKugouUrl("https://login-user.kugou.com/v2/get_userinfo_qrcode", params)
+                val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 8000; readTimeout = 8000
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+                }
+                val root = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
+                val data = root.optJSONObject("data")
+                val st = data?.optInt("status", 1) ?: 1
+                if (st == 4 && data != null) {
+                    val tok = data.optString("token", "")
+                    val uid = data.optString("userid", "").ifBlank { data.optLong("userid", 0L).takeIf { it > 0 }?.toString() ?: "" }
+                    val nick = data.optString("nickname", "酷狗VIP")
+                    val ck = if (tok.isNotBlank() && uid.isNotBlank()) "t=$tok; token=$tok; KugooID=$uid; userid=$uid; kg_lite=1" else null
+                    mainHandler.post { onStatus(4, ck, nick) }
+                } else {
+                    mainHandler.post { onStatus(st, null, null) }
+                }
+            } catch (_: Exception) {
+                mainHandler.post { onStatus(1, null, null) }
+            }
+        }
     }
 
     fun saveKugouLogin(cookie: String) {
@@ -1627,19 +1703,23 @@ class KOnMusicManager(private val context: Context) {
             val bodyStr = "{\"userid\":\"$uid\",\"token\":\"$tok\",\"type\":2,\"total_ver\":0}"
             val ckHeader = "token=$tok; userid=$uid; KUGOU_API_MID=$mid; dfid=$dfid"
             val attempts = listOf(
+                Triple("https://gateway.kugou.com/v7/get_all_list", "3116" to "11440", "cloudlist.service.kugou.com"),
+                Triple("https://cloudlist.service.kugou.com/v7/get_all_list", "3116" to "11440", ""),
                 Triple("https://gateway.kugou.com/v7/get_all_list", "1005" to "12569", "cloudlist.service.kugou.com"),
                 Triple("https://cloudlist.service.kugou.com/v7/get_all_list", "1005" to "12569", ""),
                 Triple("https://cloudlist.service.kugou.com/v7/get_all_list", "1014" to "8131", "")
             )
             for ((baseUrl, verPair, router) in attempts) {
                 try {
+                    val isLite = (verPair.first == "3116")
                     val url = signedKugouAndroidUrl(
                         baseUrl,
                         mapOf(
                             "appid" to verPair.first, "clienttime" to tsSec, "clientver" to verPair.second,
                             "dfid" to dfid, "mid" to mid, "token" to tok, "userid" to uid, "uuid" to "-"
                         ),
-                        bodyStr
+                        bodyStr,
+                        isLite = isLite
                     )
                     val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
                         requestMethod = "POST"; doOutput = true
@@ -1828,76 +1908,97 @@ class KOnMusicManager(private val context: Context) {
         kotlin.concurrent.thread(isDaemon = true) {
             var playUrl: String? = null
 
-            // Stage 1: Kugou Android VIP v5/url
+            // Stage 1: 酷狗概念版 (appid=3116, clientver=11440/10518) + 标准版 (appid=1005) 级联拉取 VIP 完整音源
+            var isFreePartFallback = false
             if (tok.isNotBlank() && uid.isNotBlank()) {
-                try {
-                    val tsSec = "${System.currentTimeMillis() / 1000L}"
-                    val v5Key = kgMd5Hex("${lowerHash}185672dd44712f60bb1736df5a377e821005${mid}${uid}")
-                    val v5Url = signedKugouAndroidUrl(
-                        "https://gateway.kugou.com/v5/url",
-                        mapOf(
-                            "album_id" to (if (albumId.isBlank()) "0" else albumId),
-                            "appid" to "1005",
-                            "area_code" to "1",
-                            "behavior" to "play",
-                            "clienttime" to tsSec,
-                            "clientver" to "12569",
-                            "dfid" to dfid,
-                            "hash" to hash,
-                            "key" to v5Key,
-                            "mid" to mid,
-                            "pid" to "2",
-                            "quality" to "128",
-                            "token" to tok,
-                            "userid" to uid,
-                            "uuid" to "-",
-                            "vipType" to "6"
+                data class KgProfile(val appid: String, val ver: String, val pid: String, val isLite: Boolean, val freePart: String)
+                val profiles = listOf(
+                    KgProfile("3116", "11440", "411", true, "0"),
+                    KgProfile("3116", "10518", "2", true, "0"),
+                    KgProfile("1005", "12569", "2", false, "0"),
+                    KgProfile("3116", "11440", "411", true, "1")
+                )
+                for (prof in profiles) {
+                    if (!playUrl.isNullOrBlank()) break
+                    try {
+                        val tsSec = "${System.currentTimeMillis() / 1000L}"
+                        val v5Key = kgMd5Hex("${lowerHash}185672dd44712f60bb1736df5a377e82${prof.appid}${mid}${uid}")
+                        val v5Url = signedKugouAndroidUrl(
+                            "https://gateway.kugou.com/v5/url",
+                            mapOf(
+                                "album_id" to (if (albumId.isBlank()) "0" else albumId),
+                                "appid" to prof.appid,
+                                "area_code" to "1",
+                                "behavior" to "play",
+                                "clienttime" to tsSec,
+                                "clientver" to prof.ver,
+                                "dfid" to dfid,
+                                "free_part" to prof.freePart,
+                                "hash" to hash,
+                                "key" to v5Key,
+                                "mid" to mid,
+                                "pid" to prof.pid,
+                                "quality" to "128",
+                                "token" to tok,
+                                "userid" to uid,
+                                "uuid" to "-",
+                                "vipType" to "6"
+                            ),
+                            isLite = prof.isLite
                         )
-                    )
-                    val conn = (java.net.URL(v5Url).openConnection() as java.net.HttpURLConnection).apply {
-                        connectTimeout = 9000; readTimeout = 9000
-                        setRequestProperty("User-Agent", "Android15-1070-11083-46-0-DiscoveryCache-wifi")
-                        setRequestProperty("x-router", "tracker.kugou.com")
-                        setRequestProperty("Cookie", "token=$tok; userid=$uid; KUGOU_API_MID=$mid; dfid=$dfid")
-                    }
-                    val obj = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
-                    val arr = obj.optJSONArray("url")
-                    if (arr != null) {
-                        for (i in 0 until arr.length()) {
-                            val u = arr.optString(i, "")
-                            if (u.isNotBlank()) { playUrl = u; break }
+                        val conn = (java.net.URL(v5Url).openConnection() as java.net.HttpURLConnection).apply {
+                            connectTimeout = 9000; readTimeout = 9000
+                            setRequestProperty("User-Agent", if (prof.isLite) "Android15-1070-11440-130-0-DiscoveryCache-wifi" else "Android15-1070-11083-46-0-DiscoveryCache-wifi")
+                            setRequestProperty("x-router", "tracker.kugou.com")
+                            setRequestProperty("kg-rc", "1")
+                            setRequestProperty("kg-thash", "5d816a0")
+                            setRequestProperty("Cookie", "token=$tok; userid=$uid; KUGOU_API_MID=$mid; dfid=$dfid")
                         }
-                    } else {
-                        val single = obj.optString("url", "")
-                        if (single.isNotBlank()) playUrl = single
-                    }
-                } catch (_: Exception) {}
+                        val obj = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
+                        val arr = obj.optJSONArray("url")
+                        if (arr != null) {
+                            for (i in 0 until arr.length()) {
+                                val u = arr.optString(i, "")
+                                if (u.isNotBlank()) { playUrl = u; break }
+                            }
+                        } else {
+                            val single = obj.optString("url", "")
+                            if (single.isNotBlank()) playUrl = single
+                        }
+                        if (!playUrl.isNullOrBlank() && prof.freePart == "1") {
+                            isFreePartFallback = true
+                        }
+                    } catch (_: Exception) {}
+                }
             }
 
-            // Stage 2: trackercdn v2 VIP
+            // Stage 2: trackercdn v2 VIP (依次尝试概念版 3116 / 标准版 1005 / 网页版 1014)
             if (playUrl.isNullOrBlank() && tok.isNotBlank() && uid.isNotBlank()) {
-                try {
-                    val tkKey = kgMd5Hex("${lowerHash}kgcloudv2")
-                    val tkUrl = "http://trackercdn.kugou.com/i/v2/?cmd=26&pid=4&hash=$hash&key=$tkKey&appid=1014&vip=1&userid=$uid&token=$tok&behavior=play&mid=$mid&dfid=$dfid"
-                    val conn = (java.net.URL(tkUrl).openConnection() as java.net.HttpURLConnection).apply {
-                        connectTimeout = 8000; readTimeout = 8000
-                        setRequestProperty("User-Agent", "Android15-1070-11083-46-0-DiscoveryCache-wifi")
-                    }
-                    val obj = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
-                    val arr = obj.optJSONArray("url")
-                    if (arr != null) {
-                        for (i in 0 until arr.length()) {
-                            val u = arr.optString(i, "")
-                            if (u.isNotBlank()) { playUrl = u; break }
+                for (aid in listOf("3116", "1005", "1014")) {
+                    if (!playUrl.isNullOrBlank()) break
+                    try {
+                        val tkKey = kgMd5Hex("${lowerHash}kgcloudv2")
+                        val tkUrl = "http://trackercdn.kugou.com/i/v2/?cmd=26&pid=${if (aid == "3116") "411" else "4"}&hash=$hash&key=$tkKey&appid=$aid&vip=1&userid=$uid&token=$tok&behavior=play&mid=$mid&dfid=$dfid"
+                        val conn = (java.net.URL(tkUrl).openConnection() as java.net.HttpURLConnection).apply {
+                            connectTimeout = 8000; readTimeout = 8000
+                            setRequestProperty("User-Agent", "Android15-1070-11440-130-0-DiscoveryCache-wifi")
                         }
-                    } else {
-                        val single = obj.optString("url", "")
-                        if (single.isNotBlank()) playUrl = single
-                    }
-                } catch (_: Exception) {}
+                        val obj = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
+                        val arr = obj.optJSONArray("url")
+                        if (arr != null) {
+                            for (i in 0 until arr.length()) {
+                                val u = arr.optString(i, "")
+                                if (u.isNotBlank()) { playUrl = u; break }
+                            }
+                        } else {
+                            val single = obj.optString("url", "")
+                            if (single.isNotBlank()) playUrl = single
+                        }
+                    } catch (_: Exception) {}
+                }
             }
 
-            // Stage 3: wwwapi play/getdata with real dfid + mid
+            // Stage 3: wwwapi play/getdata with real dfid + mid (若为试听段也先正常播并提示概念版扫码)
             if (playUrl.isNullOrBlank()) {
                 try {
                     val vipParams = if (tok.isNotBlank() && uid.isNotBlank()) "&token=$tok&userid=$uid" else ""
@@ -1910,7 +2011,10 @@ class KOnMusicManager(private val context: Context) {
                     val dataObj = org.json.JSONObject(conn2.inputStream.bufferedReader().readText()).optJSONObject("data")
                     val u2 = dataObj?.optString("play_url", "") ?: ""
                     val isFreePart = dataObj?.optInt("is_free_part", 0) == 1
-                    if (u2.isNotBlank() && (!isFreePart || tok.isBlank())) playUrl = u2
+                    if (u2.isNotBlank()) {
+                        playUrl = u2
+                        if (isFreePart) isFreePartFallback = true
+                    }
                 } catch (_: Exception) {}
             }
 
@@ -1942,9 +2046,12 @@ class KOnMusicManager(private val context: Context) {
                 val safeUrl = playUrl
                 if (!safeUrl.isNullOrBlank()) {
                     playRemoteStreamUrl(safeUrl, song, mySeq)
+                    if (isFreePartFallback) {
+                        _libraryStatusMessage.value = "🎵 当前为试听片段，建议点击酷狗登录切换「概念版扫码」获取完整 VIP 权益"
+                    }
                 } else {
                     _isPlaying.value = false
-                    _libraryStatusMessage.value = "⚠️ 酷狗该曲目暂无可用音源（请确认酷狗VIP登录是否有效）"
+                    _libraryStatusMessage.value = "⚠️ 酷狗该曲目暂无可用音源（酷狗概念版 VIP 请点击登录 → 使用「概念版扫码登录」）"
                 }
             }
         }

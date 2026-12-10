@@ -719,7 +719,7 @@ class RummikubEngine(
     private val _roomCode = MutableStateFlow("")
     val roomCode: StateFlow<String> = _roomCode.asStateFlow()
 
-    private val _serverUrl = MutableStateFlow(com.tomy.httnavicompanion.data.ServerConfig.wsUrl("/ddz"))
+    private val _serverUrl = MutableStateFlow(com.tomy.httnavicompanion.data.ServerConfig.savedGameWsUrl(context))
     val serverUrl: StateFlow<String> = _serverUrl.asStateFlow()
 
     private val _networkMode = MutableStateFlow(RmkNetworkMode.ONLINE_SERVER)
@@ -866,7 +866,13 @@ class RummikubEngine(
     fun setNetworkMode(m: RmkNetworkMode) { _networkMode.value = m }
     fun setDirectConnectIp(ip: String) { _directConnectIp.value = ip }
     fun setRoomCode(c: String) { _roomCode.value = c }
-    fun setServerUrl(u: String) { _serverUrl.value = u }
+    fun setServerUrl(u: String) {
+        _serverUrl.value = u
+        val trimmed = u.trim()
+        if (com.tomy.httnavicompanion.data.ServerConfig.isUsableUrl(trimmed) && (trimmed.contains(".") || trimmed.startsWith("ws"))) {
+            com.tomy.httnavicompanion.data.ServerConfig.saveServerUrl(trimmed, context)
+        }
+    }
     fun setRoomPlayerCount(cnt: Int) {
         val c = cnt.coerceIn(2, 4)
         if (_roomPlayerCount.value != c && _phase.value == RmkGamePhase.LOBBY) {
@@ -1261,11 +1267,17 @@ class RummikubEngine(
     fun connectOnlineServerRoom() {
         val code = _roomCode.value.trim()
         if (code.isEmpty()) { _statusBanner.value = "⚠️ 请先填写房号！"; return }
-        val url = _serverUrl.value.trim()
-        if ((!url.startsWith("ws://") && !url.startsWith("wss://")) || !com.tomy.httnavicompanion.data.ServerConfig.isUsableUrl(url)) {
+        val rawUrl = _serverUrl.value.trim()
+        if (!com.tomy.httnavicompanion.data.ServerConfig.isUsableUrl(rawUrl)) {
             _statusBanner.value = "⚠️ 请先填写有效的联机服务器地址（ws:// 或 wss://，不能含占位符）"
             return
         }
+        val url = com.tomy.httnavicompanion.data.ServerConfig.saveServerUrl(rawUrl, context)
+        if (!url.startsWith("ws://") && !url.startsWith("wss://")) {
+            _statusBanner.value = "⚠️ 请先填写有效的联机服务器地址（ws:// 或 wss://，不能含占位符）"
+            return
+        }
+        _serverUrl.value = url
         stopNetworking()
         myPeerName = "${cleanNick()}#${Random.nextInt(100, 999)}"
         orderedRoomPeers = mutableListOf(Triple(myPeerName, _myCharacter.value.charId, cleanNick()))
@@ -1575,6 +1587,7 @@ class RummikubEngine(
                 if (t?.isJoker == true) {
                     RmkSoundFX.playJokerAcquired()
                     _statusBanner.value = "🌟 恭喜拿到梓喵【百搭牌 (JOKER)】！百搭牌可替代任意颜色与数字"
+                    audioManager.playVoicePackEvent("rmk_joker", _myCharacter.value, _statusBanner.value, fallbackToMascot = false)
                 } else if (step % 2 == 1) {
                     RmkSoundFX.playTileClick()
                 }
@@ -2206,10 +2219,14 @@ class RummikubEngine(
             _lastTurnHighlightedTileIds.value = playedIds
         }
         val list = _seats.value.toMutableList()
+        val wasFirstIceBreak = !list[seatIdx].hasBrokenIce
         val remHand = list[seatIdx].hand.filterNot { playedIds.contains(it.id) }
         list[seatIdx] = list[seatIdx].copy(hand = remHand, hasBrokenIce = true)
         _seats.value = list
         _isEditingTable.value = false
+        if (wasFirstIceBreak) {
+            audioManager.playVoicePackEvent("rmk_ice_break", list[seatIdx].character, "🧊 [${list[seatIdx].name}] 首次破冰成功！", fallbackToMascot = false)
+        }
 
         if (remHand.isEmpty()) {
             finishRound(seatIdx)
