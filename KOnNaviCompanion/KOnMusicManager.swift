@@ -2350,9 +2350,6 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }.resume()
         }
         tryV5Profile(0)
-        return
-        }
-        tryWebPlayGetData()
     }
 
     // MARK: - Timer Loops
