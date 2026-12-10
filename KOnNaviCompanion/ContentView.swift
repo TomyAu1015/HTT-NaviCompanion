@@ -1689,12 +1689,12 @@ struct ContentView: View {
                     }
 
                     HStack(spacing: 18) {
-                        Button(action: { KOnMusicManager.shared.playPrevious() }) {
+                        Button(action: { KOnMusicManager.shared.previousTrack() }) {
                             Image(systemName: "backward.fill").font(.system(size: 24))
                                 .foregroundColor(.white).frame(width: 58, height: 52)
                                 .background(Color.white.opacity(0.14)).cornerRadius(14)
                         }
-                        Button(action: { KOnMusicManager.shared.togglePlayPause() }) {
+                        Button(action: { KOnMusicManager.shared.playOrPause() }) {
                             HStack(spacing: 8) {
                                 Image(systemName: KOnMusicManager.shared.isPlaying ? "pause.fill" : "play.fill")
                                     .font(.system(size: 22))
@@ -1707,7 +1707,7 @@ struct ContentView: View {
                             .background(httGold)
                             .cornerRadius(14)
                         }
-                        Button(action: { KOnMusicManager.shared.playNext() }) {
+                        Button(action: { KOnMusicManager.shared.nextTrack() }) {
                             Image(systemName: "forward.fill").font(.system(size: 24))
                                 .foregroundColor(.white).frame(width: 58, height: 52)
                                 .background(Color.white.opacity(0.14)).cornerRadius(14)

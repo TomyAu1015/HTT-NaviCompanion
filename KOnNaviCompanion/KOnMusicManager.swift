@@ -142,7 +142,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var libraryStatusMessage: String = ""
     @Published var apiHealthSummary: String = ""
     @Published var isCheckingApiHealth: Bool = false
-    private var lastFallbackSongId: Int = -1
+    private var lastFallbackSongId: UUID? = nil
     
     // Internal audio engine
     private var audioPlayer: AVAudioPlayer?
@@ -2522,11 +2522,11 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         // 1. 优先匹配本地已就绪同名曲目
         let cleanTitle = song.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if let localHit = self.playlist.first(where: {
-            $0.id != song.id && ($0.localFileURL != nil || $0.encryptedDataBlock != nil) &&
+            $0.id != song.id && ($0.fileURL != nil || $0.encryptedDataBlock != nil) &&
             ($0.title.lowercased().contains(cleanTitle) || cleanTitle.contains($0.title.lowercased()))
         }) {
             self.libraryStatusMessage = "🔄 音源受限，已自动切换本地内置曲库：\(localHit.title)"
-            self.play(song: localHit)
+            self.playSong(localHit)
             return
         }
 

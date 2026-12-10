@@ -201,7 +201,7 @@ fun CockpitScreen(
                             .size(56.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(Color.White.copy(alpha = 0.14f))
-                            .clickable { musicMgr.playPrevious() },
+                            .clickable { musicMgr.prevTrack() },
                         contentAlignment = Alignment.Center
                     ) {
                         Text("⏮", fontSize = 22.sp, color = Color.White)
@@ -228,7 +228,7 @@ fun CockpitScreen(
                             .size(56.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(Color.White.copy(alpha = 0.14f))
-                            .clickable { musicMgr.playNext() },
+                            .clickable { musicMgr.nextTrack() },
                         contentAlignment = Alignment.Center
                     ) {
                         Text("⏭", fontSize = 22.sp, color = Color.White)
@@ -485,13 +485,6 @@ fun TopBezelBar(
     val lang by manager.language.collectAsState()
     val navVoiceLang by manager.navVoiceLanguage.collectAsState()
     val isHUDMirrored by manager.isHUDMirrored.collectAsState()
-    val isPureDrivingMode by manager.isPureDrivingMode.collectAsState()
-    val autoPureDriving by manager.autoPureDrivingEnabled.collectAsState()
-    val pureSpeedKmh by manager.currentSpeedKmh.collectAsState()
-    val pureSpeedLimit by manager.speedLimitKmh.collectAsState()
-    val pureSpeechText by manager.currentSpeechBubble.collectAsState()
-    val pureCurrentTrack by musicMgr.currentTrack.collectAsState()
-    val pureMusicPlaying by musicMgr.isPlaying.collectAsState()
     var showLangMenu by remember { mutableStateOf(false) }
 
     Row(

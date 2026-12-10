@@ -2094,21 +2094,21 @@ class KOnMusicManager(private val context: Context) {
 
     /** 跨源自动兜底降级（酷狗 <-> 网易云 <-> 本地曲库） */
     private fun attemptCrossSourceFallback(song: KOnSongItem, failedSource: String, mySeq: Long, fallbackError: String) {
-        if (lastFallbackSongId == song.id) {
+        if (lastFallbackSongId == song.trackNumber) {
             _isPlaying.value = false
             _libraryStatusMessage.value = fallbackError
             return
         }
-        lastFallbackSongId = song.id
+        lastFallbackSongId = song.trackNumber
 
         val cleanTitle = song.title.trim().lowercase()
         val localHit = _playlist.value.firstOrNull {
-            it.id != song.id && it.isAvailable && it.remoteSource == null &&
+            it.trackNumber != song.trackNumber && (it.localFilePath != null || it.encryptedOffset >= 0) &&
                 (it.title.lowercase().contains(cleanTitle) || cleanTitle.contains(it.title.lowercase()))
         }
         if (localHit != null) {
             _libraryStatusMessage.value = "🔄 音源受限，已自动切换本地曲库：${localHit.title}"
-            play(localHit)
+            playSong(localHit)
             return
         }
 
