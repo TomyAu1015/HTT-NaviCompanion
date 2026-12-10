@@ -725,36 +725,52 @@ struct KOnConvoyMember: Identifiable, Equatable {
     let lastUpdated: Date
 }
 
-final class KOnConvoyManager: ObservableObject {
+final class KOnConvoyManager: NSObject, ObservableObject, URLSessionWebSocketDelegate {
     static let shared = KOnConvoyManager()
     @Published var customServerURL: String = ""
     @Published var roomCode: String = "1015"
     @Published var myNick: String = "轻音车主"
-    @Published var isConnected: Bool = false
-    @Published var statusText: String = "配置车队服务器并输入 1-99999 房号加入，实时查看自己与队友位置 + 语音对讲"
+    @Published var isConnected: Bool = false          // 是否在车队房间内（锁屏/重连期间保持 true，不踢出用户）
+    @Published var isSocketOpen: Bool = false         // 底层 WebSocket 当前是否在线
+    @Published var statusText: String = "配置车队服务器并输入 1-99999 房号加入，实时查看自己与队友位置 + 实时对讲"
     @Published var members: [String: KOnConvoyMember] = [:]
     @Published var showSetupSheet: Bool = false
     @Published var lastShoutBubble: String = ""
     @Published var isRecordingPTT: Bool = false
     @Published var isPlayingPTT: Bool = false
-    @Published var pttHint: String = "按住下方对讲键说话，松开自动发送给车队全员"
+    @Published var activeSpeakerName: String = ""
+    @Published var pttHint: String = "按住对讲键对方实时听到，松开即停（支持锁屏后台保活）"
     @Published var pttLogs: [String] = []
     @Published var focusedCoordinate: CLLocationCoordinate2D? = nil
     @Published var focusTrigger: Int = 0
 
+    private var shouldStayConnected: Bool = false
+    private var reconnectAttempt: Int = 0
+    private var reconnectWorkItem: DispatchWorkItem? = nil
+    private var wsSession: URLSession? = nil
     private var wsTask: URLSessionWebSocketTask? = nil
     private var heartbeatTimer: Timer? = nil
     private var pingTimer: Timer? = nil
     private var pttMaxTimer: Timer? = nil
-    private var audioRecorder: AVAudioRecorder? = nil
-    private var pttPlayer: AVAudioPlayer? = nil
-    private var pttStartDate: Date? = nil
-    private let myId = "convoy_" + UUID().uuidString.prefix(8).description
-    private var pttRecordURL: URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("kon_convoy_ptt.m4a")
-    }
+    private var keepAlivePlayer: AVAudioPlayer? = nil
+    private var pttFallbackPlayer: AVAudioPlayer? = nil
 
-    private init() {
+    // 实时流式对讲 TX / RX 引擎（8kHz 16-bit Mono PCM，250ms 低延迟实时流）
+    private var txEngine: AVAudioEngine? = nil
+    private var txPcmAccum: [Int16] = []
+    private let txLock = NSLock()
+    private var txStreamId: String = ""
+    private var txSeq: Int = 0
+    private var pttStartDate: Date? = nil
+    private var rxEngine: AVAudioEngine? = nil
+    private var rxPlayerNode: AVAudioPlayerNode? = nil
+    private var rxFormat: AVAudioFormat? = nil
+    private var rxEndWorkItem: DispatchWorkItem? = nil
+
+    private let myId = "convoy_" + UUID().uuidString.prefix(8).description
+
+    private override init() {
+        super.init()
         if KOnServerConfig.isConfigured {
             customServerURL = KOnServerConfig.wssDdzURL
         }
@@ -763,6 +779,29 @@ final class KOnConvoyManager: ObservableObject {
         }
         if let savedRoom = UserDefaults.standard.string(forKey: "kon_convoy_room"), !savedRoom.isEmpty {
             roomCode = savedRoom
+        }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleAppWillEnterForeground),
+            name: UIApplication.willEnterForegroundNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleAppWillEnterForeground),
+            name: UIApplication.didBecomeActiveNotification,
+            object: nil
+        )
+    }
+
+    @objc private func handleAppWillEnterForeground() {
+        guard shouldStayConnected else { return }
+        startBackgroundKeepAliveAudio()
+        if !isSocketOpen {
+            reconnectAttempt = 0
+            openWebSocket(isReconnect: true)
+        } else {
+            sendPayload("convoy_pos")
         }
     }
 
@@ -789,6 +828,53 @@ final class KOnConvoyManager: ObservableObject {
         focusTrigger += 1
     }
 
+    // MARK: - 锁屏/后台保活（静音循环会话，防止 iOS 挂起 WebSocket 与对讲接收）
+    private func makeSilentKeepAliveWav() -> Data {
+        let sr = 8000
+        let count = sr // 1.0 秒静音
+        let dataSize = UInt32(count * 2)
+        var data = Data()
+        func put<T: FixedWidthInteger>(_ v: T) {
+            var le = v.littleEndian
+            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+        }
+        data.append("RIFF".data(using: .ascii)!)
+        put(UInt32(36) + dataSize)
+        data.append("WAVE".data(using: .ascii)!)
+        data.append("fmt ".data(using: .ascii)!)
+        put(UInt32(16)); put(UInt16(1)); put(UInt16(1))
+        put(UInt32(sr)); put(UInt32(sr * 2)); put(UInt16(2)); put(UInt16(16))
+        data.append("data".data(using: .ascii)!)
+        put(dataSize)
+        data.append(Data(count: Int(dataSize)))
+        return data
+    }
+
+    private func startBackgroundKeepAliveAudio() {
+        do {
+            let session = AVAudioSession.sharedInstance()
+            if !isRecordingPTT {
+                try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+                try session.setActive(true)
+            }
+            if keepAlivePlayer == nil {
+                let p = try AVAudioPlayer(data: makeSilentKeepAliveWav())
+                p.numberOfLoops = -1
+                p.volume = 0.005
+                p.prepareToPlay()
+                keepAlivePlayer = p
+            }
+            if keepAlivePlayer?.isPlaying == false {
+                keepAlivePlayer?.play()
+            }
+        } catch {}
+    }
+
+    private func stopBackgroundKeepAliveAudio() {
+        keepAlivePlayer?.stop()
+        keepAlivePlayer = nil
+    }
+
     func joinRoom() {
         let digits = roomCode.filter { $0.isNumber }
         guard let num = Int(digits), (1...99999).contains(num) else {
@@ -811,52 +897,146 @@ final class KOnConvoyManager: ObservableObject {
             customServerURL = KOnServerConfig.wssDdzURL
         }
 
-        leaveRoom()
-        guard KOnServerConfig.isConfigured, let url = URL(string: KOnServerConfig.wssDdzURL) else {
+        leaveRoom(clearStatus: false)
+        guard KOnServerConfig.isConfigured, URL(string: KOnServerConfig.wssDdzURL) != nil else {
             statusText = "⚠️ 请先在上方填写车队服务器地址（例：wss://你的域名/ddz）并保存后再试哦♪"
             return
         }
-        let ws = URLSession.shared.webSocketTask(with: url)
-        wsTask = ws
-        ws.resume()
+
+        shouldStayConnected = true
+        reconnectAttempt = 0
         isConnected = true
+        isSocketOpen = false
         statusText = "🌐 正在连接车队 #\(num) (\(KOnServerConfig.domain))..."
-        receiveLoop(ws)
-
-        // 按轻音联机网关协议：先发 kind=joinRequest 注册房间，再发 WGS-84 坐标包
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            guard let self = self, self.isConnected else { return }
-            self.sendPayload("joinRequest")
-            self.sendPayload("convoy_pos")
-            self.statusText = "✅ 已加入车队 #\(num) · 实时共享自己与队友位置"
-            self.focusOn(coordinate: AudioPlayerManager.shared.userCoordinate)
-            AudioPlayerManager.shared.playVoicePackEvent("convoy_join", bubbleText: "🚗 已加入放课后车队 #\(num)！")
-        }
-
-        let hb = Timer(timeInterval: 3.0, repeats: true) { [weak self] _ in
-            self?.sendPayload("convoy_pos")
-        }
-        RunLoop.main.add(hb, forMode: .common)
-        heartbeatTimer = hb
-
-        let pt = Timer(timeInterval: 15.0, repeats: true) { [weak self] _ in
-            self?.wsTask?.sendPing { _ in }
-        }
-        RunLoop.main.add(pt, forMode: .common)
-        pingTimer = pt
+        startBackgroundKeepAliveAudio()
+        openWebSocket(isReconnect: false)
     }
 
-    func leaveRoom() {
-        cancelPTT()
-        heartbeatTimer?.invalidate()
-        heartbeatTimer = nil
-        pingTimer?.invalidate()
-        pingTimer = nil
+    private func openWebSocket(isReconnect: Bool) {
+        reconnectWorkItem?.cancel()
+        reconnectWorkItem = nil
+        heartbeatTimer?.invalidate(); heartbeatTimer = nil
+        pingTimer?.invalidate(); pingTimer = nil
         wsTask?.cancel(with: .goingAway, reason: nil)
         wsTask = nil
+        wsSession?.invalidateAndCancel()
+        wsSession = nil
+
+        guard shouldStayConnected, let url = URL(string: KOnServerConfig.wssDdzURL) else { return }
+        let cfg = URLSessionConfiguration.default
+        cfg.waitsForConnectivity = true
+        let session = URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
+        wsSession = session
+        let ws = session.webSocketTask(with: url)
+        wsTask = ws
+        ws.resume()
+        receiveLoop(ws)
+
+        if isReconnect {
+            DispatchQueue.main.async {
+                self.statusText = "🔄 车队 #\(self.roomCode) 正在自动重连..."
+            }
+        }
+    }
+
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
+        guard webSocketTask === self.wsTask else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.shouldStayConnected else { return }
+            let wasReconnect = self.reconnectAttempt > 0
+            self.reconnectAttempt = 0
+            self.isSocketOpen = true
+            self.isConnected = true
+            self.statusText = "✅ 已连接车队 #\(self.roomCode) · 实时共享自己与队友位置（后台保活已开启）"
+            self.sendPayload("joinRequest", forceKind: "joinRequest")
+            self.sendPayload("convoy_pos")
+            self.focusOn(coordinate: AudioPlayerManager.shared.userCoordinate)
+            if !wasReconnect {
+                AudioPlayerManager.shared.playVoicePackEvent("convoy_join", bubbleText: "🚗 已加入放课后车队 #\(self.roomCode)！")
+            }
+            // 1.2秒后再次广播入房与坐标，确保双端同时进房零漏接
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                guard let self = self, self.shouldStayConnected, self.isSocketOpen else { return }
+                self.sendPayload("joinRequest", forceKind: "joinRequest")
+                self.sendPayload("convoy_pos")
+            }
+
+            self.heartbeatTimer?.invalidate()
+            var tickCount = 0
+            let hb = Timer(timeInterval: 2.5, repeats: true) { [weak self] _ in
+                guard let self = self, self.shouldStayConnected, self.isSocketOpen else { return }
+                tickCount += 1
+                self.sendPayload("convoy_pos")
+                // 若房间暂未收到队友，每 10 秒补发一次 joinRequest 握手确保服务端路由就绪
+                if self.members.isEmpty && tickCount % 4 == 0 {
+                    self.sendPayload("joinRequest", forceKind: "joinRequest")
+                }
+                // 清理超过 60 秒无心跳的离线队友
+                let now = Date()
+                for (k, m) in self.members where now.timeIntervalSince(m.lastUpdated) > 60.0 {
+                    self.members.removeValue(forKey: k)
+                }
+            }
+            RunLoop.main.add(hb, forMode: .common)
+            self.heartbeatTimer = hb
+
+            self.pingTimer?.invalidate()
+            let pt = Timer(timeInterval: 12.0, repeats: true) { [weak self] _ in
+                self?.wsTask?.sendPing { [weak self] err in
+                    if err != nil {
+                        DispatchQueue.main.async { self?.scheduleReconnectIfNeeded() }
+                    }
+                }
+            }
+            RunLoop.main.add(pt, forMode: .common)
+            self.pingTimer = pt
+        }
+    }
+
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
+        guard webSocketTask === self.wsTask else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.scheduleReconnectIfNeeded()
+        }
+    }
+
+    private func scheduleReconnectIfNeeded() {
+        guard shouldStayConnected else { return }
+        isSocketOpen = false
+        heartbeatTimer?.invalidate(); heartbeatTimer = nil
+        pingTimer?.invalidate(); pingTimer = nil
+        reconnectWorkItem?.cancel()
+        reconnectAttempt += 1
+        let delay = min(5.0, 1.5 * Double(reconnectAttempt))
+        statusText = "🟡 网络波动/后台唤醒中，\(String(format: "%.1f", delay))秒后自动重连车队 #\(roomCode)..."
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, self.shouldStayConnected else { return }
+            self.openWebSocket(isReconnect: true)
+        }
+        reconnectWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    func leaveRoom(clearStatus: Bool = true) {
+        shouldStayConnected = false
+        reconnectWorkItem?.cancel()
+        reconnectWorkItem = nil
+        cancelPTT()
+        stopRxEngine()
+        stopBackgroundKeepAliveAudio()
+        if isSocketOpen {
+            sendPayload("leaveRoom", forceKind: "leaveRoom")
+        }
+        heartbeatTimer?.invalidate(); heartbeatTimer = nil
+        pingTimer?.invalidate(); pingTimer = nil
+        wsTask?.cancel(with: .goingAway, reason: nil)
+        wsTask = nil
+        wsSession?.invalidateAndCancel()
+        wsSession = nil
         isConnected = false
+        isSocketOpen = false
         members.removeAll()
-        statusText = "已退出车队频道"
+        if clearStatus { statusText = "已退出车队频道" }
     }
 
     func sendShout(_ text: String) {
@@ -876,10 +1056,14 @@ final class KOnConvoyManager: ObservableObject {
         if pttLogs.count > 8 { pttLogs.removeLast(pttLogs.count - 8) }
     }
 
-    // MARK: - 真实按住对讲（Push-to-Talk）
+    // MARK: - 真·实时流式对讲机（按住对方立刻听到，松开即停止）
     func startPTT() {
         guard isConnected else {
             pttHint = "⚠️ 请先加入车队房间后再使用对讲机"
+            return
+        }
+        guard isSocketOpen else {
+            pttHint = "🟡 车队正在重连，请稍候 1 秒后再按住说话"
             return
         }
         guard !isRecordingPTT else { return }
@@ -902,89 +1086,225 @@ final class KOnConvoyManager: ObservableObject {
         }
 
         do {
-            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth, .duckOthers])
+            try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
             try session.setActive(true)
-            try? FileManager.default.removeItem(at: pttRecordURL)
-            let settings: [String: Any] = [
-                AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-                AVSampleRateKey: 16000,
-                AVNumberOfChannelsKey: 1,
-                AVEncoderBitRateKey: 24000,
-                AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue
-            ]
-            let rec = try AVAudioRecorder(url: pttRecordURL, settings: settings)
-            rec.prepareToRecord()
-            rec.record()
-            audioRecorder = rec
+            let engine = AVAudioEngine()
+            let inputNode = engine.inputNode
+            let hwFormat = inputNode.outputFormat(forBus: 0)
+            guard hwFormat.sampleRate > 0 else {
+                pttHint = "⚠️ 麦克风暂不可用，请重试"
+                return
+            }
+
+            txLock.lock()
+            txPcmAccum.removeAll(keepingCapacity: true)
+            txStreamId = UUID().uuidString.prefix(8).description
+            txSeq = 0
+            txLock.unlock()
+
+            let targetSr = 8000.0
+            let step = hwFormat.sampleRate / targetSr
+            let chunkSamples = 2000 // 250ms @ 8kHz = 4KB raw
+
+            inputNode.installTap(onBus: 0, bufferSize: 4096, format: hwFormat) { [weak self] buf, _ in
+                guard let self = self, let ch0 = buf.floatChannelData?[0] else { return }
+                let frameCount = Int(buf.frameLength)
+                guard frameCount > 0 else { return }
+
+                var downsampled: [Int16] = []
+                downsampled.reserveCapacity(Int(Double(frameCount) / step) + 2)
+                var pos = 0.0
+                while Int(pos) < frameCount {
+                    let s = max(-1.0, min(1.0, ch0[Int(pos)] * 1.35))
+                    downsampled.append(Int16(s * 32767.0))
+                    pos += step
+                }
+
+                var toSend: [Data] = []
+                var seqs: [Int] = []
+                var sid = ""
+                self.txLock.lock()
+                self.txPcmAccum.append(contentsOf: downsampled)
+                while self.txPcmAccum.count >= chunkSamples {
+                    let slice = Array(self.txPcmAccum.prefix(chunkSamples))
+                    self.txPcmAccum.removeFirst(chunkSamples)
+                    let data = slice.withUnsafeBufferPointer { Data(buffer: $0) }
+                    self.txSeq += 1
+                    toSend.append(data)
+                    seqs.append(self.txSeq)
+                    sid = self.txStreamId
+                }
+                self.txLock.unlock()
+
+                for (idx, chunkData) in toSend.enumerated() {
+                    let b64 = chunkData.base64EncodedString()
+                    self.sendPayload("convoy_ptt_chunk", msg: "", extra: [
+                        "streamId": sid,
+                        "seq": seqs[idx],
+                        "sr": 8000,
+                        "pcm": b64
+                    ])
+                }
+            }
+
+            engine.prepare()
+            try engine.start()
+            txEngine = engine
             pttStartDate = Date()
             isRecordingPTT = true
-            pttHint = "🎙️ 正在对讲录音中... 松开即可发送（最长15秒）"
+            pttHint = "🔴 实时对讲发射中！队友正同步收听... 松开即停止"
             KOnMetronomeAudioEngine.shared.playRogerBeep(high: true)
+            sendPayload("convoy_ptt_start", msg: "实时对讲中", extra: [
+                "streamId": txStreamId,
+                "sr": 8000
+            ])
 
             pttMaxTimer?.invalidate()
-            let t = Timer(timeInterval: 15.0, repeats: false) { [weak self] _ in
+            let t = Timer(timeInterval: 30.0, repeats: false) { [weak self] _ in
                 self?.stopAndSendPTT()
             }
             RunLoop.main.add(t, forMode: .common)
             pttMaxTimer = t
         } catch {
-            pttHint = "⚠️ 录音启动失败：\(error.localizedDescription)"
+            pttHint = "⚠️ 实时对讲启动失败：\(error.localizedDescription)"
             isRecordingPTT = false
         }
     }
 
     func cancelPTT() {
-        pttMaxTimer?.invalidate()
-        pttMaxTimer = nil
-        if let rec = audioRecorder {
-            rec.stop()
-            audioRecorder = nil
+        pttMaxTimer?.invalidate(); pttMaxTimer = nil
+        if let eng = txEngine {
+            eng.inputNode.removeTap(onBus: 0)
+            eng.stop()
+            txEngine = nil
         }
+        txLock.lock()
+        txPcmAccum.removeAll()
+        txLock.unlock()
         isRecordingPTT = false
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        if shouldStayConnected { startBackgroundKeepAliveAudio() }
     }
 
     func stopAndSendPTT() {
         guard isRecordingPTT else { return }
-        pttMaxTimer?.invalidate()
-        pttMaxTimer = nil
+        pttMaxTimer?.invalidate(); pttMaxTimer = nil
         let dur = Date().timeIntervalSince(pttStartDate ?? Date())
-        audioRecorder?.stop()
-        audioRecorder = nil
-        isRecordingPTT = false
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
 
-        if dur < 0.35 {
-            pttHint = "⚠️ 说话时间太短，请按住不放说话后再松开"
-            return
+        if let eng = txEngine {
+            eng.inputNode.removeTap(onBus: 0)
+            eng.stop()
+            txEngine = nil
         }
-        guard let data = try? Data(contentsOf: pttRecordURL), !data.isEmpty else {
-            pttHint = "⚠️ 录音文件为空，请重试"
-            return
+        isRecordingPTT = false
+
+        // 刷出最后不足 250ms 的尾音
+        txLock.lock()
+        let rem = txPcmAccum
+        txPcmAccum.removeAll()
+        let sid = txStreamId
+        txSeq += 1
+        let lastSeq = txSeq
+        txLock.unlock()
+
+        if rem.count > 200 {
+            let tailData = rem.withUnsafeBufferPointer { Data(buffer: $0) }
+            sendPayload("convoy_ptt_chunk", msg: "", extra: [
+                "streamId": sid,
+                "seq": lastSeq,
+                "sr": 8000,
+                "pcm": tailData.base64EncodedString()
+            ])
         }
-        if data.count > 350_000 {
-            pttHint = "⚠️ 语音过长，请控制在 12 秒以内"
-            return
-        }
-        let b64 = data.base64EncodedString()
-        sendPayload("convoy_ptt", msg: "对讲语音 \(String(format: "%.1fs", dur))", extra: [
-            "audio": b64,
-            "format": "m4a",
+        sendPayload("convoy_ptt_end", msg: "实时对讲结束", extra: [
+            "streamId": sid,
             "duration": Double(round(dur * 10) / 10)
         ])
         KOnMetronomeAudioEngine.shared.playRogerBeep(high: false)
-        let entry = "🎙️ 我发送了语音（\(String(format: "%.1fs", dur))）"
+        let entry = "🎙️ 我实时对讲了 \(String(format: "%.1fs", max(0.3, dur)))"
         lastShoutBubble = entry
-        pttHint = "✅ 已发送对讲语音（\(String(format: "%.1fs", dur))）"
+        pttHint = "✅ 对讲结束（\(String(format: "%.1fs", max(0.3, dur)))），按住随时继续说话"
         appendLog(entry)
+        if shouldStayConnected { startBackgroundKeepAliveAudio() }
     }
 
-    private func playReceivedPTT(base64: String, senderName: String, duration: Double) {
+    // MARK: - 实时流式对讲接收引擎（锁屏/后台直接出声）
+    private func ensureRxEngineReady(sampleRate: Double = 8000.0) {
+        if let eng = rxEngine, eng.isRunning, let fmt = rxFormat, abs(fmt.sampleRate - sampleRate) < 1 {
+            return
+        }
+        stopRxEngine()
+        do {
+            let session = AVAudioSession.sharedInstance()
+            if !isRecordingPTT {
+                try session.setCategory(.playback, mode: .default, options: [.duckOthers, .mixWithOthers])
+                try session.overrideOutputAudioPort(.speaker)
+                try session.setActive(true)
+            }
+            let engine = AVAudioEngine()
+            let player = AVAudioPlayerNode()
+            guard let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false) else { return }
+            engine.attach(player)
+            engine.connect(player, to: engine.mainMixerNode, format: fmt)
+            engine.prepare()
+            try engine.start()
+            player.play()
+            rxEngine = engine
+            rxPlayerNode = player
+            rxFormat = fmt
+        } catch {}
+    }
+
+    private func stopRxEngine() {
+        rxEndWorkItem?.cancel()
+        rxEndWorkItem = nil
+        rxPlayerNode?.stop()
+        rxEngine?.stop()
+        rxPlayerNode = nil
+        rxEngine = nil
+        rxFormat = nil
+        isPlayingPTT = false
+        activeSpeakerName = ""
+    }
+
+    private func handleIncomingPttChunk(base64Pcm: String, sampleRate: Double, senderName: String) {
+        guard let raw = Data(base64Encoded: base64Pcm), raw.count >= 2 else { return }
+        DispatchQueue.main.async {
+            self.ensureRxEngineReady(sampleRate: sampleRate)
+            guard let fmt = self.rxFormat, let player = self.rxPlayerNode else { return }
+            let sampleCount = raw.count / 2
+            guard let pcmBuf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(sampleCount)) else { return }
+            pcmBuf.frameLength = AVAudioFrameCount(sampleCount)
+            if let dst = pcmBuf.floatChannelData?[0] {
+                raw.withUnsafeBytes { rawPtr in
+                    let i16 = rawPtr.bindMemory(to: Int16.self)
+                    for i in 0..<sampleCount {
+                        let v = Float(i16[i]) / 32768.0 * 1.45
+                        dst[i] = max(-0.98, min(0.98, v))
+                    }
+                }
+            }
+            if !player.isPlaying { player.play() }
+            player.scheduleBuffer(pcmBuf, completionHandler: nil)
+            self.isPlayingPTT = true
+            self.activeSpeakerName = senderName
+            // 安全超时：若 2.5 秒无后续切片自动恢复状态
+            self.rxEndWorkItem?.cancel()
+            let w = DispatchWorkItem { [weak self] in
+                self?.isPlayingPTT = false
+                self?.activeSpeakerName = ""
+                if self?.shouldStayConnected == true { self?.startBackgroundKeepAliveAudio() }
+            }
+            self.rxEndWorkItem = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: w)
+        }
+    }
+
+    private func playReceivedLegacyPTT(base64: String, senderName: String, duration: Double) {
         guard let data = Data(base64Encoded: base64), !data.isEmpty else { return }
         DispatchQueue.main.async {
             do {
                 let session = AVAudioSession.sharedInstance()
-                try session.setCategory(.playback, mode: .default, options: [.duckOthers])
+                try session.setCategory(.playback, mode: .default, options: [.duckOthers, .mixWithOthers])
                 try session.overrideOutputAudioPort(.speaker)
                 try session.setActive(true)
                 KOnMetronomeAudioEngine.shared.playRogerBeep(high: true)
@@ -993,8 +1313,9 @@ final class KOnConvoyManager: ObservableObject {
                 let player = try AVAudioPlayer(contentsOf: tmp)
                 player.volume = 1.0
                 player.prepareToPlay()
-                self.pttPlayer = player
+                self.pttFallbackPlayer = player
                 self.isPlayingPTT = true
+                self.activeSpeakerName = senderName
                 player.play()
                 let entry = "📻 收到 \(senderName) 的对讲语音（\(String(format: "%.1fs", max(0.5, duration)))）"
                 self.lastShoutBubble = entry
@@ -1002,22 +1323,25 @@ final class KOnConvoyManager: ObservableObject {
                 self.appendLog(entry)
                 DispatchQueue.main.asyncAfter(deadline: .now() + max(1.0, player.duration + 0.35)) { [weak self] in
                     self?.isPlayingPTT = false
+                    self?.activeSpeakerName = ""
                     try? FileManager.default.removeItem(at: tmp)
+                    if self?.shouldStayConnected == true { self?.startBackgroundKeepAliveAudio() }
                 }
-            } catch {
-                self.pttHint = "⚠️ 对讲语音播放失败"
-            }
+            } catch {}
         }
     }
 
-    private func sendPayload(_ kindName: String, msg: String = "", extra: [String: Any] = [:]) {
+    private func sendPayload(_ eventType: String, msg: String = "", extra: [String: Any] = [:], forceKind: String? = nil) {
         guard let ws = wsTask else { return }
         let mgr = AudioPlayerManager.shared
         // 统一以 WGS-84 发送坐标，确保 iOS 与 Android 跨平台车队 0m 精准对齐
         let wgs = CoordinateConverter.gcj02ToWGS84(mgr.userCoordinate)
+        // 使用 /ddz 联机网关标准 kind ("joinRequest" / "stateSync" / "leaveRoom")，确保所有中继服务器 100% 转发！
+        let wireKind = forceKind ?? (eventType == "joinRequest" ? "joinRequest" : "stateSync")
         var dict: [String: Any] = [
-            "kind": kindName,
-            "type": kindName,
+            "kind": wireKind,
+            "type": eventType,
+            "convoyEvent": eventType,
             "room": "convoy_\(roomCode)",
             "roomCode": "convoy_\(roomCode)",
             "senderPeerName": myId,
@@ -1031,6 +1355,9 @@ final class KOnConvoyManager: ObservableObject {
             "speed": Int(mgr.currentSpeedKmh),
             "msg": msg
         ]
+        if let qtok = KOnQQCoinBinder.shared.onlineTokenOrNil {
+            dict["qqToken"] = qtok
+        }
         for (k, v) in extra { dict[k] = v }
         if let d = try? JSONSerialization.data(withJSONObject: dict), let str = String(data: d, encoding: .utf8) {
             ws.send(.string(str)) { _ in }
@@ -1047,28 +1374,38 @@ final class KOnConvoyManager: ObservableObject {
                 else if case .string(let txt) = message { rawData = txt.data(using: .utf8) }
                 if let d = rawData,
                    let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
-                    let t = (o["type"] as? String) ?? (o["kind"] as? String) ?? ""
+                    let t = (o["convoyEvent"] as? String) ?? (o["type"] as? String) ?? (o["kind"] as? String) ?? ""
                     let sid = (o["sender"] as? String) ?? (o["senderPeerName"] as? String) ?? ""
                     if !sid.isEmpty, sid != self.myId {
                         let rawLat = o["lat"] as? Double
                         let rawLon = o["lon"] as? Double
                         let coordSys = (o["coordSys"] as? String) ?? "wgs84"
-                        let displayCoord: CLLocationCoordinate2D = {
+                        let displayCoord: CLLocationCoordinate2D? = {
                             if let la = rawLat, let lo = rawLon, abs(la) > 0.01 || abs(lo) > 0.01 {
                                 let c = CLLocationCoordinate2D(latitude: la, longitude: lo)
                                 return (coordSys == "gcj02") ? c : CoordinateConverter.wgs84ToGCJ02(c)
                             }
-                            return AudioPlayerManager.shared.userCoordinate
+                            return nil
                         }()
 
-                        if t == "convoy_pos" || t == "convoy_shout" || t == "joinRequest" {
+                        if t == "leaveRoom" {
+                            DispatchQueue.main.async {
+                                if let gone = self.members.removeValue(forKey: sid) {
+                                    self.appendLog("👋 \(gone.name) 离开了车队")
+                                }
+                            }
+                        } else if t == "convoy_pos" || t == "convoy_shout" || t == "joinRequest" {
+                            let existing = self.members[sid]
+                            let fallbackCoord = AudioPlayerManager.shared.userCoordinate
+                            let finalLat = displayCoord?.latitude ?? existing?.lat ?? fallbackCoord.latitude
+                            let finalLon = displayCoord?.longitude ?? existing?.lon ?? fallbackCoord.longitude
                             let m = KOnConvoyMember(
                                 id: sid,
-                                name: o["name"] as? String ?? "队友",
-                                character: o["char"] as? String ?? "YUI",
-                                lat: displayCoord.latitude,
-                                lon: displayCoord.longitude,
-                                speed: o["speed"] as? Int ?? 0,
+                                name: o["name"] as? String ?? existing?.name ?? "队友",
+                                character: o["char"] as? String ?? existing?.character ?? "YUI",
+                                lat: finalLat,
+                                lon: finalLon,
+                                speed: o["speed"] as? Int ?? existing?.speed ?? 0,
                                 msg: o["msg"] as? String ?? "",
                                 lastUpdated: Date()
                             )
@@ -1087,22 +1424,53 @@ final class KOnConvoyManager: ObservableObject {
                                     KOnCreativeSpeechHelper.shared.speak("车队队友 \(m.name) 说：\(m.msg)")
                                 }
                             }
+                        } else if t == "convoy_ptt_start" {
+                            let senderName = o["name"] as? String ?? "队友"
+                            let sr = Double(o["sr"] as? Int ?? 8000)
+                            DispatchQueue.main.async {
+                                self.ensureRxEngineReady(sampleRate: sr)
+                                KOnMetronomeAudioEngine.shared.playRogerBeep(high: true)
+                                self.isPlayingPTT = true
+                                self.activeSpeakerName = senderName
+                                self.statusText = "📻 \(senderName) 正在实时对讲中..."
+                            }
+                        } else if t == "convoy_ptt_chunk" {
+                            let senderName = o["name"] as? String ?? "队友"
+                            let pcmB64 = o["pcm"] as? String ?? ""
+                            let sr = Double(o["sr"] as? Int ?? 8000)
+                            if !pcmB64.isEmpty {
+                                self.handleIncomingPttChunk(base64Pcm: pcmB64, sampleRate: sr, senderName: senderName)
+                            }
+                        } else if t == "convoy_ptt_end" {
+                            let senderName = o["name"] as? String ?? "队友"
+                            let dur = o["duration"] as? Double ?? 0.5
+                            DispatchQueue.main.async {
+                                KOnMetronomeAudioEngine.shared.playRogerBeep(high: false)
+                                let entry = "📻 收到 \(senderName) 实时对讲（\(String(format: "%.1fs", max(0.3, dur)))）"
+                                self.lastShoutBubble = entry
+                                self.statusText = entry
+                                self.appendLog(entry)
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+                                    self?.isPlayingPTT = false
+                                    self?.activeSpeakerName = ""
+                                    if self?.shouldStayConnected == true { self?.startBackgroundKeepAliveAudio() }
+                                }
+                            }
                         } else if t == "convoy_ptt" {
                             let senderName = o["name"] as? String ?? "队友"
                             let b64 = o["audio"] as? String ?? ""
                             let dur = o["duration"] as? Double ?? 1.0
                             if !b64.isEmpty {
-                                self.playReceivedPTT(base64: b64, senderName: senderName, duration: dur)
+                                self.playReceivedLegacyPTT(base64: b64, senderName: senderName, duration: dur)
                             }
                         }
                     }
                 }
-                if self.isConnected { self.receiveLoop(ws) }
+                if self.shouldStayConnected && ws === self.wsTask { self.receiveLoop(ws) }
             case .failure:
                 DispatchQueue.main.async {
-                    if self.isConnected {
-                        self.isConnected = false
-                        self.statusText = "⚠️ 车队连接已断开，请检查服务器地址后重试"
+                    if self.shouldStayConnected && ws === self.wsTask {
+                        self.scheduleReconnectIfNeeded()
                     }
                 }
             }
@@ -1322,7 +1690,7 @@ private struct KOnConvoyPanelBody: View {
                     }
                     Text(convoy.pttHint).font(.system(size: 11)).foregroundColor(.white.opacity(0.8))
 
-                    Text(convoy.isRecordingPTT ? "🔴 正在对讲录音中... 松开发送" : "🎙️ 按住对讲说话 · 松开即发送给全员")
+                    Text(convoy.isRecordingPTT ? "🔴 实时发射中 · 队友正同步听您说话（松开即停）" : "🎙️ 按住实时对讲 · 对方立刻听到（松开停止）")
                         .font(.system(size: 15, weight: .heavy))
                         .foregroundColor(.white)
                         .frame(maxWidth: .infinity).frame(height: 54)

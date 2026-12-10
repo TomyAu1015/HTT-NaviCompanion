@@ -13,6 +13,7 @@ import android.graphics.RectF
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaPlayer
 import android.media.MediaRecorder
@@ -21,6 +22,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.provider.MediaStore
@@ -702,31 +704,53 @@ object KOnConvoyManager {
     var serverUrlInput by mutableStateOf("")
     var roomCode by mutableStateOf("1015")
     var myNick by mutableStateOf("轻音车主")
-    var isConnected by mutableStateOf(false)
-    var statusText by mutableStateOf("填写车队服务器地址并输入 1-99999 房号加入，实时查看自己与队友位置 + 语音对讲")
+    var isConnected by mutableStateOf(false)       // 是否在车队房间内（锁屏/重连期间保持 true，不踢出用户）
+    var isSocketOpen by mutableStateOf(false)      // 底层 WebSocket 当前是否在线
+    var statusText by mutableStateOf("填写车队服务器地址并输入 1-99999 房号加入，实时查看自己与队友位置 + 实时对讲")
     var lastShoutBubble by mutableStateOf("")
     var showSetupDialog by mutableStateOf(false)
     var isRecordingPtt by mutableStateOf(false)
     var isPlayingPtt by mutableStateOf(false)
-    var pttHint by mutableStateOf("按住下方对讲键说话，松开自动发送给车队全员")
+    var activeSpeakerName by mutableStateOf("")
+    var pttHint by mutableStateOf("按住对讲键对方实时听到，松开即停（支持锁屏后台保活）")
     var focusedLatLng by mutableStateOf<LatLng?>(null)
     var focusTrigger by mutableIntStateOf(0)
     val members = mutableStateMapOf<String, KOnConvoyMember>()
     val pttLogs = mutableStateListOf<String>()
 
     private var prefsLoaded = false
+    @Volatile private var shouldStayConnected = false
+    private var reconnectAttempt = 0
+    private var reconnectRunnable: Runnable? = null
+    private var savedAppContext: Context? = null
+    private var savedManager: AudioPlayerManager? = null
     private var ws: WebSocket? = null
     private val myId = "convoy_" + UUID.randomUUID().toString().take(8)
-    private val client = OkHttpClient.Builder().pingInterval(15, java.util.concurrent.TimeUnit.SECONDS).build()
+    private val client = OkHttpClient.Builder()
+        .pingInterval(12, java.util.concurrent.TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
     private val handler = Handler(Looper.getMainLooper())
     private var heartbeatRunnable: Runnable? = null
     private var pttMaxRunnable: Runnable? = null
-    private var mediaRecorder: MediaRecorder? = null
-    private var pttPlayer: MediaPlayer? = null
+    private var rxTimeoutRunnable: Runnable? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    // 实时流式对讲 TX / RX（8kHz 16-bit Mono PCM，250ms 低延迟实时互通 iOS）
+    @Volatile private var txRecordingFlag = false
+    private var audioRecord: AudioRecord? = null
+    private var txThread: Thread? = null
+    private var txStreamId: String = ""
+    private var txSeq: Int = 0
     private var pttStartMs: Long = 0L
-    private var pttFile: File? = null
+
+    private val rxExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var rxTrack: AudioTrack? = null
+    private var rxTrackSr: Int = 8000
+    private var legacyPttPlayer: MediaPlayer? = null
 
     fun ensurePrefsLoaded(context: Context) {
+        savedAppContext = context.applicationContext
         if (prefsLoaded) {
             if (serverUrlInput.isBlank() && com.tomy.httnavicompanion.data.ServerConfig.isConfigured) {
                 serverUrlInput = com.tomy.httnavicompanion.data.ServerConfig.savedGameWsUrl(context)
@@ -767,13 +791,36 @@ object KOnConvoyManager {
     private fun playRogerBeep(high: Boolean) {
         runCatching {
             val tg = ToneGenerator(AudioManager.STREAM_MUSIC, 72)
-            tg.startTone(if (high) ToneGenerator.TONE_PROP_BEEP else ToneGenerator.TONE_PROP_ACK, 110)
-            handler.postDelayed({ runCatching { tg.release() } }, 180L)
+            tg.startTone(if (high) ToneGenerator.TONE_PROP_BEEP else ToneGenerator.TONE_PROP_ACK, 100)
+            handler.postDelayed({ runCatching { tg.release() } }, 170L)
         }
+    }
+
+    private fun acquireKeepAliveWakeLock(context: Context) {
+        runCatching {
+            val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            if (wakeLock == null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "HTTNavi:ConvoyKeepAlive").apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wakeLock?.isHeld == false) {
+                wakeLock?.acquire(4 * 60 * 60 * 1000L)
+            }
+        }
+    }
+
+    private fun releaseKeepAliveWakeLock() {
+        runCatching {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        }
+        wakeLock = null
     }
 
     fun joinRoom(context: Context, manager: AudioPlayerManager) {
         ensurePrefsLoaded(context)
+        savedAppContext = context.applicationContext
+        savedManager = manager
         val digits = roomCode.filter { it.isDigit() }
         val num = digits.toIntOrNull()
         if (num == null || num !in 1..99999) {
@@ -795,58 +842,114 @@ object KOnConvoyManager {
             serverUrlInput = com.tomy.httnavicompanion.data.ServerConfig.savedGameWsUrl(context)
         }
 
-        leaveRoom()
+        leaveRoom(clearStatus = false)
         if (!com.tomy.httnavicompanion.data.ServerConfig.isConfigured) {
             statusText = "⚠️ 请先在上方填写车队服务器地址（例：wss://你的域名/ddz）并保存后再加入哦♪"
             return
         }
-        val targetWsUrl = com.tomy.httnavicompanion.data.ServerConfig.savedGameWsUrl(context)
+
+        shouldStayConnected = true
+        reconnectAttempt = 0
+        isConnected = true
+        isSocketOpen = false
         statusText = "🌐 正在连接车队 #$num (${com.tomy.httnavicompanion.data.ServerConfig.vpsDomain})..."
+        acquireKeepAliveWakeLock(context)
+        openWebSocket(context.applicationContext, manager, isReconnect = false)
+    }
+
+    private fun openWebSocket(context: Context, manager: AudioPlayerManager, isReconnect: Boolean) {
+        reconnectRunnable?.let { handler.removeCallbacks(it) }
+        reconnectRunnable = null
+        heartbeatRunnable?.let { handler.removeCallbacks(it) }
+        heartbeatRunnable = null
+        runCatching { ws?.close(1000, "reconnect") }
+        ws = null
+        if (!shouldStayConnected) return
+
+        val targetWsUrl = com.tomy.httnavicompanion.data.ServerConfig.savedGameWsUrl(context)
+        if (isReconnect) {
+            handler.post { statusText = "🔄 车队 #$roomCode 正在自动重连..." }
+        }
         val req = Request.Builder().url(targetWsUrl).build()
-        ws = client.newWebSocket(req, object : WebSocketListener() {
+        val createdWs = client.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (webSocket !== ws) return
                 handler.post {
+                    if (!shouldStayConnected) return@post
+                    val wasReconnect = reconnectAttempt > 0
+                    reconnectAttempt = 0
+                    isSocketOpen = true
                     isConnected = true
-                    statusText = "✅ 已加入车队 #$num · 实时共享自己与队友位置"
-                    sendPayload(manager, "joinRequest", "")
+                    statusText = "✅ 已连接车队 #$roomCode · 实时共享自己与队友位置（锁屏保活已开启）"
+                    sendPayload(manager, "joinRequest", "", forceKind = "joinRequest")
                     sendPayload(manager, "convoy_pos", "")
                     focusOn(manager.userCoordinate.value)
-                    manager.playVoicePackEvent("convoy_join", bubbleText = "🚗 已加入放课后车队 #$num！")
+                    if (!wasReconnect) {
+                        manager.playVoicePackEvent("convoy_join", bubbleText = "🚗 已加入放课后车队 #$roomCode！")
+                    }
+                    // 1.2秒后再次广播入房与坐标，确保双端同时进房零漏接
+                    handler.postDelayed({
+                        if (shouldStayConnected && isSocketOpen && webSocket === ws) {
+                            sendPayload(manager, "joinRequest", "", forceKind = "joinRequest")
+                            sendPayload(manager, "convoy_pos", "")
+                        }
+                    }, 1200L)
+
+                    var tick = 0
+                    heartbeatRunnable?.let { handler.removeCallbacks(it) }
                     heartbeatRunnable = object : Runnable {
                         override fun run() {
-                            if (isConnected) {
+                            if (shouldStayConnected && isSocketOpen && webSocket === ws) {
+                                tick += 1
                                 sendPayload(manager, "convoy_pos", "")
-                                handler.postDelayed(this, 3000L)
+                                if (members.isEmpty() && tick % 4 == 0) {
+                                    sendPayload(manager, "joinRequest", "", forceKind = "joinRequest")
+                                }
+                                val now = System.currentTimeMillis()
+                                val stale = members.filterValues { now - it.lastUpdatedMs > 60_000L }.keys.toList()
+                                stale.forEach { members.remove(it) }
+                                handler.postDelayed(this, 2500L)
                             }
                         }
                     }
-                    heartbeatRunnable?.let { handler.postDelayed(it, 3000L) }
+                    heartbeatRunnable?.let { handler.postDelayed(it, 2500L) }
                 }
             }
 
             private fun handleRawMsg(text: String) {
                 try {
                     val o = JSONObject(text)
-                    val t = o.optString("type").ifBlank { o.optString("kind") }
+                    val t = o.optString("convoyEvent").ifBlank {
+                        o.optString("type").ifBlank { o.optString("kind") }
+                    }
                     val sid = o.optString("sender").ifBlank { o.optString("senderPeerName") }
                     if (sid.isNotEmpty() && sid != myId) {
-                        if (t == "convoy_pos" || t == "convoy_shout" || t == "joinRequest") {
+                        if (t == "leaveRoom") {
+                            handler.post {
+                                members.remove(sid)?.let { gone ->
+                                    appendLog("👋 ${gone.name} 离开了车队")
+                                }
+                            }
+                        } else if (t == "convoy_pos" || t == "convoy_shout" || t == "joinRequest") {
                             val rawLat = o.optDouble("lat", Double.NaN)
                             val rawLon = o.optDouble("lon", Double.NaN)
                             val coordSys = o.optString("coordSys", "wgs84")
+                            val existing = members[sid]
                             val wgsCoord = if (!rawLat.isNaN() && !rawLon.isNaN() && (abs(rawLat) > 0.01 || abs(rawLon) > 0.01)) {
                                 if (coordSys == "gcj02") CoordinateConverter.gcj02ToWGS84(LatLng(rawLat, rawLon))
                                 else LatLng(rawLat, rawLon)
+                            } else if (existing != null) {
+                                LatLng(existing.lat, existing.lon)
                             } else {
                                 manager.userCoordinate.value
                             }
                             val m = KOnConvoyMember(
                                 id = sid,
-                                name = o.optString("name", "队友"),
-                                character = o.optString("char", "YUI"),
+                                name = o.optString("name", existing?.name ?: "队友"),
+                                character = o.optString("char", existing?.character ?: "YUI"),
                                 lat = wgsCoord.latitude,
                                 lon = wgsCoord.longitude,
-                                speed = o.optInt("speed", 0),
+                                speed = o.optInt("speed", existing?.speed ?: 0),
                                 msg = o.optString("msg", ""),
                                 lastUpdatedMs = System.currentTimeMillis()
                             )
@@ -865,12 +968,45 @@ object KOnConvoyManager {
                                     KOnCreativeSpeechHelper.speak(context, "车队队友 ${m.name} 说：${m.msg}")
                                 }
                             }
+                        } else if (t == "convoy_ptt_start") {
+                            val senderName = o.optString("name", "队友")
+                            val sr = o.optInt("sr", 8000)
+                            handler.post {
+                                runCatching { HTTNaviApp.instance.musicManager.duckForVoice(true) }
+                                playRogerBeep(high = true)
+                                isPlayingPtt = true
+                                activeSpeakerName = senderName
+                                statusText = "📻 $senderName 正在实时对讲中..."
+                            }
+                            rxExecutor.execute { ensureRxTrackReady(sr) }
+                        } else if (t == "convoy_ptt_chunk") {
+                            val senderName = o.optString("name", "队友")
+                            val b64 = o.optString("pcm", "")
+                            val sr = o.optInt("sr", 8000)
+                            if (b64.isNotBlank()) {
+                                handleIncomingPttChunk(b64, sr, senderName)
+                            }
+                        } else if (t == "convoy_ptt_end") {
+                            val senderName = o.optString("name", "队友")
+                            val dur = o.optDouble("duration", 0.5)
+                            handler.post {
+                                playRogerBeep(high = false)
+                                val entry = "📻 收到 $senderName 实时对讲（${String.format(Locale.US, "%.1fs", maxOf(0.3, dur))}）"
+                                lastShoutBubble = entry
+                                statusText = entry
+                                appendLog(entry)
+                                handler.postDelayed({
+                                    isPlayingPtt = false
+                                    activeSpeakerName = ""
+                                    runCatching { HTTNaviApp.instance.musicManager.duckForVoice(false) }
+                                }, 400L)
+                            }
                         } else if (t == "convoy_ptt") {
                             val senderName = o.optString("name", "队友")
                             val b64 = o.optString("audio", "")
                             val dur = o.optDouble("duration", 1.0)
                             if (b64.isNotBlank()) {
-                                playReceivedPtt(context, b64, senderName, dur)
+                                playReceivedLegacyPtt(context, b64, senderName, dur)
                             }
                         }
                     }
@@ -880,10 +1016,35 @@ object KOnConvoyManager {
             override fun onMessage(webSocket: WebSocket, text: String) = handleRawMsg(text)
             override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) = handleRawMsg(bytes.utf8())
 
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (webSocket !== ws) return
+                handler.post { scheduleReconnectIfNeeded() }
+            }
+
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                handler.post { isConnected = false; statusText = "⚠️ 车队连接已断开，请检查服务器地址后重试" }
+                if (webSocket !== ws) return
+                handler.post { scheduleReconnectIfNeeded() }
             }
         })
+        ws = createdWs
+    }
+
+    private fun scheduleReconnectIfNeeded() {
+        if (!shouldStayConnected) return
+        isSocketOpen = false
+        heartbeatRunnable?.let { handler.removeCallbacks(it) }
+        heartbeatRunnable = null
+        reconnectRunnable?.let { handler.removeCallbacks(it) }
+        reconnectAttempt += 1
+        val delayMs = minOf(5000L, 1500L * reconnectAttempt)
+        statusText = "🟡 网络波动/锁屏唤醒中，${String.format(Locale.US, "%.1f", delayMs / 1000.0)}秒后自动重连车队 #$roomCode..."
+        val ctx = savedAppContext ?: return
+        val mgr = savedManager ?: return
+        val r = Runnable {
+            if (shouldStayConnected) openWebSocket(ctx, mgr, isReconnect = true)
+        }
+        reconnectRunnable = r
+        handler.postDelayed(r, delayMs)
     }
 
     fun sendShout(manager: AudioPlayerManager, msg: String) {
@@ -896,10 +1057,14 @@ object KOnConvoyManager {
         appendLog(entry)
     }
 
-    // 真实按住对讲（Push-to-Talk，与 iOS 端 convoy_ptt 协议 100% 互通）
+    // 真·实时流式按住对讲（AudioRecord 8kHz Int16 PCM 250ms 切片，与 iOS 端 100% 实时互通）
     fun startPtt(context: Context, manager: AudioPlayerManager) {
         if (!isConnected) {
             pttHint = "⚠️ 请先加入车队房间后再使用对讲机"
+            return
+        }
+        if (!isSocketOpen) {
+            pttHint = "🟡 车队正在重连，请稍候 1 秒后再按住说话"
             return
         }
         if (isRecordingPtt) return
@@ -908,47 +1073,81 @@ object KOnConvoyManager {
             return
         }
         try {
-            val outFile = File(context.cacheDir, "kon_convoy_ptt.m4a")
-            if (outFile.exists()) outFile.delete()
-            val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                MediaRecorder(context)
-            } else {
-                @Suppress("DEPRECATION")
-                MediaRecorder()
+            val sr = 8000
+            val minBuf = AudioRecord.getMinBufferSize(sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            val chunkBytes = 4000 // 2000 samples = 250ms @ 8kHz 16-bit mono
+            val recBufSize = maxOf(minBuf * 2, chunkBytes * 2)
+            val rec = AudioRecord(
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                sr,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                recBufSize
+            )
+            if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                rec.release()
+                pttHint = "⚠️ 麦克风初始化失败，请重试"
+                return
             }
-            rec.setAudioSource(MediaRecorder.AudioSource.MIC)
-            rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            rec.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            rec.setAudioSamplingRate(16000)
-            rec.setAudioEncodingBitRate(24000)
-            rec.setAudioChannels(1)
-            rec.setOutputFile(outFile.absolutePath)
-            rec.prepare()
-            rec.start()
-            mediaRecorder = rec
-            pttFile = outFile
+            audioRecord = rec
+            txStreamId = UUID.randomUUID().toString().take(8)
+            txSeq = 0
             pttStartMs = System.currentTimeMillis()
+            txRecordingFlag = true
             isRecordingPtt = true
-            pttHint = "🎙️ 正在对讲录音中... 松开即可发送（最长15秒）"
+            pttHint = "🔴 实时对讲发射中！队友正同步收听... 松开即停止"
             playRogerBeep(high = true)
+            sendPayload(manager, "convoy_ptt_start", "实时对讲中", extra = mapOf("streamId" to txStreamId, "sr" to sr))
+
+            rec.startRecording()
+            val sid = txStreamId
+            txThread = thread(isDaemon = true, name = "ConvoyPttTx") {
+                val pcmBuf = ShortArray(2000)
+                val outBytes = ByteArray(4000)
+                while (txRecordingFlag) {
+                    val read = try { rec.read(pcmBuf, 0, pcmBuf.size) } catch (_: Exception) { -1 }
+                    if (read > 0) {
+                        var bi = 0
+                        for (i in 0 until read) {
+                            val boosted = (pcmBuf[i] * 1.35f).toInt().coerceIn(-32768, 32767)
+                            outBytes[bi++] = (boosted and 0xFF).toByte()
+                            outBytes[bi++] = ((boosted shr 8) and 0xFF).toByte()
+                        }
+                        val b64 = Base64.encodeToString(outBytes, 0, read * 2, Base64.NO_WRAP)
+                        txSeq += 1
+                        sendPayload(
+                            manager = manager,
+                            eventType = "convoy_ptt_chunk",
+                            msg = "",
+                            extra = mapOf("streamId" to sid, "seq" to txSeq, "sr" to sr, "pcm" to b64)
+                        )
+                    } else if (read < 0) {
+                        break
+                    }
+                }
+            }
+
             pttMaxRunnable?.let { handler.removeCallbacks(it) }
             val r = Runnable { stopAndSendPtt(manager) }
             pttMaxRunnable = r
-            handler.postDelayed(r, 15000L)
+            handler.postDelayed(r, 30000L)
         } catch (e: Exception) {
+            txRecordingFlag = false
             isRecordingPtt = false
-            pttHint = "⚠️ 录音启动失败：${e.message ?: "请检查麦克风占用"}"
-            runCatching { mediaRecorder?.release() }
-            mediaRecorder = null
+            pttHint = "⚠️ 实时对讲启动失败：${e.message ?: "请检查麦克风占用"}"
+            runCatching { audioRecord?.release() }
+            audioRecord = null
         }
     }
 
     fun cancelPtt() {
         pttMaxRunnable?.let { handler.removeCallbacks(it) }
         pttMaxRunnable = null
-        runCatching { mediaRecorder?.stop() }
-        runCatching { mediaRecorder?.release() }
-        mediaRecorder = null
+        txRecordingFlag = false
+        runCatching { audioRecord?.stop() }
+        runCatching { audioRecord?.release() }
+        audioRecord = null
+        txThread = null
         isRecordingPtt = false
     }
 
@@ -957,40 +1156,98 @@ object KOnConvoyManager {
         pttMaxRunnable?.let { handler.removeCallbacks(it) }
         pttMaxRunnable = null
         val durSec = (System.currentTimeMillis() - pttStartMs) / 1000.0
-        runCatching { mediaRecorder?.stop() }
-        runCatching { mediaRecorder?.release() }
-        mediaRecorder = null
+        val sid = txStreamId
+        txRecordingFlag = false
+        runCatching { audioRecord?.stop() }
+        runCatching { audioRecord?.release() }
+        audioRecord = null
+        txThread = null
         isRecordingPtt = false
 
-        if (durSec < 0.35) {
-            pttHint = "⚠️ 说话时间太短，请按住不放说话后再松开"
-            return
-        }
-        val f = pttFile
-        if (f == null || !f.exists() || f.length() <= 0L) {
-            pttHint = "⚠️ 录音文件为空，请重试"
-            return
-        }
-        if (f.length() > 350_000L) {
-            pttHint = "⚠️ 语音过长，请控制在 12 秒以内"
-            return
-        }
-        val b64 = Base64.encodeToString(f.readBytes(), Base64.NO_WRAP)
-        val roundedDur = kotlin.math.round(durSec * 10.0) / 10.0
+        val roundedDur = maxOf(0.3, kotlin.math.round(durSec * 10.0) / 10.0)
         sendPayload(
             manager = manager,
-            type = "convoy_ptt",
-            msg = "对讲语音 ${String.format(Locale.US, "%.1fs", roundedDur)}",
-            extra = mapOf("audio" to b64, "format" to "m4a", "duration" to roundedDur)
+            eventType = "convoy_ptt_end",
+            msg = "实时对讲结束",
+            extra = mapOf("streamId" to sid, "duration" to roundedDur)
         )
         playRogerBeep(high = false)
-        val entry = "🎙️ 我发送了语音（${String.format(Locale.US, "%.1fs", roundedDur)}）"
+        val entry = "🎙️ 我实时对讲了 ${String.format(Locale.US, "%.1fs", roundedDur)}"
         lastShoutBubble = entry
-        pttHint = "✅ 已发送对讲语音（${String.format(Locale.US, "%.1fs", roundedDur)}）"
+        pttHint = "✅ 对讲结束（${String.format(Locale.US, "%.1fs", roundedDur)}），按住随时继续说话"
         appendLog(entry)
     }
 
-    private fun playReceivedPtt(context: Context, base64: String, senderName: String, duration: Double) {
+    // 实时流式接收 AudioTrack（低延迟直接播放，锁屏/后台也出声）
+    private fun ensureRxTrackReady(sampleRate: Int) {
+        val cur = rxTrack
+        if (cur != null && cur.state == AudioTrack.STATE_INITIALIZED && rxTrackSr == sampleRate) {
+            if (cur.playState != AudioTrack.PLAYSTATE_PLAYING) runCatching { cur.play() }
+            return
+        }
+        releaseRxTrack()
+        runCatching {
+            val minBuf = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(maxOf(minBuf * 2, 8192))
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+            track.play()
+            rxTrack = track
+            rxTrackSr = sampleRate
+        }
+    }
+
+    private fun releaseRxTrack() {
+        runCatching { rxTrack?.stop() }
+        runCatching { rxTrack?.release() }
+        rxTrack = null
+    }
+
+    private fun handleIncomingPttChunk(base64Pcm: String, sampleRate: Int, senderName: String) {
+        val bytes = runCatching { Base64.decode(base64Pcm, Base64.DEFAULT) }.getOrNull() ?: return
+        if (bytes.size < 2) return
+        rxExecutor.execute {
+            ensureRxTrackReady(sampleRate)
+            // 轻微 1.4x 语音清晰度增益 + 防爆音限幅
+            val samples = bytes.size / 2
+            val out = ShortArray(samples)
+            for (i in 0 until samples) {
+                val lo = bytes[i * 2].toInt() and 0xFF
+                val hi = bytes[i * 2 + 1].toInt()
+                val s = ((hi shl 8) or lo).toShort().toInt()
+                out[i] = (s * 1.4f).toInt().coerceIn(-32768, 32767).toShort()
+            }
+            runCatching { rxTrack?.write(out, 0, out.size) }
+        }
+        handler.post {
+            isPlayingPtt = true
+            activeSpeakerName = senderName
+            rxTimeoutRunnable?.let { handler.removeCallbacks(it) }
+            val tr = Runnable {
+                isPlayingPtt = false
+                activeSpeakerName = ""
+                runCatching { HTTNaviApp.instance.musicManager.duckForVoice(false) }
+            }
+            rxTimeoutRunnable = tr
+            handler.postDelayed(tr, 2500L)
+        }
+    }
+
+    private fun playReceivedLegacyPtt(context: Context, base64: String, senderName: String, duration: Double) {
         val bytes = runCatching { Base64.decode(base64, Base64.DEFAULT) }.getOrNull() ?: return
         if (bytes.isEmpty()) return
         handler.post {
@@ -998,7 +1255,7 @@ object KOnConvoyManager {
                 playRogerBeep(high = true)
                 val tmp = File(context.cacheDir, "kon_ptt_rx_${System.currentTimeMillis()}.m4a")
                 tmp.writeBytes(bytes)
-                runCatching { pttPlayer?.stop(); pttPlayer?.release() }
+                runCatching { legacyPttPlayer?.stop(); legacyPttPlayer?.release() }
                 val mp = MediaPlayer().apply {
                     setAudioAttributes(
                         AudioAttributes.Builder()
@@ -1009,12 +1266,14 @@ object KOnConvoyManager {
                     setDataSource(tmp.absolutePath)
                     setOnCompletionListener {
                         isPlayingPtt = false
+                        activeSpeakerName = ""
                         runCatching { HTTNaviApp.instance.musicManager.duckForVoice(false) }
                         runCatching { it.release() }
                         runCatching { tmp.delete() }
                     }
                     setOnErrorListener { player, _, _ ->
                         isPlayingPtt = false
+                        activeSpeakerName = ""
                         runCatching { HTTNaviApp.instance.musicManager.duckForVoice(false) }
                         runCatching { player.release() }
                         true
@@ -1023,8 +1282,9 @@ object KOnConvoyManager {
                     runCatching { HTTNaviApp.instance.musicManager.duckForVoice(true) }
                     start()
                 }
-                pttPlayer = mp
+                legacyPttPlayer = mp
                 isPlayingPtt = true
+                activeSpeakerName = senderName
                 val entry = "📻 收到 $senderName 的对讲语音（${String.format(Locale.US, "%.1fs", maxOf(0.5, duration))}）"
                 lastShoutBubble = entry
                 statusText = entry
@@ -1035,10 +1295,18 @@ object KOnConvoyManager {
         }
     }
 
-    private fun sendPayload(manager: AudioPlayerManager, type: String, msg: String, extra: Map<String, Any> = emptyMap()) {
+    private fun sendPayload(
+        manager: AudioPlayerManager,
+        eventType: String,
+        msg: String,
+        extra: Map<String, Any> = emptyMap(),
+        forceKind: String? = null
+    ) {
+        val wireKind = forceKind ?: if (eventType == "joinRequest") "joinRequest" else "stateSync"
         val o = JSONObject().apply {
-            put("kind", type)
-            put("type", type)
+            put("kind", wireKind)
+            put("type", eventType)
+            put("convoyEvent", eventType)
             put("room", "convoy_$roomCode")
             put("roomCode", "convoy_$roomCode")
             put("senderPeerName", myId)
@@ -1051,20 +1319,36 @@ object KOnConvoyManager {
             put("coordSys", "wgs84")
             put("speed", manager.currentSpeedKmh.value.toInt())
             put("msg", msg)
+            if (com.tomy.httnavicompanion.audio.QQCoinBinder.token.isNotEmpty()) {
+                put("qqToken", com.tomy.httnavicompanion.audio.QQCoinBinder.token)
+            }
             extra.forEach { (k, v) -> put(k, v) }
         }
         ws?.send(o.toString())
     }
 
-    fun leaveRoom() {
+    fun leaveRoom(clearStatus: Boolean = true) {
+        shouldStayConnected = false
+        reconnectRunnable?.let { handler.removeCallbacks(it) }
+        reconnectRunnable = null
         cancelPtt()
+        rxTimeoutRunnable?.let { handler.removeCallbacks(it) }
+        rxTimeoutRunnable = null
+        rxExecutor.execute { releaseRxTrack() }
+        releaseKeepAliveWakeLock()
+        if (isSocketOpen) {
+            savedManager?.let { sendPayload(it, "leaveRoom", "", forceKind = "leaveRoom") }
+        }
         heartbeatRunnable?.let { handler.removeCallbacks(it) }
         heartbeatRunnable = null
         ws?.close(1000, "leave")
         ws = null
         isConnected = false
+        isSocketOpen = false
+        isPlayingPtt = false
+        activeSpeakerName = ""
         members.clear()
-        statusText = "已退出车队频道"
+        if (clearStatus) statusText = "已退出车队频道"
     }
 }
 
@@ -1330,9 +1614,9 @@ private fun KOnConvoyPanelBody(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        if (KOnConvoyManager.isRecordingPtt) "🔴 正在对讲录音中... 松开发送" else "🎙️ 按住对讲说话 · 松开即发送给全员",
+                        if (KOnConvoyManager.isRecordingPtt) "🔴 实时发射中 · 队友正同步听您说话（松开即停）" else "🎙️ 按住实时对讲 · 对方立刻听到（松开停止）",
                         color = Color.White,
-                        fontSize = 15.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Black
                     )
                 }
