@@ -1882,14 +1882,20 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         return mid
     }
 
-    private func signedKugouURL(_ base: String, params: [String: String]) -> URL? {
+    private static let rfc3986QueryValueAllowed: CharacterSet = {
+        var cs = CharacterSet.alphanumerics
+        cs.insert(charactersIn: "-._~")
+        return cs
+    }()
+
+    func signedKugouURL(_ base: String, params: [String: String]) -> URL? {
         let sortedKeys = params.keys.sorted()
         var raw = "NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt"
         var qParts: [String] = []
         for k in sortedKeys {
             let v = params[k] ?? ""
             raw += "\(k)=\(v)"
-            let enc = v.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? v
+            let enc = v.addingPercentEncoding(withAllowedCharacters: Self.rfc3986QueryValueAllowed) ?? v
             qParts.append("\(k)=\(enc)")
         }
         raw += "NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt"
@@ -1898,7 +1904,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         return URL(string: "\(base)?\(qParts.joined(separator: "&"))")
     }
 
-    private func signedKugouAndroidURL(_ base: String, params: [String: String], bodyStr: String = "", isLite: Bool = false) -> URL? {
+    func signedKugouAndroidURL(_ base: String, params: [String: String], bodyStr: String = "", isLite: Bool = false) -> URL? {
         let salt = isLite ? "LnT6xpN3khm36zse0QzvmgTZ3waWdRSA" : "OIlwieks28dk2k092lksi2UIkp"
         let sortedKeys = params.keys.sorted()
         var raw = salt
@@ -1906,7 +1912,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         for k in sortedKeys {
             let v = params[k] ?? ""
             raw += "\(k)=\(v)"
-            let enc = v.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? v
+            let enc = v.addingPercentEncoding(withAllowedCharacters: Self.rfc3986QueryValueAllowed) ?? v
             qParts.append("\(k)=\(enc)")
         }
         raw += bodyStr
@@ -1915,6 +1921,8 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         qParts.append("signature=\(sig)")
         return URL(string: "\(base)?\(qParts.joined(separator: "&"))")
     }
+
+    func kugouPublicMid() -> String { kugouDeviceMid() }
 
     func saveKugouLogin(cookie: String) {
         self.kugouCookie = cookie
@@ -2255,59 +2263,94 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }.resume()
         }
 
-        // 优先尝试酷狗概念版 (appid=3116, salt=LnT6xpN3khm36zse0QzvmgTZ3waWdRSA) -> 标准版 (1005) -> 试听兜底
-        if !tok.isEmpty && !uid.isEmpty {
-            let v5Profiles: [(appid: String, cver: String, pid: String, freePart: String, isLite: Bool)] = [
-                ("3116", "11440", "411", "0", true),
-                ("3116", "10518", "2", "0", true),
-                ("1005", "12569", "2", "0", false),
-                ("3116", "11440", "411", "1", true)
+        // 实测通过的酷狗概念版 (appid=3116, x-router=trackercdn.kugou.com, dfid="-") + 标准版 (1005) 级联拉取
+        let safeDfid = "-"
+        let hasVipAuth = (!tok.isEmpty && !uid.isEmpty)
+        var v5Profiles: [(appid: String, cver: String, pid: String, freePart: String, isLite: Bool, useAuth: Bool)] = []
+        if hasVipAuth {
+            v5Profiles.append(("3116", "11430", "411", "0", true, true))
+            v5Profiles.append(("3116", "11440", "411", "0", true, true))
+            v5Profiles.append(("1005", "12569", "2", "0", false, true))
+            v5Profiles.append(("3116", "11430", "411", "1", true, true))
+        }
+        v5Profiles.append(("3116", "11430", "411", "1", true, false))
+
+        func tryV5Profile(_ idx: Int) {
+            guard idx < v5Profiles.count else { tryTrackerCdnV2(0); return }
+            let prof = v5Profiles[idx]
+            let tsSec = "\(Int(Date().timeIntervalSince1970))"
+            let uidVal = prof.useAuth ? uid : "0"
+            let keySalt = prof.isLite ? "185672dd44712f60bb1736df5a377e82" : "57ae12eb6890223e355ccfcb74edf70d"
+            let v5Key = kgMd5Hex("\(lowerHash)\(keySalt)\(prof.appid)\(mid)\(uidVal)")
+            let pageId = prof.isLite ? "967177915" : "151369488"
+            let ppageId = prof.isLite ? "356753938,823673182,967485191" : "463467626,350369493,788954147"
+            var params: [String: String] = [
+                "IsFreePart": prof.freePart,
+                "album_audio_id": "0",
+                "album_id": albumId.isEmpty ? "0" : albumId,
+                "appid": prof.appid,
+                "area_code": "1",
+                "behavior": "play",
+                "cdnBackup": "1",
+                "clienttime": tsSec,
+                "clientver": prof.cver,
+                "cmd": "26",
+                "dfid": safeDfid,
+                "hash": lowerHash,
+                "key": v5Key,
+                "mid": mid,
+                "module": "",
+                "page_id": pageId,
+                "pid": prof.pid,
+                "pidversion": "3001",
+                "ppage_id": ppageId,
+                "quality": "128",
+                "ssa_flag": "is_fromtrack",
+                "uuid": "-",
+                "version": prof.cver
             ]
-            func tryV5Profile(_ idx: Int) {
-                guard idx < v5Profiles.count else { tryTrackerCdnV2(0); return }
-                let prof = v5Profiles[idx]
-                let tsSec = "\(Int(Date().timeIntervalSince1970))"
-                let v5Key = kgMd5Hex("\(lowerHash)185672dd44712f60bb1736df5a377e82\(prof.appid)\(mid)\(uid)")
-                let params: [String: String] = [
-                    "album_id": albumId.isEmpty ? "0" : albumId,
-                    "appid": prof.appid,
-                    "area_code": "1",
-                    "behavior": "play",
-                    "clienttime": tsSec,
-                    "clientver": prof.cver,
-                    "dfid": dfid,
-                    "free_part": prof.freePart,
-                    "hash": hash,
-                    "key": v5Key,
-                    "mid": mid,
-                    "pid": prof.pid,
-                    "quality": "128",
-                    "token": tok,
-                    "userid": uid,
-                    "uuid": "-",
-                    "vipType": "6"
-                ]
-                guard let v5Url = signedKugouAndroidURL("https://gateway.kugou.com/v5/url", params: params, isLite: prof.isLite) else {
-                    tryV5Profile(idx + 1); return
-                }
-                var req = URLRequest(url: v5Url, timeoutInterval: 9)
-                req.setValue("Android15-1070-11083-46-0-DiscoveryCache-wifi", forHTTPHeaderField: "User-Agent")
-                req.setValue("tracker.kugou.com", forHTTPHeaderField: "x-router")
-                req.setValue("token=\(tok); userid=\(uid); KUGOU_API_MID=\(mid); dfid=\(dfid)", forHTTPHeaderField: "Cookie")
-                URLSession.shared.dataTask(with: req) { d, _, _ in
-                    if let d = d,
-                       let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
-                        let urls = (obj["url"] as? [String]) ?? ((obj["url"] as? String).map { [$0] } ?? [])
-                        if let first = urls.first(where: { !$0.isEmpty }), let u = URL(string: first) {
-                            finishWithURL(u)
-                            return
-                        }
-                    }
-                    tryV5Profile(idx + 1)
-                }.resume()
+            if prof.useAuth {
+                params["token"] = tok
+                params["userid"] = uid
             }
-            tryV5Profile(0)
-            return
+            guard let v5Url = signedKugouAndroidURL("https://gateway.kugou.com/v5/url", params: params, isLite: prof.isLite) else {
+                tryV5Profile(idx + 1); return
+            }
+            var req = URLRequest(url: v5Url, timeoutInterval: 9)
+            req.setValue("Android15-1070-11083-46-0-DiscoveryDRADProtocol-wifi", forHTTPHeaderField: "User-Agent")
+            req.setValue("trackercdn.kugou.com", forHTTPHeaderField: "x-router")
+            req.setValue("1", forHTTPHeaderField: "kg-rc")
+            req.setValue("5d816a0", forHTTPHeaderField: "kg-thash")
+            req.setValue("1", forHTTPHeaderField: "kg-rec")
+            req.setValue("B9EDA08A64250DEFFBCADDEE00F8F25F", forHTTPHeaderField: "kg-rf")
+            req.setValue(safeDfid, forHTTPHeaderField: "dfid")
+            req.setValue(mid, forHTTPHeaderField: "mid")
+            req.setValue(tsSec, forHTTPHeaderField: "clienttime")
+            if prof.useAuth {
+                req.setValue("token=\(tok); userid=\(uid); KUGOU_API_MID=\(mid); dfid=\(safeDfid)", forHTTPHeaderField: "Cookie")
+            }
+            URLSession.shared.dataTask(with: req) { d, _, _ in
+                if let d = d,
+                   let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+                    let urls = (obj["url"] as? [String]) ?? ((obj["url"] as? String).map { [$0] } ?? [])
+                    let backups = (obj["backupUrl"] as? [String]) ?? []
+                    if let first = (urls + backups).first(where: { !$0.isEmpty }), let u = URL(string: first) {
+                        if prof.freePart == "1" {
+                            DispatchQueue.main.async {
+                                self.libraryStatusMessage = hasVipAuth
+                                    ? "🎵 当前为试听段，请点击酷狗登录使用「概念版扫码」激活完整 VIP"
+                                    : "🎵 正在试听酷狗曲目（登录酷狗概念版 VIP 可听完整版）"
+                            }
+                        }
+                        finishWithURL(u)
+                        return
+                    }
+                }
+                tryV5Profile(idx + 1)
+            }.resume()
+        }
+        tryV5Profile(0)
+        return
         }
         tryWebPlayGetData()
     }
@@ -3558,10 +3601,27 @@ struct KOnKugouAuthSyncSheet: View {
         stopQrPoll()
         qrImage = nil
         qrStatus = "正在向酷狗服务器申请概念版扫码二维码..."
-        let txtEnc = "https://h5.kugou.com/apps/loginQRCode/html/index.html?appid=1001&".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        let urlStr = "https://login-user.kugou.com/v2/qrcode?appid=1001&type=1&plat=4&srcappid=2919&qrcode_txt=\(txtEnc)"
-        guard let url = URL(string: urlStr) else { return }
-        URLSession.shared.dataTask(with: url) { data, _, _ in
+        let tsMs = "\(Int(Date().timeIntervalSince1970 * 1000))"
+        let mid = musicManager.kugouPublicMid()
+        let params: [String: String] = [
+            "appid": "1001",
+            "clienttime": tsMs,
+            "clientver": "1000",
+            "dfid": "-",
+            "mid": mid,
+            "plat": "4",
+            "qrcode_txt": "https://h5.kugou.com/apps/loginQRCode/html/index.html?appid=3116&",
+            "srcappid": "2919",
+            "type": "1",
+            "uuid": mid
+        ]
+        guard let url = musicManager.signedKugouURL("https://login-user.kugou.com/v2/qrcode", params: params) else {
+            qrStatus = "⚠️ 二维码请求构建失败，请重试"
+            return
+        }
+        var req = URLRequest(url: url, timeoutInterval: 10)
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+        URLSession.shared.dataTask(with: req) { data, _, _ in
             guard let data = data,
                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let d = root["data"] as? [String: Any],
@@ -3572,10 +3632,12 @@ struct KOnKugouAuthSyncSheet: View {
             var img: UIImage? = nil
             if let imgStr = d["qrcode_img"] as? String, !imgStr.isEmpty {
                 let b64 = imgStr.components(separatedBy: ",").last ?? imgStr
-                if let imgData = Data(base64Encoded: b64) { img = UIImage(data: imgData) }
+                if let imgData = Data(base64Encoded: b64, options: .ignoreUnknownCharacters) {
+                    img = UIImage(data: imgData)
+                }
             }
             if img == nil, let filter = CIFilter(name: "CIQRCodeGenerator") {
-                let qrContent = "https://h5.kugou.com/apps/loginQRCode/html/index.html?appid=1001&qrcode=\(key)"
+                let qrContent = "https://h5.kugou.com/apps/loginQRCode/html/index.html?appid=3116&qrcode=\(key)"
                 filter.setValue(Data(qrContent.utf8), forKey: "inputMessage")
                 if let ci = filter.outputImage {
                     let scaled = ci.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
@@ -3594,9 +3656,23 @@ struct KOnKugouAuthSyncSheet: View {
     private func startQrPolling(key: String) {
         stopQrPoll()
         qrPollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
-            let pollStr = "https://login-user.kugou.com/v2/get_userinfo_qrcode?plat=4&appid=1001&srcappid=2919&qrcode=\(key)"
-            guard let url = URL(string: pollStr) else { return }
-            URLSession.shared.dataTask(with: url) { data, _, _ in
+            let tsMs = "\(Int(Date().timeIntervalSince1970 * 1000))"
+            let mid = self.musicManager.kugouPublicMid()
+            let params: [String: String] = [
+                "appid": "3116",
+                "clienttime": tsMs,
+                "clientver": "1000",
+                "dfid": "-",
+                "mid": mid,
+                "plat": "4",
+                "qrcode": key,
+                "srcappid": "2919",
+                "uuid": mid
+            ]
+            guard let url = self.musicManager.signedKugouURL("https://login-user.kugou.com/v2/get_userinfo_qrcode", params: params) else { return }
+            var req = URLRequest(url: url, timeoutInterval: 8)
+            req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+            URLSession.shared.dataTask(with: req) { data, _, _ in
                 guard let data = data,
                       let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                       let d = root["data"] as? [String: Any] else { return }
@@ -3609,6 +3685,7 @@ struct KOnKugouAuthSyncSheet: View {
                         let uid: String = {
                             if let s = d["userid"] as? String { return s }
                             if let n = d["userid"] as? Int { return "\(n)" }
+                            if let n = d["userid"] as? Int64 { return "\(n)" }
                             return ""
                         }()
                         if !tok.isEmpty && !uid.isEmpty {

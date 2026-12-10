@@ -1611,12 +1611,12 @@ class KOnMusicManager(private val context: Context) {
                     "appid" to "1001",
                     "type" to "1",
                     "plat" to "4",
-                    "qrcode_txt" to "https://h5.kugou.com/apps/loginQRCode/html/index.html?appid=1001&",
+                    "qrcode_txt" to "https://h5.kugou.com/apps/loginQRCode/html/index.html?appid=3116&",
                     "srcappid" to "2919",
                     "clientver" to "1000",
                     "mid" to kugouDeviceMid(),
                     "uuid" to kugouDeviceMid(),
-                    "dfid" to kugouDeviceDfid(),
+                    "dfid" to "-",
                     "clienttime" to ts
                 )
                 val url = signedKugouUrl("https://login-user.kugou.com/v2/qrcode", params)
@@ -1645,13 +1645,13 @@ class KOnMusicManager(private val context: Context) {
                 val ts = System.currentTimeMillis().toString()
                 val params = mapOf(
                     "plat" to "4",
-                    "appid" to "1001",
+                    "appid" to "3116",
                     "srcappid" to "2919",
                     "qrcode" to qrKey,
                     "clientver" to "1000",
                     "mid" to kugouDeviceMid(),
                     "uuid" to kugouDeviceMid(),
-                    "dfid" to kugouDeviceDfid(),
+                    "dfid" to "-",
                     "clienttime" to ts
                 )
                 val url = signedKugouUrl("https://login-user.kugou.com/v2/get_userinfo_qrcode", params)
@@ -1908,68 +1908,98 @@ class KOnMusicManager(private val context: Context) {
         kotlin.concurrent.thread(isDaemon = true) {
             var playUrl: String? = null
 
-            // Stage 1: 酷狗概念版 (appid=3116, clientver=11440/10518) + 标准版 (appid=1005) 级联拉取 VIP 完整音源
+            // Stage 1: 实测通过的酷狗概念版 (appid=3116, x-router=trackercdn.kugou.com, dfid="-") + 标准版 (1005) 级联拉取
             var isFreePartFallback = false
-            if (tok.isNotBlank() && uid.isNotBlank()) {
-                class KgProfile(val appid: String, val ver: String, val pid: String, val isLite: Boolean, val freePart: String)
-                val profiles = listOf(
-                    KgProfile("3116", "11440", "411", true, "0"),
-                    KgProfile("3116", "10518", "2", true, "0"),
-                    KgProfile("1005", "12569", "2", false, "0"),
-                    KgProfile("3116", "11440", "411", true, "1")
-                )
-                for (prof in profiles) {
-                    if (!playUrl.isNullOrBlank()) break
-                    try {
-                        val tsSec = "${System.currentTimeMillis() / 1000L}"
-                        val v5Key = kgMd5Hex("${lowerHash}185672dd44712f60bb1736df5a377e82${prof.appid}${mid}${uid}")
-                        val v5Url = signedKugouAndroidUrl(
-                            "https://gateway.kugou.com/v5/url",
-                            mapOf(
-                                "album_id" to (if (albumId.isBlank()) "0" else albumId),
-                                "appid" to prof.appid,
-                                "area_code" to "1",
-                                "behavior" to "play",
-                                "clienttime" to tsSec,
-                                "clientver" to prof.ver,
-                                "dfid" to dfid,
-                                "free_part" to prof.freePart,
-                                "hash" to hash,
-                                "key" to v5Key,
-                                "mid" to mid,
-                                "pid" to prof.pid,
-                                "quality" to "128",
-                                "token" to tok,
-                                "userid" to uid,
-                                "uuid" to "-",
-                                "vipType" to "6"
-                            ),
-                            isLite = prof.isLite
-                        )
-                        val conn = (java.net.URL(v5Url).openConnection() as java.net.HttpURLConnection).apply {
-                            connectTimeout = 9000; readTimeout = 9000
-                            setRequestProperty("User-Agent", if (prof.isLite) "Android15-1070-11440-130-0-DiscoveryCache-wifi" else "Android15-1070-11083-46-0-DiscoveryCache-wifi")
-                            setRequestProperty("x-router", "tracker.kugou.com")
-                            setRequestProperty("kg-rc", "1")
-                            setRequestProperty("kg-thash", "5d816a0")
-                            setRequestProperty("Cookie", "token=$tok; userid=$uid; KUGOU_API_MID=$mid; dfid=$dfid")
+            val safeDfid = "-"
+            val hasVipAuth = tok.isNotBlank() && uid.isNotBlank()
+            class KgProfile(val appid: String, val ver: String, val pid: String, val isLite: Boolean, val freePart: String, val useAuth: Boolean)
+            val profiles = mutableListOf<KgProfile>()
+            if (hasVipAuth) {
+                profiles.add(KgProfile("3116", "11430", "411", true, "0", true))
+                profiles.add(KgProfile("3116", "11440", "411", true, "0", true))
+                profiles.add(KgProfile("1005", "12569", "2", false, "0", true))
+                profiles.add(KgProfile("3116", "11430", "411", true, "1", true))
+            }
+            profiles.add(KgProfile("3116", "11430", "411", true, "1", false))
+
+            for (prof in profiles) {
+                if (!playUrl.isNullOrBlank()) break
+                try {
+                    val tsSec = "${System.currentTimeMillis() / 1000L}"
+                    val uidVal = if (prof.useAuth) uid else "0"
+                    val keySalt = if (prof.isLite) "185672dd44712f60bb1736df5a377e82" else "57ae12eb6890223e355ccfcb74edf70d"
+                    val v5Key = kgMd5Hex("${lowerHash}${keySalt}${prof.appid}${mid}${uidVal}")
+                    val pageId = if (prof.isLite) "967177915" else "151369488"
+                    val ppageId = if (prof.isLite) "356753938,823673182,967485191" else "463467626,350369493,788954147"
+                    val pMap = mutableMapOf(
+                        "IsFreePart" to prof.freePart,
+                        "album_audio_id" to "0",
+                        "album_id" to (if (albumId.isBlank()) "0" else albumId),
+                        "appid" to prof.appid,
+                        "area_code" to "1",
+                        "behavior" to "play",
+                        "cdnBackup" to "1",
+                        "clienttime" to tsSec,
+                        "clientver" to prof.ver,
+                        "cmd" to "26",
+                        "dfid" to safeDfid,
+                        "hash" to lowerHash,
+                        "key" to v5Key,
+                        "mid" to mid,
+                        "module" to "",
+                        "page_id" to pageId,
+                        "pid" to prof.pid,
+                        "pidversion" to "3001",
+                        "ppage_id" to ppageId,
+                        "quality" to "128",
+                        "ssa_flag" to "is_fromtrack",
+                        "uuid" to "-",
+                        "version" to prof.ver
+                    )
+                    if (prof.useAuth) {
+                        pMap["token"] = tok
+                        pMap["userid"] = uid
+                    }
+                    val v5Url = signedKugouAndroidUrl("https://gateway.kugou.com/v5/url", pMap, isLite = prof.isLite)
+                    val conn = (java.net.URL(v5Url).openConnection() as java.net.HttpURLConnection).apply {
+                        connectTimeout = 9000; readTimeout = 9000
+                        setRequestProperty("User-Agent", "Android15-1070-11083-46-0-DiscoveryDRADProtocol-wifi")
+                        setRequestProperty("x-router", "trackercdn.kugou.com")
+                        setRequestProperty("kg-rc", "1")
+                        setRequestProperty("kg-thash", "5d816a0")
+                        setRequestProperty("kg-rec", "1")
+                        setRequestProperty("kg-rf", "B9EDA08A64250DEFFBCADDEE00F8F25F")
+                        setRequestProperty("dfid", safeDfid)
+                        setRequestProperty("mid", mid)
+                        setRequestProperty("clienttime", tsSec)
+                        if (prof.useAuth) {
+                            setRequestProperty("Cookie", "token=$tok; userid=$uid; KUGOU_API_MID=$mid; dfid=$safeDfid")
                         }
-                        val obj = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
-                        val arr = obj.optJSONArray("url")
-                        if (arr != null) {
-                            for (i in 0 until arr.length()) {
-                                val u = arr.optString(i, "")
+                    }
+                    val obj = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
+                    val arr = obj.optJSONArray("url")
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val u = arr.optString(i, "")
+                            if (u.isNotBlank()) { playUrl = u; break }
+                        }
+                    } else {
+                        val single = obj.optString("url", "")
+                        if (single.isNotBlank()) playUrl = single
+                    }
+                    if (playUrl.isNullOrBlank()) {
+                        val bak = obj.optJSONArray("backupUrl")
+                        if (bak != null) {
+                            for (i in 0 until bak.length()) {
+                                val u = bak.optString(i, "")
                                 if (u.isNotBlank()) { playUrl = u; break }
                             }
-                        } else {
-                            val single = obj.optString("url", "")
-                            if (single.isNotBlank()) playUrl = single
                         }
-                        if (!playUrl.isNullOrBlank() && prof.freePart == "1") {
-                            isFreePartFallback = true
-                        }
-                    } catch (_: Exception) {}
-                }
+                    }
+                    if (!playUrl.isNullOrBlank() && prof.freePart == "1") {
+                        isFreePartFallback = true
+                    }
+                } catch (_: Exception) {}
             }
 
             // Stage 2: trackercdn v2 VIP (依次尝试概念版 3116 / 标准版 1005 / 网页版 1014)

@@ -437,9 +437,15 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                                                 kgQrStatus = "请用「酷狗概念版」或「酷狗音乐」App 扫描二维码（可截屏到相册扫码）"
                                                 thread(isDaemon = true) {
                                                     val bmp = runCatching {
-                                                        val conn = java.net.URL(imgUrl).openConnection() as java.net.HttpURLConnection
-                                                        conn.connectTimeout = 8000; conn.readTimeout = 8000
-                                                        BitmapFactory.decodeStream(conn.inputStream)
+                                                        if (imgUrl.startsWith("data:", ignoreCase = true)) {
+                                                            val b64 = imgUrl.substringAfter(",", imgUrl)
+                                                            val raw = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                                                            BitmapFactory.decodeByteArray(raw, 0, raw.size)
+                                                        } else {
+                                                            val conn = java.net.URL(imgUrl).openConnection() as java.net.HttpURLConnection
+                                                            conn.connectTimeout = 8000; conn.readTimeout = 8000
+                                                            BitmapFactory.decodeStream(conn.inputStream)
+                                                        }
                                                     }.getOrNull()
                                                     android.os.Handler(android.os.Looper.getMainLooper()).post {
                                                         kgQrBmp = bmp
