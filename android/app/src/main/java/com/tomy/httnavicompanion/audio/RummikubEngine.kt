@@ -2225,7 +2225,8 @@ class RummikubEngine(
         _seats.value = list
         _isEditingTable.value = false
         if (wasFirstIceBreak) {
-            audioManager.playVoicePackEvent("rmk_ice_break", list[seatIdx].character, "🧊 [${list[seatIdx].name}] 首次破冰成功！", fallbackToMascot = false)
+            val spk = CharacterFilter.fiveIndividuals.firstOrNull { it.charId == list[seatIdx].characterId } ?: _myCharacter.value
+            audioManager.playVoicePackEvent("rmk_ice_break", spk, "🧊 [${list[seatIdx].name}] 首次破冰成功！", fallbackToMascot = false)
         }
 
         if (remHand.isEmpty()) {

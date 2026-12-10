@@ -436,8 +436,8 @@ object ServerConfig {
         val withScheme = if (s.contains("://")) s else "wss://$s"
         return runCatching {
             val uri = java.net.URI(withScheme)
-            val host = uri.host ?: return null
-            if (uri.port > 0) "$host:${uri.port}" else host
+            val host = uri.host
+            if (host.isNullOrBlank()) null else if (uri.port > 0) "$host:${uri.port}" else host
         }.getOrNull()
     }
 
