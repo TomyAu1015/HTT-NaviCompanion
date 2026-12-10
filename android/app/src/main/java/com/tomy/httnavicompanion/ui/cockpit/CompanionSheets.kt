@@ -11,7 +11,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.delay
 import android.net.Uri
 import android.widget.Toast

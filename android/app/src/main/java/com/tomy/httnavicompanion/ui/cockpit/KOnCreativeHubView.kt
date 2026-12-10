@@ -1316,13 +1316,13 @@ private fun KOnConvoyPanelBody(
                                 onPress = {
                                     if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                                         micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                        return@detectTapGestures
-                                    }
-                                    KOnConvoyManager.startPtt(context, manager)
-                                    try {
-                                        tryAwaitRelease()
-                                    } finally {
-                                        KOnConvoyManager.stopAndSendPtt(manager)
+                                    } else {
+                                        KOnConvoyManager.startPtt(context, manager)
+                                        try {
+                                            tryAwaitRelease()
+                                        } finally {
+                                            KOnConvoyManager.stopAndSendPtt(manager)
+                                        }
                                     }
                                 }
                             )

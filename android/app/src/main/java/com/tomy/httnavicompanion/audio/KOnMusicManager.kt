@@ -1911,7 +1911,7 @@ class KOnMusicManager(private val context: Context) {
             // Stage 1: 酷狗概念版 (appid=3116, clientver=11440/10518) + 标准版 (appid=1005) 级联拉取 VIP 完整音源
             var isFreePartFallback = false
             if (tok.isNotBlank() && uid.isNotBlank()) {
-                data class KgProfile(val appid: String, val ver: String, val pid: String, val isLite: Boolean, val freePart: String)
+                class KgProfile(val appid: String, val ver: String, val pid: String, val isLite: Boolean, val freePart: String)
                 val profiles = listOf(
                     KgProfile("3116", "11440", "411", true, "0"),
                     KgProfile("3116", "10518", "2", true, "0"),
