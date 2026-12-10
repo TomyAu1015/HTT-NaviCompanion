@@ -625,6 +625,31 @@ class AudioPlayerManager(
     private val _currentSpeedKmh = MutableStateFlow(0)
     val currentSpeedKmh: StateFlow<Int> = _currentSpeedKmh
 
+    private val _isPureDrivingMode = MutableStateFlow(false)
+    val isPureDrivingMode: StateFlow<Boolean> = _isPureDrivingMode
+
+    private val _autoPureDrivingEnabled = MutableStateFlow(
+        context.getSharedPreferences("htt_prefs", Context.MODE_PRIVATE).getBoolean("auto_pure_driving", true)
+    )
+    val autoPureDrivingEnabled: StateFlow<Boolean> = _autoPureDrivingEnabled
+    private var userDismissedPureDrivingThisMove: Boolean = false
+
+    fun setPureDrivingMode(enabled: Boolean, manual: Boolean = true) {
+        _isPureDrivingMode.value = enabled
+        if (manual && !enabled && _currentSpeedKmh.value >= 15) {
+            userDismissedPureDrivingThisMove = true
+        } else if (enabled) {
+            userDismissedPureDrivingThisMove = false
+        }
+    }
+
+    fun toggleAutoPureDriving() {
+        val next = !_autoPureDrivingEnabled.value
+        _autoPureDrivingEnabled.value = next
+        context.getSharedPreferences("htt_prefs", Context.MODE_PRIVATE).edit()
+            .putBoolean("auto_pure_driving", next).apply()
+    }
+
     private val _maxSpeedKmh = MutableStateFlow(0)
     val maxSpeedKmh: StateFlow<Int> = _maxSpeedKmh
 
@@ -1149,6 +1174,11 @@ class AudioPlayerManager(
             }
             val kmh = kotlin.math.round(smoothedSpeedKmh).toInt().coerceAtLeast(0)
             _currentSpeedKmh.value = kmh
+            if (kmh < 3) {
+                userDismissedPureDrivingThisMove = false
+            } else if (_autoPureDrivingEnabled.value && kmh >= 15 && !_isPureDrivingMode.value && !userDismissedPureDrivingThisMove && (_hasActiveNavigation.value || _isCruiseModeActive.value)) {
+                _isPureDrivingMode.value = true
+            }
             if (kmh > _maxSpeedKmh.value) _maxSpeedKmh.value = kmh
             // 对齐 iOS KOnHeadingStabilizer & KOnTunnelDeadReckoning（低速冻结航向防磁吸乱转 + 记录隧道推算基点）
             val stabilizedHeading = com.tomy.httnavicompanion.data.KOnHeadingStabilizer.stabilize(

@@ -1341,8 +1341,14 @@ struct ContentView: View {
                     .clipped()
                     .ignoresSafeArea(.all)
                 
+                // CONDITIONAL 0: Pure Driving HUD Mode (Anti-Clutter >15 km/h Auto-Focus)
+                if manager.isPureDrivingMode {
+                    pureDrivingHUDOverlay(geo: geo)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .scaleEffect(x: manager.isHUDMirrored ? -1 : 1, y: 1)
+                }
                 // CONDITIONAL 1: Prominent Enlarged Full-Screen Navigation View
-                if manager.isMapEnlarged {
+                else if manager.isMapEnlarged {
                     enlargedNavigationHUDView(geo: geo, isLandscape: isLandscape)
                         .frame(width: geo.size.width, height: geo.size.height)
                         .scaleEffect(x: manager.isHUDMirrored ? -1 : 1, y: 1)
@@ -1597,6 +1603,123 @@ struct ContentView: View {
         }
     }
     
+    // MARK: - PURE DRIVING HUD MODE (Anti-Clutter >15 km/h Auto-Focus Cockpit)
+    @ViewBuilder
+    private func pureDrivingHUDOverlay(geo: GeometryProxy) -> some View {
+        let convoy = KOnConvoyManager.shared
+        ZStack {
+            Color(red: 0.04, green: 0.05, blue: 0.08).ignoresSafeArea()
+            VStack(spacing: 16) {
+                HStack(spacing: 10) {
+                    HStack(spacing: 6) {
+                        Text("限速")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(.white.opacity(0.8))
+                        Text("\(Int(manager.speedLimitKmh))")
+                            .font(.system(size: 20, weight: .black, design: .rounded))
+                            .foregroundColor(manager.isOverspeeding ? .red : .white)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(manager.isOverspeeding ? Color.red : httGold, lineWidth: 2))
+
+                    Button(action: { manager.autoPureDrivingEnabled.toggle() }) {
+                        Text(manager.autoPureDrivingEnabled ? "⚡ >15km/h 自动开" : "⚡ 自动已关")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(manager.autoPureDrivingEnabled ? .black : .white.opacity(0.8))
+                            .padding(.horizontal, 10).padding(.vertical, 7)
+                            .background(manager.autoPureDrivingEnabled ? Color.green : Color.white.opacity(0.14))
+                            .cornerRadius(10)
+                    }
+
+                    Spacer()
+
+                    Button(action: { withAnimation { manager.setPureDrivingMode(false, manual: true) } }) {
+                        Text("✕ 退出纯净驾驶")
+                            .font(.system(size: 13, weight: .black))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            .background(Color.red.opacity(0.82))
+                            .cornerRadius(12)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+
+                Spacer()
+
+                VStack(spacing: 8) {
+                    Text("\(Int(round(manager.currentSpeedKmh)))")
+                        .font(.system(size: min(geo.size.width * 0.28, 128), weight: .black, design: .rounded))
+                        .foregroundColor(manager.isOverspeeding ? .red : httGold)
+                        .minimumScaleFactor(0.5)
+                    Text("km/h · \(manager.hasActiveNavigation ? "导航护航中" : "纯净巡航中")")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(.white.opacity(0.75))
+
+                    if !manager.currentSpeechBubble.isEmpty {
+                        Text(manager.currentSpeechBubble)
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundColor(.white)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                            .padding(.horizontal, 18).padding(.vertical, 10)
+                            .background(Color.white.opacity(0.10))
+                            .cornerRadius(14)
+                            .padding(.horizontal, 16)
+                    }
+                }
+
+                Spacer()
+
+                VStack(spacing: 12) {
+                    if convoy.isConnected {
+                        Text(convoy.isRecordingPTT ? "🎙️ 正在向车队实时喊话... 松开停止" : "🎙️ 按住车队对讲（在线 \(convoy.members.count) 人）")
+                            .font(.system(size: 16, weight: .black))
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 18)
+                            .background(convoy.isRecordingPTT ? Color.red : Color.green.opacity(0.85))
+                            .cornerRadius(16)
+                            .gesture(
+                                DragGesture(minimumDistance: 0)
+                                    .onChanged { _ in if !convoy.isRecordingPTT { convoy.startPTT() } }
+                                    .onEnded { _ in convoy.stopAndSendPTT() }
+                            )
+                            .padding(.horizontal, 16)
+                    }
+
+                    HStack(spacing: 18) {
+                        Button(action: { KOnMusicManager.shared.playPrevious() }) {
+                            Image(systemName: "backward.fill").font(.system(size: 24))
+                                .foregroundColor(.white).frame(width: 58, height: 52)
+                                .background(Color.white.opacity(0.14)).cornerRadius(14)
+                        }
+                        Button(action: { KOnMusicManager.shared.togglePlayPause() }) {
+                            HStack(spacing: 8) {
+                                Image(systemName: KOnMusicManager.shared.isPlaying ? "pause.fill" : "play.fill")
+                                    .font(.system(size: 22))
+                                Text(KOnMusicManager.shared.currentSong?.title ?? "轻音电台")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundColor(.black)
+                            .frame(maxWidth: .infinity, minHeight: 52)
+                            .background(httGold)
+                            .cornerRadius(14)
+                        }
+                        Button(action: { KOnMusicManager.shared.playNext() }) {
+                            Image(systemName: "forward.fill").font(.system(size: 24))
+                                .foregroundColor(.white).frame(width: 58, height: 52)
+                                .background(Color.white.opacity(0.14)).cornerRadius(14)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+                .padding(.bottom, 22)
+            }
+        }
+    }
+
     // MARK: - ENLARGED FULL-SCREEN NAVIGATION HUD (Portrait 100% preserved; Landscape uses dedicated 2-Column Notch-Safe Non-Overlapping Layout!)
     private func enlargedNavigationHUDView(geo: GeometryProxy, isLandscape: Bool) -> some View {
         ZStack {
@@ -3361,6 +3484,24 @@ struct ContentView: View {
                 .padding(.vertical, 6)
                 .background(manager.isHUDMirrored ? httGold : Color.white.opacity(0.12))
                 .foregroundColor(manager.isHUDMirrored ? .black : httCream)
+                .cornerRadius(8)
+            }
+
+            // Pure Driving HUD Mode Toggle (>15 km/h Anti-Clutter)
+            Button(action: {
+                withAnimation { manager.setPureDrivingMode(!manager.isPureDrivingMode, manual: true) }
+            }) {
+                HStack(spacing: 2) {
+                    Text("🚗")
+                        .font(.system(size: 10))
+                    Text(tr("纯净", "純淨", "Pure"))
+                        .font(.system(size: 11, weight: .bold))
+                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 6)
+                .background(manager.isPureDrivingMode ? Color.green : Color.white.opacity(0.12))
+                .foregroundColor(manager.isPureDrivingMode ? .black : httCream)
                 .cornerRadius(8)
             }
             

@@ -1,0 +1,12 @@
+{
+  "name": "htt-navicompanion-relay",
+  "version": "1.6.4",
+  "description": "Ho-kago Tea Time (HTT) Unified WebSocket Relay Server for Convoy Live Walkie-Talkie, Card/Board Games & Switch/iOS6 Cross-Platform Sync",
+  "main": "ddz_convoy_relay.js",
+  "scripts": {
+    "start": "node ddz_convoy_relay.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

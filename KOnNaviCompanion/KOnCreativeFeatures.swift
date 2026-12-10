@@ -732,6 +732,8 @@ final class KOnConvoyManager: NSObject, ObservableObject, URLSessionWebSocketDel
     @Published var myNick: String = "轻音车主"
     @Published var isConnected: Bool = false          // 是否在车队房间内（锁屏/重连期间保持 true，不踢出用户）
     @Published var isSocketOpen: Bool = false         // 底层 WebSocket 当前是否在线
+    @Published var pingRttMs: Int = -1                // 实时中继延迟 (ms)
+    @Published var serverAckMembers: Int = 0          // 服务端 roomAck 权威房间人数
     @Published var statusText: String = "配置车队服务器并输入 1-99999 房号加入，实时查看自己与队友位置 + 实时对讲"
     @Published var members: [String: KOnConvoyMember] = [:]
     @Published var showSetupSheet: Bool = false
@@ -967,6 +969,12 @@ final class KOnConvoyManager: NSObject, ObservableObject, URLSessionWebSocketDel
                 guard let self = self, self.shouldStayConnected, self.isSocketOpen else { return }
                 tickCount += 1
                 self.sendPayload("convoy_pos")
+                // 每 5 秒测一次实时 Ping RTT（兼容新版 server/ddz_convoy_relay.js）
+                if tickCount % 2 == 0 {
+                    let pingMs = Int(Date().timeIntervalSince1970 * 1000)
+                    let pingJson = "{\"kind\":\"convoy_ping\",\"t\":\(pingMs)}"
+                    self.wsTask?.send(.string(pingJson)) { _ in }
+                }
                 // 若房间暂未收到队友，每 10 秒补发一次 joinRequest 握手确保服务端路由就绪
                 if self.members.isEmpty && tickCount % 4 == 0 {
                     self.sendPayload("joinRequest", forceKind: "joinRequest")
@@ -1375,6 +1383,22 @@ final class KOnConvoyManager: NSObject, ObservableObject, URLSessionWebSocketDel
                 if let d = rawData,
                    let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
                     let t = (o["convoyEvent"] as? String) ?? (o["type"] as? String) ?? (o["kind"] as? String) ?? ""
+                    if t == "convoy_pong" {
+                        if let sentMs = o["t"] as? Int {
+                            let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+                            let rtt = max(1, nowMs - sentMs)
+                            let cnt = o["memberCount"] as? Int ?? 0
+                            DispatchQueue.main.async {
+                                self.pingRttMs = rtt
+                                if cnt > 0 { self.serverAckMembers = cnt }
+                            }
+                        }
+                    } else if t == "roomAck" {
+                        let cnt = o["memberCount"] as? Int ?? 0
+                        DispatchQueue.main.async {
+                            if cnt > 0 { self.serverAckMembers = cnt }
+                        }
+                    }
                     let sid = (o["sender"] as? String) ?? (o["senderPeerName"] as? String) ?? ""
                     if !sid.isEmpty, sid != self.myId {
                         let rawLat = o["lat"] as? Double
@@ -1638,6 +1662,22 @@ private struct KOnConvoyPanelBody: View {
             }
 
             if convoy.isConnected {
+                // 2.5 实时连接质量与延迟状态胶囊 (Ping RTT + roomAck)
+                HStack(spacing: 8) {
+                    let onlineTotal = max(convoy.members.count + 1, convoy.serverAckMembers)
+                    let dot = convoy.isSocketOpen ? (convoy.pingRttMs > 400 ? "🟡" : "🟢") : "🟠"
+                    let rttLabel = convoy.pingRttMs > 0 ? "\(convoy.pingRttMs)ms" : "已连通"
+                    Text(convoy.isSocketOpen
+                         ? "\(dot) \(rttLabel) · 房间 #\(convoy.roomCode) · 车队 \(onlineTotal) 人"
+                         : "🟠 正在后台自动重连房间 #\(convoy.roomCode)...")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(.white)
+                    Spacer()
+                }
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(convoy.isSocketOpen ? Color.green.opacity(0.22) : Color.orange.opacity(0.28))
+                .cornerRadius(8)
+
                 // 3. 实时小地图：同屏看到自己 + 全部联机队友
                 KOnConvoyLiveMapView(
                     myCoord: manager.userCoordinate,

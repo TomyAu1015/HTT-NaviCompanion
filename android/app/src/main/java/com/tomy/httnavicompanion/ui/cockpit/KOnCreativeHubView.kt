@@ -706,6 +706,8 @@ object KOnConvoyManager {
     var myNick by mutableStateOf("轻音车主")
     var isConnected by mutableStateOf(false)       // 是否在车队房间内（锁屏/重连期间保持 true，不踢出用户）
     var isSocketOpen by mutableStateOf(false)      // 底层 WebSocket 当前是否在线
+    var pingRttMs by mutableIntStateOf(-1)         // 实时中继延迟 (ms)
+    var serverAckMembers by mutableIntStateOf(0)   // 服务端 roomAck 权威房间人数
     var statusText by mutableStateOf("填写车队服务器地址并输入 1-99999 房号加入，实时查看自己与队友位置 + 实时对讲")
     var lastShoutBubble by mutableStateOf("")
     var showSetupDialog by mutableStateOf(false)
@@ -902,6 +904,10 @@ object KOnConvoyManager {
                             if (shouldStayConnected && isSocketOpen && webSocket === ws) {
                                 tick += 1
                                 sendPayload(manager, "convoy_pos", "")
+                                if (tick % 2 == 0) {
+                                    val nowMs = System.currentTimeMillis()
+                                    webSocket.send("""{"kind":"convoy_ping","t":$nowMs}""")
+                                }
                                 if (members.isEmpty() && tick % 4 == 0) {
                                     sendPayload(manager, "joinRequest", "", forceKind = "joinRequest")
                                 }
@@ -921,6 +927,25 @@ object KOnConvoyManager {
                     val o = JSONObject(text)
                     val t = o.optString("convoyEvent").ifBlank {
                         o.optString("type").ifBlank { o.optString("kind") }
+                    }
+                    if (t == "convoy_pong") {
+                        val sentMs = o.optLong("t", 0L)
+                        if (sentMs > 0L) {
+                            val rtt = (System.currentTimeMillis() - sentMs).toInt().coerceAtLeast(1)
+                            val cnt = o.optInt("memberCount", 0)
+                            handler.post {
+                                pingRttMs = rtt
+                                if (cnt > 0) serverAckMembers = cnt
+                            }
+                        }
+                        return
+                    }
+                    if (t == "roomAck") {
+                        val cnt = o.optInt("memberCount", 0)
+                        handler.post {
+                            if (cnt > 0) serverAckMembers = cnt
+                        }
+                        return
                     }
                     val sid = o.optString("sender").ifBlank { o.optString("senderPeerName") }
                     if (sid.isNotEmpty() && sid != myId) {
@@ -1526,6 +1551,26 @@ private fun KOnConvoyPanelBody(
         }
 
         if (KOnConvoyManager.isConnected) {
+            // 2.5 实时连接质量与延迟状态胶囊 (Ping RTT + roomAck)
+            val onlineTotal = maxOf(KOnConvoyManager.members.size + 1, KOnConvoyManager.serverAckMembers)
+            val dot = if (!KOnConvoyManager.isSocketOpen) "🟠" else if (KOnConvoyManager.pingRttMs > 400) "🟡" else "🟢"
+            val rttStr = if (KOnConvoyManager.pingRttMs > 0) "${KOnConvoyManager.pingRttMs}ms" else "已连通"
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (KOnConvoyManager.isSocketOpen) Color(0x3843A047) else Color(0x44FB8C00))
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    if (KOnConvoyManager.isSocketOpen) "$dot $rttStr · 房间 #${KOnConvoyManager.roomCode} · 车队 $onlineTotal 人"
+                    else "🟠 正在后台自动重连房间 #${KOnConvoyManager.roomCode}...",
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
             // 3. 实时小地图（自己 + 队友）
             KOnConvoyMiniMap(
                 myCoord = myCoord,

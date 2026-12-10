@@ -90,6 +90,12 @@ class KOnMusicManager(private val context: Context) {
     private val _kugouPlaylists = MutableStateFlow<List<Pair<String, String>>>(emptyList())
     val kugouPlaylists: StateFlow<List<Pair<String, String>>> = _kugouPlaylists
 
+    private val _apiHealthSummary = MutableStateFlow("")
+    val apiHealthSummary: StateFlow<String> = _apiHealthSummary
+    private val _isCheckingApiHealth = MutableStateFlow(false)
+    val isCheckingApiHealth: StateFlow<Boolean> = _isCheckingApiHealth
+    @Volatile private var lastFallbackSongId: Int = -1
+
     @Volatile private var ytVisitorData: String = ""
     private data class CachedYTStream(val url: String, val headers: Map<String, String>, val expiresAtMs: Long)
     private val ytStreamCache = java.util.concurrent.ConcurrentHashMap<String, CachedYTStream>()
@@ -2080,11 +2086,107 @@ class KOnMusicManager(private val context: Context) {
                         _libraryStatusMessage.value = "🎵 当前为试听片段，建议点击酷狗登录切换「概念版扫码」获取完整 VIP 权益"
                     }
                 } else {
-                    _isPlaying.value = false
-                    _libraryStatusMessage.value = "⚠️ 酷狗该曲目暂无可用音源（酷狗概念版 VIP 请点击登录 → 使用「概念版扫码登录」）"
+                    attemptCrossSourceFallback(song, failedSource = "kugou", mySeq = mySeq, fallbackError = "⚠️ 酷狗该曲目暂无可用音源（酷狗概念版 VIP 请点击登录 → 使用「概念版扫码登录」）")
                 }
             }
         }
+    }
+
+    /** 跨源自动兜底降级（酷狗 <-> 网易云 <-> 本地曲库） */
+    private fun attemptCrossSourceFallback(song: KOnSongItem, failedSource: String, mySeq: Long, fallbackError: String) {
+        if (lastFallbackSongId == song.id) {
+            _isPlaying.value = false
+            _libraryStatusMessage.value = fallbackError
+            return
+        }
+        lastFallbackSongId = song.id
+
+        val cleanTitle = song.title.trim().lowercase()
+        val localHit = _playlist.value.firstOrNull {
+            it.id != song.id && it.isAvailable && it.remoteSource == null &&
+                (it.title.lowercase().contains(cleanTitle) || cleanTitle.contains(it.title.lowercase()))
+        }
+        if (localHit != null) {
+            _libraryStatusMessage.value = "🔄 音源受限，已自动切换本地曲库：${localHit.title}"
+            play(localHit)
+            return
+        }
+
+        if (failedSource == "kugou") {
+            _libraryStatusMessage.value = "🔄 酷狗暂受限，正在自动寻找网易云同名音源：${song.title}..."
+            Thread {
+                var neId: String? = null
+                try {
+                    val q = URLEncoder.encode("${song.title} ${song.artist}".trim(), "UTF-8")
+                    val conn = (URL("https://music.163.com/api/search/get?s=$q&type=1&limit=3").openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 7000
+                        readTimeout = 7000
+                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)")
+                        setRequestProperty("Referer", "https://music.163.com/")
+                    }
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val songs = JSONObject(body).optJSONObject("result")?.optJSONArray("songs")
+                    if (songs != null && songs.length() > 0) {
+                        neId = songs.optJSONObject(0)?.optLong("id", 0L)?.takeIf { it > 0L }?.toString()
+                    }
+                } catch (_: Exception) {}
+
+                mainHandler.post {
+                    if (mySeq != playSeq) return@post
+                    val hit = neId
+                    if (!hit.isNullOrBlank()) {
+                        _libraryStatusMessage.value = "🔄 酷狗暂受限，已自动切至网易云同名音源：${song.title}"
+                        playNeteaseTrackWithAuth(hit, song, mySeq)
+                    } else {
+                        _isPlaying.value = false
+                        _libraryStatusMessage.value = fallbackError
+                    }
+                }
+            }.start()
+            return
+        }
+
+        _isPlaying.value = false
+        _libraryStatusMessage.value = fallbackError
+    }
+
+    /** 一键音乐接口健康体检（酷狗概念版 / 网易云 / YouTube Music） */
+    fun runMusicApiHealthCheck() {
+        if (_isCheckingApiHealth.value) return
+        _isCheckingApiHealth.value = true
+        _apiHealthSummary.value = "🩺 正在检测各大音源接口连通性与延迟..."
+        Thread {
+            val targets = listOf(
+                "酷狗概念版" to "https://login-user.kugou.com/v2/qrcode?appid=3116&type=1&plat=4",
+                "网易云" to "https://music.163.com/api/search/get?s=k-on&type=1&limit=1",
+                "YT Music" to "https://music.youtube.com/"
+            )
+            val parts = targets.map { (name, urlStr) ->
+                val t0 = System.currentTimeMillis()
+                try {
+                    val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 5000
+                        readTimeout = 5000
+                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)")
+                    }
+                    val code = conn.responseCode
+                    val ms = System.currentTimeMillis() - t0
+                    conn.disconnect()
+                    if (code in 200..499) {
+                        val dot = if (ms < 900) "🟢" else "🟡"
+                        "$name $dot${ms}ms"
+                    } else {
+                        "$name 🔴HTTP$code"
+                    }
+                } catch (_: Exception) {
+                    "$name 🔴不可达"
+                }
+            }
+            mainHandler.post {
+                _isCheckingApiHealth.value = false
+                _apiHealthSummary.value = "🩺 " + parts.joinToString(" · ")
+            }
+        }.start()
     }
 
     fun duckForVoice(duck: Boolean) {

@@ -63,19 +63,34 @@ object KOnVoiceStitcher {
     private const val PACK_VERSION = "v2_1250_seedvc_final"
     private val extractLock = Any()
 
-    fun ensureBuiltInVoicePackExtracted(context: Context) {
+    fun ensureBuiltInVoicePackExtracted(context: Context, langCode: String? = null) {
         synchronized(extractLock) {
             val destDir = File(context.filesDir, "ClonedVoices")
-            val versionFile = File(destDir, ".pack_version")
-            val probe = File(destDir, "zh/yui/turn_left.mp3")
-            if (versionFile.exists() && versionFile.readText().trim() == PACK_VERSION && probe.exists() && probe.length() > 1000) {
-                return
+            // 按当前选中语种惰性按需解压，避免冷启动一次性解压 1,250 条双语音频
+            val targetLangs: List<String> = if (langCode != null) {
+                if (langCode == "zh" || langCode == "yue") listOf(langCode) else emptyList()
+            } else {
+                val saved = context.getSharedPreferences("htt_prefs", Context.MODE_PRIVATE)
+                    .getString("navVoiceLanguage", "ja") ?: "ja"
+                when (saved) {
+                    "zh" -> listOf("zh")
+                    "yue" -> listOf("yue")
+                    else -> emptyList() // 日语原声无需冷启动解压 MP3 包
+                }
             }
+            if (targetLangs.isEmpty()) return
+
             runCatching {
                 destDir.mkdirs()
                 val canonicalRoot = destDir.canonicalPath
-                var count = 0
-                for (assetName in listOf("HTT_Cloned_VoicePack_ZH.zip", "HTT_Cloned_VoicePack_YUE.zip")) {
+                for (code in targetLangs) {
+                    val versionFile = File(destDir, ".pack_version_$code")
+                    val probe = File(destDir, "$code/yui/turn_left.mp3")
+                    if (versionFile.exists() && versionFile.readText().trim() == PACK_VERSION && probe.exists() && probe.length() > 1000) {
+                        continue
+                    }
+                    val assetName = if (code == "zh") "HTT_Cloned_VoicePack_ZH.zip" else "HTT_Cloned_VoicePack_YUE.zip"
+                    var count = 0
                     runCatching {
                         context.assets.open(assetName).use { rawIn ->
                             ZipInputStream(rawIn).use { zis ->
@@ -102,11 +117,29 @@ object KOnVoiceStitcher {
                             }
                         }
                     }
-                }
-                if (count >= 400) {
-                    versionFile.writeText(PACK_VERSION)
+                    if (count >= 200) {
+                        versionFile.writeText(PACK_VERSION)
+                    }
                 }
             }
+        }
+    }
+
+    /** 清理非当前使用语种的已解压缓存，释放近 50% 磁盘占用（返回释放 MB 数） */
+    fun clearUnusedVoicePackCache(context: Context, keepLang: NavVoiceLanguage): Double {
+        synchronized(extractLock) {
+            val destDir = File(context.filesDir, "ClonedVoices")
+            var freed = 0L
+            for (code in listOf("zh", "yue")) {
+                if (keepLang.code == code) continue
+                val subDir = File(destDir, code)
+                if (subDir.exists()) {
+                    subDir.walkTopDown().filter { it.isFile }.forEach { freed += it.length() }
+                    subDir.deleteRecursively()
+                }
+                File(destDir, ".pack_version_$code").delete()
+            }
+            return freed / 1_048_576.0
         }
     }
 
@@ -193,7 +226,7 @@ object KOnVoiceStitcher {
 
     fun hasClonedVoicePack(context: Context, lang: String, charId: String): Boolean {
         if (resolveAtomFile(context, lang, charId, "turn_left") != null) return true
-        ensureBuiltInVoicePackExtracted(context)
+        ensureBuiltInVoicePackExtracted(context, lang)
         return resolveAtomFile(context, lang, charId, "turn_left") != null
     }
 

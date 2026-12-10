@@ -74,6 +74,13 @@ fun CockpitScreen(
     val showMapMode by manager.showMapMode.collectAsState()
     val isMapEnlarged by manager.isMapEnlarged.collectAsState()
     val isHUDMirrored by manager.isHUDMirrored.collectAsState()
+    val isPureDrivingMode by manager.isPureDrivingMode.collectAsState()
+    val autoPureDriving by manager.autoPureDrivingEnabled.collectAsState()
+    val pureSpeedKmh by manager.currentSpeedKmh.collectAsState()
+    val pureSpeedLimit by manager.speedLimitKmh.collectAsState()
+    val pureSpeechText by manager.currentSpeechBubble.collectAsState()
+    val pureCurrentTrack by musicMgr.currentTrack.collectAsState()
+    val pureMusicPlaying by musicMgr.isPlaying.collectAsState()
     val themeBgBmp by manager.themeBackgroundBitmap.collectAsState()
     val isDraggingMascot by manager.isDraggingMascot.collectAsState()
     val isTouchingMap by manager.isTouchingMap.collectAsState()
@@ -118,7 +125,117 @@ fun CockpitScreen(
             )
         }
 
-        if (isMapEnlarged) {
+        if (isPureDrivingMode) {
+            // Pure Driving HUD Mode (Anti-Clutter >15 km/h Auto-Focus)
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF0A0D14))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .border(2.dp, if (pureSpeedKmh > pureSpeedLimit) Color.Red else HTTGold, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text("限速 $pureSpeedLimit", color = if (pureSpeedKmh > pureSpeedLimit) Color.Red else Color.White, fontWeight = FontWeight.Black, fontSize = 14.sp)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (autoPureDriving) Color(0xFF2E7D32) else Color.White.copy(alpha = 0.14f))
+                                .clickable { manager.toggleAutoPureDriving() }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(if (autoPureDriving) "⚡ >15km/h自动开" else "⚡ 自动已关", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFFD32F2F))
+                            .clickable { manager.setPureDrivingMode(false, manual = true) }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Text("✕ 退出纯净驾驶", color = Color.White, fontWeight = FontWeight.Black, fontSize = 13.sp)
+                    }
+                }
+
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "$pureSpeedKmh",
+                        color = if (pureSpeedKmh > pureSpeedLimit) Color.Red else HTTGold,
+                        fontSize = 108.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                    Text("km/h · 纯净驾驶护航中", color = Color.White.copy(alpha = 0.72f), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    if (pureSpeechText.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White.copy(alpha = 0.10f))
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                        ) {
+                            Text(pureSpeechText, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 2)
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .clickable { musicMgr.playPrevious() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("⏮", fontSize = 22.sp, color = Color.White)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(56.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(HTTGold)
+                            .clickable { musicMgr.togglePlayPause() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            (if (pureMusicPlaying) "⏸ " else "▶ ") + (pureCurrentTrack?.title ?: "轻音电台"),
+                            color = Color.Black,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 14.sp,
+                            maxLines = 1
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .clickable { musicMgr.playNext() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("⏭", fontSize = 22.sp, color = Color.White)
+                    }
+                }
+            }
+        } else if (isMapEnlarged) {
             EnlargedNavigationHUDView(
                 manager = manager,
                 musicMgr = musicMgr,
@@ -368,6 +485,13 @@ fun TopBezelBar(
     val lang by manager.language.collectAsState()
     val navVoiceLang by manager.navVoiceLanguage.collectAsState()
     val isHUDMirrored by manager.isHUDMirrored.collectAsState()
+    val isPureDrivingMode by manager.isPureDrivingMode.collectAsState()
+    val autoPureDriving by manager.autoPureDrivingEnabled.collectAsState()
+    val pureSpeedKmh by manager.currentSpeedKmh.collectAsState()
+    val pureSpeedLimit by manager.speedLimitKmh.collectAsState()
+    val pureSpeechText by manager.currentSpeechBubble.collectAsState()
+    val pureCurrentTrack by musicMgr.currentTrack.collectAsState()
+    val pureMusicPlaying by musicMgr.isPlaying.collectAsState()
     var showLangMenu by remember { mutableStateOf(false) }
 
     Row(
@@ -623,6 +747,26 @@ fun TopBezelBar(
             Text(
                 if (isHUDMirrored) "镜像" else "HUD",
                 color = if (isHUDMirrored) Color.Black else HTTCream,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+        }
+
+        // 6b. Pure Driving HUD Mode Button
+        val isPureActive by manager.isPureDrivingMode.collectAsState()
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (isPureActive) Color(0xFF43A047) else Color.White.copy(alpha = 0.12f))
+                .clickable { manager.setPureDrivingMode(!isPureActive, manual = true) }
+                .padding(horizontal = 7.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                "🚗 纯净",
+                color = if (isPureActive) Color.Black else HTTCream,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1

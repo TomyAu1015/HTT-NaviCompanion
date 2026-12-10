@@ -140,6 +140,9 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
     @Published var discRotationDegrees: Double = 0.0
     @Published var libraryStatusMessage: String = ""
+    @Published var apiHealthSummary: String = ""
+    @Published var isCheckingApiHealth: Bool = false
+    private var lastFallbackSongId: Int = -1
     
     // Internal audio engine
     private var audioPlayer: AVAudioPlayer?
@@ -2186,8 +2189,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 if let u = u {
                     self.playStreamURLInBuiltinPlayer(u, song: song)
                 } else {
-                    self.isPlaying = false
-                    self.libraryStatusMessage = statusIfFail
+                    self.attemptCrossSourceFallback(for: song, failedSource: "kugou", fallbackError: statusIfFail)
                 }
             }
         }
@@ -2507,6 +2509,111 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }
         }
     }
+
+    // MARK: - 跨源自动兜底降级（酷狗 <-> 网易云 <-> 本地内置曲库）
+    func attemptCrossSourceFallback(for song: KOnSongItem, failedSource: String, fallbackError: String) {
+        if lastFallbackSongId == song.id {
+            self.isPlaying = false
+            self.libraryStatusMessage = fallbackError
+            return
+        }
+        lastFallbackSongId = song.id
+
+        // 1. 优先匹配本地已就绪同名曲目
+        let cleanTitle = song.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let localHit = self.playlist.first(where: {
+            $0.id != song.id && ($0.localFileURL != nil || $0.encryptedDataBlock != nil) &&
+            ($0.title.lowercased().contains(cleanTitle) || cleanTitle.contains($0.title.lowercased()))
+        }) {
+            self.libraryStatusMessage = "🔄 音源受限，已自动切换本地内置曲库：\(localHit.title)"
+            self.play(song: localHit)
+            return
+        }
+
+        // 2. 酷狗受限时自动检索网易云同名直链兜底
+        if failedSource == "kugou" {
+            let query = "\(song.title) \(song.artist)".trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let enc = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                  let url = URL(string: "https://music.163.com/api/search/get?s=\(enc)&type=1&limit=3") else {
+                self.isPlaying = false
+                self.libraryStatusMessage = fallbackError
+                return
+            }
+            self.libraryStatusMessage = "🔄 酷狗暂受限，正在自动寻找网易云同名音源：\(song.title)..."
+            var req = URLRequest(url: url, timeoutInterval: 8)
+            req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+            req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+            URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
+                guard let self = self else { return }
+                var neId: String? = nil
+                if let d = data,
+                   let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                   let res = obj["result"] as? [String: Any],
+                   let songs = res["songs"] as? [[String: Any]],
+                   let first = songs.first,
+                   let idNum = first["id"] {
+                    neId = "\(idNum)"
+                }
+                DispatchQueue.main.async {
+                    guard self.currentSong?.id == song.id else { return }
+                    if let neId = neId, !neId.isEmpty {
+                        self.libraryStatusMessage = "🔄 酷狗暂受限，已自动切至网易云同名音源：\(song.title)"
+                        self.playNeteaseTrackWithAuth(id: neId, song: song)
+                    } else {
+                        self.isPlaying = false
+                        self.libraryStatusMessage = fallbackError
+                    }
+                }
+            }.resume()
+            return
+        }
+
+        self.isPlaying = false
+        self.libraryStatusMessage = fallbackError
+    }
+
+    // MARK: - 一键音乐接口健康体检（酷狗概念版 / 网易云 / YouTube Music）
+    func runMusicApiHealthCheck() {
+        guard !isCheckingApiHealth else { return }
+        DispatchQueue.main.async {
+            self.isCheckingApiHealth = true
+            self.apiHealthSummary = "🩺 正在检测各大音源接口连通性与延迟..."
+        }
+        let targets: [(String, String)] = [
+            ("酷狗概念版", "https://login-user.kugou.com/v2/qrcode?appid=3116&type=1&plat=4"),
+            ("网易云", "https://music.163.com/api/search/get?s=k-on&type=1&limit=1"),
+            ("YT Music", "https://music.youtube.com/")
+        ]
+        let group = DispatchGroup()
+        var results = Array(repeating: "", count: targets.count)
+        for (idx, item) in targets.enumerated() {
+            group.enter()
+            let t0 = Date()
+            guard let u = URL(string: item.1) else {
+                results[idx] = "\(item.0) 🔴"
+                group.leave()
+                continue
+            }
+            var req = URLRequest(url: u, timeoutInterval: 6)
+            req.httpMethod = "GET"
+            req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+            URLSession.shared.dataTask(with: req) { _, resp, err in
+                let ms = Int(Date().timeIntervalSince(t0) * 1000)
+                if let http = resp as? HTTPURLResponse, err == nil, (200..<500).contains(http.statusCode) {
+                    let dot = ms < 900 ? "🟢" : "🟡"
+                    results[idx] = "\(item.0) \(dot)\(ms)ms"
+                } else {
+                    results[idx] = "\(item.0) 🔴不可达"
+                }
+                group.leave()
+            }.resume()
+        }
+        group.notify(queue: .main) { [weak self] in
+            guard let self = self else { return }
+            self.isCheckingApiHealth = false
+            self.apiHealthSummary = "🩺 " + results.joined(separator: " · ")
+        }
+    }
 }
 
 // MARK: - Audio Document Picker for SwiftUI
@@ -2695,7 +2802,24 @@ struct KOnMusicLibraryView: View {
                                 Text(musicManager.libraryStatusMessage)
                                     .font(.system(size: 9, weight: .medium))
                                     .foregroundColor(httGold.opacity(0.9))
-                                    .lineLimit(1)
+                                    .lineLimit(2)
+                            }
+                            HStack(spacing: 6) {
+                                Button(action: { musicManager.runMusicApiHealthCheck() }) {
+                                    Text(musicManager.isCheckingApiHealth ? "🩺 体检中..." : "🩺 接口体检")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundColor(.black)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 3)
+                                        .background(Color.green.opacity(0.85))
+                                        .cornerRadius(6)
+                                }
+                                if !musicManager.apiHealthSummary.isEmpty {
+                                    Text(musicManager.apiHealthSummary)
+                                        .font(.system(size: 8, weight: .medium))
+                                        .foregroundColor(.white.opacity(0.85))
+                                        .lineLimit(1)
+                                }
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)

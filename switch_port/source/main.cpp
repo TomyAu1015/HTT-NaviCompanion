@@ -46,7 +46,8 @@ enum AppScreenMode {
     MODE_LOBBY = 0,
     MODE_DDZ_TABLE = 1,
     MODE_MJ_TABLE = 2,
-    MODE_RMK_TABLE = 3
+    MODE_RMK_TABLE = 3,
+    MODE_HTT_SUITE = 4
 };
 
 static SDL_Window*   gWindow = nullptr;
@@ -2658,6 +2659,10 @@ static void renderTopBar() {
     drawText(gFontLarge, "放课后茶会 · 放课后棋牌室", SCREEN_W / 2, 10, COL_WHITE, true);
 
     if (gScreen == MODE_LOBBY) {
+        drawRoundedRectFill(SCREEN_W - 348, 9, 198, 32, 16, {48, 22, 88, 240});
+        drawRoundedRectOutline(SCREEN_W - 348, 9, 198, 32, 16, COL_GOLD, 1);
+        drawText(gFontSmall, "[-] 轻音10大拓展工坊", SCREEN_W - 249, 15, COL_GOLD, true);
+
         drawRoundedRectFill(SCREEN_W - 138, 9, 122, 32, 16, {12, 42, 26, 240});
         drawRoundedRectOutline(SCREEN_W - 138, 9, 122, 32, 16, COL_GOLD, 1);
         drawText(gFontSmall, "[+] 退出软件", SCREEN_W - 77, 15, COL_GOLD, true);
@@ -3656,6 +3661,8 @@ static void updateAiTurns() {
 // ============================================================================
 // Main Entry Point
 // ============================================================================
+#include "htt_switch_suite.hpp"
+
 int main(int argc, char* argv[]) {
     romfsInit();
     socketInitializeDefault();
@@ -3832,6 +3839,10 @@ int main(int argc, char* argv[]) {
         if (tapped && gScreen != MODE_LOBBY && pointInRect(tx, ty, 16, 9, 142, 32)) {
             kDown |= HidNpadButton_Minus;
             tapped = false;
+        }
+        if (tapped && gScreen == MODE_LOBBY && pointInRect(tx, ty, SCREEN_W - 348, 9, 198, 32)) {
+            gScreen = MODE_HTT_SUITE;
+            RmkSoundFX::playClick();
         }
         if (tapped && gScreen == MODE_LOBBY && pointInRect(tx, ty, SCREEN_W - 138, 9, 122, 32)) {
             running = false;
@@ -4017,7 +4028,18 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        if (gScreen == MODE_LOBBY) {
+        if (gScreen == MODE_HTT_SUITE) {
+            bool exitSuite = false;
+            HttSwitchSuite::updateAndHandleInput(kDown, kHeld, tapped, tx, ty, exitSuite);
+            if (exitSuite) {
+                gScreen = MODE_LOBBY;
+                gStatusBanner = "已从 Switch 10大拓展工坊返回棋牌室大厅";
+            }
+        } else if (gScreen == MODE_LOBBY) {
+            if (kDown & HidNpadButton_Minus) {
+                gScreen = MODE_HTT_SUITE;
+                RmkSoundFX::playClick();
+            }
             if (kDown & HidNpadButton_Plus) {
                 running = false;
             }
@@ -4502,13 +4524,17 @@ int main(int argc, char* argv[]) {
         SDL_SetRenderDrawColor(gRenderer, bg.r, bg.g, bg.b, 255);
         SDL_RenderClear(gRenderer);
 
-        drawImage((gScreen == MODE_LOBBY) ? "romfs:/cards/ui_bg_lobby.jpg" : "romfs:/cards/ui_bg_table.jpg", 0, 0, SCREEN_W, SCREEN_H);
+        if (gScreen == MODE_HTT_SUITE) {
+            HttSwitchSuite::render();
+        } else {
+            drawImage((gScreen == MODE_LOBBY) ? "romfs:/cards/ui_bg_lobby.jpg" : "romfs:/cards/ui_bg_table.jpg", 0, 0, SCREEN_W, SCREEN_H);
 
-        renderTopBar();
-        if (gScreen == MODE_LOBBY) renderLobbyScreen();
-        else if (gScreen == MODE_DDZ_TABLE) renderDoudizhuTable();
-        else if (gScreen == MODE_MJ_TABLE) renderMahjongTable();
-        else if (gScreen == MODE_RMK_TABLE) renderRummikubTable();
+            renderTopBar();
+            if (gScreen == MODE_LOBBY) renderLobbyScreen();
+            else if (gScreen == MODE_DDZ_TABLE) renderDoudizhuTable();
+            else if (gScreen == MODE_MJ_TABLE) renderMahjongTable();
+            else if (gScreen == MODE_RMK_TABLE) renderRummikubTable();
+        }
 
         SDL_RenderPresent(gRenderer);
     }

@@ -80,26 +80,67 @@ final class KOnVoiceStitcher {
             .appendingPathComponent("ClonedVoices", isDirectory: true)
     }
 
-    func ensureBuiltInVoicePackExtracted() {
+    func ensureBuiltInVoicePackExtracted(for lang: KOnVoiceLang? = nil) {
         extractLock.lock()
         defer { extractLock.unlock() }
         guard let destDir = clonedVoicesDirURL else { return }
-        let versionFile = destDir.appendingPathComponent(".pack_version")
-        let probe = destDir.appendingPathComponent("zh/yui/turn_left.mp3")
-        if let cur = try? String(contentsOf: versionFile, encoding: .utf8),
-           cur.trimmingCharacters(in: .whitespacesAndNewlines) == packVersion,
-           FileManager.default.fileExists(atPath: probe.path) {
-            return
-        }
-        var totalExtracted = 0
-        for resName in ["HTT_Cloned_VoicePack_ZH", "HTT_Cloned_VoicePack_YUE"] {
-            if let bundleZip = Bundle.main.url(forResource: resName, withExtension: "zip") {
-                totalExtracted += extractVoicePackZip(fromZip: bundleZip, to: destDir)
+
+        // 按当前语种惰性按需解压，避免冷启动一次性解压 1,250 条双语音频导致发热与双倍磁盘占用
+        let targetLangs: [KOnVoiceLang]
+        if let specified = lang {
+            targetLangs = [specified]
+        } else {
+            let saved = UserDefaults.standard.string(forKey: "navVoiceLanguage") ?? "ja"
+            if saved == "zh" {
+                targetLangs = [.mandarin]
+            } else if saved == "yue" {
+                targetLangs = [.cantonese]
+            } else {
+                // 日语原声直接读加密 .dat，无需冷启动解压 MP3 包
+                return
             }
         }
-        if totalExtracted >= 400 {
-            try? packVersion.write(to: versionFile, atomically: true, encoding: .utf8)
+
+        for target in targetLangs {
+            let versionFile = destDir.appendingPathComponent(".pack_version_\(target.rawValue)")
+            let probe = destDir.appendingPathComponent("\(target.rawValue)/yui/turn_left.mp3")
+            if let cur = try? String(contentsOf: versionFile, encoding: .utf8),
+               cur.trimmingCharacters(in: .whitespacesAndNewlines) == packVersion,
+               FileManager.default.fileExists(atPath: probe.path) {
+                continue
+            }
+            let resName = (target == .mandarin) ? "HTT_Cloned_VoicePack_ZH" : "HTT_Cloned_VoicePack_YUE"
+            if let bundleZip = Bundle.main.url(forResource: resName, withExtension: "zip") {
+                let extracted = extractVoicePackZip(fromZip: bundleZip, to: destDir)
+                if extracted >= 200 {
+                    try? packVersion.write(to: versionFile, atomically: true, encoding: .utf8)
+                }
+            }
         }
+    }
+
+    /// 清理非当前使用语种的已解压缓存，释放近 50% 磁盘占用
+    @discardableResult
+    func clearUnusedVoicePackCache(keepLang: KOnNavVoiceLanguage) -> Double {
+        extractLock.lock()
+        defer { extractLock.unlock() }
+        guard let destDir = clonedVoicesDirURL else { return 0 }
+        let fm = FileManager.default
+        var freedBytes: Int64 = 0
+        for code in ["zh", "yue"] {
+            if keepLang.stitchLang?.rawValue == code { continue }
+            let subDir = destDir.appendingPathComponent(code, isDirectory: true)
+            if let enumerator = fm.enumerator(at: subDir, includingPropertiesForKeys: [.fileSizeKey]) {
+                for case let url as URL in enumerator {
+                    if let sz = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                        freedBytes += Int64(sz)
+                    }
+                }
+            }
+            try? fm.removeItem(at: subDir)
+            try? fm.removeItem(at: destDir.appendingPathComponent(".pack_version_\(code)"))
+        }
+        return Double(freedBytes) / 1_048_576.0
     }
 
     @discardableResult
@@ -148,7 +189,7 @@ final class KOnVoiceStitcher {
 
     func hasClonedVoicePack(lang: KOnVoiceLang, char: KOnVoiceChar) -> Bool {
         if resolveAtomURL(lang: lang, char: char, key: "turn_left") != nil { return true }
-        ensureBuiltInVoicePackExtracted()
+        ensureBuiltInVoicePackExtracted(for: lang)
         return resolveAtomURL(lang: lang, char: char, key: "turn_left") != nil
     }
 

@@ -86,6 +86,8 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
     val playMode by musicMgr.playMode.collectAsState()
     val selectedCat by musicMgr.selectedCategory.collectAsState()
     val statusMsg by musicMgr.libraryStatusMessage.collectAsState()
+    val apiHealthMsg by musicMgr.apiHealthSummary.collectAsState()
+    val isCheckingHealth by musicMgr.isCheckingApiHealth.collectAsState()
     val isSearchPaginating by musicMgr.isSearchPaginationActive.collectAsState()
     val searchPage by musicMgr.searchResultPage.collectAsState()
 
@@ -135,6 +137,29 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                         Column {
                             Text("放课后茶会 · 轻音音乐馆", color = SheetCream, fontSize = 15.sp, fontWeight = FontWeight.Black, maxLines = 1)
                             Text(statusMsg, color = SheetGold, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Row(
+                                modifier = Modifier.padding(top = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0xFF2E7D32))
+                                        .clickable { musicMgr.runMusicApiHealthCheck() }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        if (isCheckingHealth) "🩺 体检中..." else "🩺 接口体检",
+                                        color = Color.White,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                if (apiHealthMsg.isNotBlank()) {
+                                    Text(apiHealthMsg, color = Color.White.copy(alpha = 0.85f), fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
                         }
                     }
 

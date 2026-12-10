@@ -28,6 +28,9 @@
 		1019 /* KOnVoiceStitcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2020 /* KOnVoiceStitcher.swift */; };
 		1020 /* HTT_Cloned_VoicePack_ZH.zip in Resources */ = {isa = PBXBuildFile; fileRef = 2021 /* HTT_Cloned_VoicePack_ZH.zip */; };
 		1021 /* HTT_Cloned_VoicePack_YUE.zip in Resources */ = {isa = PBXBuildFile; fileRef = 2022 /* HTT_Cloned_VoicePack_YUE.zip */; };
+		1022 /* KOnDoudizhuEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2023 /* KOnDoudizhuEngine.swift */; };
+		1023 /* KOnMahjongEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2024 /* KOnMahjongEngine.swift */; };
+		1024 /* KOnRummikubEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2025 /* KOnRummikubEngine.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -51,6 +54,9 @@
 		2020 /* KOnVoiceStitcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KOnVoiceStitcher.swift; sourceTree = "<group>"; };
 		2021 /* HTT_Cloned_VoicePack_ZH.zip */ = {isa = PBXFileReference; lastKnownFileType = archive.zip; path = HTT_Cloned_VoicePack_ZH.zip; sourceTree = "<group>"; };
 		2022 /* HTT_Cloned_VoicePack_YUE.zip */ = {isa = PBXFileReference; lastKnownFileType = archive.zip; path = HTT_Cloned_VoicePack_YUE.zip; sourceTree = "<group>"; };
+		2023 /* KOnDoudizhuEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KOnDoudizhuEngine.swift; sourceTree = "<group>"; };
+		2024 /* KOnMahjongEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KOnMahjongEngine.swift; sourceTree = "<group>"; };
+		2025 /* KOnRummikubEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KOnRummikubEngine.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -88,6 +94,9 @@
 				2018 /* KOnAudioAndBackupKit.swift */,
 				2019 /* KOnNavIntelligenceKit.swift */,
 				2020 /* KOnVoiceStitcher.swift */,
+				2023 /* KOnDoudizhuEngine.swift */,
+				2024 /* KOnMahjongEngine.swift */,
+				2025 /* KOnRummikubEngine.swift */,
 				2021 /* HTT_Cloned_VoicePack_ZH.zip */,
 				2022 /* HTT_Cloned_VoicePack_YUE.zip */,
 				2005 /* voice_assets.dat */,
@@ -233,6 +242,9 @@
 				1017 /* KOnAudioAndBackupKit.swift in Sources */,
 				1018 /* KOnNavIntelligenceKit.swift in Sources */,
 				1019 /* KOnVoiceStitcher.swift in Sources */,
+				1022 /* KOnDoudizhuEngine.swift in Sources */,
+				1023 /* KOnMahjongEngine.swift in Sources */,
+				1024 /* KOnRummikubEngine.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
