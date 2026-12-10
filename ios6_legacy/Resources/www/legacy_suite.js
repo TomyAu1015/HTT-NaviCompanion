@@ -111,17 +111,14 @@
   st.innerHTML = css;
   document.getElementsByTagName('head')[0].appendChild(st);
 
-  // Floating entry button
+  // Defer floating entry button & overlay injection slightly so iPhone 4s / iPad 2 finishes first-frame paint smoothly
   var fab = document.createElement('div');
   fab.id = 'httLegacyFab';
   fab.innerHTML = '🕰️ 怀旧10大玩法';
   fab.onclick = function () { safeTap(); openSuite(0); };
-  document.body.appendChild(fab);
 
-  // Main overlay container
   var ov = document.createElement('div');
   ov.id = 'httLegacyOverlay';
-  document.body.appendChild(ov);
 
   // Pure-black low-RAM power-save veil (#10)
   var veil = document.createElement('div');
@@ -137,7 +134,11 @@
     }
     lastVeilTap = now;
   };
-  document.body.appendChild(veil);
+  setTimeout(function () {
+    document.body.appendChild(fab);
+    document.body.appendChild(ov);
+    document.body.appendChild(veil);
+  }, 450);
 
   function stopSubTimers() {
     if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }

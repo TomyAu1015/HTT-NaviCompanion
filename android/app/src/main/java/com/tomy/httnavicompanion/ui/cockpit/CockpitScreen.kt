@@ -2840,27 +2840,54 @@ fun EnlargedNavigationHUDView(
                         }
                     }
 
-                    Row(
+                    // 1:1 对齐 iOS 苹果/高德风格路线方案列表（每行左侧时间+ETA+里程，右侧大号绿色「开始」按钮）
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        val nowCal = java.util.Calendar.getInstance()
                         candidateRoutes.take(3).forEachIndexed { idx, r ->
                             val isSel = idx == selectedRouteIdx
                             val mins = (r.durationSeconds / 60.0).toInt().coerceAtLeast(1)
-                            val kmStr = String.format("%.1f公里", r.totalDistanceMeters / 1000.0)
-                            Column(
+                            val kmStr = String.format("%.1f 公里", r.totalDistanceMeters / 1000.0)
+                            val etaCal = (nowCal.clone() as java.util.Calendar).apply { add(java.util.Calendar.MINUTE, mins) }
+                            val etaStr = String.format("%02d:%02d", etaCal.get(java.util.Calendar.HOUR_OF_DAY), etaCal.get(java.util.Calendar.MINUTE))
+                            Row(
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(if (isSel) Color(0xFF1E293B) else Color.White.copy(alpha = 0.06f))
-                                    .border(if (isSel) 1.5.dp else 1.dp, if (isSel) HTTGold else Color.White.copy(alpha = 0.15f), RoundedCornerShape(10.dp))
+                                    .border(if (isSel) 1.5.dp else 1.dp, if (isSel) HTTGold else Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
                                     .clickable { manager.selectRoute(idx) }
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(r.name, color = if (isSel) HTTGold else Color(0xFF9CA3AF), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${mins}分钟", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Black)
-                                Text(kmStr, color = Color(0xFFD1D5DB), fontSize = 10.sp)
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text("${mins} 分钟", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Black)
+                                        Text("预计 $etaStr 到达", color = Color(0xFF9CA3AF), fontSize = 10.sp)
+                                    }
+                                    Text(
+                                        "$kmStr · ${r.name}",
+                                        color = if (isSel) HTTGold else Color(0xFFD1D5DB),
+                                        fontSize = 10.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(Color(0xFF22C55E))
+                                        .clickable {
+                                            manager.selectRoute(idx)
+                                            manager.confirmStartNavigation()
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                                ) {
+                                    Text("开始", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
+                                }
                             }
                         }
                     }
@@ -2877,16 +2904,6 @@ fun EnlargedNavigationHUDView(
                                 )
                             }
                         }
-                    }
-
-                    Button(
-                        onClick = { manager.confirmStartNavigation() },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A)),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().height(38.dp),
-                        contentPadding = PaddingValues(0.dp)
-                    ) {
-                        Text("🚀 开始导航（${selectedRoute.name}）", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
                     }
                 }
             }

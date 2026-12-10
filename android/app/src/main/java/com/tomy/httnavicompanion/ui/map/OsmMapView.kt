@@ -195,7 +195,10 @@ fun OsmMapView(
     val convoyMarkersHolder = remember { mutableListOf<Marker>() }
     val trafficLightMarkersHolder = remember { mutableListOf<Marker>() }
     val lastSignalKey = remember { arrayOfNulls<Any>(1) }
+    val traveledOuterHolder = remember { arrayOfNulls<Polyline>(1) }
     val traveledPolyHolder = remember { arrayOfNulls<Polyline>(1) }
+    val altPoly1Holder = remember { arrayOfNulls<Polyline>(1) }
+    val altPoly2Holder = remember { arrayOfNulls<Polyline>(1) }
     val outerPolyHolder = remember { arrayOfNulls<Polyline>(1) }
     val lastUserPanMsHolder = remember { longArrayOf(0L) }
     val innerPolyHolder = remember { arrayOfNulls<Polyline>(1) }
@@ -301,24 +304,50 @@ fun OsmMapView(
                 overlays.add(eventsOverlay)
 
                 val density = ctx.resources.displayMetrics.density
-                val outerLine = Polyline(this).apply {
-                    outlinePaint.color = AndroidColor.rgb(0, 115, 46)
-                    outlinePaint.strokeWidth = (14.5f * density).coerceAtLeast(22f)
+                // 对齐 iOS GaoDeArrowRouteRenderer：统一自适应线宽 + 深蓝描边 + 亮青蓝主线 + 白色方向双箭头 + 已驶过同宽灰线
+                val altLine1 = Polyline(this).apply {
+                    outlinePaint.color = AndroidColor.argb(195, 97, 173, 250)
+                    outlinePaint.strokeWidth = (8.5f * density).coerceAtLeast(13f)
+                    outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
+                    outlinePaint.strokeJoin = android.graphics.Paint.Join.ROUND
+                }
+                val altLine2 = Polyline(this).apply {
+                    outlinePaint.color = AndroidColor.argb(195, 97, 173, 250)
+                    outlinePaint.strokeWidth = (8.5f * density).coerceAtLeast(13f)
+                    outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
+                    outlinePaint.strokeJoin = android.graphics.Paint.Join.ROUND
+                }
+                overlays.add(altLine1)
+                overlays.add(altLine2)
+                altPoly1Holder[0] = altLine1
+                altPoly2Holder[0] = altLine2
+
+                val traveledOuterLine = Polyline(this).apply {
+                    outlinePaint.color = AndroidColor.rgb(102, 102, 102)
+                    outlinePaint.strokeWidth = (13.4f * density).coerceAtLeast(20f)
                     outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
                     outlinePaint.strokeJoin = android.graphics.Paint.Join.ROUND
                 }
                 val traveledLine = Polyline(this).apply {
-                    outlinePaint.color = AndroidColor.rgb(156, 163, 175)
-                    outlinePaint.strokeWidth = (10.5f * density).coerceAtLeast(16f)
+                    outlinePaint.color = AndroidColor.rgb(158, 158, 158)
+                    outlinePaint.strokeWidth = (10.0f * density).coerceAtLeast(15f)
                     outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
                     outlinePaint.strokeJoin = android.graphics.Paint.Join.ROUND
                 }
+                overlays.add(traveledOuterLine)
                 overlays.add(traveledLine)
+                traveledOuterHolder[0] = traveledOuterLine
                 traveledPolyHolder[0] = traveledLine
 
+                val outerLine = Polyline(this).apply {
+                    outlinePaint.color = AndroidColor.rgb(0, 82, 173)
+                    outlinePaint.strokeWidth = (13.4f * density).coerceAtLeast(20f)
+                    outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
+                    outlinePaint.strokeJoin = android.graphics.Paint.Join.ROUND
+                }
                 val innerLine = GaoDeChevronPolyline(this, density).apply {
-                    outlinePaint.color = AndroidColor.rgb(0, 200, 83)
-                    outlinePaint.strokeWidth = (10.5f * density).coerceAtLeast(16f)
+                    outlinePaint.color = AndroidColor.rgb(0, 153, 255)
+                    outlinePaint.strokeWidth = (10.0f * density).coerceAtLeast(15f)
                     outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
                     outlinePaint.strokeJoin = android.graphics.Paint.Join.ROUND
                 }
@@ -423,7 +452,10 @@ fun OsmMapView(
                 needsRedraw = true
                 if (transitSegments.size >= 3) {
                     // Bug #3 Fix: 切换到公交分段时清空旧驾车已驶过灰线，并正确更新起点标
+                    traveledOuterHolder[0]?.setPoints(emptyList())
                     traveledPolyHolder[0]?.setPoints(emptyList())
+                    altPoly1Holder[0]?.setPoints(emptyList())
+                    altPoly2Holder[0]?.setPoints(emptyList())
                     val w1Pts = transitSegments[0].points.map { pt -> val c = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(pt) else pt; GeoPoint(c.latitude, c.longitude) }
                     val trPts = transitSegments[1].points.map { pt -> val c = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(pt) else pt; GeoPoint(c.latitude, c.longitude) }
                     val w2Pts = transitSegments[2].points.map { pt -> val c = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(pt) else pt; GeoPoint(c.latitude, c.longitude) }
@@ -462,9 +494,21 @@ fun OsmMapView(
                         }
                         if (bestD < 120.0) lastMatchedRouteIdx[0] = closestIdx
                     }
+                    // 自适应缩放路线粗细（与 iOS GaoDeArrowRouteRenderer 1:1 保持远细近粗且灰蓝同宽）
+                    val zFactor = ((mapView.zoomLevelDouble - 13.0) * 0.08 + 0.85).coerceIn(0.74, 1.08).toFloat()
+                    val basePx = (10.0f * context.resources.displayMetrics.density * zFactor).coerceAtLeast(12f)
+                    val borderPx = basePx * 1.34f
+                    traveledOuterHolder[0]?.outlinePaint?.strokeWidth = borderPx
+                    traveledPolyHolder[0]?.outlinePaint?.strokeWidth = basePx
+                    outerPolyHolder[0]?.outlinePaint?.strokeWidth = borderPx
+                    innerPolyHolder[0]?.outlinePaint?.strokeWidth = basePx
+
                     if (hasNav && closestIdx >= 1 && bestD < 120.0) {
-                        traveledPolyHolder[0]?.setPoints(dispRoute.subList(0, closestIdx + 1))
+                        val trav = dispRoute.subList(0, closestIdx + 1)
+                        traveledOuterHolder[0]?.setPoints(trav)
+                        traveledPolyHolder[0]?.setPoints(trav)
                     } else {
+                        traveledOuterHolder[0]?.setPoints(emptyList())
                         traveledPolyHolder[0]?.setPoints(emptyList())
                     }
                     val remStart = if (hasNav && bestD < 120.0) closestIdx else 0
@@ -477,18 +521,36 @@ fun OsmMapView(
                     } else {
                         startMarkerHolder[0]?.setVisible(false)
                     }
-                    val spd = manager.currentSpeedKmh.value
-                    val lim = manager.speedLimitKmh.value
-                    val slowNow = (spd in 3 until (lim * 0.45).toInt().coerceAtLeast(15))
-                    if (travelMode == NavigationTravelMode.EBIKE || travelMode == NavigationTravelMode.WALKING) {
-                        outerPolyHolder[0]?.outlinePaint?.color = AndroidColor.rgb(0, 82, 173)
-                        innerPolyHolder[0]?.outlinePaint?.color = AndroidColor.rgb(0, 153, 255)
-                    } else {
-                        outerPolyHolder[0]?.outlinePaint?.color = if (slowNow) AndroidColor.rgb(158, 13, 13) else AndroidColor.rgb(0, 115, 46)
-                        innerPolyHolder[0]?.outlinePaint?.color = if (slowNow) AndroidColor.rgb(242, 51, 51) else AndroidColor.rgb(0, 200, 83)
-                    }
+                    // 1:1 对齐 iOS DRIVING_ACTIVE_BLUE：统一使用高德亮青蓝 (#0099FF) + 深海蓝描边 (#0052AD) + 白色导向双箭头
+                    // 不再因室内 GPS 慢速漂移误把整条路线染成刺眼红色！
+                    outerPolyHolder[0]?.outlinePaint?.color = AndroidColor.rgb(0, 82, 173)
+                    innerPolyHolder[0]?.outlinePaint?.color = AndroidColor.rgb(0, 153, 255)
                     outerPolyHolder[0]?.setPoints(remPts)
                     innerPolyHolder[0]?.setPoints(remPts)
+
+                    // 路线预览态同步在地图上绘制备选方案浅蓝线（对齐 iOS ALT_ROUTE）
+                    val cands = manager.candidateRoutes.value
+                    val selIdx = manager.selectedRouteIndex.value
+                    if (!hasNav && cands.size > 1) {
+                        val alts = cands.indices.filter { it != selIdx }.take(2)
+                        val altHolders = listOf(altPoly1Holder[0], altPoly2Holder[0])
+                        altHolders.forEachIndexed { idx, poly ->
+                            val rIdx = alts.getOrNull(idx)
+                            if (rIdx != null && rIdx in cands.indices) {
+                                val pts = cands[rIdx].points.map { pt ->
+                                    val c = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(pt) else pt
+                                    GeoPoint(c.latitude, c.longitude)
+                                }
+                                poly?.setPoints(pts)
+                            } else {
+                                poly?.setPoints(emptyList())
+                            }
+                        }
+                    } else {
+                        altPoly1Holder[0]?.setPoints(emptyList())
+                        altPoly2Holder[0]?.setPoints(emptyList())
+                    }
+
                     walkPoly1Holder[0]?.setPoints(emptyList())
                     walkPoly2Holder[0]?.setPoints(emptyList())
                 }

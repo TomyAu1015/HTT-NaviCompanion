@@ -70,8 +70,8 @@ object KOnVoiceStitcher {
             val targetLangs: List<String> = if (langCode != null) {
                 if (langCode == "zh" || langCode == "yue") listOf(langCode) else emptyList()
             } else {
-                val saved = context.getSharedPreferences("htt_prefs", Context.MODE_PRIVATE)
-                    .getString("navVoiceLanguage", "ja") ?: "ja"
+                val saved = context.getSharedPreferences("htt_cockpit_prefs", Context.MODE_PRIVATE)
+                    .getString("htt_nav_voice_language", "ja") ?: "ja"
                 when (saved) {
                     "zh" -> listOf("zh")
                     "yue" -> listOf("yue")
@@ -290,7 +290,7 @@ object KOnVoiceStitcher {
             }
         var files = lookup(keys)
         if (files.size != keys.size) {
-            ensureBuiltInVoicePackExtracted(context)
+            ensureBuiltInVoicePackExtracted(context, lang)
             files = lookup(keys)
         }
         if (files.size != keys.size || files.isEmpty()) return false

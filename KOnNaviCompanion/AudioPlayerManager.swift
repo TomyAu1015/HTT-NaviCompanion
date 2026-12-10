@@ -1158,10 +1158,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
     @Published var gpsAccuracyMeters: Double = -1.0
     @Published var isHUDMirrored: Bool = false
     @Published var isPureDrivingMode: Bool = false
-    @Published var autoPureDrivingEnabled: Bool = {
-        if UserDefaults.standard.object(forKey: "kon_auto_pure_driving") == nil { return true }
-        return UserDefaults.standard.bool(forKey: "kon_auto_pure_driving")
-    }() {
+    @Published var autoPureDrivingEnabled: Bool = UserDefaults.standard.bool(forKey: "kon_auto_pure_driving") {
         didSet { UserDefaults.standard.set(autoPureDrivingEnabled, forKey: "kon_auto_pure_driving") }
     }
     private var userDismissedPureDrivingThisMove: Bool = false
@@ -7046,11 +7043,14 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             guard let self = self else { return }
             self.loadNavPackageIndex()
             self.loadMascotAssetsInMemory()
-            KOnVoiceStitcher.shared.ensureBuiltInVoicePackExtracted()
             DispatchQueue.main.async {
                 self.updateAllSpriteFrames()
                 self.startSpriteAnimator()
                 UIApplication.shared.isIdleTimerDisabled = true
+            }
+            // 延迟 2.2s 在低优先级后台线程按需解压当前语种语音包，避免老款 iPhone 首屏渲染与 IO 竞争掉帧
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2.2) {
+                KOnVoiceStitcher.shared.ensureBuiltInVoicePackExtracted()
             }
         }
     }
@@ -7773,11 +7773,12 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
     }
     
     func selectStagePosePill(_ state: MascotActionState) {
+        let wasTeaTime = (mascotAction == .teaCake)
         isDraggingMascot = false
         draggedMemberId = nil
         memberSpecificActions.removeAll()
         memberActionExpiryTick.removeAll()
-        if state == .teaCake {
+        if state == .teaCake || wasTeaTime {
             unseatedTeaMemberIds.removeAll()
             memberPositions.removeAll()
             mascotOffsetX = 0.0

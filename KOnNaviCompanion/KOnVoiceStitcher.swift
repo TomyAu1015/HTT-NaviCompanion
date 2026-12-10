@@ -90,7 +90,7 @@ final class KOnVoiceStitcher {
         if let specified = lang {
             targetLangs = [specified]
         } else {
-            let saved = UserDefaults.standard.string(forKey: "navVoiceLanguage") ?? "ja"
+            let saved = UserDefaults.standard.string(forKey: "htt_nav_voice_language") ?? "ja"
             if saved == "zh" {
                 targetLangs = [.mandarin]
             } else if saved == "yue" {
@@ -279,7 +279,7 @@ final class KOnVoiceStitcher {
         }
         var urls = lookup(keys)
         if urls.count != keys.count {
-            ensureBuiltInVoicePackExtracted()
+            ensureBuiltInVoicePackExtracted(for: lang)
             urls = lookup(keys)
         }
         guard urls.count == keys.count, !urls.isEmpty else { return false }

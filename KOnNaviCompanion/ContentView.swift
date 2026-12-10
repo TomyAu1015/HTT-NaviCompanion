@@ -93,7 +93,10 @@ class GaoDeArrowRouteRenderer: MKPolylineRenderer {
     override func draw(_ mapRect: MKMapRect, zoomScale: MKZoomScale, in context: CGContext) {
         guard let path = self.path else { return }
         let safeZoom = max(zoomScale, 1e-7)
-        let screenPtWidth = max(7.5, min(11.5, self.lineWidth > 0 ? self.lineWidth : 9.5))
+        // 自适应缩放粗细：远景略细、近景适中，且已走灰线与未走蓝线保持 100% 同宽无缝衔接
+        let zoomFactor = max(0.74, min(1.08, 1.0 + (log2(Double(safeZoom)) + 6.0) * 0.055))
+        let nominalPt = self.lineWidth > 0 ? self.lineWidth : 10.0
+        let screenPtWidth = max(6.5, min(10.8, nominalPt * CGFloat(zoomFactor)))
         let baseWidth = screenPtWidth / safeZoom
         guard baseWidth.isFinite && baseWidth > 0 else { return }
         
@@ -1179,7 +1182,7 @@ struct HTTSmoothMapView: UIViewRepresentable {
                     renderer.outerBorderColor = UIColor(red: 0.18, green: 0.45, blue: 0.78, alpha: 0.85)
                     renderer.lineWidth = 9.0
                 } else if tag == "TRAVELED_GRAY" || tag == "TRAVELED_GREEN" {
-                    renderer.mainFillColor = UIColor(white: 0.62, alpha: 0.90)
+                    renderer.mainFillColor = UIColor(white: 0.62, alpha: 0.92)
                     renderer.outerBorderColor = UIColor(white: 0.40, alpha: 1.0)
                     renderer.drawDirectionChevrons = false
                     renderer.lineWidth = 10.0
@@ -1188,49 +1191,49 @@ struct HTTSmoothMapView: UIViewRepresentable {
                     renderer.mainFillColor = UIColor(red: 0.0, green: 0.62, blue: 1.0, alpha: 0.98)
                     renderer.outerBorderColor = UIColor(red: 0.0, green: 0.32, blue: 0.68, alpha: 1.0)
                     renderer.drawDirectionChevrons = true
-                    renderer.lineWidth = 11.0
+                    renderer.lineWidth = 10.0
                 } else if tag == "WALKING_BLUE" {
                     // Walking Path: Clear Pedestrian Blue with white chevrons
                     renderer.mainFillColor = UIColor(red: 0.05, green: 0.65, blue: 0.98, alpha: 0.96)
                     renderer.outerBorderColor = UIColor(red: 0.0, green: 0.38, blue: 0.72, alpha: 1.0)
                     renderer.drawDirectionChevrons = true
-                    renderer.lineWidth = 9.5
+                    renderer.lineWidth = 10.0
                 } else if tag == "TRAFFIC_YELLOW" {
                     // GaoDe Slow Traffic Segment (黄色缓行路段)
                     renderer.mainFillColor = UIColor(red: 1.0, green: 0.74, blue: 0.08, alpha: 0.98)
                     renderer.outerBorderColor = UIColor(red: 0.72, green: 0.45, blue: 0.0, alpha: 1.0)
                     renderer.drawDirectionChevrons = true
-                    renderer.lineWidth = 11.0
+                    renderer.lineWidth = 10.0
                 } else if tag == "TRAFFIC_RED" {
                     // GaoDe Congested Traffic Segment (红色拥堵路段)
                     renderer.mainFillColor = UIColor(red: 0.95, green: 0.20, blue: 0.20, alpha: 0.98)
                     renderer.outerBorderColor = UIColor(red: 0.62, green: 0.05, blue: 0.05, alpha: 1.0)
                     renderer.drawDirectionChevrons = true
-                    renderer.lineWidth = 11.0
+                    renderer.lineWidth = 10.0
                 } else if tag == "TRANSIT_MTR_CYAN" {
                     // MTR East Rail Line (港铁东铁线 天蓝蓝 #0098D4)
                     renderer.mainFillColor = UIColor(red: 0.0, green: 0.60, blue: 0.85, alpha: 0.98)
                     renderer.outerBorderColor = UIColor(red: 0.0, green: 0.35, blue: 0.58, alpha: 1.0)
                     renderer.drawDirectionChevrons = true
-                    renderer.lineWidth = 11.0
+                    renderer.lineWidth = 10.0
                 } else if tag == "TRANSIT_MTR_KWUN_TONG" {
                     // MTR Kwun Tong Line (港铁观塘线 翠绿 #00AB4E)
                     renderer.mainFillColor = UIColor(red: 0.0, green: 0.68, blue: 0.32, alpha: 0.98)
                     renderer.outerBorderColor = UIColor(red: 0.0, green: 0.42, blue: 0.18, alpha: 1.0)
                     renderer.drawDirectionChevrons = true
-                    renderer.lineWidth = 11.0
+                    renderer.lineWidth = 10.0
                 } else if tag == "TRANSIT_BUS_BLUE" {
                     // Bus Line (公交351路 宝蓝)
                     renderer.mainFillColor = UIColor(red: 0.12, green: 0.48, blue: 0.96, alpha: 0.98)
                     renderer.outerBorderColor = UIColor(red: 0.0, green: 0.28, blue: 0.68, alpha: 1.0)
                     renderer.drawDirectionChevrons = true
-                    renderer.lineWidth = 11.0
+                    renderer.lineWidth = 10.0
                 } else if tag == "TRANSIT_METRO_GREEN" {
                     // Metro Line 1 (深圳地铁1号线 翡翠绿)
                     renderer.mainFillColor = UIColor(red: 0.05, green: 0.72, blue: 0.35, alpha: 0.98)
                     renderer.outerBorderColor = UIColor(red: 0.0, green: 0.45, blue: 0.20, alpha: 1.0)
                     renderer.drawDirectionChevrons = true
-                    renderer.lineWidth = 11.0
+                    renderer.lineWidth = 10.0
                 } else if tag == "TRANSIT_WALK_BLUE" {
                     // Transit Pedestrian Walk / Customs link
                     renderer.mainFillColor = UIColor(red: 0.05, green: 0.65, blue: 0.98, alpha: 0.96)
@@ -1242,7 +1245,7 @@ struct HTTSmoothMapView: UIViewRepresentable {
                     renderer.mainFillColor = UIColor(red: 0.0, green: 0.78, blue: 0.33, alpha: 0.98)
                     renderer.outerBorderColor = UIColor(red: 0.0, green: 0.45, blue: 0.18, alpha: 1.0)
                     renderer.drawDirectionChevrons = true
-                    renderer.lineWidth = 11.0
+                    renderer.lineWidth = 10.0
                 }
                 return renderer
             }

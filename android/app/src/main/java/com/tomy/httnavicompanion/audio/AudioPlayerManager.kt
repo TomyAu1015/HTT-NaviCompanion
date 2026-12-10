@@ -420,7 +420,16 @@ class AudioPlayerManager(
             triggerDepartureGreeting()
         } else {
             val msg = if (lang == NavVoiceLanguage.CANTONESE) "已切換為粵語導航語音♪" else "已切换为国语导航语音♪"
-            speakClonedNavigation(0, "start_trip", msg)
+            _currentSpeechBubble.value = msg
+            // 后台确保目标语种语音包解压完成后立即播报，避免主线程卡顿掉帧或首播无声
+            Thread {
+                KOnVoiceStitcher.ensureBuiltInVoicePackExtracted(context, lang.code)
+                mainHandler.post {
+                    if (_navVoiceLanguage.value == lang) {
+                        speakClonedNavigation(0, "start_trip", msg)
+                    }
+                }
+            }.start()
         }
     }
 
@@ -629,7 +638,7 @@ class AudioPlayerManager(
     val isPureDrivingMode: StateFlow<Boolean> = _isPureDrivingMode
 
     private val _autoPureDrivingEnabled = MutableStateFlow(
-        context.getSharedPreferences("htt_prefs", Context.MODE_PRIVATE).getBoolean("auto_pure_driving", true)
+        context.getSharedPreferences("htt_prefs", Context.MODE_PRIVATE).getBoolean("auto_pure_driving", false)
     )
     val autoPureDrivingEnabled: StateFlow<Boolean> = _autoPureDrivingEnabled
     private var userDismissedPureDrivingThisMove: Boolean = false
@@ -1033,14 +1042,24 @@ class AudioPlayerManager(
     }
 
     fun initVoicePackage() {
-        Thread { KOnVoiceStitcher.ensureBuiltInVoicePackExtracted(context) }.start()
-        refreshThemeBackground()
-        updateAllSpriteFrames()
-        mainHandler.post {
-            loadAndPruneRecentDestinations()
-            startSpriteAnimatorLoop()
-            startMasterClockLoop()
-        }
+        // 异步解码立绘与主题背景，彻底消除老款安卓冷启动首屏主线程掉帧
+        Thread {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            refreshThemeBackground()
+            updateAllSpriteFrames()
+            mainHandler.post {
+                loadAndPruneRecentDestinations()
+                startSpriteAnimatorLoop()
+                startMasterClockLoop()
+            }
+        }.start()
+        // 延迟 2.2s 在最低优先级后台按需解压当前选中语种语音包，不与首帧 UI 抢 CPU/IO
+        mainHandler.postDelayed({
+            Thread {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_LOWEST)
+                KOnVoiceStitcher.ensureBuiltInVoicePackExtracted(context)
+            }.start()
+        }, 2200L)
     }
 
     private var currentRouteStepIdx: Int = 0
@@ -1973,10 +1992,11 @@ class AudioPlayerManager(
     fun toggleHUDMirror() { _isHUDMirrored.value = !_isHUDMirrored.value }
 
     fun setMascotPose(pose: MascotActionState) {
+        val wasTeaTime = (_mascotAction.value == MascotActionState.TEA_CAKE)
         _isDraggingMascot.value = false
         _draggedMemberId.value = null
         _memberSpecificActions.value = emptyMap()
-        if (pose == MascotActionState.TEA_CAKE) {
+        if (pose == MascotActionState.TEA_CAKE || wasTeaTime) {
             _unseatedTeaMemberIds.value = emptySet()
             _memberPositions.value = emptyMap()
             _mascotOffsetX.value = 0f
