@@ -1949,14 +1949,129 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
     func effectiveCloudTtsEndpoint() -> String {
         let custom = customTtsEndpointUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         if !custom.isEmpty { return custom }
-        guard KOnServerConfig.isConfigured else { return "" }
         let sec = cloudTtsSecretOrKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 零 VPS 直连硅基流动：只要填写 sk- 密钥，直接请求硅基流动官方 /v1/audio/speech！
+        if sec.hasPrefix("sk-") {
+            return "https://api.siliconflow.cn/v1/audio/speech"
+        }
+        guard KOnServerConfig.isConfigured else { return "" }
         if sec.isEmpty { return "" }
         let enc = sec.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? sec
-        if sec.hasPrefix("sk-") {
-            return "\(KOnServerConfig.httpsBase)/tts/clone?sf_key=\(enc)"
-        }
         return "\(KOnServerConfig.httpsBase)/tts/clone?secret=\(enc)"
+    }
+
+    private func siliconFlowVoiceAndPrompt(for char: AudioPlayerManager.CharacterFilter, emotion: String, text: String) -> (voice: String, input: String) {
+        let resolved: AudioPlayerManager.CharacterFilter = (char == .all) ? AudioPlayerManager.shared.activeAllMemberChar : char
+        let charKey: String
+        let fallbackVoice: String
+        let stylePrompt: String
+        switch resolved {
+        case .yui, .all:
+            charKey = "yui"; fallbackVoice = "FunAudioLLM/CosyVoice2-0.5B:bella"
+            stylePrompt = "用元气可爱、活泼甜美的二次元少女语气说"
+        case .mio:
+            charKey = "mio"; fallbackVoice = "FunAudioLLM/CosyVoice2-0.5B:claire"
+            stylePrompt = "用温柔细腻、略带害羞的清澈少女语气说"
+        case .ritsu:
+            charKey = "ritsu"; fallbackVoice = "FunAudioLLM/CosyVoice2-0.5B:diana"
+            stylePrompt = "用爽朗元气、充满活力的少女语气说"
+        case .mugi:
+            charKey = "mugi"; fallbackVoice = "FunAudioLLM/CosyVoice2-0.5B:anna"
+            stylePrompt = "用温柔优雅、甜美大方的大小姐语气说"
+        case .azusa:
+            charKey = "azusa"; fallbackVoice = "FunAudioLLM/CosyVoice2-0.5B:bella"
+            stylePrompt = "用认真清脆、带点可爱傲娇的学妹语气说"
+        }
+        let savedUri = UserDefaults.standard.string(forKey: "htt_sf_voice_uri_\(charKey)") ?? ""
+        if savedUri.isEmpty {
+            autoRegisterSiliconFlowClonedVoiceIfReady(charKey: charKey)
+        }
+        let voice = savedUri.isEmpty ? fallbackVoice : savedUri
+        let emoPrefix = emotion.isEmpty || emotion == "default" ? stylePrompt : "用\(emotion)且\(stylePrompt)"
+        return (voice, "\(emoPrefix)<|endofprompt|>\(text)")
+    }
+
+    private func autoRegisterSiliconFlowClonedVoiceIfReady(charKey: String) {
+        let sfKey = cloudTtsSecretOrKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard sfKey.hasPrefix("sk-") else { return }
+        let lockKey = "htt_sf_voice_uploading_\(charKey)"
+        if UserDefaults.standard.bool(forKey: lockKey) { return }
+        UserDefaults.standard.set(true, forKey: lockKey)
+        DispatchQueue.global(qos: .utility).async {
+            defer { UserDefaults.standard.set(false, forKey: lockKey) }
+            KOnVoiceStitcher.shared.ensureBuiltInVoicePackExtracted(for: .mandarin)
+            guard let dir = KOnVoiceStitcher.shared.clonedVoicesDirURL else { return }
+            let refFile = dir.appendingPathComponent("zh/\(charKey)/start_trip.mp3")
+            guard let audioBytes = try? Data(contentsOf: refFile), audioBytes.count > 2048 else { return }
+            let refTexts: [String: String] = [
+                "yui": "平泽唯出发领航啦，大家系好安全带一起开心兜风吧！",
+                "mio": "秋山澪为您导航，请系好安全带注意安全驾驶。",
+                "ritsu": "田井中律队长领航出发，系好安全带准备冲刺吧！",
+                "mugi": "呼呼，琴吹紬为您领航，红茶已经泡好，请安心出发吧。",
+                "azusa": "中野梓为您导航，前辈请专心看路不要分心哦。"
+            ]
+            guard let uploadUrl = URL(string: "https://api.siliconflow.cn/v1/uploads/audio/voice") else { return }
+            let boundary = "HTTBoundary\(UUID().uuidString.prefix(8))"
+            var req = URLRequest(url: uploadUrl, timeoutInterval: 25.0)
+            req.httpMethod = "POST"
+            req.setValue("Bearer \(sfKey)", forHTTPHeaderField: "Authorization")
+            req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+            var body = Data()
+            func appendField(_ name: String, _ val: String) {
+                body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(val)\r\n".data(using: .utf8)!)
+            }
+            appendField("model", "FunAudioLLM/CosyVoice2-0.5B")
+            appendField("customName", "htt_\(charKey)_v2")
+            appendField("text", refTexts[charKey] ?? "你好，很高兴为你导航！")
+            body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(charKey)_ref.mp3\"\r\nContent-Type: audio/mpeg\r\n\r\n".data(using: .utf8)!)
+            body.append(audioBytes)
+            body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
+            req.httpBody = body
+            let sem = DispatchSemaphore(value: 0)
+            URLSession.shared.dataTask(with: req) { data, resp, _ in
+                if let d = data,
+                   let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                   let uri = obj["uri"] as? String, !uri.isEmpty {
+                    UserDefaults.standard.set(uri, forKey: "htt_sf_voice_uri_\(charKey)")
+                }
+                sem.signal()
+            }.resume()
+            _ = sem.wait(timeout: .now() + 26)
+        }
+    }
+
+    private func buildCloudTtsRequest(endpoint: String, text: String, emotion: String) -> URLRequest? {
+        guard let url = URL(string: endpoint) else { return nil }
+        var req = URLRequest(url: url, timeoutInterval: 22.0)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if endpoint.contains("siliconflow.cn") {
+            let sfKey = cloudTtsSecretOrKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !sfKey.isEmpty {
+                req.setValue("Bearer \(sfKey)", forHTTPHeaderField: "Authorization")
+            }
+            let vp = siliconFlowVoiceAndPrompt(for: AudioPlayerManager.shared.selectedCharacter, emotion: emotion, text: text)
+            let payload: [String: Any] = [
+                "model": "FunAudioLLM/CosyVoice2-0.5B",
+                "input": vp.input,
+                "voice": vp.voice,
+                "response_format": "mp3",
+                "speed": 1.0
+            ]
+            req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+        } else {
+            let charName = AudioPlayerManager.shared.selectedCharacter.displayName(.zhHans)
+            let payload: [String: Any] = [
+                "input": text,
+                "text": text,
+                "voice": charName,
+                "character": charName,
+                "emotion": emotion,
+                "response_format": "wav"
+            ]
+            req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+        }
+        return req
     }
 
     func saveCloudTtsSecret(_ secretOrKey: String) {
@@ -1985,24 +2100,28 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
 
     func testCustomTtsServer() {
         let endpoint = effectiveCloudTtsEndpoint()
-        guard !endpoint.isEmpty, let url = URL(string: endpoint) else {
-            voicePackStatusMessage = "请先填写云端语音密钥或自定义克隆接口地址"
+        guard !endpoint.isEmpty, let req = buildCloudTtsRequest(endpoint: endpoint, text: "前辈，硅基流动角色情感语音直连测试正常哦！", emotion: "开心") else {
+            voicePackStatusMessage = "请先填写硅基流动 API Key（sk-...）或自定义克隆接口地址"
             return
         }
-        voicePackStatusMessage = "正在测试云端克隆音连接..."
-        var req = URLRequest(url: url, timeoutInterval: 20.0)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let charName = AudioPlayerManager.shared.selectedCharacter.displayName(.zhHans)
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["input": "前辈，云端语音测试正常哦！", "character": charName, "emotion": "default"])
+        voicePackStatusMessage = endpoint.contains("siliconflow.cn") ? "正在零 VPS 直连测试硅基流动语音..." : "正在测试云端克隆音连接..."
         URLSession.shared.dataTask(with: req) { [weak self] data, resp, err in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 if err == nil, code == 200, let d = data, d.count > 512 {
-                    self.voicePackStatusMessage = "✅ 云端克隆音连接成功！（收到 \(d.count / 1024) KB 音频）"
-                } else if code == 403 {
-                    self.voicePackStatusMessage = "⚠️ 密钥未授权或无效 (HTTP 403)"
+                    self.voicePackStatusMessage = endpoint.contains("siliconflow.cn")
+                        ? "✅ 硅基流动直连成功！（收到 \(d.count / 1024) KB 音频，零 VPS 即开即用）"
+                        : "✅ 云端克隆音连接成功！（收到 \(d.count / 1024) KB 音频）"
+                    try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.duckOthers])
+                    try? AVAudioSession.sharedInstance().setActive(true)
+                    self.clonedAudioPlayer?.stop()
+                    if let p = try? AVAudioPlayer(data: d) {
+                        self.clonedAudioPlayer = p
+                        p.play()
+                    }
+                } else if code == 401 || code == 403 {
+                    self.voicePackStatusMessage = "⚠️ 密钥未授权或无效 (HTTP \(code))"
                 } else {
                     let msg = err?.localizedDescription ?? "HTTP \(code)"
                     self.voicePackStatusMessage = "⚠️ 连接失败（\(msg)）"
@@ -2433,20 +2552,7 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
     }
 
     private func speakNextTTSChunk(_ chunk: String, emotion: String, endpoint: String, sessionToken: Int, fullFallbackText: String? = nil) {
-        if !endpoint.isEmpty, let ttsUrl = URL(string: endpoint) {
-            var req = URLRequest(url: ttsUrl, timeoutInterval: 20.0)
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            let charName = AudioPlayerManager.shared.selectedCharacter.displayName(.zhHans)
-            let payload: [String: Any] = [
-                "input": chunk,
-                "text": chunk,
-                "voice": charName,
-                "character": charName,
-                "emotion": emotion,
-                "response_format": "wav"
-            ]
-            req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+        if !endpoint.isEmpty, let req = buildCloudTtsRequest(endpoint: endpoint, text: chunk, emotion: emotion) {
             URLSession.shared.dataTask(with: req) { [weak self] data, resp, err in
                 guard let self = self else { return }
                 let status = (resp as? HTTPURLResponse)?.statusCode ?? 0

@@ -191,15 +191,121 @@ class LocalLLMManager(
     fun effectiveCloudTtsEndpoint(): String {
         val custom = _customTtsEndpointUrl.value.trim()
         if (custom.isNotEmpty()) return custom
-        if (!ServerConfig.isConfigured) return ""
         val sec = _cloudTtsSecretOrKey.value.trim()
+        // 零 VPS 直连硅基流动：只要填写 sk- 密钥，直接请求硅基流动官方 /v1/audio/speech！
+        if (sec.startsWith("sk-")) {
+            return "https://api.siliconflow.cn/v1/audio/speech"
+        }
+        if (!ServerConfig.isConfigured) return ""
         if (sec.isEmpty()) return ""
         val enc = URLEncoder.encode(sec, "UTF-8")
-        return if (sec.startsWith("sk-")) {
-            ServerConfig.httpUrl("/tts/clone?sf_key=$enc")
-        } else {
-            ServerConfig.httpUrl("/tts/clone?secret=$enc")
+        return ServerConfig.httpUrl("/tts/clone?secret=$enc")
+    }
+
+    private fun siliconFlowVoiceAndPrompt(emotion: String, text: String): Pair<String, String> {
+        val sel = audioManager.selectedCharacter.value
+        val resolved = if (sel == CharacterFilter.ALL) audioManager.activeAllMemberChar.value else sel
+        val (charKey, fallbackVoice, stylePrompt) = when (resolved) {
+            CharacterFilter.YUI, CharacterFilter.ALL -> Triple("yui", "FunAudioLLM/CosyVoice2-0.5B:bella", "用元气可爱、活泼甜美的二次元少女语气说")
+            CharacterFilter.MIO -> Triple("mio", "FunAudioLLM/CosyVoice2-0.5B:claire", "用温柔细腻、略带害羞的清澈少女语气说")
+            CharacterFilter.RITSU -> Triple("ritsu", "FunAudioLLM/CosyVoice2-0.5B:diana", "用爽朗元气、充满活力的少女语气说")
+            CharacterFilter.MUGI -> Triple("mugi", "FunAudioLLM/CosyVoice2-0.5B:anna", "用温柔优雅、甜美大方的大小姐语气说")
+            CharacterFilter.AZUSA -> Triple("azusa", "FunAudioLLM/CosyVoice2-0.5B:bella", "用认真清脆、带点可爱傲娇的学妹语气说")
         }
+        val savedUri = prefs.getString("sf_voice_uri_$charKey", "") ?: ""
+        if (savedUri.isBlank()) {
+            autoRegisterSiliconFlowClonedVoice(charKey)
+        }
+        val voice = savedUri.ifBlank { fallbackVoice }
+        val emoPrefix = if (emotion.isBlank() || emotion == "default") stylePrompt else "用${emotion}且${stylePrompt}"
+        return voice to "${emoPrefix}<|endofprompt|>$text"
+    }
+
+    private val sfUploadInFlight = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    private fun autoRegisterSiliconFlowClonedVoice(charKey: String) {
+        val sfKey = _cloudTtsSecretOrKey.value.trim()
+        if (!sfKey.startsWith("sk-")) return
+        if (!sfUploadInFlight.add(charKey)) return
+        Thread {
+            try {
+                KOnVoiceStitcher.ensureBuiltInVoicePackExtracted(context, "zh")
+                val refFile = File(context.filesDir, "ClonedVoices/zh/$charKey/start_trip.mp3")
+                if (!refFile.exists() || refFile.length() < 2048L) return@Thread
+                val refText = when (charKey) {
+                    "yui" -> "平泽唯出发领航啦，大家系好安全带一起开心兜风吧！"
+                    "mio" -> "秋山澪为您导航，请系好安全带注意安全驾驶。"
+                    "ritsu" -> "田井中律队长领航出发，系好安全带准备冲刺吧！"
+                    "mugi" -> "呼呼，琴吹紬为您领航，红茶已经泡好，请安心出发吧。"
+                    else -> "中野梓为您导航，前辈请专心看路不要分心哦。"
+                }
+                val boundary = "HTTBoundary${System.currentTimeMillis()}"
+                val conn = (URL("https://api.siliconflow.cn/v1/uploads/audio/voice").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 12000
+                    readTimeout = 25000
+                    doOutput = true
+                    setRequestProperty("Authorization", "Bearer $sfKey")
+                    setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+                }
+                conn.outputStream.use { os ->
+                    fun writeField(k: String, v: String) {
+                        os.write("--$boundary\r\nContent-Disposition: form-data; name=\"$k\"\r\n\r\n$v\r\n".toByteArray(Charsets.UTF_8))
+                    }
+                    writeField("model", "FunAudioLLM/CosyVoice2-0.5B")
+                    writeField("customName", "htt_${charKey}_v2")
+                    writeField("text", refText)
+                    os.write("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"${charKey}_ref.mp3\"\r\nContent-Type: audio/mpeg\r\n\r\n".toByteArray(Charsets.UTF_8))
+                    os.write(refFile.readBytes())
+                    os.write("\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8))
+                }
+                if (conn.responseCode == 200) {
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val uri = JSONObject(body).optString("uri", "")
+                    if (uri.isNotBlank()) {
+                        prefs.edit().putString("sf_voice_uri_$charKey", uri).apply()
+                    }
+                }
+                conn.disconnect()
+            } catch (_: Throwable) {
+            } finally {
+                sfUploadInFlight.remove(charKey)
+            }
+        }.start()
+    }
+
+    private fun openCloudTtsConnection(endpoint: String, text: String, emotion: String): HttpURLConnection {
+        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 10000
+            readTimeout = 22000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+        }
+        val bodyJson = if (endpoint.contains("siliconflow.cn")) {
+            val sfKey = _cloudTtsSecretOrKey.value.trim()
+            if (sfKey.isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer $sfKey")
+            val (voice, promptInput) = siliconFlowVoiceAndPrompt(emotion, text)
+            JSONObject()
+                .put("model", "FunAudioLLM/CosyVoice2-0.5B")
+                .put("input", promptInput)
+                .put("voice", voice)
+                .put("response_format", "mp3")
+                .put("speed", 1.0)
+                .toString()
+        } else {
+            val charName = audioManager.selectedCharacter.value.displayName(AppLanguage.ZH_HANS)
+            JSONObject()
+                .put("input", text)
+                .put("text", text)
+                .put("voice", charName)
+                .put("character", charName)
+                .put("emotion", emotion)
+                .put("response_format", "wav")
+                .toString()
+        }
+        conn.outputStream.use { it.write(bodyJson.toByteArray(Charsets.UTF_8)) }
+        return conn
     }
 
     fun saveCloudTtsSecret(secretOrKey: String) {
@@ -220,34 +326,37 @@ class LocalLLMManager(
             _voicePackStatus.value = "请先填写云端语音密钥或自定义克隆接口地址"
             return
         }
-        _voicePackStatus.value = "正在测试云端克隆音连接..."
+        _voicePackStatus.value = if (endpoint.contains("siliconflow.cn")) "正在零 VPS 直连测试硅基流动语音..." else "正在测试云端克隆音连接..."
         Thread {
             try {
-                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 10000
-                    readTimeout = 20000
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json")
-                }
-                val charName = audioManager.selectedCharacter.value.displayName(AppLanguage.ZH_HANS)
-                val bodyJson = JSONObject()
-                    .put("input", "前辈，云端语音测试正常哦！")
-                    .put("character", charName)
-                    .put("emotion", "default")
-                    .toString()
-                conn.outputStream.use { it.write(bodyJson.toByteArray(Charsets.UTF_8)) }
+                val conn = openCloudTtsConnection(endpoint, "前辈，硅基流动角色情感语音直连测试正常哦！", "开心")
                 val code = conn.responseCode
                 if (code == 200) {
                     val bytes = conn.inputStream.readBytes()
                     conn.disconnect()
                     mainHandler.post {
-                        _voicePackStatus.value = if (bytes.size > 512) "✅ 云端克隆音连接成功！（收到 ${bytes.size / 1024} KB 音频）" else "⚠️ 音频数据异常"
+                        _voicePackStatus.value = if (bytes.size > 512) {
+                            if (endpoint.contains("siliconflow.cn")) "✅ 硅基流动直连成功！（收到 ${bytes.size / 1024} KB 音频，无需 VPS）"
+                            else "✅ 云端克隆音连接成功！（收到 ${bytes.size / 1024} KB 音频）"
+                        } else "⚠️ 音频数据异常"
+                    }
+                    if (bytes.size > 512) {
+                        val ext = if (endpoint.contains("siliconflow.cn")) "mp3" else "wav"
+                        val tmp = File(context.cacheDir, "htt_sf_test.$ext")
+                        tmp.writeBytes(bytes)
+                        runCatching {
+                            val mp = android.media.MediaPlayer().apply {
+                                setDataSource(tmp.absolutePath)
+                                setOnCompletionListener { runCatching { it.release() } }
+                                prepare()
+                                start()
+                            }
+                        }
                     }
                 } else {
                     conn.disconnect()
                     mainHandler.post {
-                        _voicePackStatus.value = if (code == 403) "⚠️ 密钥未授权或无效 (HTTP 403)" else "⚠️ 连接失败 (HTTP $code)"
+                        _voicePackStatus.value = if (code == 401 || code == 403) "⚠️ 密钥未授权或无效 (HTTP $code)" else "⚠️ 连接失败 (HTTP $code)"
                     }
                 }
             } catch (e: Throwable) {
@@ -1633,28 +1742,13 @@ ${personaRole}你们五人组成了“放课后茶会”(HTT)乐队。你正坐�
         if (endpoint.isNotEmpty()) {
             Thread {
                 try {
-                    val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                        requestMethod = "POST"
-                        connectTimeout = 10000
-                        readTimeout = 20000
-                        doOutput = true
-                        setRequestProperty("Content-Type", "application/json")
-                    }
-                    val charName = audioManager.selectedCharacter.value.displayName(AppLanguage.ZH_HANS)
-                    val bodyJson = JSONObject()
-                        .put("input", chunk)
-                        .put("text", chunk)
-                        .put("voice", charName)
-                        .put("character", charName)
-                        .put("emotion", emotion)
-                        .put("response_format", "wav")
-                        .toString()
-                    conn.outputStream.use { it.write(bodyJson.toByteArray(Charsets.UTF_8)) }
+                    val conn = openCloudTtsConnection(endpoint, chunk, emotion)
                     if (conn.responseCode == 200) {
                         val bytes = conn.inputStream.readBytes()
                         conn.disconnect()
                         if (bytes.size > 512 && token == ttsSessionToken) {
-                            val tmp = File(context.cacheDir, "htt_cloned_tts.wav")
+                            val ext = if (endpoint.contains("siliconflow.cn")) "mp3" else "wav"
+                            val tmp = File(context.cacheDir, "htt_cloned_tts.$ext")
                             tmp.writeBytes(bytes)
                             playWavThenNext(tmp, chunks, index, emotion, endpoint, token, fullFallback)
                             return@Thread
