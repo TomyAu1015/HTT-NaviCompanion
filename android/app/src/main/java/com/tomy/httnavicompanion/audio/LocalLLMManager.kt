@@ -188,15 +188,26 @@ class LocalLLMManager(
     private val _cloudTtsSecretOrKey = MutableStateFlow(prefs.getString("cloud_tts_secret", "") ?: "")
     val cloudTtsSecretOrKey: StateFlow<String> = _cloudTtsSecretOrKey
 
+    /** 解析有效的硅基流动 sk- 密钥：优先语音框里的 sk-，若留空或为旧版 pk-，自动复用下方云端大模型里的硅基流动 sk- Key */
+    private fun resolvedSiliconFlowTtsKey(): String {
+        val sec = _cloudTtsSecretOrKey.value.trim()
+        if (sec.startsWith("sk-")) return sec
+        val llmKey = _cloudApiKey.value.trim()
+        if (llmKey.startsWith("sk-") && (_cloudProvider.value == CloudAIProvider.SILICONFLOW || _cloudBaseUrl.value.contains("siliconflow.cn"))) {
+            return llmKey
+        }
+        return ""
+    }
+
     fun effectiveCloudTtsEndpoint(): String {
         val custom = _customTtsEndpointUrl.value.trim()
         if (custom.isNotEmpty()) return custom
-        val sec = _cloudTtsSecretOrKey.value.trim()
-        // 零 VPS 直连硅基流动：只要填写 sk- 密钥，直接请求硅基流动官方 /v1/audio/speech！
-        if (sec.startsWith("sk-")) {
+        // 零 VPS 直连硅基流动：只要语音框或下方大模型框已填硅基流动 sk- 密钥，直接请求官方 /v1/audio/speech，彻底杜绝 VPS HTTP 502！
+        if (resolvedSiliconFlowTtsKey().isNotEmpty()) {
             return "https://api.siliconflow.cn/v1/audio/speech"
         }
         if (!ServerConfig.isConfigured) return ""
+        val sec = _cloudTtsSecretOrKey.value.trim()
         if (sec.isEmpty()) return ""
         val enc = URLEncoder.encode(sec, "UTF-8")
         return ServerConfig.httpUrl("/tts/clone?secret=$enc")
@@ -224,7 +235,7 @@ class LocalLLMManager(
     private val sfUploadInFlight = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     private fun autoRegisterSiliconFlowClonedVoice(charKey: String) {
-        val sfKey = _cloudTtsSecretOrKey.value.trim()
+        val sfKey = resolvedSiliconFlowTtsKey()
         if (!sfKey.startsWith("sk-")) return
         if (!sfUploadInFlight.add(charKey)) return
         Thread {
@@ -283,7 +294,7 @@ class LocalLLMManager(
             setRequestProperty("Content-Type", "application/json")
         }
         val bodyJson = if (endpoint.contains("siliconflow.cn")) {
-            val sfKey = _cloudTtsSecretOrKey.value.trim()
+            val sfKey = resolvedSiliconFlowTtsKey()
             if (sfKey.isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer $sfKey")
             val (voice, promptInput) = siliconFlowVoiceAndPrompt(emotion, text)
             JSONObject()

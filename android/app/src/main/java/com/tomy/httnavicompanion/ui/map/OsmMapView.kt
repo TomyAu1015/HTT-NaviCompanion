@@ -678,12 +678,49 @@ fun OsmMapView(
                 convoyMarkersHolder.forEach { mapView.overlays.remove(it) }
                 convoyMarkersHolder.clear()
                 if (KOnConvoyManager.isConnected) {
+                    val density = context.resources.displayMetrics.density
                     KOnConvoyManager.members.values.forEach { m ->
                         val raw = LatLng(m.lat, m.lon)
                         val disp = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(raw) else raw
+                        val badgeLabel = "🚗 ${m.name} · ${m.speed}km/h"
+                        val paintText = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                            color = AndroidColor.WHITE
+                            textSize = 12f * density
+                            isFakeBoldText = true
+                        }
+                        val padH = (10f * density).toInt()
+                        val padV = (6f * density).toInt()
+                        val txtW = paintText.measureText(badgeLabel).toInt()
+                        val boxW = txtW + padH * 2
+                        val boxH = (26f * density).toInt()
+                        val triH = (8f * density).toInt()
+                        val bmp = android.graphics.Bitmap.createBitmap(boxW.coerceAtLeast(60), boxH + triH, android.graphics.Bitmap.Config.ARGB_8888)
+                        val cv = android.graphics.Canvas(bmp)
+                        val bgPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                            color = AndroidColor.rgb(25, 118, 210)
+                            style = android.graphics.Paint.Style.FILL
+                        }
+                        val borderPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                            color = AndroidColor.rgb(250, 208, 72)
+                            style = android.graphics.Paint.Style.STROKE
+                            strokeWidth = 2f * density
+                        }
+                        val rect = android.graphics.RectF(1f * density, 1f * density, boxW - 1f * density, boxH - 1f * density)
+                        cv.drawRoundRect(rect, 10f * density, 10f * density, bgPaint)
+                        cv.drawRoundRect(rect, 10f * density, 10f * density, borderPaint)
+                        val tri = android.graphics.Path().apply {
+                            moveTo(boxW / 2f - 6f * density, boxH - 1f * density)
+                            lineTo(boxW / 2f + 6f * density, boxH - 1f * density)
+                            lineTo(boxW / 2f, (boxH + triH).toFloat())
+                            close()
+                        }
+                        cv.drawPath(tri, bgPaint)
+                        cv.drawText(badgeLabel, padH.toFloat(), boxH / 2f + 4f * density, paintText)
+
                         val cm = Marker(mapView).apply {
                             position = GeoPoint(disp.latitude, disp.longitude)
                             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                            icon = BitmapDrawable(context.resources, bmp)
                             title = "🚗 ${m.name} (${m.character})"
                             snippet = "${m.speed} km/h" + if (m.msg.isNotEmpty()) " · ${m.msg}" else ""
                         }

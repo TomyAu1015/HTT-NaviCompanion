@@ -1946,15 +1946,26 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
         installedVoicePacks = items.filter { $0.hasSuffix(".onnx") || $0.hasSuffix(".zip") || $0.hasSuffix(".bin") }.sorted()
     }
 
+    /// 解析有效的硅基流动 sk- 密钥：优先语音框里的 sk-，若留空或填了旧版 pk-，自动复用下方云端大模型里的硅基流动 sk- Key！
+    private func resolvedSiliconFlowTtsKey() -> String {
+        let sec = cloudTtsSecretOrKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if sec.hasPrefix("sk-") { return sec }
+        let llmKey = cloudApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if llmKey.hasPrefix("sk-") && (cloudProvider == .siliconflow || cloudBaseUrl.contains("siliconflow.cn")) {
+            return llmKey
+        }
+        return ""
+    }
+
     func effectiveCloudTtsEndpoint() -> String {
         let custom = customTtsEndpointUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         if !custom.isEmpty { return custom }
-        let sec = cloudTtsSecretOrKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        // 零 VPS 直连硅基流动：只要填写 sk- 密钥，直接请求硅基流动官方 /v1/audio/speech！
-        if sec.hasPrefix("sk-") {
+        // 零 VPS 直连硅基流动：只要语音框或下方大模型框已填硅基流动 sk- 密钥，直接请求官方 /v1/audio/speech，彻底杜绝 VPS HTTP 502！
+        if !resolvedSiliconFlowTtsKey().isEmpty {
             return "https://api.siliconflow.cn/v1/audio/speech"
         }
         guard KOnServerConfig.isConfigured else { return "" }
+        let sec = cloudTtsSecretOrKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if sec.isEmpty { return "" }
         let enc = sec.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? sec
         return "\(KOnServerConfig.httpsBase)/tts/clone?secret=\(enc)"
@@ -1992,7 +2003,7 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
     }
 
     private func autoRegisterSiliconFlowClonedVoiceIfReady(charKey: String) {
-        let sfKey = cloudTtsSecretOrKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sfKey = resolvedSiliconFlowTtsKey()
         guard sfKey.hasPrefix("sk-") else { return }
         let lockKey = "htt_sf_voice_uploading_\(charKey)"
         if UserDefaults.standard.bool(forKey: lockKey) { return }
@@ -2046,7 +2057,7 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if endpoint.contains("siliconflow.cn") {
-            let sfKey = cloudTtsSecretOrKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            let sfKey = resolvedSiliconFlowTtsKey()
             if !sfKey.isEmpty {
                 req.setValue("Bearer \(sfKey)", forHTTPHeaderField: "Authorization")
             }

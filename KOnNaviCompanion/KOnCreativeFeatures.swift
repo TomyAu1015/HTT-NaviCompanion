@@ -1094,7 +1094,8 @@ final class KOnConvoyManager: NSObject, ObservableObject, URLSessionWebSocketDel
         }
 
         do {
-            try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+            try? session.overrideOutputAudioPort(.speaker)
             try session.setActive(true)
             let engine = AVAudioEngine()
             let inputNode = engine.inputNode
@@ -1235,7 +1236,7 @@ final class KOnConvoyManager: NSObject, ObservableObject, URLSessionWebSocketDel
         if shouldStayConnected { startBackgroundKeepAliveAudio() }
     }
 
-    // MARK: - 实时流式对讲接收引擎（锁屏/后台直接出声）
+    // MARK: - 实时流式对讲接收引擎（锁屏/后台直接扬声器大声出声）
     private func ensureRxEngineReady(sampleRate: Double = 8000.0) {
         if let eng = rxEngine, eng.isRunning, let fmt = rxFormat, abs(fmt.sampleRate - sampleRate) < 1 {
             return
@@ -1244,8 +1245,8 @@ final class KOnConvoyManager: NSObject, ObservableObject, URLSessionWebSocketDel
         do {
             let session = AVAudioSession.sharedInstance()
             if !isRecordingPTT {
+                // 注意：.playback 模式默认即为扬声器输出，切不可调用 overrideOutputAudioPort(.speaker)（会抛 -50 异常导致 AVAudioEngine 无法创建！）
                 try session.setCategory(.playback, mode: .default, options: [.duckOthers, .mixWithOthers])
-                try session.overrideOutputAudioPort(.speaker)
                 try session.setActive(true)
             }
             let engine = AVAudioEngine()
@@ -1253,13 +1254,17 @@ final class KOnConvoyManager: NSObject, ObservableObject, URLSessionWebSocketDel
             guard let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false) else { return }
             engine.attach(player)
             engine.connect(player, to: engine.mainMixerNode, format: fmt)
+            engine.mainMixerNode.outputVolume = 1.0
             engine.prepare()
             try engine.start()
+            player.volume = 1.0
             player.play()
             rxEngine = engine
             rxPlayerNode = player
             rxFormat = fmt
-        } catch {}
+        } catch {
+            print("[ConvoyPTT] RX engine init error: \(error)")
+        }
     }
 
     private func stopRxEngine() {

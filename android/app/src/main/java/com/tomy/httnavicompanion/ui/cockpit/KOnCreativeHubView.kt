@@ -1111,7 +1111,7 @@ object KOnConvoyManager {
             val chunkBytes = 4000 // 2000 samples = 250ms @ 8kHz 16-bit mono
             val recBufSize = maxOf(minBuf * 2, chunkBytes * 2)
             val rec = AudioRecord(
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                MediaRecorder.AudioSource.MIC,
                 sr,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
@@ -1224,7 +1224,7 @@ object KOnConvoyManager {
             val track = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )

@@ -989,8 +989,12 @@ struct HTTSmoothMapView: UIViewRepresentable {
                 } else {
                     cView?.annotation = convoyAnn
                 }
-                cView?.markerTintColor = UIColor.systemPurple
+                cView?.markerTintColor = UIColor(red: 0.10, green: 0.46, blue: 0.82, alpha: 1.0)
                 cView?.glyphImage = UIImage(systemName: "car.fill")
+                cView?.titleVisibility = .visible
+                cView?.subtitleVisibility = .visible
+                cView?.displayPriority = .required
+                if #available(iOS 14.0, *) { cView?.zPriority = .max }
                 return cView
             } else if let bubble = annotation as? RouteTimeBubbleAnnotation {
                 let bId = "AppleMapsRouteTimeBubbleView"
