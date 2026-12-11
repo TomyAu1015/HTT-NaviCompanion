@@ -1093,90 +1093,111 @@ final class KOnConvoyManager: NSObject, ObservableObject, URLSessionWebSocketDel
             break
         }
 
-        do {
-            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
-            try? session.overrideOutputAudioPort(.speaker)
-            try session.setActive(true)
-            let engine = AVAudioEngine()
-            let inputNode = engine.inputNode
-            let hwFormat = inputNode.outputFormat(forBus: 0)
-            guard hwFormat.sampleRate > 0 else {
-                pttHint = "⚠️ 麦克风暂不可用，请重试"
-                return
-            }
+        // 0ms 即时视觉 + 触感反馈：手指按下瞬间立刻变红发声提示，绝不阻塞主线程！
+        let startGen = UUID().uuidString.prefix(8).description
+        txLock.lock()
+        txPcmAccum.removeAll(keepingCapacity: true)
+        txStreamId = startGen
+        txSeq = 0
+        txLock.unlock()
+        pttStartDate = Date()
+        isRecordingPTT = true
+        pttHint = "🔴 实时对讲发射中！队友正同步收听... 松开即停止"
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        KOnMetronomeAudioEngine.shared.playRogerBeep(high: true)
+        sendPayload("convoy_ptt_start", msg: "实时对讲中", extra: [
+            "streamId": startGen,
+            "sr": 8000
+        ])
 
-            txLock.lock()
-            txPcmAccum.removeAll(keepingCapacity: true)
-            txStreamId = UUID().uuidString.prefix(8).description
-            txSeq = 0
-            txLock.unlock()
+        pttMaxTimer?.invalidate()
+        let t = Timer(timeInterval: 30.0, repeats: false) { [weak self] _ in
+            self?.stopAndSendPTT()
+        }
+        RunLoop.main.add(t, forMode: .common)
+        pttMaxTimer = t
 
-            let targetSr = 8000.0
-            let step = hwFormat.sampleRate / targetSr
-            let chunkSamples = 2000 // 250ms @ 8kHz = 4KB raw
-
-            inputNode.installTap(onBus: 0, bufferSize: 4096, format: hwFormat) { [weak self] buf, _ in
-                guard let self = self, let ch0 = buf.floatChannelData?[0] else { return }
-                let frameCount = Int(buf.frameLength)
-                guard frameCount > 0 else { return }
-
-                var downsampled: [Int16] = []
-                downsampled.reserveCapacity(Int(Double(frameCount) / step) + 2)
-                var pos = 0.0
-                while Int(pos) < frameCount {
-                    let s = max(-1.0, min(1.0, ch0[Int(pos)] * 1.35))
-                    downsampled.append(Int16(s * 32767.0))
-                    pos += step
+        // 音频硬件初始化放到高优先级后台线程，彻底消除 0.5~1s 按键卡顿不跟手
+        DispatchQueue.global(qos: .userInteractive).async { [weak self] in
+            guard let self = self else { return }
+            do {
+                try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+                try? session.overrideOutputAudioPort(.speaker)
+                try session.setActive(true)
+                guard self.isRecordingPTT, self.txStreamId == startGen else { return }
+                let engine = AVAudioEngine()
+                let inputNode = engine.inputNode
+                let hwFormat = inputNode.outputFormat(forBus: 0)
+                guard hwFormat.sampleRate > 0 else {
+                    DispatchQueue.main.async { self.pttHint = "⚠️ 麦克风暂不可用，请重试"; self.isRecordingPTT = false }
+                    return
                 }
 
-                var toSend: [Data] = []
-                var seqs: [Int] = []
-                var sid = ""
-                self.txLock.lock()
-                self.txPcmAccum.append(contentsOf: downsampled)
-                while self.txPcmAccum.count >= chunkSamples {
-                    let slice = Array(self.txPcmAccum.prefix(chunkSamples))
-                    self.txPcmAccum.removeFirst(chunkSamples)
-                    let data = slice.withUnsafeBufferPointer { Data(buffer: $0) }
-                    self.txSeq += 1
-                    toSend.append(data)
-                    seqs.append(self.txSeq)
-                    sid = self.txStreamId
-                }
-                self.txLock.unlock()
+                let targetSr = 8000.0
+                let step = hwFormat.sampleRate / targetSr
+                let chunkSamples = 2000 // 250ms @ 8kHz = 4KB raw
 
-                for (idx, chunkData) in toSend.enumerated() {
-                    let b64 = chunkData.base64EncodedString()
-                    self.sendPayload("convoy_ptt_chunk", msg: "", extra: [
-                        "streamId": sid,
-                        "seq": seqs[idx],
-                        "sr": 8000,
-                        "pcm": b64
-                    ])
+                inputNode.installTap(onBus: 0, bufferSize: 4096, format: hwFormat) { [weak self] buf, _ in
+                    guard let self = self, let ch0 = buf.floatChannelData?[0] else { return }
+                    let frameCount = Int(buf.frameLength)
+                    guard frameCount > 0 else { return }
+
+                    var downsampled: [Int16] = []
+                    downsampled.reserveCapacity(Int(Double(frameCount) / step) + 2)
+                    var pos = 0.0
+                    while Int(pos) < frameCount {
+                        let s = max(-1.0, min(1.0, ch0[Int(pos)] * 1.35))
+                        downsampled.append(Int16(s * 32767.0))
+                        pos += step
+                    }
+
+                    var toSend: [Data] = []
+                    var seqs: [Int] = []
+                    var sid = ""
+                    self.txLock.lock()
+                    self.txPcmAccum.append(contentsOf: downsampled)
+                    while self.txPcmAccum.count >= chunkSamples {
+                        let slice = Array(self.txPcmAccum.prefix(chunkSamples))
+                        self.txPcmAccum.removeFirst(chunkSamples)
+                        let data = slice.withUnsafeBufferPointer { Data(buffer: $0) }
+                        self.txSeq += 1
+                        toSend.append(data)
+                        seqs.append(self.txSeq)
+                        sid = self.txStreamId
+                    }
+                    self.txLock.unlock()
+
+                    for (idx, chunkData) in toSend.enumerated() {
+                        let b64 = chunkData.base64EncodedString()
+                        self.sendPayload("convoy_ptt_chunk", msg: "", extra: [
+                            "streamId": sid,
+                            "seq": seqs[idx],
+                            "sr": 8000,
+                            "pcm": b64
+                        ])
+                    }
+                }
+
+                engine.prepare()
+                guard self.isRecordingPTT, self.txStreamId == startGen else {
+                    inputNode.removeTap(onBus: 0)
+                    return
+                }
+                try engine.start()
+                DispatchQueue.main.async {
+                    if self.isRecordingPTT && self.txStreamId == startGen {
+                        self.txEngine = engine
+                    } else {
+                        engine.inputNode.removeTap(onBus: 0)
+                        engine.stop()
+                    }
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self.isRecordingPTT = false
+                    self.pttHint = "⚠️ 实时对讲启动失败：\(error.localizedDescription)"
                 }
             }
-
-            engine.prepare()
-            try engine.start()
-            txEngine = engine
-            pttStartDate = Date()
-            isRecordingPTT = true
-            pttHint = "🔴 实时对讲发射中！队友正同步收听... 松开即停止"
-            KOnMetronomeAudioEngine.shared.playRogerBeep(high: true)
-            sendPayload("convoy_ptt_start", msg: "实时对讲中", extra: [
-                "streamId": txStreamId,
-                "sr": 8000
-            ])
-
-            pttMaxTimer?.invalidate()
-            let t = Timer(timeInterval: 30.0, repeats: false) { [weak self] _ in
-                self?.stopAndSendPTT()
-            }
-            RunLoop.main.add(t, forMode: .common)
-            pttMaxTimer = t
-        } catch {
-            pttHint = "⚠️ 实时对讲启动失败：\(error.localizedDescription)"
-            isRecordingPTT = false
         }
     }
 
