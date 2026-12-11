@@ -1106,36 +1106,45 @@ object KOnConvoyManager {
             pttHint = "⚠️ 需要麦克风权限才能对讲"
             return
         }
-        try {
-            val sr = 8000
-            val minBuf = AudioRecord.getMinBufferSize(sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-            val chunkBytes = 4000 // 2000 samples = 250ms @ 8kHz 16-bit mono
-            val recBufSize = maxOf(minBuf * 2, chunkBytes * 2)
-            val rec = AudioRecord(
-                MediaRecorder.AudioSource.MIC,
-                sr,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                recBufSize
-            )
-            if (rec.state != AudioRecord.STATE_INITIALIZED) {
-                rec.release()
-                pttHint = "⚠️ 麦克风初始化失败，请重试"
-                return
-            }
-            audioRecord = rec
-            txStreamId = UUID.randomUUID().toString().take(8)
-            txSeq = 0
-            pttStartMs = System.currentTimeMillis()
-            txRecordingFlag = true
-            isRecordingPtt = true
-            pttHint = "🔴 实时对讲发射中！队友正同步收听... 松开即停止"
-            playRogerBeep(high = true)
-            sendPayload(manager, "convoy_ptt_start", "实时对讲中", extra = mapOf("streamId" to txStreamId, "sr" to sr))
+        // 0ms 即时视觉响应：手指按下瞬间立刻变红，音频采集初始化放到后台线程彻底消除不跟手延迟！
+        val sr = 8000
+        txStreamId = UUID.randomUUID().toString().take(8)
+        txSeq = 0
+        pttStartMs = System.currentTimeMillis()
+        txRecordingFlag = true
+        isRecordingPtt = true
+        pttHint = "🔴 实时对讲发射中！队友正同步收听... 松开即停止"
+        playRogerBeep(high = true)
+        val sid = txStreamId
+        sendPayload(manager, "convoy_ptt_start", "实时对讲中", extra = mapOf("streamId" to sid, "sr" to sr))
 
-            rec.startRecording()
-            val sid = txStreamId
-            txThread = thread(isDaemon = true, name = "ConvoyPttTx") {
+        pttMaxRunnable?.let { handler.removeCallbacks(it) }
+        val r = Runnable { stopAndSendPtt(manager) }
+        pttMaxRunnable = r
+        handler.postDelayed(r, 30000L)
+
+        txThread = thread(isDaemon = true, name = "ConvoyPttTx") {
+            var rec: AudioRecord? = null
+            try {
+                val minBuf = AudioRecord.getMinBufferSize(sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                val chunkBytes = 4000 // 2000 samples = 250ms @ 8kHz 16-bit mono
+                val recBufSize = maxOf(minBuf * 2, chunkBytes * 2)
+                rec = AudioRecord(
+                    MediaRecorder.AudioSource.MIC,
+                    sr,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    recBufSize
+                )
+                if (rec.state != AudioRecord.STATE_INITIALIZED || !txRecordingFlag) {
+                    runCatching { rec.release() }
+                    if (txRecordingFlag) {
+                        handler.post { isRecordingPtt = false; pttHint = "⚠️ 麦克风初始化失败，请重试" }
+                    }
+                    return@thread
+                }
+                audioRecord = rec
+                rec.startRecording()
                 val pcmBuf = ShortArray(2000)
                 val outBytes = ByteArray(4000)
                 while (txRecordingFlag) {
@@ -1159,18 +1168,17 @@ object KOnConvoyManager {
                         break
                     }
                 }
+            } catch (e: Exception) {
+                handler.post {
+                    txRecordingFlag = false
+                    isRecordingPtt = false
+                    pttHint = "⚠️ 实时对讲启动失败：${e.message ?: "请检查麦克风占用"}"
+                }
+            } finally {
+                runCatching { rec?.stop() }
+                runCatching { rec?.release() }
+                if (audioRecord === rec) audioRecord = null
             }
-
-            pttMaxRunnable?.let { handler.removeCallbacks(it) }
-            val r = Runnable { stopAndSendPtt(manager) }
-            pttMaxRunnable = r
-            handler.postDelayed(r, 30000L)
-        } catch (e: Exception) {
-            txRecordingFlag = false
-            isRecordingPtt = false
-            pttHint = "⚠️ 实时对讲启动失败：${e.message ?: "请检查麦克风占用"}"
-            runCatching { audioRecord?.release() }
-            audioRecord = null
         }
     }
 
