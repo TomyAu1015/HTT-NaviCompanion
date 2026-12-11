@@ -947,6 +947,14 @@ object KOnConvoyManager {
                         }
                         return
                     }
+                    if (t == "roomFull") {
+                        val banner = o.optString("statusBanner").ifBlank { "🔒 服务器拒绝加入房间，请先绑定 QQ 账号或在 VPS 放行 convoy_ 房间" }
+                        handler.post {
+                            statusText = banner
+                            appendLog(banner)
+                        }
+                        return
+                    }
                     val sid = o.optString("sender").ifBlank { o.optString("senderPeerName") }
                     if (sid.isNotEmpty() && sid != myId) {
                         if (t == "leaveRoom") {
@@ -2454,22 +2462,33 @@ private fun KOnFoodBoxTab(manager: AudioPlayerManager, onDismiss: () -> Unit) {
                 } catch (_: Exception) {}
             }
 
-            // 2.5 复用目的地搜索同款多源引擎（高德 + Photon + Nominatim + Android Geocoder）
-            if (found.size < 4) {
-                try {
-                    val searchKw = if (cuisine == "全部") "餐厅" else cuisine
-                    val hits = com.tomy.httnavicompanion.data.MapAndRouteEngine.searchPlacesOnline(
-                        context = context,
-                        query = searchKw,
-                        userLoc = LatLng(lat, lon)
-                    )
-                    for (item in hits) {
-                        val d = konHaversineMeters(lat, lon, item.coordinate.latitude, item.coordinate.longitude).toInt()
-                        if (d <= 25000) {
-                            found.add(KOnFoodPlace(item.name, if (cuisine == "全部") "附近美食" else cuisine, item.coordinate.latitude, item.coordinate.longitude, d))
+            // 2.5 复用目的地搜索同款多源引擎（高德 + Photon + Nominatim + Android Geocoder，按品类多词扩搜真实餐馆）
+            if (found.size < 6) {
+                val expandKws = when (cuisine) {
+                    "火锅" -> listOf("火锅店", "牛肉火锅", "海底捞", "串串香", "麻辣烫")
+                    "拉面" -> listOf("拉面馆", "牛肉面", "日式拉面", "面馆")
+                    "奶茶" -> listOf("奶茶店", "霸王茶姬", "蜜雪冰城", "喜茶", "古茗")
+                    "咖啡" -> listOf("咖啡馆", "瑞幸咖啡", "星巴克", "库迪咖啡")
+                    "烧烤" -> listOf("烧烤店", "烤肉店", "炭火烧烤", "烤串")
+                    "甜品" -> listOf("甜品店", "蛋糕店", "糖水铺", "烘焙")
+                    else -> listOf("餐厅", "饭店", "小吃店", "美食")
+                }
+                for (searchKw in expandKws) {
+                    if (found.size >= 12) break
+                    try {
+                        val hits = com.tomy.httnavicompanion.data.MapAndRouteEngine.searchPlacesOnline(
+                            context = context,
+                            query = searchKw,
+                            userLoc = LatLng(lat, lon)
+                        )
+                        for (item in hits) {
+                            val d = konHaversineMeters(lat, lon, item.coordinate.latitude, item.coordinate.longitude).toInt()
+                            if (d <= 15000) {
+                                found.add(KOnFoodPlace(item.name, if (cuisine == "全部") "附近美食" else cuisine, item.coordinate.latitude, item.coordinate.longitude, d))
+                            }
                         }
-                    }
-                } catch (_: Exception) {}
+                    } catch (_: Exception) {}
+                }
             }
 
             // 2.8 腾讯地图 Web 周边检索兜底（国内直连无滑块）
@@ -2509,6 +2528,14 @@ private fun KOnFoodBoxTab(manager: AudioPlayerManager, onDismiss: () -> Unit) {
             }
 
             }
+
+            // 过滤超市/食材批发/便利店/市场等非堂食点，确保只保留真正可以吃喝的门店
+            val nonFoodBlacklist = listOf("超市", "食材", "批发", "便利店", "菜市场", "农贸", "冻品", "配送", "物流", "五金", "药房", "药店", "停车场", "加油站", "银行", "医院", "物业", "公司", "工厂", "仓库", "电器", "家具")
+            val filteredFood = found.filter { place ->
+                nonFoodBlacklist.none { bad -> place.name.contains(bad) }
+            }.toMutableList()
+            found.clear()
+            found.addAll(filteredFood)
 
             // 3. 极端弱网/无POI区域保底推荐（基于当前定位附近生成，确保盲盒 100% 可用不报错）
             if (found.isEmpty()) {

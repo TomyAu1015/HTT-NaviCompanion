@@ -598,23 +598,34 @@ fun OsmMapView(
             if (trackingUser && !isTouchingMapHolder[0]) {
                 val prev = lastAnimatedCoord[0]
                 val isMoving = manager.currentSpeedKmh.value >= 4 || manager.isDemoSimulating.value
-                val minMoveMeters = if (isMoving) 3.0 else 12.0
-                val minIntervalMs = if (isMoving) 700L else 1500L
+                val minMoveMeters = if (isMoving) 4.0 else 15.0
+                val minIntervalMs = if (isMoving) 450L else 1500L
                 val moved = prev == null || CoordinateConverter.distanceMeters(prev, dispUser) >= minMoveMeters
                 if (moved && (prev == null || nowMs - lastCameraAnimMs[0] >= minIntervalMs)) {
                     lastAnimatedCoord[0] = dispUser
                     lastCameraAnimMs[0] = nowMs
                     val targetZoom = userZoomOverride[0] ?: if (hasNav) manager.recommendedZoomLevel() else mapView.zoomLevelDouble
-                    mapView.controller.animateTo(userGeo, targetZoom, 380L)
+                    val curZoom = mapView.zoomLevelDouble
+                    // 修复 osmdroid 在地图旋转态调用 animateTo(geo, zoom) 导致视野反复回跳的底层缺陷：
+                    // 改为平滑阶梯缩放（死区 0.45 级防 24~30km/h 临界震荡）+ 无跳变中心平移！
+                    if (kotlin.math.abs(targetZoom - curZoom) >= 0.45) {
+                        val steppedZoom = curZoom + (targetZoom - curZoom).coerceIn(-0.18, 0.18)
+                        mapView.controller.setZoom(steppedZoom)
+                    }
+                    if (isMoving && kotlin.math.abs(mapView.mapOrientation) > 1f) {
+                        mapView.controller.setCenter(userGeo)
+                    } else {
+                        mapView.controller.animateTo(userGeo)
+                    }
                     needsRedraw = true
                 }
                 val targetOrient = if (camMode == NavigationCameraMode.HEADING_UP) -heading.toFloat() else 0f
                 var diffOrient = (targetOrient - mapView.mapOrientation) % 360f
                 if (diffOrient > 180f) diffOrient -= 360f
                 if (diffOrient < -180f) diffOrient += 360f
-                if (kotlin.math.abs(diffOrient) >= 1.5f) {
-                    // Bug #6 Fix: 角度最短路径平滑阻尼插值，避免车头转向时地图画面生硬跳动
-                    mapView.mapOrientation = if (kotlin.math.abs(diffOrient) > 45f) targetOrient else (mapView.mapOrientation + diffOrient * 0.35f)
+                if (kotlin.math.abs(diffOrient) >= 3.0f) {
+                    // 增大死区至 3° 并降低阻尼系数，彻底消除直行时 GPS 航向微抖引起的画面左右跳动
+                    mapView.mapOrientation = if (kotlin.math.abs(diffOrient) > 65f) targetOrient else (mapView.mapOrientation + diffOrient * 0.22f)
                     needsRedraw = true
                 }
             }

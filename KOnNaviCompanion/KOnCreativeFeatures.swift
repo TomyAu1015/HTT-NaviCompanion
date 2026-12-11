@@ -1398,6 +1398,12 @@ final class KOnConvoyManager: NSObject, ObservableObject, URLSessionWebSocketDel
                         DispatchQueue.main.async {
                             if cnt > 0 { self.serverAckMembers = cnt }
                         }
+                    } else if t == "roomFull" {
+                        let banner = (o["statusBanner"] as? String) ?? "🔒 服务器拒绝加入房间，请先绑定 QQ 账号或在 VPS 放行 convoy_ 房间"
+                        DispatchQueue.main.async {
+                            self.statusText = banner
+                            self.appendLog(banner)
+                        }
                     }
                     let sid = (o["sender"] as? String) ?? (o["senderPeerName"] as? String) ?? ""
                     if !sid.isEmpty, sid != self.myId {
