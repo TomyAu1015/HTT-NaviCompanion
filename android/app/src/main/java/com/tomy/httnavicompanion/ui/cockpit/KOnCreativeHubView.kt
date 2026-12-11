@@ -997,7 +997,8 @@ object KOnConvoyManager {
                                     lastShoutBubble = entry
                                     statusText = entry
                                     appendLog(entry)
-                                    manager.playVoicePackEvent("convoy_shout", bubbleText = entry, fallbackToMascot = false)
+                                    // 仅播放清脆对讲提示音 + 单声道朗读队友文字，避免与导航语音包同时发声混音！
+                                    playRogerBeep(high = true)
                                     KOnCreativeSpeechHelper.speak(context, "车队队友 ${m.name} 说：${m.msg}")
                                 }
                             }
