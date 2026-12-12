@@ -2096,17 +2096,22 @@ class KOnMusicManager(private val context: Context) {
         }
     }
 
-    /** 网易云原生二维码生成（零 VPS，直连 music.163.com） */
+    /** 网易云原生二维码生成（零 VPS，直连 music.163.com，POST + os=pc 标准协议） */
     fun createNeteaseQrCode(onResult: (key: String?, qrUrl: String?, error: String?) -> Unit) {
         Thread {
             try {
                 val ts = System.currentTimeMillis()
-                val conn = (URL("https://music.163.com/api/login/qrcode/unikey?type=1&_t=$ts").openConnection() as HttpURLConnection).apply {
+                val conn = (URL("https://music.163.com/api/login/qrcode/unikey?_t=$ts").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
                     connectTimeout = 8000; readTimeout = 8000
                     useCaches = false
+                    setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
                     setRequestProperty("Referer", "https://music.163.com/")
-                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)")
+                    setRequestProperty("Cookie", "os=pc; appver=2.9.7")
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
                 }
+                conn.outputStream.use { it.write("type=1".toByteArray(Charsets.UTF_8)) }
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
                 conn.disconnect()
                 val key = JSONObject(body).optString("unikey", "")
@@ -2121,31 +2126,44 @@ class KOnMusicManager(private val context: Context) {
         }.start()
     }
 
-    /** 网易云原生二维码轮询（防缓存，提取完整 Set-Cookie 中 MUSIC_U） */
+    /** 网易云原生二维码轮询（POST + 防缓存，完整提取 Set-Cookie 中 MUSIC_U） */
     fun pollNeteaseQrStatus(qrKey: String, onResult: (code: Int, cookie: String?) -> Unit) {
         Thread {
             try {
                 val ts = System.currentTimeMillis()
-                val conn = (URL("https://music.163.com/api/login/qrcode/client/login?key=$qrKey&type=1&_t=$ts").openConnection() as HttpURLConnection).apply {
+                val conn = (URL("https://music.163.com/api/login/qrcode/client/login?_t=$ts").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
                     connectTimeout = 7000; readTimeout = 7000
                     useCaches = false
+                    setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
                     setRequestProperty("Referer", "https://music.163.com/")
-                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)")
+                    setRequestProperty("Cookie", "os=pc; appver=2.9.7")
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
                 }
+                conn.outputStream.use { it.write("key=${URLEncoder.encode(qrKey, "UTF-8")}&type=1".toByteArray(Charsets.UTF_8)) }
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
-                val setCookies = conn.headerFields["Set-Cookie"] ?: conn.headerFields["set-cookie"] ?: emptyList()
+                val setCookies = conn.headerFields.entries
+                    .filter { it.key.equals("Set-Cookie", ignoreCase = true) }
+                    .flatMap { it.value }
                 conn.disconnect()
                 val obj = JSONObject(body)
                 val code = obj.optInt("code", 0)
                 if (code == 803) {
-                    val ckList = mutableListOf<String>()
+                    val ckMap = LinkedHashMap<String, String>()
                     setCookies.forEach { sc ->
                         val pair = sc.substringBefore(";").trim()
-                        if (pair.contains("=")) ckList.add(pair)
+                        val eq = pair.indexOf('=')
+                        if (eq > 0) ckMap[pair.substring(0, eq).trim()] = pair.substring(eq + 1).trim()
                     }
                     val bodyCk = obj.optString("cookie", "")
-                    if (bodyCk.isNotBlank()) ckList.add(bodyCk)
-                    val merged = ckList.joinToString("; ")
+                    if (bodyCk.isNotBlank()) {
+                        bodyCk.split(";").forEach { part ->
+                            val eq = part.indexOf('=')
+                            if (eq > 0) ckMap[part.substring(0, eq).trim()] = part.substring(eq + 1).trim()
+                        }
+                    }
+                    val merged = ckMap.entries.joinToString("; ") { "${it.key}=${it.value}" }
                     mainHandler.post { onResult(803, merged) }
                 } else {
                     mainHandler.post { onResult(code, null) }

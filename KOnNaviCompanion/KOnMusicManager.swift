@@ -2354,22 +2354,27 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         tryV5Profile(0)
     }
 
-    // MARK: - Timer Loops
+    // MARK: - Timer Loops (节流降频，避免每 0.2s 触发整个 ContentView 重绘导致 iOS 卡顿)
     private func startProgressTimer() {
         playbackTimer?.invalidate()
-        playbackTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            guard let self = self else { return }
+        playbackTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            guard let self = self, self.isPlaying else { return }
             if let p = self.audioPlayer {
-                self.currentTime = p.currentTime
-                if p.duration > 0 { self.progress = p.currentTime / p.duration }
+                let sec = p.currentTime
+                if Int(sec) != Int(self.currentTime) {
+                    self.currentTime = sec
+                    if p.duration > 0 { self.progress = sec / p.duration }
+                }
             } else if let sp = self.streamPlayer {
                 let sec = CMTimeGetSeconds(sp.currentTime())
-                if sec.isFinite && sec >= 0 { self.currentTime = sec }
-                if let item = sp.currentItem {
-                    let dur = CMTimeGetSeconds(item.duration)
-                    if dur.isFinite && dur > 0 {
-                        self.duration = dur
-                        self.progress = min(1.0, max(0.0, sec / dur))
+                if sec.isFinite && sec >= 0 && Int(sec) != Int(self.currentTime) {
+                    self.currentTime = sec
+                    if let item = sp.currentItem {
+                        let dur = CMTimeGetSeconds(item.duration)
+                        if dur.isFinite && dur > 0 {
+                            if abs(self.duration - dur) > 0.5 { self.duration = dur }
+                            self.progress = min(1.0, max(0.0, sec / dur))
+                        }
                     }
                 }
             }
@@ -2378,9 +2383,9 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     
     private func startRotationLoop() {
         rotationTimer?.invalidate()
-        rotationTimer = Timer.scheduledTimer(withTimeInterval: 0.20, repeats: true) { [weak self] _ in
+        rotationTimer = Timer.scheduledTimer(withTimeInterval: 0.50, repeats: true) { [weak self] _ in
             guard let self = self, self.isPlaying, self.showMusicSheet else { return }
-            self.discRotationDegrees = (self.discRotationDegrees + 4.5).truncatingRemainder(dividingBy: 360.0)
+            self.discRotationDegrees = (self.discRotationDegrees + 9.0).truncatingRemainder(dividingBy: 360.0)
         }
     }
     
@@ -3353,15 +3358,29 @@ struct KOnMusicMiniPlayerBar: View {
 }
 
 
-// MARK: - 网易云扫码登录 & YouTube Google 账号同步弹窗（仅用于获取 Cookie，完成后自动关闭返回内置播放器）
-struct KOnNeteaseQRLoginSheet: View {
-    @ObservedObject var musicManager: KOnMusicManager
-    @Environment(\.presentationMode) var presentationMode
-    @State private var qrKey: String = ""
-    @State private var qrImage: UIImage? = nil
-    @State private var tipText: String = "正在生成网易云登录二维码..."
-    @State private var pollTimer: Timer? = nil
-    @State private var useWebLogin: Bool = false
+// MARK: - 网易云扫码登录控制器（独立引用类型 + ephemeral 零污染会话 + 切回前台立刻检测）
+final class KOnNeteaseQRController: ObservableObject {
+    @Published var qrImage: UIImage? = nil
+    @Published var tipText: String = "正在生成网易云登录二维码..."
+    @Published var loginCompletedCookie: String? = nil
+
+    private var qrKey: String = ""
+    private var pollTimer: Timer? = nil
+    private var isChecking: Bool = false
+    private let session: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        cfg.httpCookieAcceptPolicy = .always
+        cfg.httpShouldSetCookies = true
+        return URLSession(configuration: cfg)
+    }()
+
+    deinit { stopPolling() }
+
+    func stopPolling() {
+        pollTimer?.invalidate()
+        pollTimer = nil
+    }
 
     private func generateQRCode(from string: String) -> UIImage? {
         let data = Data(string.utf8)
@@ -3375,88 +3394,113 @@ struct KOnNeteaseQRLoginSheet: View {
         return UIImage(cgImage: cg)
     }
 
-    private func startQRLogin() {
-        pollTimer?.invalidate()
-        pollTimer = nil
+    func startQRLogin() {
+        stopPolling()
         qrKey = ""
         qrImage = nil
+        loginCompletedCookie = nil
         tipText = "正在生成网易云登录二维码..."
         let ts = Int(Date().timeIntervalSince1970 * 1000)
-        guard let url = URL(string: "https://music.163.com/api/login/qrcode/unikey?type=1&_t=\(ts)") else { return }
+        guard let url = URL(string: "https://music.163.com/api/login/qrcode/unikey?_t=\(ts)") else { return }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 10)
+        req.httpMethod = "POST"
+        req.httpBody = "type=1".data(using: .utf8)
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
-        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148", forHTTPHeaderField: "User-Agent")
-        URLSession.shared.dataTask(with: req) { data, _, _ in
+        req.setValue("os=pc; appver=2.9.7", forHTTPHeaderField: "Cookie")
+        req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36", forHTTPHeaderField: "User-Agent")
+        session.dataTask(with: req) { [weak self] data, _, _ in
+            guard let self = self else { return }
             guard let d = data,
                   let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
                   let key = obj["unikey"] as? String, !key.isEmpty else {
-                DispatchQueue.main.async { tipText = "⚠️ 二维码获取失败，请点击下方「刷新二维码」重试" }
+                DispatchQueue.main.async { self.tipText = "⚠️ 二维码获取失败，请点下方「刷新二维码」" }
                 return
             }
+            let img = self.generateQRCode(from: "https://music.163.com/login?codekey=\(key)")
             DispatchQueue.main.async {
-                qrKey = key
-                qrImage = generateQRCode(from: "https://music.163.com/login?codekey=\(key)")
-                tipText = "请用手机【网易云音乐 App】扫码确认登录♪"
-                pollTimer?.invalidate()
-                pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
-                    checkQRStatus()
+                self.qrKey = key
+                self.qrImage = img
+                self.tipText = "请用手机【网易云音乐 App】扫码并点确认登录♪"
+                self.stopPolling()
+                self.pollTimer = Timer.scheduledTimer(withTimeInterval: 1.8, repeats: true) { [weak self] _ in
+                    self?.checkNow()
                 }
             }
         }.resume()
     }
 
-    private func checkQRStatus() {
+    func checkNow() {
         let currentKey = qrKey
+        guard !currentKey.isEmpty, !isChecking, loginCompletedCookie == nil else { return }
         let ts = Int(Date().timeIntervalSince1970 * 1000)
-        guard !currentKey.isEmpty,
-              let url = URL(string: "https://music.163.com/api/login/qrcode/client/login?key=\(currentKey)&type=1&_t=\(ts)") else { return }
+        guard let url = URL(string: "https://music.163.com/api/login/qrcode/client/login?_t=\(ts)") else { return }
+        isChecking = true
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 8)
+        req.httpMethod = "POST"
+        let encKey = currentKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? currentKey
+        req.httpBody = "key=\(encKey)&type=1".data(using: .utf8)
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
-        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148", forHTTPHeaderField: "User-Agent")
-        URLSession.shared.dataTask(with: req) { data, resp, _ in
+        req.setValue("os=pc; appver=2.9.7", forHTTPHeaderField: "Cookie")
+        req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36", forHTTPHeaderField: "User-Agent")
+        session.dataTask(with: req) { [weak self] data, resp, _ in
+            guard let self = self else { return }
+            defer { DispatchQueue.main.async { self.isChecking = false } }
             guard let d = data,
                   let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return }
-            let code = obj["code"] as? Int ?? 0
+            let code: Int = (obj["code"] as? Int) ?? Int(obj["code"] as? String ?? "") ?? 0
             if code == 803 {
                 var cookieMap: [String: String] = [:]
                 if let http = resp as? HTTPURLResponse, let u = http.url {
-                    let fields = http.allHeaderFields as? [String: String] ?? [:]
-                    for c in HTTPCookie.cookies(withResponseHeaderFields: fields, for: u) {
+                    var strFields: [String: String] = [:]
+                    for (k, v) in http.allHeaderFields {
+                        strFields["\(k)"] = "\(v)"
+                    }
+                    for c in HTTPCookie.cookies(withResponseHeaderFields: strFields, for: u) {
                         cookieMap[c.name] = c.value
                     }
+                    for c in (self.session.configuration.httpCookieStorage?.cookies(for: u) ?? []) {
+                        if !c.value.isEmpty { cookieMap[c.name] = c.value }
+                    }
                     for c in (HTTPCookieStorage.shared.cookies(for: u) ?? []) {
-                        if cookieMap[c.name] == nil || !(c.value.isEmpty) {
-                            cookieMap[c.name] = c.value
-                        }
+                        if cookieMap[c.name] == nil && !c.value.isEmpty { cookieMap[c.name] = c.value }
                     }
                 }
                 if let rawCk = obj["cookie"] as? String, !rawCk.isEmpty {
                     for part in rawCk.components(separatedBy: ";") {
-                        let kv = part.trimmingCharacters(in: .whitespaces).components(separatedBy: "=")
-                        if kv.count >= 2 && !kv[0].isEmpty {
-                            cookieMap[kv[0]] = kv.dropFirst().joined(separator: "=")
+                        let trimmed = part.trimmingCharacters(in: .whitespaces)
+                        if let eq = trimmed.firstIndex(of: "=") {
+                            let k = String(trimmed[..<eq]).trimmingCharacters(in: .whitespaces)
+                            let v = String(trimmed[trimmed.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
+                            if !k.isEmpty && !v.isEmpty { cookieMap[k] = v }
                         }
                     }
                 }
                 let cookieStr = cookieMap.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
                 DispatchQueue.main.async {
-                    pollTimer?.invalidate()
-                    pollTimer = nil
-                    tipText = "✅ 网易云授权成功，正在同步歌单..."
-                    musicManager.saveNeteaseLogin(cookie: cookieStr)
-                    presentationMode.wrappedValue.dismiss()
+                    self.stopPolling()
+                    self.tipText = "✅ 网易云授权成功，正在跳转..."
+                    self.loginCompletedCookie = cookieStr.isEmpty ? "os=pc" : cookieStr
                 }
             } else if code == 802 {
-                DispatchQueue.main.async { tipText = "✅ 已扫码，请在手机网易云点【确认登录】♪" }
+                DispatchQueue.main.async { self.tipText = "✅ 已扫码(802)，请在网易云点【确认登录】♪" }
             } else if code == 800 {
                 DispatchQueue.main.async {
-                    pollTimer?.invalidate()
-                    pollTimer = nil
-                    tipText = "⚠️ 二维码已过期，请点击下方「🔄 刷新二维码」♪"
+                    self.stopPolling()
+                    self.tipText = "⚠️ 二维码已过期(800)，请点下方「🔄 刷新二维码」"
                 }
             }
         }.resume()
     }
+}
+
+struct KOnNeteaseQRLoginSheet: View {
+    @ObservedObject var musicManager: KOnMusicManager
+    @StateObject private var controller = KOnNeteaseQRController()
+    @Environment(\.presentationMode) var presentationMode
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var useWebLogin: Bool = false
 
     var body: some View {
         ZStack {
@@ -3466,36 +3510,39 @@ struct KOnNeteaseQRLoginSheet: View {
                 if useWebLogin {
                     KOnNeteaseWebLoginView { cookieStr in
                         musicManager.saveNeteaseLogin(cookie: cookieStr)
+                        musicManager.showNeteaseLoginSheet = false
                         presentationMode.wrappedValue.dismiss()
                     }
                     .frame(maxWidth: .infinity, maxHeight: 420)
                     .cornerRadius(12)
-                    Button("返回扫码登录") { useWebLogin = false; startQRLogin() }
+                    Button("返回扫码登录") { useWebLogin = false; controller.startQRLogin() }
                         .foregroundColor(.yellow).font(.caption)
                 } else {
-                if let img = qrImage {
-                    Image(uiImage: img)
-                        .interpolation(.none)
-                        .resizable()
-                        .frame(width: 200, height: 200)
-                        .background(Color.white)
-                        .cornerRadius(12)
-                } else {
-                    ProgressView().tint(.white)
-                }
-                Text(tipText).font(.caption).foregroundColor(.yellow).multilineTextAlignment(.center)
-                }
-                HStack(spacing: 10) {
-                    if !useWebLogin {
-                        Button("🔄 刷新二维码") {
-                            startQRLogin()
-                        }
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .background(Color.blue).cornerRadius(10)
+                    if let img = controller.qrImage {
+                        Image(uiImage: img)
+                            .interpolation(.none)
+                            .resizable()
+                            .frame(width: 200, height: 200)
+                            .background(Color.white)
+                            .cornerRadius(12)
+                    } else {
+                        ProgressView().tint(.white)
                     }
-                    Button("改用网页/验证码登录") {
-                        pollTimer?.invalidate()
+                    Text(controller.tipText).font(.caption).foregroundColor(.yellow).multilineTextAlignment(.center)
+                }
+                HStack(spacing: 8) {
+                    if !useWebLogin {
+                        Button("🔄 刷新") { controller.startQRLogin() }
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .background(Color.blue).cornerRadius(10)
+                        Button("✅ 我已确认") { controller.checkNow() }
+                            .foregroundColor(.black)
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .background(Color.green).cornerRadius(10)
+                    }
+                    Button("网页登录") {
+                        controller.stopPolling()
                         useWebLogin = true
                     }
                     .foregroundColor(.black)
@@ -3503,21 +3550,31 @@ struct KOnNeteaseQRLoginSheet: View {
                     .background(Color.yellow).cornerRadius(10)
 
                     Button("取消") {
-                        pollTimer?.invalidate()
+                        controller.stopPolling()
+                        musicManager.showNeteaseLoginSheet = false
                         presentationMode.wrappedValue.dismiss()
                     }
                     .foregroundColor(.white)
-                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
                     .background(Color.white.opacity(0.15)).cornerRadius(10)
                 }
-                .foregroundColor(.white)
-                .padding(.horizontal, 20).padding(.vertical, 8)
-                .background(Color.white.opacity(0.15)).cornerRadius(10)
+                .font(.caption.bold())
             }
             .padding()
         }
-        .onAppear { startQRLogin() }
-        .onDisappear { pollTimer?.invalidate() }
+        .onAppear { controller.startQRLogin() }
+        .onDisappear { controller.stopPolling() }
+        .onChange(of: scenePhase) { newPhase in
+            if newPhase == .active && !useWebLogin {
+                controller.checkNow()
+            }
+        }
+        .onChange(of: controller.loginCompletedCookie) { ck in
+            guard let cookie = ck, !cookie.isEmpty else { return }
+            musicManager.saveNeteaseLogin(cookie: cookie)
+            musicManager.showNeteaseLoginSheet = false
+            presentationMode.wrappedValue.dismiss()
+        }
     }
 }
 

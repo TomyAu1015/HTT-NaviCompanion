@@ -503,17 +503,18 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
 
                                 var neUseQrMode by remember(authMode) { mutableStateOf(true) }
                                 var neQrRefreshSeq by remember(authMode) { mutableStateOf(0) }
+                                var neQrActiveKey by remember(authMode) { mutableStateOf("") }
                                 var neQrBmp by remember(authMode) { mutableStateOf<android.graphics.Bitmap?>(null) }
                                 var neQrStatus by remember(authMode) { mutableStateOf("正在生成网易云登录二维码...") }
 
                                 LaunchedEffect(authMode, neUseQrMode, neQrRefreshSeq) {
                                     if (authMode == "ne" && neUseQrMode) {
                                         neQrBmp = null
+                                        neQrActiveKey = ""
                                         neQrStatus = "正在生成网易云登录二维码..."
-                                        var activeKey = ""
                                         musicMgr.createNeteaseQrCode { key, qrUrl, err ->
                                             if (key != null && qrUrl != null) {
-                                                activeKey = key
+                                                neQrActiveKey = key
                                                 neQrStatus = "请用手机【网易云音乐 App】扫码并确认登录♪"
                                                 Thread {
                                                     runCatching {
@@ -530,19 +531,19 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                                             }
                                         }
                                         while (showAuthSyncType == "ne" && neUseQrMode) {
-                                            kotlinx.coroutines.delay(2000L)
-                                            if (activeKey.isNotBlank()) {
-                                                musicMgr.pollNeteaseQrStatus(activeKey) { code, cookie ->
+                                            kotlinx.coroutines.delay(1800L)
+                                            if (neQrActiveKey.isNotBlank()) {
+                                                musicMgr.pollNeteaseQrStatus(neQrActiveKey) { code, cookie ->
                                                     when (code) {
                                                         803 -> {
                                                             neQrStatus = "✅ 授权成功，正在同步歌单..."
                                                             if (!cookie.isNullOrBlank()) musicMgr.saveNeteaseLogin(cookie)
                                                             showAuthSyncType = null
                                                         }
-                                                        802 -> neQrStatus = "✅ 已扫码，请在手机网易云点【确认登录】♪"
+                                                        802 -> neQrStatus = "✅ 已扫码(802)，请在手机网易云点【确认登录】♪"
                                                         800 -> {
-                                                            activeKey = ""
-                                                            neQrStatus = "⚠️ 二维码已过期，请点击下方「🔄 刷新二维码」"
+                                                            neQrActiveKey = ""
+                                                            neQrStatus = "⚠️ 二维码已过期(800)，请点击下方「🔄 刷新二维码」"
                                                         }
                                                     }
                                                 }
@@ -653,10 +654,32 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                                         Spacer(Modifier.height(14.dp))
                                         Text(neQrStatus, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                         Spacer(Modifier.height(14.dp))
-                                        Button(
-                                            onClick = { neQrRefreshSeq += 1 },
-                                            colors = ButtonDefaults.buttonColors(containerColor = SheetGold)
-                                        ) { Text("🔄 刷新二维码", color = Color.Black, fontWeight = FontWeight.Bold) }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Button(
+                                                onClick = { neQrRefreshSeq += 1 },
+                                                colors = ButtonDefaults.buttonColors(containerColor = SheetGold)
+                                            ) { Text("🔄 刷新二维码", color = Color.Black, fontWeight = FontWeight.Bold) }
+                                            Button(
+                                                onClick = {
+                                                    if (neQrActiveKey.isNotBlank()) {
+                                                        neQrStatus = "正在检查网易云授权状态..."
+                                                        musicMgr.pollNeteaseQrStatus(neQrActiveKey) { code, cookie ->
+                                                            when (code) {
+                                                                803 -> {
+                                                                    neQrStatus = "✅ 授权成功，正在同步歌单..."
+                                                                    if (!cookie.isNullOrBlank()) musicMgr.saveNeteaseLogin(cookie)
+                                                                    showAuthSyncType = null
+                                                                }
+                                                                802 -> neQrStatus = "✅ 已扫码(802)，请在网易云点【确认登录】"
+                                                                800 -> { neQrActiveKey = ""; neQrStatus = "⚠️ 二维码已过期，请点刷新" }
+                                                                else -> neQrStatus = "当前状态($code)：尚未检测到确认，请再点一次或刷新"
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF22C55E))
+                                            ) { Text("✅ 我已确认", color = Color.Black, fontWeight = FontWeight.Bold) }
+                                        }
                                     }
                                 } else if (authMode == "kg" && kgUseQrMode) {
                                     Column(

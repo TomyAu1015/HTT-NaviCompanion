@@ -245,12 +245,19 @@ struct HTTSmoothMapView: UIViewRepresentable {
         let camHeading = (manager.cameraMode == .headingUp) ? manager.headingDegrees : 0.0
         let camPitch: CGFloat = (manager.cameraMode == .headingUp) ? ((manager.hasActiveNavigation && manager.travelMode != .walking) ? 52.0 : 45.0) : 0.0
         
-        // 0. Sync Convoy Teammate Annotations (Bug #7 Fix: 快照去重，防止每帧重绘闪烁) & Transit Nap Geofence
-        let desiredMembers = KOnConvoyManager.shared.isConnected ? Array(KOnConvoyManager.shared.members.values) : []
-        let convoySig = desiredMembers
-            .sorted { $0.id < $1.id }
-            .map { "\($0.id):\(String(format: "%.5f", $0.lat)),\(String(format: "%.5f", $0.lon)):\($0.speed):\($0.msg)" }
-            .joined(separator: ";")
+        // 0. Sync Convoy Teammate Annotations (快速短路：未连车队时 0 分配) & Transit Nap Geofence
+        let convoySig: String
+        let desiredMembers: [KOnConvoyMember]
+        if KOnConvoyManager.shared.isConnected {
+            desiredMembers = Array(KOnConvoyManager.shared.members.values)
+            convoySig = desiredMembers
+                .sorted { $0.id < $1.id }
+                .map { "\($0.id):\(String(format: "%.5f", $0.lat)),\(String(format: "%.5f", $0.lon)):\($0.speed):\($0.msg)" }
+                .joined(separator: ";")
+        } else {
+            desiredMembers = []
+            convoySig = ""
+        }
         if context.coordinator.lastConvoySignature != convoySig {
             context.coordinator.lastConvoySignature = convoySig
             let existingConvoy = mapView.annotations.compactMap { $0 as? KOnConvoyAnnotation }
@@ -605,28 +612,31 @@ struct HTTSmoothMapView: UIViewRepresentable {
             rawUserView.alpha = 0.0
         }
         if let userView = mapView.view(for: vAnno) {
-            // Bug #7 Fix: 消除 snappedRouteHeading! 强制解包隐患
             let effHeading: Double
             if manager.hasActiveNavigation, let snapped = manager.snappedRouteHeading {
                 effHeading = snapped
             } else {
                 effHeading = manager.headingDegrees
             }
-            if let rmArrow = manager.getRM500NavigationArrowFrame(mapCameraHeading: mapView.camera.heading) {
-                userView.image = rmArrow
-                let isCarMode = (manager.travelMode == .driving || manager.travelMode == .ebike)
-                userView.bounds = isCarMode
-                    ? CGRect(x: 0, y: 0, width: 82, height: 106)
-                    : CGRect(x: 0, y: 0, width: 68, height: 88)
-                // Offset places the bottom 3D arrow tip directly on the route line!
-                userView.centerOffset = isCarMode ? CGPoint(x: 0, y: -38) : CGPoint(x: 0, y: -32)
-                userView.transform = .identity
-            } else {
-                userView.image = context.coordinator.arrowImage
-                userView.bounds = CGRect(x: 0, y: 0, width: 46, height: 46)
-                userView.centerOffset = .zero
-                let rotationAngle = CGFloat((effHeading - mapView.camera.heading) * .pi / 180.0)
-                userView.transform = CGAffineTransform(rotationAngle: rotationAngle)
+            let qRelDeg = Int(((effHeading - mapView.camera.heading).truncatingRemainder(dividingBy: 360.0) + 360.0).truncatingRemainder(dividingBy: 360.0) / 6.0)
+            let arrowKey = "\(manager.selectedCharacter.rawValue)_\(manager.travelMode.rawValue)_\(qRelDeg)"
+            if context.coordinator.lastArrowRenderKey != arrowKey || userView.image == nil {
+                context.coordinator.lastArrowRenderKey = arrowKey
+                if let rmArrow = manager.getRM500NavigationArrowFrame(mapCameraHeading: mapView.camera.heading) {
+                    userView.image = rmArrow
+                    let isCarMode = (manager.travelMode == .driving || manager.travelMode == .ebike)
+                    userView.bounds = isCarMode
+                        ? CGRect(x: 0, y: 0, width: 82, height: 106)
+                        : CGRect(x: 0, y: 0, width: 68, height: 88)
+                    userView.centerOffset = isCarMode ? CGPoint(x: 0, y: -38) : CGPoint(x: 0, y: -32)
+                    userView.transform = .identity
+                } else {
+                    userView.image = context.coordinator.arrowImage
+                    userView.bounds = CGRect(x: 0, y: 0, width: 46, height: 46)
+                    userView.centerOffset = .zero
+                    let rotationAngle = CGFloat((effHeading - mapView.camera.heading) * .pi / 180.0)
+                    userView.transform = CGAffineTransform(rotationAngle: rotationAngle)
+                }
             }
         }
         
@@ -712,6 +722,7 @@ struct HTTSmoothMapView: UIViewRepresentable {
         var lastGraySplitCoord: CLLocationCoordinate2D? = nil
         var lastMatchedRouteIdx: Int = 0
         var lastConvoySignature: String = ""
+        var lastArrowRenderKey: String = ""
         var autoRecenterWorkItem: DispatchWorkItem? = nil
 
         func scheduleAutoRecenterIfNavigating() {
@@ -1300,7 +1311,6 @@ struct ContentView: View {
     @State private var showPartyFullScreen: Bool = false
     @State private var showCreativeHubFullScreen: Bool = false
     @State private var showDrivingSmartSheet: Bool = false
-    @ObservedObject private var drivingSmartMgr = KOnDrivingSmartManager.shared
     @State private var showAIChatSheet: Bool = false
     @State private var showSoundboardSheet: Bool = false
     @State private var showSearchSheet: Bool = false
@@ -1613,15 +1623,6 @@ struct ContentView: View {
         .sheet(isPresented: $showDrivingSmartSheet) {
             KOnDrivingSmartSheetView(audioManager: manager)
         }
-        .overlay(
-            Group {
-                if drivingSmartMgr.amberNightModeEnabled {
-                    Color.orange.opacity(0.14)
-                        .ignoresSafeArea()
-                        .allowsHitTesting(false)
-                }
-            }
-        )
     }
     
     // MARK: - PURE DRIVING HUD MODE (Anti-Clutter >15 km/h Auto-Focus Cockpit)

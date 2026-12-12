@@ -147,13 +147,12 @@ object MapAndRouteEngine {
             }
         }
 
-        // 1. Local Built-In Landmarks & Offline China Gazetteer Match (0ms, works 100% offline/domestic)
+        // 1. Local Built-In Landmarks Match (0ms, works 100% offline/domestic)
         domesticLandmarksDatabase.filter {
             it.name.contains(trimmed, ignoreCase = true) ||
                 it.address.contains(trimmed, ignoreCase = true) ||
                 it.category.contains(trimmed, ignoreCase = true)
         }.forEach { addUnique(it) }
-        KOnOfflineChinaGazetteer.search(trimmed).forEach { addUnique(it) }
 
         // 1.2 User-Entered Amap Web Service Key Direct Client (100% 手机直连高德官方，完全不经过 VPS)
         val gcjUser = CoordinateConverter.wgs84ToGCJ02(userLoc)

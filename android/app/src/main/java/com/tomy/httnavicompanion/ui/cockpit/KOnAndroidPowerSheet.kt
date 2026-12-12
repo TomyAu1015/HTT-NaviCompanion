@@ -43,21 +43,17 @@ fun KOnAndroidPowerSheetDialog(
     var amapStatus by remember {
         mutableStateOf(
             if (KOnPrefsStore.amapWebKey.isNotBlank()) "✅ 已启用用户自填高德直连（零 VPS）"
-            else "当前留空：自动使用免费路线与内置离线地名库"
+            else "当前留空：自动使用免费路线与内置地名搜索"
         )
     }
-    var eqStatus by remember { mutableStateOf("当前音效：${KOnLocalEqualizerManager.presetNames.getOrElse(KOnPrefsStore.eqPresetIndex) { "默认原声" }}") }
     var cacheStatus by remember {
         val (m, v) = KOnAndroidMusicCache.getCacheStatsMB(context)
         mutableStateOf("音乐缓存 ${String.format(Locale.US, "%.1f", m)}MB · 地图/临时 ${String.format(Locale.US, "%.1f", v)}MB")
     }
-    var gpxStatus by remember { mutableStateOf("已记录航点：${KOnGpxRecorder.pointCount} 点") }
-    var sectionLimitStr by remember { mutableStateOf("100") }
-    var sectionKmStr by remember { mutableStateOf("10") }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            modifier = Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.88f).clip(RoundedCornerShape(16.dp)),
+            modifier = Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.84f).clip(RoundedCornerShape(16.dp)),
             color = PwrBg
         ) {
             Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
@@ -66,7 +62,7 @@ fun KOnAndroidPowerSheetDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("⚡ 安卓智驾百宝箱（零硬件·零VPS）", color = PwrGold, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text("⚡ 安卓智驾设置（零硬件·零VPS）", color = PwrGold, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     TextButton(onClick = onDismiss) { Text("完成", color = Color.White, fontWeight = FontWeight.Bold) }
                 }
 
@@ -125,52 +121,13 @@ fun KOnAndroidPowerSheetDialog(
                         Text(amapStatus, color = PwrGold, fontSize = 11.sp)
                     }
 
-                    // 2. 热点局域网内嵌 WebSocket 中继房（零 VPS 车队/棋牌）
-                    PowerCard("📡 手机热点局域网中继房（零 VPS 离线联机）") {
-                        Text(
-                            "开启后本机直接作为车队/棋牌联机房，队友连你热点并在服务器栏填下方地址即可 0 延迟对讲与打牌！",
-                            color = Color.White.copy(alpha = 0.72f), fontSize = 11.sp
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = {
-                                    if (KOnLocalLanRelayServer.isRunning) KOnLocalLanRelayServer.stop()
-                                    else KOnLocalLanRelayServer.start()
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = if (KOnLocalLanRelayServer.isRunning) Color(0xFFEF4444) else PwrGold)
-                            ) {
-                                Text(
-                                    if (KOnLocalLanRelayServer.isRunning) "⏹️ 关闭热点房" else "🚀 开启热点中继房",
-                                    color = if (KOnLocalLanRelayServer.isRunning) Color.White else Color.Black,
-                                    fontSize = 12.sp, fontWeight = FontWeight.Bold
-                                )
-                            }
-                            if (KOnLocalLanRelayServer.isRunning) {
-                                Text(
-                                    "${KOnLocalLanRelayServer.serverAddress} (${KOnLocalLanRelayServer.connectedPeers}人)",
-                                    color = PwrGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-
-                    // 3. 驾驶实用开关（音量键盲操 / OLED 防烧屏 / 离线唤醒 / 外部导航伴侣 / 来电播报）
-                    PowerCard("🎛️ 智驾快捷开关与护屏") {
-                        PowerSwitchRow("🔊 音量键盲操（音量- 车队对讲 / 双击音量+ 切歌）", KOnPrefsStore.volumeBlindControlEnabled) {
+                    // 2. 系统深度集成与护屏
+                    PowerCard("🎛️ 硬件盲操、画中画与护屏") {
+                        PowerSwitchRow("🔊 音量键盲操（按住音量- 车队对讲 / 双击音量+ 切歌）", KOnPrefsStore.volumeBlindControlEnabled) {
                             KOnPrefsStore.setVolumeBlindControl(context, it)
                         }
                         PowerSwitchRow("🛡️ OLED 防烧屏保护（每 3 分钟像素微移 2dp）", KOnPrefsStore.oledShiftEnabled) {
                             KOnPrefsStore.setOledShift(context, it)
-                        }
-                        PowerSwitchRow("🗣️ 离线口令唤醒（小唯小唯 / 阿唯阿唯）", KOnPrefsStore.wakeWordEnabled) {
-                            KOnPrefsStore.setWakeWord(context, it)
-                        }
-                        PowerSwitchRow("🛰️ 外部高德/百度通知轻音伴侣播报", KOnPrefsStore.externalNavCompanionEnabled) {
-                            KOnPrefsStore.setExternalNavCompanion(context, it)
-                        }
-                        PowerSwitchRow("📞 行车来电/微信轻音语音简报", KOnPrefsStore.callSummaryVoiceEnabled) {
-                            KOnPrefsStore.setCallSummaryVoice(context, it)
                         }
                         Spacer(Modifier.height(6.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -196,7 +153,7 @@ fun KOnAndroidPowerSheetDialog(
                         }
                     }
 
-                    // 4. 国产 ROM 后台保活向导
+                    // 3. 国产 ROM 后台保活向导
                     PowerCard("🔋 国产 ROM 后台保活向导（${KOnRomKeepAliveHelper.romDisplayName()}）") {
                         val ignored = KOnRomKeepAliveHelper.isBatteryOptimizationIgnored(context)
                         Text(
@@ -216,83 +173,14 @@ fun KOnAndroidPowerSheetDialog(
                         }
                     }
 
-                    // 5. K-ON! 10 段本地音效均衡器
-                    PowerCard("🎸 K-ON! 专属音效均衡器（本地免流量）") {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            KOnLocalEqualizerManager.presetNames.forEachIndexed { idx, label ->
-                                val selected = KOnPrefsStore.eqPresetIndex == idx
-                                Button(
-                                    onClick = { eqStatus = KOnLocalEqualizerManager.applyPreset(context, idx) },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (selected) PwrGold else Color.White.copy(alpha = 0.12f)
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text(
-                                        label.substringAfter(" "),
-                                        color = if (selected) Color.Black else Color.White,
-                                        fontSize = 10.sp, maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        Text(eqStatus, color = PwrBlue, fontSize = 11.sp)
-                    }
-
-                    // 6. 高速区间测速实时均速监控
-                    PowerCard("🛣️ 高速区间测速实时均速条") {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(
-                                value = sectionLimitStr, onValueChange = { sectionLimitStr = it },
-                                label = { Text("限速km/h", fontSize = 10.sp) }, singleLine = true,
-                                modifier = Modifier.weight(1f),
-                                colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
-                            )
-                            OutlinedTextField(
-                                value = sectionKmStr, onValueChange = { sectionKmStr = it },
-                                label = { Text("区间km", fontSize = 10.sp) }, singleLine = true,
-                                modifier = Modifier.weight(1f),
-                                colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
-                            )
-                            Button(
-                                onClick = {
-                                    if (KOnSectionSpeedTracker.active) KOnSectionSpeedTracker.stop()
-                                    else KOnSectionSpeedTracker.start(
-                                        sectionLimitStr.toIntOrNull() ?: 100,
-                                        sectionKmStr.toDoubleOrNull() ?: 10.0
-                                    )
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = if (KOnSectionSpeedTracker.active) Color(0xFFEF4444) else PwrGreen)
-                            ) { Text(if (KOnSectionSpeedTracker.active) "停止" else "开始", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-                        }
-                        if (KOnSectionSpeedTracker.active) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                "均速 ${String.format(Locale.US, "%.1f", KOnSectionSpeedTracker.avgKmh)} / 限速 ${KOnSectionSpeedTracker.limitKmh} km/h · 已行 ${String.format(Locale.US, "%.2f", KOnSectionSpeedTracker.coveredKm)}/${KOnSectionSpeedTracker.totalKm} km",
-                                color = if (KOnSectionSpeedTracker.avgKmh > KOnSectionSpeedTracker.limitKmh) Color(0xFFEF4444) else PwrGreen,
-                                fontSize = 12.sp, fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-
-                    // 7. 行程 .gpx 轨迹记录 & 闲置缓存一键瘦身
-                    PowerCard("📍 GPX 轨迹记录 & 闲置缓存一键清理") {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { gpxStatus = KOnGpxRecorder.toggleRecording() },
-                                colors = ButtonDefaults.buttonColors(containerColor = if (KOnGpxRecorder.recording) Color(0xFFEF4444) else PwrGold)
-                            ) { Text(if (KOnGpxRecorder.recording) "⏹️ 停止记录" else "🔴 记录 GPX", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-                            OutlinedButton(
-                                onClick = { gpxStatus = KOnGpxRecorder.exportGpx(context) }
-                            ) { Text("导出 .gpx", color = Color.White, fontSize = 12.sp) }
+                    // 4. 缓存瘦身
+                    PowerCard("🧹 闲置缓存一键清理") {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                            Text(cacheStatus, color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp, modifier = Modifier.weight(1f))
                             OutlinedButton(
                                 onClick = { cacheStatus = KOnAndroidMusicCache.cleanupUnusedCaches(context) }
-                            ) { Text("🧹 清缓存", color = PwrGold, fontSize = 12.sp) }
+                            ) { Text("🧹 清理", color = PwrGold, fontSize = 12.sp) }
                         }
-                        Spacer(Modifier.height(4.dp))
-                        Text("$gpxStatus\n$cacheStatus", color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp)
                     }
                 }
             }

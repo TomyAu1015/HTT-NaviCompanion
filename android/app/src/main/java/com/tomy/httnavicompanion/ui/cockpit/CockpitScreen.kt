@@ -108,12 +108,6 @@ fun CockpitScreen(
             }
         }
     }
-    val curCoordForKit by manager.userCoordinate.collectAsState()
-    val curSpdForKit by manager.currentSpeedKmh.collectAsState()
-    LaunchedEffect(curCoordForKit, curSpdForKit) {
-        com.tomy.httnavicompanion.data.KOnSectionSpeedTracker.update(curSpdForKit.toDouble())
-        com.tomy.httnavicompanion.data.KOnGpxRecorder.appendPoint(curCoordForKit.latitude, curCoordForKit.longitude)
-    }
     var showAIChatDialog by remember { mutableStateOf(false) }
     var showVehicleDialog by remember { mutableStateOf(false) }
     val cockpitCtx = LocalContext.current
