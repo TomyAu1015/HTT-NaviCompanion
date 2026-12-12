@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.tomy.httnavicompanion.audio.PlaceSearchItem
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedReader
@@ -238,7 +239,7 @@ object KOnTilePrefetcher {
 object KOnLocalLanRelayServer {
     const val PORT = 18765
     @Volatile private var serverSocket: ServerSocket? = null
-    @Volatile var isRunning by mutableStateOf(false)
+    var isRunning by mutableStateOf(false)
         private set
     var serverAddress by mutableStateOf("")
         private set
