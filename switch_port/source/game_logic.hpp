@@ -61,6 +61,14 @@ namespace MiniJson {
         return std::atoi(json.c_str() + pos);
     }
 
+    inline double getDouble(const std::string& json, const std::string& key, double defVal = 0.0) {
+        size_t pos = findKeyValPos(json, key);
+        if (pos == std::string::npos) return defVal;
+        if (pos < json.size() && json[pos] == '"') pos++;
+        if (pos >= json.size() || (!isdigit((unsigned char)json[pos]) && json[pos] != '-' && json[pos] != '.')) return defVal;
+        return std::atof(json.c_str() + pos);
+    }
+
     inline bool getBool(const std::string& json, const std::string& key, bool defVal = false) {
         size_t pos = findKeyValPos(json, key);
         if (pos == std::string::npos) return defVal;

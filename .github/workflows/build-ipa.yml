@@ -205,6 +205,13 @@ jobs:
             ls -lh build/Release-iphoneos/KOnNaviCompanion.app/Music | head -n 25 || true
           fi
 
+          # 2.6 Embed 2.5D Sakuragaoka Deduction (Goose Goose Duck) Three.js & Chibi Assets
+          if [ -d "KOnNaviCompanion/deduction" ]; then
+            mkdir -p build/Release-iphoneos/KOnNaviCompanion.app/deduction
+            cp -r KOnNaviCompanion/deduction/* build/Release-iphoneos/KOnNaviCompanion.app/deduction/
+            ls -lh build/Release-iphoneos/KOnNaviCompanion.app/deduction
+          fi
+
           # 2.75 Copy any Metal shader/metallib/bundle from llama.framework into .app root if present
           find build-llama -name "*.metallib" -o -name "*.metal" -o -name "*.bundle" | while read -r res; do
             cp -R "$res" build/Release-iphoneos/KOnNaviCompanion.app/ 2>/dev/null || true

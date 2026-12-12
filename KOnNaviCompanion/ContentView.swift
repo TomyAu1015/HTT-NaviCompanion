@@ -11423,8 +11423,8 @@ struct KOnGameRoomSheetView: View {
                 || (selectedGame == 2 && (rmk.isHostingRoom || rmk.isOnlineConnected || !rmk.connectedPeerNames.isEmpty))
 
             VStack(spacing: 4) {
-                // Unified Top Bar (Hidden when inside Rummikub playing room so Rummikub table is 1:1 full-screen like the video!)
-                if !(selectedGame == 2 && !isInLobby) {
+                // Unified Top Bar (Hidden inside Rummikub table & Sakuragaoka Deduction full-screen 2.5D game)
+                if !(selectedGame == 2 && !isInLobby) && selectedGame != 3 {
                 HStack {
                     if !isInLobby {
                         Button(action: {
@@ -11651,6 +11651,30 @@ struct KOnGameRoomSheetView: View {
                             .overlay(RoundedRectangle(cornerRadius: 9).stroke(selectedGame == 2 ? httGold : httGold.opacity(0.35), lineWidth: selectedGame == 2 ? 1.5 : 1))
                         }
                         .buttonStyle(PlainButtonStyle())
+
+                        Button(action: {
+                            if selectedGame != 3 {
+                                ddz.leaveCurrentRoomAndReset()
+                                mj.leaveCurrentRoomAndReset()
+                                rmk.leaveCurrentRoomAndReset()
+                                selectedGame = 3
+                                AppDelegate.setOrientation(.landscape, preferred: .landscapeRight)
+                            }
+                        }) {
+                            HStack(spacing: 3) {
+                                Text("🕵️")
+                                Text(tr("樱丘推理", "櫻丘推理", "Deduction"))
+                                    .font(.system(size: 11, weight: .black))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 30)
+                            .background(selectedGame == 3 ? Color(red: 0.45, green: 0.16, blue: 0.72) : Color.black.opacity(0.42))
+                            .foregroundColor(.white)
+                            .cornerRadius(9)
+                            .overlay(RoundedRectangle(cornerRadius: 9).stroke(selectedGame == 3 ? httGold : httGold.opacity(0.35), lineWidth: selectedGame == 3 ? 1.5 : 1))
+                        }
+                        .buttonStyle(PlainButtonStyle())
                     }
                     .padding(.horizontal, 10)
                     .padding(.bottom, 2)
@@ -11660,8 +11684,14 @@ struct KOnGameRoomSheetView: View {
                     KOnDoudizhuSheetView(manager: manager, embeddedInGameRoom: true)
                 } else if selectedGame == 1 {
                     KOnMahjongSheetView(manager: manager, embeddedInGameRoom: true)
-                } else {
+                } else if selectedGame == 2 {
                     KOnRummikubSheetView(manager: manager)
+                } else {
+                    KOnSakuragaokaDeductionView(manager: manager) {
+                        selectedGame = 0
+                        AppDelegate.setOrientation(.all, preferred: .portrait)
+                    }
+                    .ignoresSafeArea()
                 }
             }
         }

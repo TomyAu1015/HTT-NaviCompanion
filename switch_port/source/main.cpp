@@ -47,7 +47,8 @@ enum AppScreenMode {
     MODE_DDZ_TABLE = 1,
     MODE_MJ_TABLE = 2,
     MODE_RMK_TABLE = 3,
-    MODE_HTT_SUITE = 4
+    MODE_HTT_SUITE = 4,
+    MODE_GD_DEDUCTION = 5
 };
 
 static SDL_Window*   gWindow = nullptr;
@@ -2069,10 +2070,16 @@ static void executeRmkCommit(int seatIdx, const std::vector<RmkMeld>& newMelds, 
 // ============================================================================
 // Network Message Polling (Handles iOS & Android Packets)
 // ============================================================================
+void forwardGdPacketToNX(const std::string& r, const std::string& k);
+
 static void processIncomingNetworkMessages() {
     auto msgs = gWs.pollMessages();
     for (const auto& raw : msgs) {
         std::string kind = MiniJson::getStr(raw, "kind");
+        if (kind.rfind("gd_", 0) == 0) {
+            forwardGdPacketToNX(raw, kind);
+            continue;
+        }
         std::string rc = MiniJson::getStr(raw, "roomCode");
         std::string sender = MiniJson::getStr(raw, "senderPeerName");
         int senderChar = MiniJson::getInt(raw, "senderCharId", 1);
@@ -2659,6 +2666,10 @@ static void renderTopBar() {
     drawText(gFontLarge, "放课后茶会 · 放课后棋牌室", SCREEN_W / 2, 10, COL_WHITE, true);
 
     if (gScreen == MODE_LOBBY) {
+        drawRoundedRectFill(176, 9, 224, 32, 16, {88, 28, 135, 240});
+        drawRoundedRectOutline(176, 9, 224, 32, 16, COL_GOLD, 1);
+        drawText(gFontSmall, "[ZL] 樱丘大推理(鹅鸭杀)", 288, 15, COL_GOLD, true);
+
         drawRoundedRectFill(SCREEN_W - 348, 9, 198, 32, 16, {48, 22, 88, 240});
         drawRoundedRectOutline(SCREEN_W - 348, 9, 198, 32, 16, COL_GOLD, 1);
         drawText(gFontSmall, "[-] 轻音10大拓展工坊", SCREEN_W - 249, 15, COL_GOLD, true);
@@ -3662,6 +3673,11 @@ static void updateAiTurns() {
 // Main Entry Point
 // ============================================================================
 #include "htt_switch_suite.hpp"
+#include "sakuragaoka_deduction_nx.hpp"
+
+void forwardGdPacketToNX(const std::string& r, const std::string& k) {
+    HttDeductionNX::onWsPacket(r, k);
+}
 
 int main(int argc, char* argv[]) {
     romfsInit();
@@ -4028,7 +4044,15 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        if (gScreen == MODE_HTT_SUITE) {
+        if (gScreen == MODE_GD_DEDUCTION) {
+            bool exitGd = false;
+            HidAnalogStickState stickL = padGetStickPos(&pad, 0);
+            HttDeductionNX::updateAndHandleInput(kDown, kHeld, stickL, exitGd);
+            if (exitGd) {
+                gScreen = MODE_LOBBY;
+                gStatusBanner = "已从樱丘大推理返回棋牌室大厅";
+            }
+        } else if (gScreen == MODE_HTT_SUITE) {
             bool exitSuite = false;
             HttSwitchSuite::updateAndHandleInput(kDown, kHeld, tapped, tx, ty, exitSuite);
             if (exitSuite) {
@@ -4036,6 +4060,10 @@ int main(int argc, char* argv[]) {
                 gStatusBanner = "已从 Switch 10大拓展工坊返回棋牌室大厅";
             }
         } else if (gScreen == MODE_LOBBY) {
+            if ((kDown & HidNpadButton_ZL) || (tapped && pointInRect(tx, ty, 176, 9, 224, 32))) {
+                gScreen = MODE_GD_DEDUCTION;
+                RmkSoundFX::playClick();
+            }
             if (kDown & HidNpadButton_Minus) {
                 gScreen = MODE_HTT_SUITE;
                 RmkSoundFX::playClick();
@@ -4524,7 +4552,9 @@ int main(int argc, char* argv[]) {
         SDL_SetRenderDrawColor(gRenderer, bg.r, bg.g, bg.b, 255);
         SDL_RenderClear(gRenderer);
 
-        if (gScreen == MODE_HTT_SUITE) {
+        if (gScreen == MODE_GD_DEDUCTION) {
+            HttDeductionNX::render();
+        } else if (gScreen == MODE_HTT_SUITE) {
             HttSwitchSuite::render();
         } else {
             drawImage((gScreen == MODE_LOBBY) ? "romfs:/cards/ui_bg_lobby.jpg" : "romfs:/cards/ui_bg_table.jpg", 0, 0, SCREEN_W, SCREEN_H);

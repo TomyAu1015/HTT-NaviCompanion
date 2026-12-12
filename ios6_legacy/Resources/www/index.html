@@ -928,6 +928,7 @@ body {
         <td class="cr-tab active" id="crtab_0" onclick="playTap();switchCRGame(0)" data-i18n="cr_ddz">斗地主(3人)</td>
         <td class="cr-tab" id="crtab_1" onclick="playTap();switchCRGame(1)" data-i18n="cr_mj">红中麻将(4人)</td>
         <td class="cr-tab" id="crtab_2" onclick="playTap();switchCRGame(2)" data-i18n="cr_rmk">拉密牌(2-4人)</td>
+        <td class="cr-tab" id="crtab_3" onclick="playTap();openIos6Deduction()">樱丘推理</td>
       </tr>
     </table>
 
@@ -3138,4 +3139,25 @@ window.addEventListener('resize', renderStageCanvas, false);
 </div>
 
 
+<div id="ios6GdMask" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;z-index:9999;background:#151a24;">
+  <iframe id="ios6GdFrame" src="about:blank" style="width:100%;height:100%;border:0;"></iframe>
+</div>
+<script>
+window.openIos6Deduction = function() {
+  var mask = document.getElementById('ios6GdMask');
+  var fr = document.getElementById('ios6GdFrame');
+  var nick = encodeURIComponent((document.getElementById('crNick') && document.getElementById('crNick').value) || 'iOS6怀旧');
+  var ws = encodeURIComponent((document.getElementById('crWsUrl') && document.getElementById('crWsUrl').value) || 'wss://azusa.online/ddz');
+  if (typeof callNative === 'function') callNative('orientation', 'landscape');
+  mask.style.display = 'block';
+  fr.src = 'deduction/sakuragaoka_deduction.html?plat=ios6&mode=2d&nick=' + nick + '&ws=' + ws;
+};
+window.closeIos6Deduction = function() {
+  var mask = document.getElementById('ios6GdMask');
+  var fr = document.getElementById('ios6GdFrame');
+  fr.src = 'about:blank';
+  mask.style.display = 'none';
+  if (typeof callNative === 'function') callNative('orientation', 'portrait');
+};
+</script>
 <script src="legacy_suite.js"></script>

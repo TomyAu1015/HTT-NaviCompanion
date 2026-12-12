@@ -270,3 +270,96 @@ struct KOnDrivingSmartSheetView: View {
         .cornerRadius(12)
     }
 }
+
+// ============================================================================
+// 4. 樱丘大推理（2.5D Three.js 轻音版鹅鸭杀 · 新加坡 VPS 四端联机 + 五角色离线语音桥接）
+// ============================================================================
+import WebKit
+
+struct KOnSakuragaokaDeductionView: UIViewRepresentable {
+    @ObservedObject var manager: AudioPlayerManager
+    var onExit: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(manager: manager, onExit: onExit)
+    }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        cfg.allowsInlineMediaPlayback = true
+        cfg.userContentController.add(context.coordinator, name: "httDeduction")
+        cfg.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
+        let wv = WKWebView(frame: .zero, configuration: cfg)
+        wv.isOpaque = false
+        wv.backgroundColor = UIColor(red: 0.08, green: 0.10, blue: 0.14, alpha: 1.0)
+        wv.scrollView.isScrollEnabled = false
+        wv.scrollView.bounces = false
+        if #available(iOS 11.0, *) {
+            wv.scrollView.contentInsetAdjustmentBehavior = .never
+        }
+
+        let nick = (UserDefaults.standard.string(forKey: "kon_ddz_nickname") ?? "轻音部员")
+            .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "HTT"
+        let charRaw = manager.selectedCharacter == .all ? "yui" : manager.selectedCharacter.rawValue
+        let savedWs = (UserDefaults.standard.string(forKey: "kon_ddz_server_url") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let wsUrl = (savedWs.hasPrefix("ws://") || savedWs.hasPrefix("wss://")) ? savedWs : "wss://azusa.online/ddz"
+        let encWs = wsUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+
+        if let htmlURL = Bundle.main.url(forResource: "sakuragaoka_deduction", withExtension: "html", subdirectory: "deduction") {
+            let dirURL = htmlURL.deletingLastPathComponent()
+            var comps = URLComponents(url: htmlURL, resolvingAgainstBaseURL: false)
+            comps?.percentEncodedQuery = "plat=ios&nick=\(nick)&charKey=\(charRaw)&ws=\(encWs)"
+            if let finalURL = comps?.url {
+                wv.loadFileURL(finalURL, allowingReadAccessTo: dirURL)
+            } else {
+                wv.loadFileURL(htmlURL, allowingReadAccessTo: dirURL)
+            }
+        }
+        return wv
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+
+    final class Coordinator: NSObject, WKScriptMessageHandler {
+        let manager: AudioPlayerManager
+        let onExit: () -> Void
+        init(manager: AudioPlayerManager, onExit: @escaping () -> Void) {
+            self.manager = manager
+            self.onExit = onExit
+        }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let body = message.body as? [String: Any],
+                  let action = body["action"] as? String else { return }
+            if action == "exit" {
+                DispatchQueue.main.async { self.onExit() }
+                return
+            }
+            if action == "voice" {
+                let ck = (body["charKey"] as? String) ?? "yui"
+                let ev = (body["event"] as? String) ?? "start"
+                let cf: AudioPlayerManager.CharacterFilter = {
+                    switch ck {
+                    case "mio": return .mio
+                    case "ritsu": return .ritsu
+                    case "mugi": return .mugi
+                    case "azusa": return .azusa
+                    default: return .yui
+                    }
+                }()
+                let voiceKey: String = {
+                    switch ev {
+                    case "start": return "start_trip"
+                    case "task": return "go_straight"
+                    case "meeting": return "pedestrian_cross"
+                    case "win": return "arrive"
+                    default: return "speed_warn"
+                    }
+                }()
+                DispatchQueue.main.async {
+                    _ = self.manager.playVoicePackEvent(voiceKey, character: cf, fallbackToMascot: true)
+                }
+            }
+        }
+    }
+}

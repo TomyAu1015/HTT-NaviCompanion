@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>放课后茶会伴侣 - 樱丘大推理 (HTT Deduction)</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #151a24; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; color: #f8fafc; }
+  #stage-wrap { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 1; }
+
+  /* Top HUD (Matches Concept Art 1:1) */
+  .hud-top-left { position: fixed; top: 10px; left: max(12px, env(safe-area-inset-left)); z-index: 10; width: 252px; pointer-events: none; }
+  .pill-dark { background: rgba(15, 23, 42, 0.84); border: 1px solid rgba(250, 204, 21, 0.38); border-radius: 14px; padding: 6px 12px; font-size: 12px; font-weight: 800; box-shadow: 0 4px 12px rgba(0,0,0,0.4); }
+  #hud-room { color: #4ade80; display: inline-block; margin-bottom: 6px; }
+  .task-box { background: rgba(15, 23, 42, 0.80); border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 12px; padding: 8px 10px; }
+  #hud-task-pct { font-size: 12px; font-weight: 900; color: #fde047; margin-bottom: 5px; }
+  .task-bar-bg { width: 100%; height: 12px; background: #1e293b; border-radius: 7px; overflow: hidden; border: 1px solid rgba(255,255,255,0.2); margin-bottom: 6px; }
+  #hud-task-fill { width: 0%; height: 100%; background: linear-gradient(90deg, #22c55e, #facc15); transition: width 0.3s ease; }
+  #hud-task-list { font-size: 11px; line-height: 1.45; }
+  .t-done { color: #4ade80; text-decoration: line-through; }
+  .t-todo { color: #fef08a; }
+
+  .hud-top-center { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 10; text-align: center; pointer-events: none; }
+  .title-banner { background: rgba(15, 23, 42, 0.86); border: 1px solid rgba(250, 204, 21, 0.55); border-radius: 16px; padding: 6px 16px; font-size: 13px; font-weight: 900; color: #fff; white-space: nowrap; }
+  #hud-role-pill { margin-top: 4px; font-size: 11px; font-weight: 800; background: rgba(15,23,42,0.82); padding: 3px 10px; border-radius: 10px; display: inline-block; }
+  #sab-alarm { display: none; margin-top: 5px; background: rgba(220, 38, 38, 0.92); color: #fff; font-size: 12px; font-weight: 900; padding: 5px 12px; border-radius: 10px; animation: pulseRed 0.9s infinite alternate; }
+  @keyframes pulseRed { from { opacity: 0.78; } to { opacity: 1; transform: scale(1.03); } }
+
+  .hud-top-right { position: fixed; top: 10px; right: max(12px, env(safe-area-inset-right)); z-index: 10; display: flex; align-items: flex-start; gap: 8px; }
+  .radar-wrap { width: 78px; height: 78px; border-radius: 50%; background: rgba(15, 23, 42, 0.88); border: 2px solid rgba(250, 204, 21, 0.6); overflow: hidden; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .icon-btn { width: 34px; height: 34px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.3); background: rgba(15,23,42,0.85); color: #fff; font-size: 15px; font-weight: 900; cursor: pointer; }
+
+  /* Bottom-Left Joystick & Chat */
+  .chat-corner { position: fixed; left: max(14px, env(safe-area-inset-left)); bottom: 154px; z-index: 12; width: 255px; }
+  #chat-feed { background: rgba(15, 23, 42, 0.72); border-radius: 10px; padding: 6px 9px; font-size: 11px; line-height: 1.4; max-height: 76px; overflow: hidden; margin-bottom: 5px; pointer-events: none; }
+  .chat-bar { display: flex; gap: 4px; }
+  #chat-input { flex: 1; background: rgba(15,23,42,0.86); border: 1px solid rgba(255,255,255,0.25); border-radius: 8px; color: #fff; padding: 4px 8px; font-size: 11px; user-select: text; -webkit-user-select: text; }
+  .chat-send { background: #facc15; color: #111; border: none; border-radius: 8px; font-size: 11px; font-weight: 900; padding: 4px 9px; cursor: pointer; }
+
+  #joy-zone { position: fixed; left: max(22px, env(safe-area-inset-left)); bottom: 18px; width: 124px; height: 124px; border-radius: 50%; background: radial-gradient(circle, rgba(255,255,255,0.16), rgba(15,23,42,0.52)); border: 2px solid rgba(255,255,255,0.34); z-index: 15; display: flex; align-items: center; justify-content: center; touch-action: none; }
+  #joy-knob { width: 50px; height: 50px; border-radius: 50%; background: rgba(255, 255, 255, 0.78); box-shadow: 0 3px 10px rgba(0,0,0,0.45); pointer-events: none; }
+
+  /* Bottom-Right 5+ Frosted Action Buttons (Matches Concept Art 1:1) */
+  .actions-cluster { position: fixed; right: max(14px, env(safe-area-inset-right)); bottom: 14px; z-index: 15; display: grid; grid-template-columns: repeat(3, 72px); grid-auto-rows: 72px; gap: 9px; align-items: end; justify-items: end; }
+  .act-btn { width: 70px; height: 70px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.48); background: rgba(30, 41, 59, 0.82); color: #fff; font-size: 11px; font-weight: 900; text-align: center; white-space: pre-line; line-height: 1.2; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: transform 0.1s; }
+  .act-btn.active { background: radial-gradient(circle, rgba(250,204,21,0.92), rgba(217,119,6,0.92)); color: #111827; border-color: #fef08a; box-shadow: 0 0 16px rgba(250,204,21,0.55); }
+  .act-btn.disabled { opacity: 0.42; pointer-events: none; }
+  #btn-report.active { background: radial-gradient(circle, #f87171, #dc2626); color: #fff; border-color: #fecaca; }
+  #btn-skill.active { background: radial-gradient(circle, #fb7185, #be123c); color: #fff; border-color: #fda4af; }
+  #btn-sab.active { background: radial-gradient(circle, #c084fc, #7e22ce); color: #fff; }
+
+  /* Overlays (Lobby / Task Modal / Meeting Voting / End Screen) */
+  .overlay-mask { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(9, 13, 22, 0.88); z-index: 40; display: flex; display: -webkit-flex; align-items: center; -webkit-align-items: center; justify-content: center; -webkit-justify-content: center; padding: 14px; }
+  .panel-card { width: 100%; max-width: 650px; max-height: 92vh; overflow-y: auto; background: #1e2536; border: 2px solid #facc15; border-radius: 18px; padding: 16px 18px; box-shadow: 0 12px 36px rgba(0,0,0,0.65); }
+  .lobby-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; align-items: center; }
+  .lobby-inp { background: #0f172a; border: 1px solid #475569; border-radius: 9px; color: #fff; padding: 7px 10px; font-size: 13px; user-select: text; -webkit-user-select: text; }
+  .char-chip { background: #334155; color: #e2e8f0; border: 1px solid #64748b; border-radius: 10px; padding: 6px 10px; font-size: 12px; font-weight: 800; cursor: pointer; }
+  .char-chip.sel { background: #facc15; color: #111827; border-color: #fef08a; }
+  .big-gold-btn { background: #facc15; color: #111827; border: none; border-radius: 11px; padding: 9px 16px; font-size: 13px; font-weight: 900; cursor: pointer; }
+  .vote-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 10px 0; }
+  .vote-card { background: #0f172a; border: 1px solid #475569; border-radius: 10px; padding: 8px 10px; display: flex; justify-content: space-between; align-items: center; font-size: 12px; }
+  .vote-card.dead { opacity: 0.45; }
+  .vote-btn { background: #ef4444; color: #fff; border: none; border-radius: 7px; padding: 4px 10px; font-size: 12px; font-weight: 800; cursor: pointer; }
+  .qp-bar { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; margin-top: 6px; }
+  .qp-chip { background: #334155; color: #fef08a; border: 1px solid #64748b; border-radius: 8px; padding: 4px 8px; font-size: 11px; white-space: nowrap; cursor: pointer; }
+  #gd-toast { display: none; position: fixed; top: 82px; left: 50%; transform: translateX(-50%); z-index: 60; background: rgba(15,23,42,0.95); border: 1.5px solid #facc15; color: #fef08a; padding: 8px 16px; border-radius: 14px; font-size: 13px; font-weight: 800; }
+</style>
+</head>
+<body>
+
+<div id="stage-wrap"></div>
+<div id="gd-toast"></div>
+
+<!-- Top-Left HUD -->
+<div class="hud-top-left">
+  <div id="hud-room" class="pill-dark">房间 #104 | 新加坡节点 (28ms)</div>
+  <div class="task-box">
+    <div id="hud-task-pct">社团任务进度 (Tasks): 0%</div>
+    <div class="task-bar-bg"><div id="hud-task-fill"></div></div>
+    <div id="hud-task-list"></div>
+  </div>
+</div>
+
+<!-- Top-Center HUD -->
+<div class="hud-top-center">
+  <div class="title-banner">放课后茶会伴侣 - 樱丘大推理 (HTT Deduction)</div>
+  <div id="hud-role-pill">📍轻音部音乐室 · 🎸 轻音部员</div>
+  <div id="sab-alarm"></div>
+</div>
+
+<!-- Top-Right HUD & Radar -->
+<div class="hud-top-right">
+  <div id="hud-alive" class="pill-dark">幸存部员: 6 / 6</div>
+  <div class="radar-wrap" onclick="HTT_GD.onMap()" title="点击展开全校地图">
+    <canvas id="radar-canvas" width="74" height="74"></canvas>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:6px">
+    <button class="icon-btn" onclick="HTT_GD.onBackToLobby()" title="房间设置">⚙️</button>
+    <button class="icon-btn" style="background:#991b1b" onclick="HTT_GD.onExitApp()" title="退出返回棋牌室">✕</button>
+  </div>
+</div>
+
+<!-- Bottom-Left Chat & Joystick -->
+<div class="chat-corner">
+  <div id="chat-feed"><div><b>系统:</b> 欢迎来到樱丘女子高校！</div></div>
+  <div class="chat-bar">
+    <input id="chat-input" type="text" placeholder="发言 / 推理线索..." onkeydown="if(event.keyCode===13)HTT_GD.onSendChat()" />
+    <button class="chat-send" onclick="HTT_GD.onSendChat()">发送</button>
+  </div>
+</div>
+<div id="joy-zone"><div id="joy-knob"></div></div>
+
+<!-- Bottom-Right 5+ Action Buttons -->
+<div class="actions-cluster">
+  <div id="btn-sab" class="act-btn disabled" style="display:none" onclick="HTT_GD.onSabotageMenu()">破坏
+(SABOTAGE)</div>
+  <div id="btn-report" class="act-btn disabled" onclick="HTT_GD.onReport()">报告
+(REPORT)</div>
+  <div id="btn-use" class="act-btn disabled" onclick="HTT_GD.onUse()">互动 / 任务
+(USE)</div>
+  <div id="btn-skill" class="act-btn disabled" style="display:none" onclick="HTT_GD.onSkill()">技能
+(SKILL)</div>
+  <div id="btn-map" class="act-btn active" style="background:rgba(30,58,138,0.88);color:#fff;border-color:#93c5fd" onclick="HTT_GD.onMap()">地图
+(MAP)</div>
+  <div id="btn-meet" class="act-btn disabled" onclick="HTT_GD.onMeeting()">开会 / 警铃
+(MEETING)</div>
+</div>
+
+<!-- 1. Lobby Overlay -->
+<div id="lobby-overlay" class="overlay-mask">
+  <div class="panel-card">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+      <div style="font-size:18px;font-weight:900;color:#facc15">🕵️ 樱丘大推理 · 鹅鸭杀联机大厅 (4~10人跨端互通)</div>
+      <button class="char-chip" style="background:#991b1b;color:#fff" onclick="HTT_GD.onExitApp()">退出返回</button>
+    </div>
+    <div id="lobby-status" style="font-size:12px;color:#4ade80;margin-bottom:10px"></div>
+    <div class="lobby-row">
+      <label style="font-size:12px">昵称:</label>
+      <input id="inp-nick" class="lobby-inp" style="width:115px" />
+      <label style="font-size:12px">房号:</label>
+      <input id="inp-room" class="lobby-inp" style="width:76px" />
+      <label style="font-size:12px">AI部员补位:</label>
+      <select id="sel-bots" class="lobby-inp">
+        <option value="6" selected>自动补齐至 6 人局</option>
+        <option value="8">自动补齐至 8 人大局</option>
+        <option value="0">纯真人联机 (不加AI)</option>
+      </select>
+    </div>
+    <div class="lobby-row">
+      <label style="font-size:12px">新加坡节点:</label>
+      <input id="inp-ws" class="lobby-inp" style="flex:1;min-width:190px" value="wss://azusa.online/ddz" />
+      <button class="big-gold-btn" style="background:#38bdf8" onclick="HTT_GD.onConnectLobby()">📡 连接联机房</button>
+    </div>
+    <div style="font-size:12px;color:#cbd5e1;margin-bottom:5px">选择你的出战轻音角色：</div>
+    <div id="char-picker" class="lobby-row"></div>
+    <div style="font-size:11px;color:#94a3b8;line-height:1.5;background:#0f172a;padding:8px 10px;border-radius:10px;margin-bottom:12px">
+      <b>🎯 樱丘鹅鸭杀核心规则：</b>9 大校园区域（音乐室/器材室/天台/配电室/中央大厅/大讲堂舞台/图书室/樱花中庭/食堂）。<br/>
+      • <b>好人阵营</b>（轻音部员 / <b>风纪警长·澪</b>[误砍好人自己出局] / <b>学生会长·和</b>[被刀自动报警] / <b>侦探·唯</b> / <b>红茶护盾·紬</b>）：做满任务或投出所有坏人获胜！<br/>
+      • <b>坏人阵营</b>（<b>佐和子老师</b> / <b>轻音怪盗[变形鸭]</b>）：偷袭、钻 5 处器材柜暗道、拉闸断电/锁门/音响暴走倒计时！<br/>
+      • <b>中立独赢</b>（<b>呆呆鸟·小忧</b>[被投票出局直接独赢！] / <b>玩偶换装师</b>[给全员套上吨酱玩偶服独赢！]）。
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:10px">
+      <button class="big-gold-btn" style="background:#22c55e;font-size:15px;padding:10px 24px" onclick="HTT_GD.onStartMatch()">🎸 立即发车开局！</button>
+    </div>
+  </div>
+</div>
+
+<!-- 2. Interactive Task / Map / Sabotage / Role Modal -->
+<div id="modal-overlay" class="overlay-mask" style="display:none">
+  <div class="panel-card" style="max-width:480px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+      <div id="modal-title" style="font-size:16px;font-weight:900;color:#facc15">社团任务</div>
+      <button class="char-chip" onclick="HTT_GD.onCloseModal()">关闭 ✕</button>
+    </div>
+    <div id="modal-body"></div>
+  </div>
+</div>
+
+<!-- 3. Emergency Tea-Time Meeting & Voting Overlay -->
+<div id="meeting-overlay" class="overlay-mask" style="display:none">
+  <div class="panel-card">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <div style="font-size:17px;font-weight:900;color:#facc15">🍵 放课后紧急茶会 · 推理投票审判</div>
+      <div id="meet-timer" style="font-size:13px;font-weight:900;color:#f87171">剩余投票时间: 45s</div>
+    </div>
+    <div id="meet-sub" style="font-size:12px;color:#fde047;margin:4px 0 6px"></div>
+    <div id="meet-result" style="font-size:14px;font-weight:900;color:#4ade80;margin:4px 0"></div>
+    <div id="meet-seats" class="vote-grid"></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px">
+      <button id="btn-skip-vote" class="char-chip" onclick="HTT_GD.onVote('skip')">🕊️ 弃票跳过 (Skip)</button>
+      <span style="font-size:11px;color:#94a3b8">⚠️ 小心呆呆鸟小忧骗票！平票或弃票无人出局</span>
+    </div>
+    <div id="quick-phrases" class="qp-bar"></div>
+  </div>
+</div>
+
+<!-- 4. Match Victory Overlay -->
+<div id="end-overlay" class="overlay-mask" style="display:none">
+  <div class="panel-card" style="max-width:500px;text-align:center">
+    <div id="end-title" style="font-size:22px;font-weight:900;color:#facc15;margin-bottom:8px"></div>
+    <div id="end-detail" style="font-size:13px;color:#e2e8f0;margin-bottom:12px"></div>
+    <div id="end-roles" style="background:#0f172a;border-radius:12px;padding:10px;font-size:12px;text-align:left;margin-bottom:14px"></div>
+    <div style="display:flex;justify-content:center;gap:12px">
+      <button class="big-gold-btn" onclick="HTT_GD.onBackToLobby()">🔄 返回房间再来一局</button>
+      <button class="char-chip" onclick="HTT_GD.onExitApp()">退出小游戏</button>
+    </div>
+  </div>
+</div>
+
+<script src="three.min.js"></script>
+<script src="chibi_sprites.js"></script>
+<script src="deduction_engine.js"></script>
+</body>
+</html>

@@ -1,0 +1,1 @@
+window.HTT_CHIBI_SPRITES={};

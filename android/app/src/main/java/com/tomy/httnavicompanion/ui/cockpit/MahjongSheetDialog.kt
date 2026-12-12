@@ -400,7 +400,8 @@ fun KOnGameRoomSheetDialog(onDismiss: () -> Unit) {
     val isInJoinedRoom = !inLobbyNow ||
         (selectedGame == 0 && (ddzHosting || ddzServerConn || ddzPeers.isNotEmpty())) ||
         (selectedGame == 1 && (mjHosting || mjServerConn || mjPeers.isNotEmpty())) ||
-        (selectedGame == 2 && (rmkHosting || rmkServerConn || rmkPeers.isNotEmpty()))
+        (selectedGame == 2 && (rmkHosting || rmkServerConn || rmkPeers.isNotEmpty())) ||
+        (selectedGame == 3)
 
     val activity = remember(context) {
         var ctx: Context? = context
@@ -459,7 +460,9 @@ fun KOnGameRoomSheetDialog(onDismiss: () -> Unit) {
     }
 
     BackHandler {
-        if (!inLobbyNow) {
+        if (selectedGame == 3) {
+            selectedGame = 0
+        } else if (!inLobbyNow) {
             if (selectedGame == 0) ddzEngine.leaveRoomAndResetLobby()
             else if (selectedGame == 1) mjEngine.leaveRoomAndResetLobby()
             else rmkEngine.leaveRoomAndResetLobby()
@@ -486,8 +489,8 @@ fun KOnGameRoomSheetDialog(onDismiss: () -> Unit) {
                 Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
             }
             Column(modifier = containerMod) {
-                // Unified Header (Hidden when inside Rummikub playing room so Rummikub table is 1:1 full-screen like the video!)
-                if (!(selectedGame == 2 && !inLobbyNow)) {
+                // Unified Header (Hidden inside Rummikub table & Sakuragaoka Deduction full-screen 2.5D game)
+                if (!(selectedGame == 2 && !inLobbyNow) && selectedGame != 3) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -649,6 +652,35 @@ fun KOnGameRoomSheetDialog(onDismiss: () -> Unit) {
                                 maxLines = 1
                             )
                         }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (selectedGame == 3) Color(0xFF6D28D9) else Color.Black.copy(alpha = 0.42f))
+                                .border(
+                                    if (selectedGame == 3) 1.5.dp else 1.dp,
+                                    if (selectedGame == 3) MjGold else MjGold.copy(alpha = 0.35f),
+                                    RoundedCornerShape(9.dp)
+                                )
+                                .clickable {
+                                    if (selectedGame != 3) {
+                                        ddzEngine.leaveRoomAndResetLobby()
+                                        mjEngine.leaveRoomAndResetLobby()
+                                        rmkEngine.leaveRoomAndResetLobby()
+                                        selectedGame = 3
+                                    }
+                                }
+                                .padding(vertical = 7.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                tr("🕵️ 樱丘推理", "🕵️ 櫻丘推理", "🕵️ Deduction"),
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
 
@@ -657,8 +689,13 @@ fun KOnGameRoomSheetDialog(onDismiss: () -> Unit) {
                         KOnDoudizhuSheetDialog(onDismiss = onDismiss, embeddedInGameRoom = true)
                     } else if (selectedGame == 1) {
                         KOnMahjongSheetDialog(onDismiss = onDismiss, embeddedInGameRoom = true)
-                    } else {
+                    } else if (selectedGame == 2) {
                         KOnRummikubContent()
+                    } else {
+                        KOnSakuragaokaDeductionAndroidView(
+                            manager = manager,
+                            onExitGame = { selectedGame = 0 }
+                        )
                     }
                 }
             }
@@ -2597,4 +2634,85 @@ fun KOnRummikubContent() {
             }
         }
     }
+}
+
+private class HttDeductionJsBridge(
+    private val manager: AudioPlayerManager,
+    private val onClose: () -> Unit
+) {
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    @android.webkit.JavascriptInterface
+    fun closeGame() {
+        mainHandler.post { onClose() }
+    }
+
+    @android.webkit.JavascriptInterface
+    fun playVoice(charKey: String?, event: String?) {
+        val cf = when (charKey?.lowercase()) {
+            "mio" -> CharacterFilter.MIO
+            "ritsu" -> CharacterFilter.RITSU
+            "mugi" -> CharacterFilter.MUGI
+            "azusa" -> CharacterFilter.AZUSA
+            else -> CharacterFilter.YUI
+        }
+        val voiceKey = when (event) {
+            "start" -> "start_trip"
+            "task" -> "go_straight"
+            "meeting" -> "pedestrian_cross"
+            "win" -> "arrive"
+            else -> "speed_warn"
+        }
+        mainHandler.post {
+            manager.playVoicePackEvent(key = voiceKey, character = cf, fallbackToMascot = true)
+        }
+    }
+}
+
+@android.annotation.SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun KOnSakuragaokaDeductionAndroidView(
+    manager: AudioPlayerManager,
+    onExitGame: () -> Unit
+) {
+    val context = LocalContext.current
+    val nick = remember {
+        java.net.URLEncoder.encode(
+            context.getSharedPreferences("kon_ddz_prefs", Context.MODE_PRIVATE)
+                .getString("nickname", "轻音部员") ?: "轻音部员",
+            "UTF-8"
+        )
+    }
+    val selectedChar by manager.selectedCharacter.collectAsState()
+    val charKey = if (selectedChar == CharacterFilter.ALL) "yui" else selectedChar.id
+    val wsUrl = remember {
+        val saved = com.tomy.httnavicompanion.data.ServerConfig.savedGameWsUrl(context).trim()
+        val raw = if (saved.startsWith("ws://") || saved.startsWith("wss://")) saved else "wss://azusa.online/ddz"
+        java.net.URLEncoder.encode(raw, "UTF-8")
+    }
+
+    androidx.compose.ui.viewinterop.AndroidView(
+        modifier = Modifier.fillMaxSize(),
+        factory = { ctx ->
+            android.webkit.WebView(ctx).apply {
+                setBackgroundColor(android.graphics.Color.rgb(21, 26, 36))
+                settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    allowFileAccess = true
+                    @Suppress("DEPRECATION")
+                    allowFileAccessFromFileURLs = true
+                    @Suppress("DEPRECATION")
+                    allowUniversalAccessFromFileURLs = true
+                    mediaPlaybackRequiresUserGesture = false
+                }
+                addJavascriptInterface(HttDeductionJsBridge(manager, onExitGame), "HttDeductionBridge")
+                webChromeClient = android.webkit.WebChromeClient()
+                loadUrl("file:///android_asset/deduction/sakuragaoka_deduction.html?plat=android&nick=$nick&charKey=$charKey&ws=$wsUrl")
+            }
+        },
+        onRelease = { wv ->
+            runCatching { wv.destroy() }
+        }
+    )
 }
