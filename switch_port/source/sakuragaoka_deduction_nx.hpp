@@ -153,7 +153,7 @@ static void sendGdPacket(const std::string& kind, const std::string& extraJsonFi
 static void connectSingaporeRoom() {
     ensureInit();
     if (!gWs.isConnected()) {
-        gWs.connect("wss://azusa.online/ddz");
+        gWs.connectToRelay("azusa.online", "443", "/ddz");
     }
     sendGdPacket("gd_hello", "\"name\":\"" + MiniJson::esc(gMyDisplayName) + "\",\"charKey\":\"" + charIdToKey(gMyCharId) + "\",\"plat\":\"switch\"");
     sBanner = "已接入新加坡节点 · 樱丘推理房间 #" + sGdRoom + " (等待房主开局或按 [A] 请求开局)";
@@ -246,8 +246,7 @@ static void updateAndHandleInput(u64 kDown, u64 kHeld, const HidAnalogStickState
 
     if (sPhase == "lobby") {
         if (kDown & HidNpadButton_Y) {
-            std::string inp = showSwkbd("输入樱丘大推理联机房号 (如 104)", sGdRoom, 12);
-            if (!inp.empty()) sGdRoom = inp;
+            HttSwitchSuite::openSwkbdInput("输入樱丘大推理联机房号", "例如 104", sGdRoom, 12);
         }
         if (kDown & HidNpadButton_X) {
             connectSingaporeRoom();
