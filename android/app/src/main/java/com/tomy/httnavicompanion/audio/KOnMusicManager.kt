@@ -2096,6 +2096,66 @@ class KOnMusicManager(private val context: Context) {
         }
     }
 
+    /** 网易云原生二维码生成（零 VPS，直连 music.163.com） */
+    fun createNeteaseQrCode(onResult: (key: String?, qrUrl: String?, error: String?) -> Unit) {
+        Thread {
+            try {
+                val ts = System.currentTimeMillis()
+                val conn = (URL("https://music.163.com/api/login/qrcode/unikey?type=1&_t=$ts").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 8000; readTimeout = 8000
+                    useCaches = false
+                    setRequestProperty("Referer", "https://music.163.com/")
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)")
+                }
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                conn.disconnect()
+                val key = JSONObject(body).optString("unikey", "")
+                if (key.isNotBlank()) {
+                    mainHandler.post { onResult(key, "https://music.163.com/login?codekey=$key", null) }
+                } else {
+                    mainHandler.post { onResult(null, null, "未获取到网易云二维码 Key") }
+                }
+            } catch (e: Exception) {
+                mainHandler.post { onResult(null, null, e.message ?: "网络异常") }
+            }
+        }.start()
+    }
+
+    /** 网易云原生二维码轮询（防缓存，提取完整 Set-Cookie 中 MUSIC_U） */
+    fun pollNeteaseQrStatus(qrKey: String, onResult: (code: Int, cookie: String?) -> Unit) {
+        Thread {
+            try {
+                val ts = System.currentTimeMillis()
+                val conn = (URL("https://music.163.com/api/login/qrcode/client/login?key=$qrKey&type=1&_t=$ts").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 7000; readTimeout = 7000
+                    useCaches = false
+                    setRequestProperty("Referer", "https://music.163.com/")
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)")
+                }
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val setCookies = conn.headerFields["Set-Cookie"] ?: conn.headerFields["set-cookie"] ?: emptyList()
+                conn.disconnect()
+                val obj = JSONObject(body)
+                val code = obj.optInt("code", 0)
+                if (code == 803) {
+                    val ckList = mutableListOf<String>()
+                    setCookies.forEach { sc ->
+                        val pair = sc.substringBefore(";").trim()
+                        if (pair.contains("=")) ckList.add(pair)
+                    }
+                    val bodyCk = obj.optString("cookie", "")
+                    if (bodyCk.isNotBlank()) ckList.add(bodyCk)
+                    val merged = ckList.joinToString("; ")
+                    mainHandler.post { onResult(803, merged) }
+                } else {
+                    mainHandler.post { onResult(code, null) }
+                }
+            } catch (_: Exception) {
+                mainHandler.post { onResult(-1, null) }
+            }
+        }.start()
+    }
+
     /** 跨源自动兜底降级（酷狗 <-> 网易云 <-> 本地曲库） */
     private fun attemptCrossSourceFallback(song: KOnSongItem, failedSource: String, mySeq: Long, fallbackError: String) {
         if (lastFallbackSongId == song.trackNumber) {

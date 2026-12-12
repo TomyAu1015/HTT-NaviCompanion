@@ -31,6 +31,7 @@
 		1022 /* KOnDoudizhuEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2023 /* KOnDoudizhuEngine.swift */; };
 		1023 /* KOnMahjongEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2024 /* KOnMahjongEngine.swift */; };
 		1024 /* KOnRummikubEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2025 /* KOnRummikubEngine.swift */; };
+		1025 /* KOnDrivingSmartKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2026 /* KOnDrivingSmartKit.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -57,6 +58,7 @@
 		2023 /* KOnDoudizhuEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KOnDoudizhuEngine.swift; sourceTree = "<group>"; };
 		2024 /* KOnMahjongEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KOnMahjongEngine.swift; sourceTree = "<group>"; };
 		2025 /* KOnRummikubEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KOnRummikubEngine.swift; sourceTree = "<group>"; };
+		2026 /* KOnDrivingSmartKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KOnDrivingSmartKit.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -97,6 +99,7 @@
 				2023 /* KOnDoudizhuEngine.swift */,
 				2024 /* KOnMahjongEngine.swift */,
 				2025 /* KOnRummikubEngine.swift */,
+				2026 /* KOnDrivingSmartKit.swift */,
 				2021 /* HTT_Cloned_VoicePack_ZH.zip */,
 				2022 /* HTT_Cloned_VoicePack_YUE.zip */,
 				2005 /* voice_assets.dat */,
@@ -245,6 +248,7 @@
 				1022 /* KOnDoudizhuEngine.swift in Sources */,
 				1023 /* KOnMahjongEngine.swift in Sources */,
 				1024 /* KOnRummikubEngine.swift in Sources */,
+				1025 /* KOnDrivingSmartKit.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

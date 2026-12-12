@@ -58,7 +58,8 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:supportsPictureInPicture="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.HTTNaviCompanion">
             <intent-filter>
@@ -71,8 +72,19 @@
         <service
             android:name=".ui.overlay.FloatingMascotService"
             android:enabled="true"
-            android:exported="false"
- />
+            android:exported="false" />
+
+        <!-- QuickSettings Dropdown Tile -->
+        <service
+            android:name=".ui.overlay.KOnQuickTileService"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="放课后茶会导航"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
     </application>
 </manifest>

@@ -8280,6 +8280,39 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             return
         }
         isSearching = true
+        // 若用户填写了自己的高德 Web 服务 API Key，100% 手机直连高德官方 POI（不经过任何 VPS）
+        if KOnAmapDirectClient.shared.hasUserKey {
+            KOnAmapDirectClient.shared.searchPlaces(query: trimmed, near: userCoordinate) { [weak self] amapItems in
+                guard let self = self else { return }
+                if !amapItems.isEmpty {
+                    self.isSearching = false
+                    let userLoc = CLLocation(latitude: self.userCoordinate.latitude, longitude: self.userCoordinate.longitude)
+                    self.searchResults = amapItems.sorted { a, b in
+                        let da = a.placemark.location?.distance(from: userLoc) ?? Double.greatestFiniteMagnitude
+                        let db = b.placemark.location?.distance(from: userLoc) ?? Double.greatestFiniteMagnitude
+                        return da < db
+                    }
+                    return
+                }
+                let req = MKLocalSearch.Request()
+                req.naturalLanguageQuery = trimmed
+                req.resultTypes = [.address, .pointOfInterest]
+                req.region = MKCoordinateRegion(center: self.userCoordinate, latitudinalMeters: 120000, longitudinalMeters: 120000)
+                MKLocalSearch(request: req).start { [weak self] response, _ in
+                    DispatchQueue.main.async {
+                        guard let self = self else { return }
+                        self.isSearching = false
+                        let userLoc = CLLocation(latitude: self.userCoordinate.latitude, longitude: self.userCoordinate.longitude)
+                        self.searchResults = (response?.mapItems ?? []).sorted { a, b in
+                            let da = a.placemark.location?.distance(from: userLoc) ?? Double.greatestFiniteMagnitude
+                            let db = b.placemark.location?.distance(from: userLoc) ?? Double.greatestFiniteMagnitude
+                            return da < db
+                        }
+                    }
+                }
+            }
+            return
+        }
         let req = MKLocalSearch.Request()
         req.naturalLanguageQuery = trimmed
         req.resultTypes = [.address, .pointOfInterest]

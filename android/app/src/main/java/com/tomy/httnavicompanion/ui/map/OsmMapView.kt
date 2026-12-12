@@ -645,17 +645,20 @@ fun OsmMapView(
                 trafficLightMarkersHolder.clear()
                 if (trafficSignals.isNotEmpty()) {
                     val dPx = (26f * context.resources.displayMetrics.density).toInt().coerceAtLeast(44)
-                    val tlBmp = android.graphics.Bitmap.createBitmap(dPx, dPx, android.graphics.Bitmap.Config.ARGB_8888)
-                    val cv = android.graphics.Canvas(tlBmp)
-                    val pt = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-                    pt.color = android.graphics.Color.rgb(24, 24, 32)
-                    cv.drawRoundRect(android.graphics.RectF(2f, 2f, dPx - 2f, dPx - 2f), dPx * 0.3f, dPx * 0.3f, pt)
-                    pt.color = when (tlColor) {
-                        0 -> android.graphics.Color.rgb(239, 68, 68)
-                        1 -> android.graphics.Color.rgb(250, 204, 21)
-                        else -> android.graphics.Color.rgb(34, 197, 94)
+                    val tlBmp = com.tomy.httnavicompanion.data.KOnBitmapPool.getOrCreate("tl_${dPx}_${tlColor}") {
+                        val b = android.graphics.Bitmap.createBitmap(dPx, dPx, android.graphics.Bitmap.Config.ARGB_8888)
+                        val cv = android.graphics.Canvas(b)
+                        val pt = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+                        pt.color = android.graphics.Color.rgb(24, 24, 32)
+                        cv.drawRoundRect(android.graphics.RectF(2f, 2f, dPx - 2f, dPx - 2f), dPx * 0.3f, dPx * 0.3f, pt)
+                        pt.color = when (tlColor) {
+                            0 -> android.graphics.Color.rgb(239, 68, 68)
+                            1 -> android.graphics.Color.rgb(250, 204, 21)
+                            else -> android.graphics.Color.rgb(34, 197, 94)
+                        }
+                        cv.drawCircle(dPx / 2f, dPx / 2f, dPx * 0.32f, pt)
+                        b
                     }
-                    cv.drawCircle(dPx / 2f, dPx / 2f, dPx * 0.32f, pt)
                     val tlDrawable = BitmapDrawable(context.resources, tlBmp)
                     trafficSignals.take(16).forEach { sig ->
                         val disp = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(sig) else sig
@@ -690,39 +693,41 @@ fun OsmMapView(
                         val raw = LatLng(m.lat, m.lon)
                         val disp = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(raw) else raw
                         val badgeLabel = "🚗 ${m.name} · ${m.speed}km/h"
-                        val paintText = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                            color = AndroidColor.WHITE
-                            textSize = 12f * density
-                            isFakeBoldText = true
+                        val bmp = com.tomy.httnavicompanion.data.KOnBitmapPool.getOrCreate("convoy_${badgeLabel}_${density.toInt()}") {
+                            val paintText = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                color = AndroidColor.WHITE
+                                textSize = 12f * density
+                                isFakeBoldText = true
+                            }
+                            val padH = (10f * density).toInt()
+                            val txtW = paintText.measureText(badgeLabel).toInt()
+                            val boxW = txtW + padH * 2
+                            val boxH = (26f * density).toInt()
+                            val triH = (8f * density).toInt()
+                            val b = android.graphics.Bitmap.createBitmap(boxW.coerceAtLeast(60), boxH + triH, android.graphics.Bitmap.Config.ARGB_8888)
+                            val cv = android.graphics.Canvas(b)
+                            val bgPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                color = AndroidColor.rgb(25, 118, 210)
+                                style = android.graphics.Paint.Style.FILL
+                            }
+                            val borderPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                color = AndroidColor.rgb(250, 208, 72)
+                                style = android.graphics.Paint.Style.STROKE
+                                strokeWidth = 2f * density
+                            }
+                            val rect = android.graphics.RectF(1f * density, 1f * density, boxW - 1f * density, boxH - 1f * density)
+                            cv.drawRoundRect(rect, 10f * density, 10f * density, bgPaint)
+                            cv.drawRoundRect(rect, 10f * density, 10f * density, borderPaint)
+                            val tri = android.graphics.Path().apply {
+                                moveTo(boxW / 2f - 6f * density, boxH - 1f * density)
+                                lineTo(boxW / 2f + 6f * density, boxH - 1f * density)
+                                lineTo(boxW / 2f, (boxH + triH).toFloat())
+                                close()
+                            }
+                            cv.drawPath(tri, bgPaint)
+                            cv.drawText(badgeLabel, padH.toFloat(), boxH / 2f + 4f * density, paintText)
+                            b
                         }
-                        val padH = (10f * density).toInt()
-                        val padV = (6f * density).toInt()
-                        val txtW = paintText.measureText(badgeLabel).toInt()
-                        val boxW = txtW + padH * 2
-                        val boxH = (26f * density).toInt()
-                        val triH = (8f * density).toInt()
-                        val bmp = android.graphics.Bitmap.createBitmap(boxW.coerceAtLeast(60), boxH + triH, android.graphics.Bitmap.Config.ARGB_8888)
-                        val cv = android.graphics.Canvas(bmp)
-                        val bgPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                            color = AndroidColor.rgb(25, 118, 210)
-                            style = android.graphics.Paint.Style.FILL
-                        }
-                        val borderPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                            color = AndroidColor.rgb(250, 208, 72)
-                            style = android.graphics.Paint.Style.STROKE
-                            strokeWidth = 2f * density
-                        }
-                        val rect = android.graphics.RectF(1f * density, 1f * density, boxW - 1f * density, boxH - 1f * density)
-                        cv.drawRoundRect(rect, 10f * density, 10f * density, bgPaint)
-                        cv.drawRoundRect(rect, 10f * density, 10f * density, borderPaint)
-                        val tri = android.graphics.Path().apply {
-                            moveTo(boxW / 2f - 6f * density, boxH - 1f * density)
-                            lineTo(boxW / 2f + 6f * density, boxH - 1f * density)
-                            lineTo(boxW / 2f, (boxH + triH).toFloat())
-                            close()
-                        }
-                        cv.drawPath(tri, bgPaint)
-                        cv.drawText(badgeLabel, padH.toFloat(), boxH / 2f + 4f * density, paintText)
 
                         val cm = Marker(mapView).apply {
                             position = GeoPoint(disp.latitude, disp.longitude)

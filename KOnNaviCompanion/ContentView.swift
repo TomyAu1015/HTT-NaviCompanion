@@ -1299,6 +1299,8 @@ struct ContentView: View {
     @State private var showGameRoomFullScreen: Bool = false
     @State private var showPartyFullScreen: Bool = false
     @State private var showCreativeHubFullScreen: Bool = false
+    @State private var showDrivingSmartSheet: Bool = false
+    @ObservedObject private var drivingSmartMgr = KOnDrivingSmartManager.shared
     @State private var showAIChatSheet: Bool = false
     @State private var showSoundboardSheet: Bool = false
     @State private var showSearchSheet: Bool = false
@@ -1608,6 +1610,18 @@ struct ContentView: View {
         .sheet(isPresented: $showAIChatSheet) {
             KOnAIChatSheetView(manager: manager, onOpenGameRoom: { showGameRoomFullScreen = true })
         }
+        .sheet(isPresented: $showDrivingSmartSheet) {
+            KOnDrivingSmartSheetView(audioManager: manager)
+        }
+        .overlay(
+            Group {
+                if drivingSmartMgr.amberNightModeEnabled {
+                    Color.orange.opacity(0.14)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                }
+            }
+        )
     }
     
     // MARK: - PURE DRIVING HUD MODE (Anti-Clutter >15 km/h Auto-Focus Cockpit)
@@ -3416,6 +3430,24 @@ struct ContentView: View {
                 .padding(.horizontal, 7)
                 .padding(.vertical, 6)
                 .background(Color(red: 0.0, green: 0.41, blue: 0.36))
+                .foregroundColor(.white)
+                .cornerRadius(8)
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(httGold, lineWidth: 1.2))
+            }
+            Button(action: {
+                showDrivingSmartSheet = true
+            }) {
+                HStack(spacing: 3) {
+                    Text("⚡")
+                        .font(.system(size: 10))
+                    Text(tr("智驾工具", "智駕工具", "SmartKit"))
+                        .font(.system(size: 11, weight: .heavy))
+                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                        .minimumScaleFactor(0.8)
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 6)
+                .background(Color(red: 0.12, green: 0.23, blue: 0.54))
                 .foregroundColor(.white)
                 .cornerRadius(8)
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(httGold, lineWidth: 1.2))

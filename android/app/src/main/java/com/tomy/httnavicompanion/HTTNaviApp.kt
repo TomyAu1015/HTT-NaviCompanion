@@ -21,6 +21,7 @@ class HTTNaviApp : Application() {
         super.onCreate()
         instance = this
         com.tomy.httnavicompanion.data.ServerConfig.init(this)
+        com.tomy.httnavicompanion.data.KOnPrefsStore.init(this)
 
         assetDecryptor = AssetDecryptor(this)
         audioPlayerManager = AudioPlayerManager(this, assetDecryptor)

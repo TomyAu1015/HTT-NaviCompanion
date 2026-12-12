@@ -501,6 +501,67 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                                     }
                                 }
 
+                                var neUseQrMode by remember(authMode) { mutableStateOf(true) }
+                                var neQrRefreshSeq by remember(authMode) { mutableStateOf(0) }
+                                var neQrBmp by remember(authMode) { mutableStateOf<android.graphics.Bitmap?>(null) }
+                                var neQrStatus by remember(authMode) { mutableStateOf("正在生成网易云登录二维码...") }
+
+                                LaunchedEffect(authMode, neUseQrMode, neQrRefreshSeq) {
+                                    if (authMode == "ne" && neUseQrMode) {
+                                        neQrBmp = null
+                                        neQrStatus = "正在生成网易云登录二维码..."
+                                        var activeKey = ""
+                                        musicMgr.createNeteaseQrCode { key, qrUrl, err ->
+                                            if (key != null && qrUrl != null) {
+                                                activeKey = key
+                                                neQrStatus = "请用手机【网易云音乐 App】扫码并确认登录♪"
+                                                Thread {
+                                                    runCatching {
+                                                        val enc = java.net.URLEncoder.encode(qrUrl, "UTF-8")
+                                                        val imgConn = java.net.URL("https://api.qrserver.com/v1/create-qr-code/?size=280x280&data=$enc").openConnection() as java.net.HttpURLConnection
+                                                        imgConn.connectTimeout = 7000; imgConn.readTimeout = 7000
+                                                        val b = android.graphics.BitmapFactory.decodeStream(imgConn.inputStream)
+                                                        imgConn.disconnect()
+                                                        android.os.Handler(android.os.Looper.getMainLooper()).post { neQrBmp = b }
+                                                    }
+                                                }.start()
+                                            } else {
+                                                neQrStatus = "⚠️ 二维码获取失败（${err ?: "请点刷新"}）"
+                                            }
+                                        }
+                                        while (showAuthSyncType == "ne" && neUseQrMode) {
+                                            kotlinx.coroutines.delay(2000L)
+                                            if (activeKey.isNotBlank()) {
+                                                musicMgr.pollNeteaseQrStatus(activeKey) { code, cookie ->
+                                                    when (code) {
+                                                        803 -> {
+                                                            neQrStatus = "✅ 授权成功，正在同步歌单..."
+                                                            if (!cookie.isNullOrBlank()) musicMgr.saveNeteaseLogin(cookie)
+                                                            showAuthSyncType = null
+                                                        }
+                                                        802 -> neQrStatus = "✅ 已扫码，请在手机网易云点【确认登录】♪"
+                                                        800 -> {
+                                                            activeKey = ""
+                                                            neQrStatus = "⚠️ 二维码已过期，请点击下方「🔄 刷新二维码」"
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } else if (authMode == "ne" && !neUseQrMode) {
+                                        // 网页 SPA 登录不触发 onPageFinished，每 1.5s 主动轮询 Cookie 自动转跳！
+                                        while (showAuthSyncType == "ne" && !neUseQrMode) {
+                                            kotlinx.coroutines.delay(1500L)
+                                            val ck = CookieManager.getInstance().getCookie("https://music.163.com") ?: ""
+                                            if (ck.contains("MUSIC_U=")) {
+                                                musicMgr.saveNeteaseLogin(ck)
+                                                showAuthSyncType = null
+                                                break
+                                            }
+                                        }
+                                    }
+                                }
+
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -533,6 +594,23 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                                     TextButton(onClick = { showAuthSyncType = null }) { Text("取消", color = Color.White) }
                                 }
 
+                                if (authMode == "ne") {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = { neUseQrMode = true },
+                                            colors = ButtonDefaults.buttonColors(containerColor = if (neUseQrMode) SheetGold else Color.White.copy(alpha = 0.12f)),
+                                            modifier = Modifier.weight(1f)
+                                        ) { Text("📱 网易云扫码 (推荐)", color = if (neUseQrMode) Color.Black else Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                        Button(
+                                            onClick = { neUseQrMode = false },
+                                            colors = ButtonDefaults.buttonColors(containerColor = if (!neUseQrMode) SheetGold else Color.White.copy(alpha = 0.12f)),
+                                            modifier = Modifier.weight(1f)
+                                        ) { Text("🌐 网页登录", color = if (!neUseQrMode) Color.Black else Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                    }
+                                }
                                 if (authMode == "kg") {
                                     Row(
                                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
@@ -555,7 +633,32 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                                     }
                                 }
 
-                                if (authMode == "kg" && kgUseQrMode) {
+                                if (authMode == "ne" && neUseQrMode) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().weight(1f).padding(18.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.size(216.dp).clip(RoundedCornerShape(14.dp)).background(Color.White).padding(10.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            val bmp = neQrBmp
+                                            if (bmp != null) {
+                                                Image(bitmap = bmp.asImageBitmap(), contentDescription = "网易云登录二维码", modifier = Modifier.fillMaxSize())
+                                            } else {
+                                                CircularProgressIndicator(color = SheetCrimson)
+                                            }
+                                        }
+                                        Spacer(Modifier.height(14.dp))
+                                        Text(neQrStatus, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        Spacer(Modifier.height(14.dp))
+                                        Button(
+                                            onClick = { neQrRefreshSeq += 1 },
+                                            colors = ButtonDefaults.buttonColors(containerColor = SheetGold)
+                                        ) { Text("🔄 刷新二维码", color = Color.Black, fontWeight = FontWeight.Bold) }
+                                    }
+                                } else if (authMode == "kg" && kgUseQrMode) {
                                     Column(
                                         modifier = Modifier.fillMaxWidth().weight(1f).padding(18.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,

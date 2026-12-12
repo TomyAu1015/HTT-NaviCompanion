@@ -93,6 +93,27 @@ fun CockpitScreen(
     var showGameRoomDialog by remember { mutableStateOf(false) }
     var showPartyDialog by remember { mutableStateOf(false) }
     var showCreativeHubDialog by remember { mutableStateOf(false) }
+    var showPowerKitDialog by remember { mutableStateOf(false) }
+    var oledShiftDp by remember { mutableStateOf(0) }
+    LaunchedEffect(com.tomy.httnavicompanion.data.KOnPrefsStore.oledShiftEnabled) {
+        if (!com.tomy.httnavicompanion.data.KOnPrefsStore.oledShiftEnabled) {
+            oledShiftDp = 0
+        } else {
+            val offsets = listOf(0, 2, 1, -2, -1)
+            var idx = 0
+            while (true) {
+                kotlinx.coroutines.delay(180_000L)
+                idx = (idx + 1) % offsets.size
+                oledShiftDp = offsets[idx]
+            }
+        }
+    }
+    val curCoordForKit by manager.userCoordinate.collectAsState()
+    val curSpdForKit by manager.currentSpeedKmh.collectAsState()
+    LaunchedEffect(curCoordForKit, curSpdForKit) {
+        com.tomy.httnavicompanion.data.KOnSectionSpeedTracker.update(curSpdForKit.toDouble())
+        com.tomy.httnavicompanion.data.KOnGpxRecorder.appendPoint(curCoordForKit.latitude, curCoordForKit.longitude)
+    }
     var showAIChatDialog by remember { mutableStateOf(false) }
     var showVehicleDialog by remember { mutableStateOf(false) }
     val cockpitCtx = LocalContext.current
@@ -111,6 +132,7 @@ fun CockpitScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(HTTDarkPanel)
+            .offset(x = oledShiftDp.dp, y = oledShiftDp.dp)
             .scale(scaleX = if (isHUDMirrored) -1f else 1f, scaleY = 1f)
     ) {
         // RM-500HTT Official Background Wallpaper Layer (matches iOS 0.38 opacity)
@@ -413,6 +435,12 @@ fun CockpitScreen(
         if (showCreativeHubDialog) {
             KOnCreativeHubDialog(manager = manager, onDismiss = { showCreativeHubDialog = false })
         }
+        if (showPowerKitDialog || KOnPowerSheetTrigger.openRequested) {
+            KOnAndroidPowerSheetDialog(onDismiss = {
+                showPowerKitDialog = false
+                KOnPowerSheetTrigger.openRequested = false
+            })
+        }
         if (KOnConvoyManager.showSetupDialog) {
             KOnConvoySetupDialog(manager = manager, onDismiss = { KOnConvoyManager.showSetupDialog = false })
         }
@@ -655,6 +683,31 @@ fun TopBezelBar(
                     AppLanguage.ZH_HANS -> "创意工坊"
                     AppLanguage.ZH_HANT -> "創意工坊"
                     AppLanguage.EN -> "Studio"
+                },
+                color = Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+        }
+
+        // 4.8 Android Smart Driving Power Kit (高德直连 Key / 热点零VPS中继 / EQ / PiP / GPX / 保活)
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFF1E3A8A))
+                .border(1.dp, HTTGold, RoundedCornerShape(8.dp))
+                .clickable { KOnPowerSheetTrigger.openRequested = true }
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text("⚡", fontSize = 11.sp)
+            Text(
+                when (lang) {
+                    AppLanguage.ZH_HANS -> "智驾百宝"
+                    AppLanguage.ZH_HANT -> "智駕百寶"
+                    AppLanguage.EN -> "PowerKit"
                 },
                 color = Color.White,
                 fontSize = 11.sp,

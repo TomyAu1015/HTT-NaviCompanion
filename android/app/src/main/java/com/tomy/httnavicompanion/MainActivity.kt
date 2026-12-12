@@ -302,6 +302,42 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
+    private var lastVolUpTapMs: Long = 0L
+    private var volDownPttActive: Boolean = false
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
+        if (com.tomy.httnavicompanion.data.KOnPrefsStore.volumeBlindControlEnabled) {
+            if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) {
+                if (!volDownPttActive && com.tomy.httnavicompanion.ui.cockpit.KOnConvoyManager.isConnected) {
+                    volDownPttActive = true
+                    com.tomy.httnavicompanion.ui.cockpit.KOnConvoyManager.startPtt(this, HTTNaviApp.instance.audioPlayerManager)
+                }
+                return true
+            }
+            if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP) {
+                val now = System.currentTimeMillis()
+                if (now - lastVolUpTapMs < 480L) {
+                    lastVolUpTapMs = 0L
+                    HTTNaviApp.instance.musicManager.nextTrack()
+                    Toast.makeText(this, "⏭️ 盲操切歌", Toast.LENGTH_SHORT).show()
+                } else {
+                    lastVolUpTapMs = now
+                }
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent?): Boolean {
+        if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN && volDownPttActive) {
+            volDownPttActive = false
+            com.tomy.httnavicompanion.ui.cockpit.KOnConvoyManager.stopAndSendPtt(HTTNaviApp.instance.audioPlayerManager)
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+
     override fun onStart() {
         super.onStart()
         if (hasLocationPermission()) {

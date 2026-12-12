@@ -3376,58 +3376,83 @@ struct KOnNeteaseQRLoginSheet: View {
     }
 
     private func startQRLogin() {
-        guard let url = URL(string: "https://music.163.com/api/login/qrcode/unikey?type=1") else { return }
-        var req = URLRequest(url: url, timeoutInterval: 10)
+        pollTimer?.invalidate()
+        pollTimer = nil
+        qrKey = ""
+        qrImage = nil
+        tipText = "正在生成网易云登录二维码..."
+        let ts = Int(Date().timeIntervalSince1970 * 1000)
+        guard let url = URL(string: "https://music.163.com/api/login/qrcode/unikey?type=1&_t=\(ts)") else { return }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 10)
         req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148", forHTTPHeaderField: "User-Agent")
         URLSession.shared.dataTask(with: req) { data, _, _ in
             guard let d = data,
                   let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-                  let key = obj["unikey"] as? String else {
-                DispatchQueue.main.async { tipText = "二维码获取失败，请关闭重试" }
+                  let key = obj["unikey"] as? String, !key.isEmpty else {
+                DispatchQueue.main.async { tipText = "⚠️ 二维码获取失败，请点击下方「刷新二维码」重试" }
                 return
             }
             DispatchQueue.main.async {
                 qrKey = key
-                    qrImage = generateQRCode(from: "https://music.163.com/login?codekey=\(key)")
-                    tipText = "请用手机【网易云音乐 App】扫码确认登录♪"
-                    pollTimer?.invalidate()
-                    pollTimer = nil
-                    pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
-                        checkQRStatus()
-                    }
+                qrImage = generateQRCode(from: "https://music.163.com/login?codekey=\(key)")
+                tipText = "请用手机【网易云音乐 App】扫码确认登录♪"
+                pollTimer?.invalidate()
+                pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
+                    checkQRStatus()
+                }
             }
         }.resume()
     }
 
     private func checkQRStatus() {
-        guard !qrKey.isEmpty,
-              let url = URL(string: "https://music.163.com/api/login/qrcode/client/login?key=\(qrKey)&type=1") else { return }
-        var req = URLRequest(url: url, timeoutInterval: 8)
+        let currentKey = qrKey
+        let ts = Int(Date().timeIntervalSince1970 * 1000)
+        guard !currentKey.isEmpty,
+              let url = URL(string: "https://music.163.com/api/login/qrcode/client/login?key=\(currentKey)&type=1&_t=\(ts)") else { return }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 8)
         req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148", forHTTPHeaderField: "User-Agent")
         URLSession.shared.dataTask(with: req) { data, resp, _ in
             guard let d = data,
                   let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return }
             let code = obj["code"] as? Int ?? 0
             if code == 803 {
-                var cookieStr = ""
+                var cookieMap: [String: String] = [:]
                 if let http = resp as? HTTPURLResponse, let u = http.url {
                     let fields = http.allHeaderFields as? [String: String] ?? [:]
-                    let cookies = HTTPCookie.cookies(withResponseHeaderFields: fields, for: u)
-                    cookieStr = cookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+                    for c in HTTPCookie.cookies(withResponseHeaderFields: fields, for: u) {
+                        cookieMap[c.name] = c.value
+                    }
+                    for c in (HTTPCookieStorage.shared.cookies(for: u) ?? []) {
+                        if cookieMap[c.name] == nil || !(c.value.isEmpty) {
+                            cookieMap[c.name] = c.value
+                        }
+                    }
                 }
+                if let rawCk = obj["cookie"] as? String, !rawCk.isEmpty {
+                    for part in rawCk.components(separatedBy: ";") {
+                        let kv = part.trimmingCharacters(in: .whitespaces).components(separatedBy: "=")
+                        if kv.count >= 2 && !kv[0].isEmpty {
+                            cookieMap[kv[0]] = kv.dropFirst().joined(separator: "=")
+                        }
+                    }
+                }
+                let cookieStr = cookieMap.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
                 DispatchQueue.main.async {
                     pollTimer?.invalidate()
                     pollTimer = nil
+                    tipText = "✅ 网易云授权成功，正在同步歌单..."
                     musicManager.saveNeteaseLogin(cookie: cookieStr)
                     presentationMode.wrappedValue.dismiss()
                 }
             } else if code == 802 {
-                DispatchQueue.main.async { tipText = "已扫码，请在手机网易云点【确认登录】♪" }
+                DispatchQueue.main.async { tipText = "✅ 已扫码，请在手机网易云点【确认登录】♪" }
             } else if code == 800 {
                 DispatchQueue.main.async {
                     pollTimer?.invalidate()
                     pollTimer = nil
-                    tipText = "二维码已过期啦，点下方按钮重新刷一个吧♪"
+                    tipText = "⚠️ 二维码已过期，请点击下方「🔄 刷新二维码」♪"
                 }
             }
         }.resume()
@@ -3460,13 +3485,21 @@ struct KOnNeteaseQRLoginSheet: View {
                 }
                 Text(tipText).font(.caption).foregroundColor(.yellow).multilineTextAlignment(.center)
                 }
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
+                    if !useWebLogin {
+                        Button("🔄 刷新二维码") {
+                            startQRLogin()
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(Color.blue).cornerRadius(10)
+                    }
                     Button("改用网页/验证码登录") {
                         pollTimer?.invalidate()
                         useWebLogin = true
                     }
                     .foregroundColor(.black)
-                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
                     .background(Color.yellow).cornerRadius(10)
 
                     Button("取消") {
@@ -3474,7 +3507,7 @@ struct KOnNeteaseQRLoginSheet: View {
                         presentationMode.wrappedValue.dismiss()
                     }
                     .foregroundColor(.white)
-                    .padding(.horizontal, 18).padding(.vertical, 8)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
                     .background(Color.white.opacity(0.15)).cornerRadius(10)
                 }
                 .foregroundColor(.white)
