@@ -88,12 +88,14 @@ struct KOnAIChatMessage: Identifiable, Codable, Equatable {
 enum KOnAITTSAccent: String, CaseIterable, Identifiable {
     case mandarin = "zh-CN"
     case cantonese = "zh-HK"
+    case japanese = "ja-JP"
 
     var id: String { rawValue }
     var label: String {
         switch self {
         case .mandarin: return "普通话"
         case .cantonese: return "粤语"
+        case .japanese: return "日语"
         }
     }
 }
@@ -808,8 +810,19 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
         messages.append(KOnAIChatMessage(isUser: false, speakerName: char.displayName(.zhHans), speakerCharId: max(1, char.charId), emotionTag: "开心", text: greeting))
     }
 
-    private func activePersonaCharacter(from filter: AudioPlayerManager.CharacterFilter) -> AudioPlayerManager.CharacterFilter {
-        return filter == .all ? .yui : filter
+    private func activePersonaCharacter(from filter: AudioPlayerManager.CharacterFilter, userText: String = "") -> AudioPlayerManager.CharacterFilter {
+        let low = userText.lowercased()
+        if low.contains("小唯") || low.contains("阿唯") || low.contains("平泽唯") || low.contains("呆唯") || low.contains("ゆい") { return .yui }
+        if low.contains("小澪") || low.contains("阿澪") || low.contains("秋山澪") || low.contains("みお") { return .mio }
+        if low.contains("律队") || low.contains("阿律") || low.contains("田井中律") || low.contains("小律") || low.contains("りつ") { return .ritsu }
+        if low.contains("大小姐") || low.contains("阿紬") || low.contains("琴吹紬") || low.contains("小紬") || low.contains("むぎ") { return .mugi }
+        if low.contains("梓喵") || low.contains("阿梓") || low.contains("中野梓") || low.contains("小梓") || low.contains("あずさ") { return .azusa }
+        if filter == .all {
+            let cur = AudioPlayerManager.shared.activeAllMemberChar
+            let pool = AudioPlayerManager.CharacterFilter.fiveIndividuals
+            return (cur == .all) ? (pool.randomElement() ?? .yui) : cur
+        }
+        return filter
     }
 
     private func currentTimeString() -> String {
@@ -939,7 +952,10 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
         let mgr = AudioPlayerManager.shared
         let music = KOnMusicManager.shared
         let isAllFive = (mgr.selectedCharacter == .all)
-        let persona = activePersonaCharacter(from: mgr.selectedCharacter)
+        let persona = activePersonaCharacter(from: mgr.selectedCharacter, userText: text)
+        if isAllFive {
+            mgr.activeAllMemberChar = persona
+        }
         let lower = text.lowercased()
 
         if text.contains("记住") || text.contains("我喜欢") || text.contains("以后叫我") {
@@ -1012,8 +1028,32 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
             }
         }
 
+        // 2.9 Direct Real-Time Tool: Current Location & Nearby Attractions AI Tour Guide ("介绍一下附近景点", "这里有什么好玩")
+        if (lower.contains("介绍") || lower.contains("有什么好玩") || lower.contains("景点") || lower.contains("这里是什么地方") || lower.contains("周边")) && (lower.contains("附近") || lower.contains("这里") || lower.contains("当前") || lower.contains("周边") || lower.contains("景点")) {
+            let coord = mgr.userCoordinate
+            let req = MKLocalSearch.Request()
+            req.naturalLanguageQuery = "景点 公园 地标"
+            req.region = MKCoordinateRegion(center: coord, latitudinalMeters: 5000, longitudinalMeters: 5000)
+            let search = MKLocalSearch(request: req)
+            search.start { [weak self] resp, _ in
+                guard let self = self else { return }
+                let items = (resp?.mapItems ?? []).prefix(5).map { it -> String in
+                    let name = it.name ?? "附近地标"
+                    let addr = it.placemark.thoroughfare ?? it.placemark.locality ?? ""
+                    return addr.isEmpty ? name : "\(name)（\(addr)）"
+                }
+                let ctx = items.isEmpty
+                    ? "当前 GPS 坐标：\(String(format: "%.4f, %.4f", coord.latitude, coord.longitude))，请结合所在位置热情介绍周边风景与驾驶贴士。"
+                    : "当前 GPS 坐标：\(String(format: "%.4f, %.4f", coord.latitude, coord.longitude))；附近真实景点/地标有：\(items.joined(separator: "、"))。请用生动可爱的导游口吻为用户介绍其中 2~3 个地方。"
+                DispatchQueue.main.async {
+                    self.runRealLlamaInference(userPrompt: text, persona: persona, speakerOverride: persona.displayName(.zhHans), actionHint: "🗺️ 附近景点实景导游", webContext: ctx)
+                }
+            }
+            return
+        }
+
         // 3. Direct Real-Time Tool: Nearby POI Search Sorted Strictly By Distance (3km -> 8km!)
-        if lower.contains("附近") || lower.contains("最近") || lower.contains("找一下") || lower.contains("找一个") || lower.contains("找个") || lower.contains("帮我找") || lower.contains("有什么好吃") || lower.contains("好吃的") {
+        if lower.contains("附近") || lower.contains("最近") || lower.contains("加油站") || lower.contains("充电站") || lower.contains("停车场") || lower.contains("找一下") || lower.contains("找一个") || lower.contains("找个") || lower.contains("帮我找") || lower.contains("有什么好吃") || lower.contains("好吃的") {
             let keyword = extractNearbyKeyword(from: text)
             searchNearestPOIAndNavigate(keyword: keyword, persona: persona, manager: mgr)
             return
@@ -1459,14 +1499,23 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
             ? "\n【联网检索到的真实资料（必须严格依据以下事实作答，禁止编造或套用动漫设定）】：\n\(webContext!)\n"
             : "\n【知识边界提示】：如果不确定某个现实地名、美食或专有名词，请直接坦诚说不知道，绝不要胡编或把《轻音少女》角色设定套上去。\n"
 
+        let coord = mgr.userCoordinate
+        let langRule: String = {
+            if ttsAccent == .cantonese || mgr.navVoiceLanguage == .cantonese {
+                return "\n5. 【语言强制要求】：必须全程使用纯正地道的香港粤语口语作答（如：咁、佢、喺、唔好、係咪、啲、啦、呀、喎），严禁夹杂普通话书面语！"
+            } else if ttsAccent == .japanese || mgr.navVoiceLanguage == .japanese {
+                return "\n5. 【言語ルール】：必ず自然で可愛い日本語の話し言葉のみで答えてください（中国語は混ぜない）。"
+            }
+            return "\n5. 【语言要求】：使用自然流畅的普通话口语回答。"
+        }()
         let sysPrompt = """
         \(personaRole)你们五人组成了“放课后茶会”(HTT)乐队。你正坐在副驾陪前辈开车。
-        实时车况：时间 \(nowStr)；车速 \(speed) km/h；\(navState)；音乐：\(songStr)；最近牌局：\(gameStr)；记忆：\(memStr)。\(webBlock)
+        实时车况：时间 \(nowStr)；当前坐标 \(String(format: "%.4f, %.4f", coord.latitude, coord.longitude))；车速 \(speed) km/h；\(navState)；音乐：\(songStr)；最近牌局：\(gameStr)；记忆：\(memStr)。\(webBlock)
         说话规则（对标豆包实时语音对话风格）：
         1. 若上面提供了【联网检索到的真实资料】，必须先把真实事实准确、具体地讲清楚，再顺带用一句自然口吻收尾，绝不能偏题或篡改事实。
         2. 像面对面语音聊天一样自然口语化：第一句直接切入重点，多用口语短句（每句 10~20 字左右），不要用“1. 2. 3.”书面列表、不要写括号动作、不要堆砌波浪号。
         3. 日常闲聊要像真实少女一样自然关心，严禁说“我明白您的感受”“作为AI助手”等机械客服腔。
-        4. 回答简洁自然（1~3句），数字/时间直接自然表达。
+        4. 回答简洁自然（1~3句），数字/时间直接自然表达。\(langRule)
         """
 
         // Build Qwen2.5 ChatML prompt with recent turns
@@ -1661,7 +1710,7 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
     // MARK: - Real Nearby Search (Strictly 3km -> 8km Radius & Sorted by Distance!)
     private func extractNearbyKeyword(from text: String) -> String {
         var kw = text
-        for noise in ["梓喵，", "梓喵", "唯，", "唯", "帮我找", "帮我", "找一下", "找一个", "找个", "找找", "搜索", "导航去", "评分高的", "最近的", "最近", "附近的", "附近", "一个", "有什么好吃的", "有什么好吃", "好吃的", "想吃", "去哪吃"] {
+        for noise in ["小唯小唯", "阿唯阿唯", "小澪小澪", "阿澪阿澪", "律队长", "大小姐", "小唯", "阿唯", "小澪", "阿澪", "阿律", "阿紬", "阿梓", "梓喵，", "梓喵", "唯，", "唯", "帮我找", "帮我", "带我去", "我要去", "找一下", "找一个", "找个", "找找", "搜索", "导航去", "去", "评分高的", "最近的", "最近", "附近的", "附近", "一个", "有什么好吃的", "有什么好吃", "好吃的", "想吃", "去哪吃", "，", ","] {
             kw = kw.replacingOccurrences(of: noise, with: "")
         }
         kw = kw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1972,83 +2021,102 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
     }
 
     private func siliconFlowVoiceAndPrompt(for char: AudioPlayerManager.CharacterFilter, emotion: String, text: String) -> (voice: String, input: String) {
-        let resolved: AudioPlayerManager.CharacterFilter = (char == .all) ? AudioPlayerManager.shared.activeAllMemberChar : char
+        let mgr = AudioPlayerManager.shared
+        let resolved: AudioPlayerManager.CharacterFilter = (char == .all) ? mgr.activeAllMemberChar : char
         let charKey: String
         let fallbackVoice: String
         let stylePrompt: String
         switch resolved {
         case .yui, .all:
             charKey = "yui"; fallbackVoice = "FunAudioLLM/CosyVoice2-0.5B:bella"
-            stylePrompt = "用元气可爱、活泼甜美的二次元少女语气说"
+            stylePrompt = "元气可爱、活泼甜美的少女语气"
         case .mio:
             charKey = "mio"; fallbackVoice = "FunAudioLLM/CosyVoice2-0.5B:claire"
-            stylePrompt = "用温柔细腻、略带害羞的清澈少女语气说"
+            stylePrompt = "温柔细腻、略带害羞的清澈少女语气"
         case .ritsu:
             charKey = "ritsu"; fallbackVoice = "FunAudioLLM/CosyVoice2-0.5B:diana"
-            stylePrompt = "用爽朗元气、充满活力的少女语气说"
+            stylePrompt = "爽朗元气、充满活力的少女语气"
         case .mugi:
             charKey = "mugi"; fallbackVoice = "FunAudioLLM/CosyVoice2-0.5B:anna"
-            stylePrompt = "用温柔优雅、甜美大方的大小姐语气说"
+            stylePrompt = "温柔优雅、甜美大方的大小姐语气"
         case .azusa:
             charKey = "azusa"; fallbackVoice = "FunAudioLLM/CosyVoice2-0.5B:bella"
-            stylePrompt = "用认真清脆、带点可爱傲娇的学妹语气说"
+            stylePrompt = "认真清脆、带点可爱傲娇的学妹语气"
         }
-        let savedUri = UserDefaults.standard.string(forKey: "htt_sf_voice_uri_\(charKey)") ?? ""
+        let useYue = (ttsAccent == .cantonese || mgr.navVoiceLanguage == .cantonese)
+        let useJa = (ttsAccent == .japanese || mgr.navVoiceLanguage == .japanese)
+        let refLangCode = useYue ? "yue" : "zh"
+        let uriDefaultsKey = "htt_sf_voice_uri_\(refLangCode)_\(charKey)"
+        var savedUri = UserDefaults.standard.string(forKey: uriDefaultsKey) ?? ""
+        // 同步确保第 1 句就是 100% 真正的轻音角色克隆音，绝不再出现第一句陌生人声音、第二句才变角色的情况！
         if savedUri.isEmpty {
-            autoRegisterSiliconFlowClonedVoiceIfReady(charKey: charKey)
+            savedUri = registerSiliconFlowClonedVoiceSync(charKey: charKey, refLangCode: refLangCode) ?? ""
         }
         let voice = savedUri.isEmpty ? fallbackVoice : savedUri
-        let emoPrefix = emotion.isEmpty || emotion == "default" ? stylePrompt : "用\(emotion)且\(stylePrompt)"
-        return (voice, "\(emoPrefix)<|endofprompt|>\(text)")
+        let promptLine: String
+        if useYue {
+            promptLine = "用纯正地道的香港粤语口语，以\(stylePrompt)自然地说<|endofprompt|>\(text)"
+        } else if useJa {
+            promptLine = "日本語で可愛く自然に話してください<|endofprompt|>\(text)"
+        } else {
+            let emoPrefix = emotion.isEmpty || emotion == "default" ? "用\(stylePrompt)说" : "用\(emotion)且\(stylePrompt)说"
+            promptLine = "\(emoPrefix)<|endofprompt|>\(text)"
+        }
+        return (voice, promptLine)
     }
 
-    private func autoRegisterSiliconFlowClonedVoiceIfReady(charKey: String) {
+    private func registerSiliconFlowClonedVoiceSync(charKey: String, refLangCode: String) -> String? {
         let sfKey = resolvedSiliconFlowTtsKey()
-        guard sfKey.hasPrefix("sk-") else { return }
-        let lockKey = "htt_sf_voice_uploading_\(charKey)"
-        if UserDefaults.standard.bool(forKey: lockKey) { return }
-        UserDefaults.standard.set(true, forKey: lockKey)
-        DispatchQueue.global(qos: .utility).async {
-            defer { UserDefaults.standard.set(false, forKey: lockKey) }
-            KOnVoiceStitcher.shared.ensureBuiltInVoicePackExtracted(for: .mandarin)
-            guard let dir = KOnVoiceStitcher.shared.clonedVoicesDirURL else { return }
-            let refFile = dir.appendingPathComponent("zh/\(charKey)/start_trip.mp3")
-            guard let audioBytes = try? Data(contentsOf: refFile), audioBytes.count > 2048 else { return }
-            let refTexts: [String: String] = [
-                "yui": "平泽唯出发领航啦，大家系好安全带一起开心兜风吧！",
-                "mio": "秋山澪为您导航，请系好安全带注意安全驾驶。",
-                "ritsu": "田井中律队长领航出发，系好安全带准备冲刺吧！",
-                "mugi": "呼呼，琴吹紬为您领航，红茶已经泡好，请安心出发吧。",
-                "azusa": "中野梓为您导航，前辈请专心看路不要分心哦。"
-            ]
-            guard let uploadUrl = URL(string: "https://api.siliconflow.cn/v1/uploads/audio/voice") else { return }
-            let boundary = "HTTBoundary\(UUID().uuidString.prefix(8))"
-            var req = URLRequest(url: uploadUrl, timeoutInterval: 25.0)
-            req.httpMethod = "POST"
-            req.setValue("Bearer \(sfKey)", forHTTPHeaderField: "Authorization")
-            req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-            var body = Data()
-            func appendField(_ name: String, _ val: String) {
-                body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(val)\r\n".data(using: .utf8)!)
-            }
-            appendField("model", "FunAudioLLM/CosyVoice2-0.5B")
-            appendField("customName", "htt_\(charKey)_v2")
-            appendField("text", refTexts[charKey] ?? "你好，很高兴为你导航！")
-            body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(charKey)_ref.mp3\"\r\nContent-Type: audio/mpeg\r\n\r\n".data(using: .utf8)!)
-            body.append(audioBytes)
-            body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
-            req.httpBody = body
-            let sem = DispatchSemaphore(value: 0)
-            URLSession.shared.dataTask(with: req) { data, resp, _ in
-                if let d = data,
-                   let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-                   let uri = obj["uri"] as? String, !uri.isEmpty {
-                    UserDefaults.standard.set(uri, forKey: "htt_sf_voice_uri_\(charKey)")
-                }
-                sem.signal()
-            }.resume()
-            _ = sem.wait(timeout: .now() + 26)
+        guard sfKey.hasPrefix("sk-") else { return nil }
+        let targetLang: KOnVoiceLang = (refLangCode == "yue") ? .cantonese : .mandarin
+        KOnVoiceStitcher.shared.ensureBuiltInVoicePackExtracted(for: targetLang)
+        guard let dir = KOnVoiceStitcher.shared.clonedVoicesDirURL else { return nil }
+        let refFile = dir.appendingPathComponent("\(refLangCode)/\(charKey)/start_trip.mp3")
+        guard let audioBytes = try? Data(contentsOf: refFile), audioBytes.count > 2048 else { return nil }
+        let refTextsZh: [String: String] = [
+            "yui": "平泽唯出发领航啦，大家系好安全带一起开心兜风吧！",
+            "mio": "秋山澪为您导航，请系好安全带注意安全驾驶。",
+            "ritsu": "田井中律队长领航出发，系好安全带准备冲刺吧！",
+            "mugi": "呼呼，琴吹紬为您领航，红茶已经泡好，请安心出发吧。",
+            "azusa": "中野梓为您导航，前辈请专心看路不要分心哦。"
+        ]
+        let refTextsYue: [String: String] = [
+            "yui": "平澤唯出發領航啦，大家扣好安全帶一齊開心兜風啦！",
+            "mio": "秋山澪為您導航，請扣好安全帶注意安全駕駛。",
+            "ritsu": "田井中律隊長領航出發，扣好安全帶準備衝刺啦！",
+            "mugi": "呼呼，琴吹紬為您領航，紅茶已經沖好，請安心出發吧。",
+            "azusa": "中野梓為您導航，前輩請專心睇路唔好分心呀。"
+        ]
+        guard let uploadUrl = URL(string: "https://api.siliconflow.cn/v1/uploads/audio/voice") else { return nil }
+        let boundary = "HTTBoundary\(UUID().uuidString.prefix(8))"
+        var req = URLRequest(url: uploadUrl, timeoutInterval: 10.0)
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(sfKey)", forHTTPHeaderField: "Authorization")
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        var body = Data()
+        func appendField(_ name: String, _ val: String) {
+            body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(val)\r\n".data(using: .utf8)!)
         }
+        appendField("model", "FunAudioLLM/CosyVoice2-0.5B")
+        appendField("customName", "htt_\(charKey)_\(refLangCode)_v3")
+        appendField("text", (refLangCode == "yue" ? refTextsYue[charKey] : refTextsZh[charKey]) ?? "你好，很高兴为你导航！")
+        body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(charKey)_\(refLangCode)_ref.mp3\"\r\nContent-Type: audio/mpeg\r\n\r\n".data(using: .utf8)!)
+        body.append(audioBytes)
+        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
+        req.httpBody = body
+        var resultUri: String? = nil
+        let sem = DispatchSemaphore(value: 0)
+        URLSession.shared.dataTask(with: req) { data, _, _ in
+            if let d = data,
+               let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+               let uri = obj["uri"] as? String, !uri.isEmpty {
+                UserDefaults.standard.set(uri, forKey: "htt_sf_voice_uri_\(refLangCode)_\(charKey)")
+                resultUri = uri
+            }
+            sem.signal()
+        }.resume()
+        _ = sem.wait(timeout: .now() + 9.0)
+        return resultUri
     }
 
     private func buildCloudTtsRequest(endpoint: String, text: String, emotion: String) -> URLRequest? {

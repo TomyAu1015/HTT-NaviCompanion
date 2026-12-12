@@ -1174,10 +1174,9 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
     }
 
     func evaluatePureDrivingAutoTrigger(speedKmh: Double) {
+        // 导航与行驶期间不再自动弹出纯净驾驶模式，防止遮挡主地图（保留手动点击「🚗 纯净」进入）
         if speedKmh < 3.0 {
             userDismissedPureDrivingThisMove = false
-        } else if autoPureDrivingEnabled && speedKmh >= 15.0 && !isPureDrivingMode && !userDismissedPureDrivingThisMove && (hasActiveNavigation || isCruiseModeActive) {
-            isPureDrivingMode = true
         }
     }
     

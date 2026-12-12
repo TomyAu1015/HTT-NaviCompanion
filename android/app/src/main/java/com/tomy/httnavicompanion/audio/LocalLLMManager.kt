@@ -217,72 +217,91 @@ class LocalLLMManager(
         val sel = audioManager.selectedCharacter.value
         val resolved = if (sel == CharacterFilter.ALL) audioManager.activeAllMemberChar.value else sel
         val (charKey, fallbackVoice, stylePrompt) = when (resolved) {
-            CharacterFilter.YUI, CharacterFilter.ALL -> Triple("yui", "FunAudioLLM/CosyVoice2-0.5B:bella", "用元气可爱、活泼甜美的二次元少女语气说")
-            CharacterFilter.MIO -> Triple("mio", "FunAudioLLM/CosyVoice2-0.5B:claire", "用温柔细腻、略带害羞的清澈少女语气说")
-            CharacterFilter.RITSU -> Triple("ritsu", "FunAudioLLM/CosyVoice2-0.5B:diana", "用爽朗元气、充满活力的少女语气说")
-            CharacterFilter.MUGI -> Triple("mugi", "FunAudioLLM/CosyVoice2-0.5B:anna", "用温柔优雅、甜美大方的大小姐语气说")
-            CharacterFilter.AZUSA -> Triple("azusa", "FunAudioLLM/CosyVoice2-0.5B:bella", "用认真清脆、带点可爱傲娇的学妹语气说")
+            CharacterFilter.YUI, CharacterFilter.ALL -> Triple("yui", "FunAudioLLM/CosyVoice2-0.5B:bella", "元气可爱、活泼甜美的少女语气")
+            CharacterFilter.MIO -> Triple("mio", "FunAudioLLM/CosyVoice2-0.5B:claire", "温柔细腻、略带害羞的清澈少女语气")
+            CharacterFilter.RITSU -> Triple("ritsu", "FunAudioLLM/CosyVoice2-0.5B:diana", "爽朗元气、充满活力的少女语气")
+            CharacterFilter.MUGI -> Triple("mugi", "FunAudioLLM/CosyVoice2-0.5B:anna", "温柔优雅、甜美大方的大小姐语气")
+            CharacterFilter.AZUSA -> Triple("azusa", "FunAudioLLM/CosyVoice2-0.5B:bella", "认真清脆、带点可爱傲娇的学妹语气")
         }
-        val savedUri = prefs.getString("sf_voice_uri_$charKey", "") ?: ""
+        val navLang = audioManager.navVoiceLanguage.value
+        val useYue = (navLang == NavVoiceLanguage.CANTONESE)
+        val useJa = (navLang == NavVoiceLanguage.JAPANESE)
+        val refLangCode = if (useYue) "yue" else "zh"
+        val prefKey = "sf_voice_uri_${refLangCode}_$charKey"
+        var savedUri = prefs.getString(prefKey, "") ?: ""
+        // 同步完成首次克隆注册，确保第 1 句就是 100% 真正的轻音角色克隆声线！
         if (savedUri.isBlank()) {
-            autoRegisterSiliconFlowClonedVoice(charKey)
+            savedUri = registerSiliconFlowClonedVoiceSync(charKey, refLangCode) ?: ""
         }
         val voice = savedUri.ifBlank { fallbackVoice }
-        val emoPrefix = if (emotion.isBlank() || emotion == "default") stylePrompt else "用${emotion}且${stylePrompt}"
-        return voice to "${emoPrefix}<|endofprompt|>$text"
+        val promptInput = when {
+            useYue -> "用纯正地道的香港粤语口语，以${stylePrompt}自然地说<|endofprompt|>$text"
+            useJa -> "日本語で可愛く自然に話してください<|endofprompt|>$text"
+            else -> {
+                val emoPrefix = if (emotion.isBlank() || emotion == "default") "用${stylePrompt}说" else "用${emotion}且${stylePrompt}说"
+                "${emoPrefix}<|endofprompt|>$text"
+            }
+        }
+        return voice to promptInput
     }
 
-    private val sfUploadInFlight = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-
-    private fun autoRegisterSiliconFlowClonedVoice(charKey: String) {
+    private fun registerSiliconFlowClonedVoiceSync(charKey: String, refLangCode: String): String? {
         val sfKey = resolvedSiliconFlowTtsKey()
-        if (!sfKey.startsWith("sk-")) return
-        if (!sfUploadInFlight.add(charKey)) return
-        Thread {
-            try {
-                KOnVoiceStitcher.ensureBuiltInVoicePackExtracted(context, "zh")
-                val refFile = File(context.filesDir, "ClonedVoices/zh/$charKey/start_trip.mp3")
-                if (!refFile.exists() || refFile.length() < 2048L) return@Thread
-                val refText = when (charKey) {
+        if (!sfKey.startsWith("sk-")) return null
+        return try {
+            KOnVoiceStitcher.ensureBuiltInVoicePackExtracted(context, refLangCode)
+            val refFile = File(context.filesDir, "ClonedVoices/$refLangCode/$charKey/start_trip.mp3")
+            if (!refFile.exists() || refFile.length() < 2048L) return null
+            val refText = if (refLangCode == "yue") {
+                when (charKey) {
+                    "yui" -> "平澤唯出發領航啦，大家扣好安全帶一齊開心兜風啦！"
+                    "mio" -> "秋山澪為您導航，請扣好安全帶注意安全駕駛。"
+                    "ritsu" -> "田井中律隊長領航出發，扣好安全帶準備衝刺啦！"
+                    "mugi" -> "呼呼，琴吹紬為您領航，紅茶已經沖好，請安心出發吧。"
+                    else -> "中野梓為您導航，前輩請專心睇路唔好分心呀。"
+                }
+            } else {
+                when (charKey) {
                     "yui" -> "平泽唯出发领航啦，大家系好安全带一起开心兜风吧！"
                     "mio" -> "秋山澪为您导航，请系好安全带注意安全驾驶。"
                     "ritsu" -> "田井中律队长领航出发，系好安全带准备冲刺吧！"
                     "mugi" -> "呼呼，琴吹紬为您领航，红茶已经泡好，请安心出发吧。"
                     else -> "中野梓为您导航，前辈请专心看路不要分心哦。"
                 }
-                val boundary = "HTTBoundary${System.currentTimeMillis()}"
-                val conn = (URL("https://api.siliconflow.cn/v1/uploads/audio/voice").openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 12000
-                    readTimeout = 25000
-                    doOutput = true
-                    setRequestProperty("Authorization", "Bearer $sfKey")
-                    setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-                }
-                conn.outputStream.use { os ->
-                    fun writeField(k: String, v: String) {
-                        os.write("--$boundary\r\nContent-Disposition: form-data; name=\"$k\"\r\n\r\n$v\r\n".toByteArray(Charsets.UTF_8))
-                    }
-                    writeField("model", "FunAudioLLM/CosyVoice2-0.5B")
-                    writeField("customName", "htt_${charKey}_v2")
-                    writeField("text", refText)
-                    os.write("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"${charKey}_ref.mp3\"\r\nContent-Type: audio/mpeg\r\n\r\n".toByteArray(Charsets.UTF_8))
-                    os.write(refFile.readBytes())
-                    os.write("\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8))
-                }
-                if (conn.responseCode == 200) {
-                    val body = conn.inputStream.bufferedReader().use { it.readText() }
-                    val uri = JSONObject(body).optString("uri", "")
-                    if (uri.isNotBlank()) {
-                        prefs.edit().putString("sf_voice_uri_$charKey", uri).apply()
-                    }
-                }
-                conn.disconnect()
-            } catch (_: Throwable) {
-            } finally {
-                sfUploadInFlight.remove(charKey)
             }
-        }.start()
+            val boundary = "HTTBoundary${System.currentTimeMillis()}"
+            val conn = (URL("https://api.siliconflow.cn/v1/uploads/audio/voice").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 8000
+                readTimeout = 10000
+                doOutput = true
+                setRequestProperty("Authorization", "Bearer $sfKey")
+                setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            }
+            conn.outputStream.use { os ->
+                fun writeField(k: String, v: String) {
+                    os.write("--$boundary\r\nContent-Disposition: form-data; name=\"$k\"\r\n\r\n$v\r\n".toByteArray(Charsets.UTF_8))
+                }
+                writeField("model", "FunAudioLLM/CosyVoice2-0.5B")
+                writeField("customName", "htt_${charKey}_${refLangCode}_v3")
+                writeField("text", refText)
+                os.write("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"${charKey}_${refLangCode}_ref.mp3\"\r\nContent-Type: audio/mpeg\r\n\r\n".toByteArray(Charsets.UTF_8))
+                os.write(refFile.readBytes())
+                os.write("\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8))
+            }
+            var uri: String? = null
+            if (conn.responseCode == 200) {
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                uri = JSONObject(body).optString("uri", "").takeIf { it.isNotBlank() }
+                if (uri != null) {
+                    prefs.edit().putString("sf_voice_uri_${refLangCode}_$charKey", uri).apply()
+                }
+            }
+            conn.disconnect()
+            uri
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun openCloudTtsConnection(endpoint: String, text: String, emotion: String): HttpURLConnection {
@@ -795,8 +814,19 @@ class LocalLLMManager(
         _messages.value = listOf(KOnAIChatMessage(isUser = false, speakerName = ch.displayName(AppLanguage.ZH_HANS), emotionTag = "开心", text = greet))
     }
 
-    private fun activePersona(filter: CharacterFilter): CharacterFilter =
-        if (filter == CharacterFilter.ALL) CharacterFilter.YUI else filter
+    private fun activePersona(filter: CharacterFilter, userText: String = ""): CharacterFilter {
+        val low = userText.lowercase()
+        if (low.contains("小唯") || low.contains("阿唯") || low.contains("平泽唯") || low.contains("呆唯") || low.contains("ゆい")) return CharacterFilter.YUI
+        if (low.contains("小澪") || low.contains("阿澪") || low.contains("秋山澪") || low.contains("みお")) return CharacterFilter.MIO
+        if (low.contains("律队") || low.contains("阿律") || low.contains("田井中律") || low.contains("小律") || low.contains("りつ")) return CharacterFilter.RITSU
+        if (low.contains("大小姐") || low.contains("阿紬") || low.contains("琴吹紬") || low.contains("小紬") || low.contains("むぎ")) return CharacterFilter.MUGI
+        if (low.contains("梓喵") || low.contains("阿梓") || low.contains("中野梓") || low.contains("小梓") || low.contains("あずさ")) return CharacterFilter.AZUSA
+        if (filter == CharacterFilter.ALL) {
+            val cur = audioManager.activeAllMemberChar.value
+            return if (cur == CharacterFilter.ALL) CharacterFilter.fiveIndividuals.random() else cur
+        }
+        return filter
+    }
 
     fun hasSavedCloudKey(): Boolean = _cloudApiKey.value.trim().isNotEmpty()
 
@@ -925,7 +955,7 @@ class LocalLLMManager(
         }
 
         val isAllFive = audioManager.selectedCharacter.value == CharacterFilter.ALL
-        val persona = activePersona(audioManager.selectedCharacter.value)
+        val persona = activePersona(audioManager.selectedCharacter.value, text)
         if (_enableVoiceBroadcast.value) {
             audioManager.triggerCharacterTap(persona)
         }
@@ -1292,14 +1322,21 @@ class LocalLLMManager(
             "\n【知识边界提示】：如果不确定某个现实地名、美食或专有名词，请直接坦诚说不知道，绝不要胡编或把《轻音少女》角色设定套上去。\n"
         }
 
+        val coord = audioManager.userCoordinate.value
+        val navLang = audioManager.navVoiceLanguage.value
+        val langRule = when {
+            navLang == NavVoiceLanguage.CANTONESE -> "\n5. 【语言强制要求】：必须全程使用纯正地道的香港粤语口语作答（如：咁、佢、喺、唔好、係咪、啲、啦、呀、喎），严禁夹杂普通话书面语！"
+            navLang == NavVoiceLanguage.JAPANESE -> "\n5. 【言語ルール】：必ず自然で可愛い日本語の話し言葉のみで答えてください（中国語は混ぜない）。"
+            else -> "\n5. 【语言要求】：使用自然流畅的普通话口语回答。"
+        }
         val sysPrompt = """
 ${personaRole}你们五人组成了“放课后茶会”(HTT)乐队。你正坐在副驾陪前辈开车。
-实时车况：时间 $nowStr；车速 $speed km/h；$navState；音乐：$songStr；最近牌局：$gameStr；记忆：$memStr。$webBlock
+实时车况：时间 $nowStr；当前坐标 ${String.format("%.4f, %.4f", coord.latitude, coord.longitude)}；车速 $speed km/h；$navState；音乐：$songStr；最近牌局：$gameStr；记忆：$memStr。$webBlock
 说话规则（对标豆包实时语音对话风格）：
 1. 若上面提供了【联网检索到的真实资料】，必须先把真实事实准确、具体地讲清楚，再顺带用一句自然口吻收尾，绝不能偏题或篡改事实。
 2. 像面对面语音聊天一样自然口语化：第一句直接切入重点，多用口语短句（每句 10~20 字左右），不要用“1. 2. 3.”书面列表、不要写括号动作、不要堆砌波浪号。
 3. 日常闲聊要像真实少女一样自然关心，严禁说“我明白您的感受”“作为AI助手”等机械客服腔。
-4. 回答简洁自然（1~3句），数字/时间直接自然表达。
+4. 回答简洁自然（1~3句），数字/时间直接自然表达。$langRule
 """.trimIndent()
 
         val sb = StringBuilder()
@@ -2071,12 +2108,35 @@ ${personaRole}你们五人组成了“放课后茶会”(HTT)乐队。你正坐�
             }
         }
 
-        if (lower.contains("找一下") || lower.contains("找一个") || lower.contains("找个") || lower.contains("帮我找") || lower.contains("附近") || lower.contains("去哪吃") || lower.contains("咖啡馆") || lower.contains("咖啡店")) {
+        // 当前位置周边景点实景导游（"介绍一下附近景点" / "这里有什么好玩" / "阿唯阿唯，附近有什么景点"）
+        if ((lower.contains("介绍") || lower.contains("好玩") || lower.contains("景点") || lower.contains("什么地方")) &&
+            (lower.contains("附近") || lower.contains("这里") || lower.contains("当前") || lower.contains("周边") || lower.contains("景点"))
+        ) {
+            Thread {
+                val u = audioManager.userCoordinate.value
+                val spots = runCatching {
+                    com.tomy.httnavicompanion.data.MapAndRouteEngine.searchPlacesOnline(context, "景点 公园", u)
+                        .take(5)
+                        .map { "${it.name}${if (it.address.isNotBlank()) "（${it.address}）" else ""}" }
+                }.getOrDefault(emptyList())
+                val ctx = if (spots.isEmpty()) {
+                    "当前 GPS 坐标：${String.format("%.4f, %.4f", u.latitude, u.longitude)}，请热情介绍周边环境与旅途贴士。"
+                } else {
+                    "当前 GPS 坐标：${String.format("%.4f, %.4f", u.latitude, u.longitude)}；附近真实景点/地标：${spots.joinToString("、")}。请用可爱导游口吻介绍其中 2~3 处。"
+                }
+                mainHandler.post {
+                    runRealLlamaInference(userText, persona, persona.displayName(AppLanguage.ZH_HANS), "🗺️ 附近景点实景导游", ctx)
+                }
+            }.start()
+            return Triple("__ASYNC_NEARBY__", "开心", null)
+        }
+
+        if (lower.contains("找一下") || lower.contains("找一个") || lower.contains("找个") || lower.contains("帮我找") || lower.contains("附近") || lower.contains("最近") || lower.contains("加油站") || lower.contains("充电站") || lower.contains("停车场") || lower.contains("去哪吃") || lower.contains("咖啡馆") || lower.contains("咖啡店")) {
             var keyword = userText
-            listOf("梓喵，", "梓喵", "唯，", "唯", "帮我", "找一下", "找一个", "找个", "搜索", "导航去", "评分高的", "附近的", "附近", "3公里内", "三公里内").forEach {
+            listOf("小唯小唯", "阿唯阿唯", "小澪小澪", "阿澪阿澪", "律队长", "大小姐", "小唯", "阿唯", "小澪", "阿澪", "阿律", "阿紬", "阿梓", "梓喵，", "梓喵", "唯，", "唯", "帮我", "带我去", "我要去", "最近的", "最近", "找一下", "找一个", "找个", "搜索", "导航去", "去", "评分高的", "附近的", "附近", "3公里内", "三公里内", "，", ",").forEach {
                 keyword = keyword.replace(it, "")
             }
-            keyword = keyword.trim().ifEmpty { "咖啡馆" }
+            keyword = keyword.trim().ifEmpty { "加油站" }
             searchNearbyPlacesWithin3Km(keyword, persona)
             return Triple("__ASYNC_NEARBY__", "开心", null)
         }

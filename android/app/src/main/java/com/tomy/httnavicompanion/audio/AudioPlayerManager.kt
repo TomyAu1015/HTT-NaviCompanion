@@ -1193,11 +1193,7 @@ class AudioPlayerManager(
             }
             val kmh = kotlin.math.round(smoothedSpeedKmh).toInt().coerceAtLeast(0)
             _currentSpeedKmh.value = kmh
-            if (kmh < 3) {
-                userDismissedPureDrivingThisMove = false
-            } else if (_autoPureDrivingEnabled.value && kmh >= 15 && !_isPureDrivingMode.value && !userDismissedPureDrivingThisMove && (_hasActiveNavigation.value || _isCruiseModeActive.value)) {
-                _isPureDrivingMode.value = true
-            }
+            // 导航期间不再自动切入纯净驾驶模式，仅保留用户手动点击顶部「🚗 纯净」切换
             if (kmh > _maxSpeedKmh.value) _maxSpeedKmh.value = kmh
             // 对齐 iOS KOnHeadingStabilizer & KOnTunnelDeadReckoning（低速冻结航向防磁吸乱转 + 记录隧道推算基点）
             val stabilizedHeading = com.tomy.httnavicompanion.data.KOnHeadingStabilizer.stabilize(
@@ -1290,16 +1286,16 @@ class AudioPlayerManager(
             NavigationTravelMode.EBIKE -> 45.0
             else -> com.tomy.httnavicompanion.data.NavHysteresisSpec.OFF_ROUTE_DIST_M
         }
-        val requiredStrikes = if (_travelMode.value == NavigationTravelMode.WALKING) 3 else com.tomy.httnavicompanion.data.NavHysteresisSpec.OFF_ROUTE_STRIKES
+        val requiredStrikes = 2
         val accuracyReliable = _isDemoSimulating.value || (lastGpsAccuracyMeters <= com.tomy.httnavicompanion.data.NavHysteresisSpec.MIN_ACCURACY_M)
         val isActuallyMoving = (_currentSpeedKmh.value >= com.tomy.httnavicompanion.data.NavHysteresisSpec.MIN_SPEED_KMH.toInt()) ||
             _travelMode.value == NavigationTravelMode.WALKING ||
             _isDemoSimulating.value ||
-            (minSegDist > 90.0)
+            (minSegDist > 65.0)
         if (accuracyReliable && minSegDist > offLimit && isActuallyMoving && !_isRoutePreviewing.value && !isRecalculatingRoute) {
             offRouteStrikeCount += 1
             val now = System.currentTimeMillis()
-            if (offRouteStrikeCount >= requiredStrikes && dest != null && now - lastRerouteMillis > 12000L) {
+            if (offRouteStrikeCount >= requiredStrikes && dest != null && now - lastRerouteMillis > 5000L) {
                 offRouteStrikeCount = 0
                 lastRerouteMillis = now
                 playVoice(id = activeBaseId() + 43, customQuote = "🔄 哎呀，好像走偏啦！正在重新规划路线，别着急哦♪", clearQueue = true)
@@ -1459,45 +1455,49 @@ class AudioPlayerManager(
         val mode = _travelMode.value
 
         Thread {
-            val avoids = _drivingAvoidOptions.value
-            val routes = MapAndRouteEngine.calculateRoute(
-                startWgs = start,
-                destWgs = destCoord,
-                travelMode = mode,
-                avoidHighways = avoids.contains(DrivingAvoidanceOption.AVOID_HIGHWAY),
-                avoidTolls = avoids.contains(DrivingAvoidanceOption.AVOID_TOLL),
-                transitFirstLegUseBike = _transitFirstLegUseBike.value
-            )
-            mainHandler.post {
-                isRecalculatingRoute = false
-                val adjustedRoutes = if (mode == NavigationTravelMode.EBIKE) {
-                    applyCyclingVehicleSpeed(routes, _cyclingVehicleType.value)
-                } else {
-                    routes
+            try {
+                val avoids = _drivingAvoidOptions.value
+                val routes = MapAndRouteEngine.calculateRoute(
+                    startWgs = start,
+                    destWgs = destCoord,
+                    travelMode = mode,
+                    avoidHighways = avoids.contains(DrivingAvoidanceOption.AVOID_HIGHWAY),
+                    avoidTolls = avoids.contains(DrivingAvoidanceOption.AVOID_TOLL),
+                    transitFirstLegUseBike = _transitFirstLegUseBike.value
+                )
+                mainHandler.post {
+                    isRecalculatingRoute = false
+                    val adjustedRoutes = if (mode == NavigationTravelMode.EBIKE) {
+                        applyCyclingVehicleSpeed(routes, _cyclingVehicleType.value)
+                    } else {
+                        routes
+                    }
+                    _candidateRoutes.value = adjustedRoutes
+                    selectRoute(0)
+                    val firstDistKm = (adjustedRoutes.firstOrNull()?.totalDistanceMeters ?: 0.0) / 1000.0
+                    _isIntercityRoute.value = firstDistKm >= 60.0
+                    if (mode == NavigationTravelMode.TRANSIT) {
+                        _transitPlanOptions.value = MapAndRouteEngine.buildTransitPlanOptions(
+                            startWgs = start,
+                            destWgs = destCoord,
+                            destName = destName,
+                            firstLegUseBike = _transitFirstLegUseBike.value,
+                            sortStrategy = _transitSortStrategy.value,
+                            vehicleMode = _transitVehicleMode.value
+                        )
+                        _selectedTransitPlanIndex.value = 0
+                    } else {
+                        _transitPlanOptions.value = emptyList()
+                    }
+                    if (!isReroute) {
+                        _isRoutePreviewing.value = true
+                    } else {
+                        _mapTrackingUser.value = true
+                        _recenterTrigger.value += 1
+                    }
                 }
-                _candidateRoutes.value = adjustedRoutes
-                selectRoute(0)
-                val firstDistKm = (adjustedRoutes.firstOrNull()?.totalDistanceMeters ?: 0.0) / 1000.0
-                _isIntercityRoute.value = firstDistKm >= 60.0
-                if (mode == NavigationTravelMode.TRANSIT) {
-                    _transitPlanOptions.value = MapAndRouteEngine.buildTransitPlanOptions(
-                        startWgs = start,
-                        destWgs = destCoord,
-                        destName = destName,
-                        firstLegUseBike = _transitFirstLegUseBike.value,
-                        sortStrategy = _transitSortStrategy.value,
-                        vehicleMode = _transitVehicleMode.value
-                    )
-                    _selectedTransitPlanIndex.value = 0
-                } else {
-                    _transitPlanOptions.value = emptyList()
-                }
-                if (!isReroute) {
-                    _isRoutePreviewing.value = true
-                } else {
-                    _mapTrackingUser.value = true
-                    _recenterTrigger.value += 1
-                }
+            } catch (_: Throwable) {
+                mainHandler.post { isRecalculatingRoute = false }
             }
         }.start()
     }

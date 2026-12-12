@@ -38,7 +38,7 @@ import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
 
 private object AmapTileSource : OnlineTileSourceBase(
-    "AmapVector", 3, 18, 256, ".png",
+    "AmapVectorHD", 3, 18, 512, ".png",
     arrayOf(
         "https://webrd01.is.autonavi.com/appmaptile",
         "https://webrd02.is.autonavi.com/appmaptile",
@@ -243,9 +243,12 @@ fun OsmMapView(
             MapView(ctx).apply {
                 setMultiTouchControls(true)
                 setBuiltInZoomControls(false)
-                isTilesScaledToDpi = true
-                tilesScaleFactor = 1.25f
-                controller.setZoom(16.0)
+                // 原生 512px 高清 Retina 瓦片 + 1.0 原比例渲染，彻底消除放大后地图文字模糊！
+                isTilesScaledToDpi = false
+                tilesScaleFactor = 1.0f
+                maxZoomLevel = 18.0
+                minZoomLevel = 3.5
+                controller.setZoom(16.2)
                 val initPt = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(userCoord) else userCoord
                 controller.setCenter(GeoPoint(initPt.latitude, initPt.longitude))
 
@@ -416,12 +419,12 @@ fun OsmMapView(
                 mapView.setTileSource(desiredSource)
             }
 
-            // 2. Update User Marker & Arrow (保持地图正北文字不倒立，旋转车标指向行驶方向)
+            // 2. Update User Marker & Arrow (底图永远正北文字端正不歪斜，平滑旋转车标指向行驶方向)
             val dispUser = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(userCoord) else userCoord
             val userGeo = GeoPoint(dispUser.latitude, dispUser.longitude)
             userMarkerHolder[0]?.apply {
                 position = userGeo
-                rotation = if (camMode == NavigationCameraMode.HEADING_UP) 0f else -heading.toFloat()
+                rotation = -heading.toFloat()
                 navArrowBmp?.let { arrowBmp ->
                     if (arrowBmp !== lastArrowBmp[0]) {
                         lastArrowBmp[0] = arrowBmp
@@ -439,7 +442,7 @@ fun OsmMapView(
             val prevSplit = lastGraySplitCoord[0]
             val movedForGraySplit = hasNav && transitSegments.size < 3 && routePoints.isNotEmpty() && (
                 prevSplit == null ||
-                CoordinateConverter.distanceMeters(prevSplit, userCoord) >= 15.0
+                CoordinateConverter.distanceMeters(prevSplit, userCoord) >= 2.0
             )
             if (movedForGraySplit) lastGraySplitCoord[0] = userCoord
             if (lastRouteKey[0] !== routePoints || lastTransitKey[0] !== transitSegments || lastUseAmap[0] != useAmapTiles || movedForGraySplit) {
@@ -504,15 +507,23 @@ fun OsmMapView(
                     innerPolyHolder[0]?.outlinePaint?.strokeWidth = basePx
 
                     if (hasNav && closestIdx >= 1 && bestD < 120.0) {
-                        val trav = dispRoute.subList(0, closestIdx + 1)
+                        val trav = ArrayList<GeoPoint>(closestIdx + 2)
+                        trav.addAll(dispRoute.subList(0, closestIdx + 1))
+                        trav.add(userGeo)
                         traveledOuterHolder[0]?.setPoints(trav)
                         traveledPolyHolder[0]?.setPoints(trav)
                     } else {
                         traveledOuterHolder[0]?.setPoints(emptyList())
                         traveledPolyHolder[0]?.setPoints(emptyList())
                     }
-                    val remStart = if (hasNav && bestD < 120.0) closestIdx else 0
-                    val remPts = if (remStart < dispRoute.size) dispRoute.subList(remStart, dispRoute.size) else dispRoute
+                    val remPts: List<GeoPoint> = if (hasNav && bestD < 120.0 && closestIdx + 1 < dispRoute.size) {
+                        val list = ArrayList<GeoPoint>(dispRoute.size - closestIdx + 1)
+                        list.add(userGeo)
+                        list.addAll(dispRoute.subList(closestIdx + 1, dispRoute.size))
+                        list
+                    } else {
+                        dispRoute
+                    }
                     if (dispRoute.isNotEmpty()) {
                         startMarkerHolder[0]?.apply {
                             position = dispRoute.first()
@@ -619,13 +630,9 @@ fun OsmMapView(
                     }
                     needsRedraw = true
                 }
-                val targetOrient = if (camMode == NavigationCameraMode.HEADING_UP) -heading.toFloat() else 0f
-                var diffOrient = (targetOrient - mapView.mapOrientation) % 360f
-                if (diffOrient > 180f) diffOrient -= 360f
-                if (diffOrient < -180f) diffOrient += 360f
-                if (kotlin.math.abs(diffOrient) >= 3.0f) {
-                    // 增大死区至 3° 并降低阻尼系数，彻底消除直行时 GPS 航向微抖引起的画面左右跳动
-                    mapView.mapOrientation = if (kotlin.math.abs(diffOrient) > 65f) targetOrient else (mapView.mapOrientation + diffOrient * 0.22f)
+                // 永远保持栅格底图正北（0°），路名文字 100% 端正不歪斜；行驶方向由车标平滑旋转指示
+                if (kotlin.math.abs(mapView.mapOrientation) > 0.1f) {
+                    mapView.mapOrientation = 0f
                     needsRedraw = true
                 }
             }
