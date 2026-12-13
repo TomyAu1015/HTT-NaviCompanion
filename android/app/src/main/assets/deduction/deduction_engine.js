@@ -603,6 +603,7 @@
     state.sabotage = { type: "", timer: 0, doorUntil: 0, cd: 8 };
     state.meeting = null;
     state.winner = null;
+    state.matchGraceUntil = Date.now() + 5000;
     state.phase = "playing";
     setupLocalRoundRole();
     broadcastRoomSync();
@@ -637,6 +638,7 @@
 
   function checkVictoryConditions() {
     if (!isHost() || state.phase === "ended") return;
+    if (state.matchGraceUntil && Date.now() < state.matchGraceUntil) return;
     // 1. Task Win for Good Club Crew
     if (state.taskDone >= state.taskTotal) {
       declareWinner("good", "🎉 轻音部好人阵营胜利！", "全员齐心完成了所有樱丘社团任务，学园祭演出圆满成功！");

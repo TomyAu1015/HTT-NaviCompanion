@@ -258,13 +258,20 @@ jobs:
           ls -la Payload/KOnNaviCompanion.app/AppIcon* || true
           ls -la Payload/KOnNaviCompanion.app/Assets.car || true
 
-          # Package single universal IPA (works for TrollStore AND Sideloadly/SideStore/AltStore/Personal Cert)
+          # Package TrollStore IPA (with CarPlay & 4GB memory entitlements)
           zip -r -9 KOnNaviCompanion.ipa Payload iTunesArtwork iTunesArtwork@2x
           ls -lh KOnNaviCompanion.ipa
+
+          # Package Sideload-Ready IPA (strip restricted CarPlay/kernel entitlements so AltStore/Sideloadly/ESign/爱思自签 never crash on launch)
+          codesign --force --sign - --timestamp=none Payload/KOnNaviCompanion.app
+          zip -r -9 KOnNaviCompanion-Sideload.ipa Payload iTunesArtwork iTunesArtwork@2x
+          ls -lh KOnNaviCompanion-Sideload.ipa
 
       - name: Upload Universal IPA Artifact
         uses: actions/upload-artifact@v4
         with:
           name: KOnNaviCompanion-Universal
-          path: KOnNaviCompanion.ipa
+          path: |
+            KOnNaviCompanion.ipa
+            KOnNaviCompanion-Sideload.ipa
           retention-days: 30
