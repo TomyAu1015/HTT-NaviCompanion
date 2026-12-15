@@ -3582,8 +3582,10 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
                             if let segs = tr["segments"] as? [[String: Any]] {
                                 for seg in segs {
                                     if let walk = seg["walking"] as? [String: Any],
-                                       let wdStr = walk["distance"] as? String, let wd = Int(Double(wdStr) ?? 0), wd > 10 {
-                                        let wm = max(1, Int((Double(wd) / 76.0).rounded()))
+                                       let wdStr = walk["distance"] as? String,
+                                       let wdVal = Double(wdStr), wdVal > 10 {
+                                        let wd = Int(wdVal)
+                                        let wm = max(1, Int((wdVal / 76.0).rounded()))
                                         stepItems.append(TransitStepItem(kind: .walk, lineName: "步行", directionDesc: "步行约 \(wd) 米", fromStation: "", toStation: "", passStations: [], durationMins: wm, walkMeters: wd, doorSideDesc: "", acNotice: "", exitDesc: "", colorHex: "#888888", intervalDesc: "步行约 \(wd) 米（\(wm) 分钟）"))
                                     }
                                     if let bus = seg["bus"] as? [String: Any],
