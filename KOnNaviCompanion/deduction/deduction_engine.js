@@ -8,14 +8,22 @@
 
   // ── 1. Character & Role Definitions ────────────────────────────────────────
   var CHAR_CATALOG = [
-    { key: "yui",    id: 1, name: "平泽唯",   en: "Yui",     color: "#f97316", hair: "#7c3f23" },
-    { key: "mio",    id: 2, name: "秋山澪",   en: "Mio",     color: "#38bdf8", hair: "#1e293b" },
-    { key: "ritsu",  id: 3, name: "田井中律", en: "Ritsu",   color: "#facc15", hair: "#925228" },
-    { key: "mugi",   id: 4, name: "琴吹紬",   en: "Tsumugi", color: "#f472b6", hair: "#fde047" },
-    { key: "azusa",  id: 5, name: "中野梓",   en: "Azusa",   color: "#a855f7", hair: "#1e1b4b" },
-    { key: "ui",     id: 6, name: "平泽忧",   en: "Ui",      color: "#fb923c", hair: "#854d27" },
-    { key: "sawako", id: 7, name: "山中佐和子", en: "Sawako", color: "#ef4444", hair: "#5c341e" },
-    { key: "nodoka", id: 8, name: "真锅和",   en: "Nodoka",  color: "#22c55e", hair: "#3f1d2b" }
+    { key: "yui",    id: 1, name: "平泽唯",     en: "Yui",     color: "#f97316", hair: "#7c3f23",
+      bio: "樱高轻音部主音吉他兼主唱｜天然呆吃货少女，戴着两枚标志性黄色发夹，爱琴是「吉太」，最喜欢喝茶吃蛋糕。" },
+    { key: "mio",    id: 2, name: "秋山澪",     en: "Mio",     color: "#38bdf8", hair: "#1e293b",
+      bio: "樱高轻音部左手贝斯手兼作词｜黑长直优等生，容易害羞怕鬼，关键时刻极其可靠，担任乐队灵魂。" },
+    { key: "ritsu",  id: 3, name: "田井中律",   en: "Ritsu",   color: "#facc15", hair: "#925228",
+      bio: "樱高轻音部部长兼架子鼓手｜标志性黄色发箍，元气十足爱捉弄澪，总能把放课后气氛炒热。" },
+    { key: "mugi",   id: 4, name: "琴吹紬",     en: "Tsumugi", color: "#f472b6", hair: "#fde047",
+      bio: "樱高轻音部键盘手｜琴吹财团温柔大小姐，金发粗眉力气超大，每天准备顶级红茶与精美点心。" },
+    { key: "azusa",  id: 5, name: "中野梓",     en: "Azusa",   color: "#a855f7", hair: "#1e1b4b",
+      bio: "樱高轻音部节奏吉他手（后辈）｜黑发双马尾，认真敬业常督促前辈练琴，被唯爱称为「梓喵」。" },
+    { key: "ui",     id: 6, name: "平泽忧",     en: "Ui",      color: "#fb923c", hair: "#854d27",
+      bio: "平泽唯的妹妹｜樱高一年级生，栗色外翘短发+温柔圆眼，家务料理全能、极度宠爱姐姐，吉他天赋惊人。" },
+    { key: "sawako", id: 7, name: "山中佐和子", en: "Sawako",  color: "#ef4444", hair: "#5c341e",
+      bio: "樱高音乐老师兼轻音部顾问｜棕色长卷发+红框眼镜+白色教师外袍；表面温柔淑女，实为前重金属乐队主唱兼 Cosplay 服装狂魔。" },
+    { key: "nodoka", id: 8, name: "真锅和",     en: "Nodoka",  color: "#22c55e", hair: "#4a1d2e",
+      bio: "樱高学生会干事｜平泽唯的青梅竹马，暗酒红齐耳短发+红框下边眼镜+学生会臂章，冷静严谨，常帮轻音部审批经费。" }
   ];
 
   var ROLES = {
@@ -57,17 +65,17 @@
     }
   };
 
-  // ── 2. 9-Room Sakuragaoka High School Campus Map (80m x 58m) ───────────────
+  // ── 2. 9-Room 樱丘女子高校 (K-ON! 丰乡旧校舍原型 80m x 58m) ───────────────
   var ROOMS = [
-    { id: "prep",      name: "器材准备室",   x1: -40, z1: -30, x2: -16, z2: -12, floor: 0x8b6543, labelX: -28, labelZ: -21 },
-    { id: "music",     name: "轻音部音乐室", x1: -14, z1: -30, x2:  14, z2: -12, floor: 0x9c6f44, labelX:   0, labelZ: -21 },
-    { id: "rooftop",   name: "樱丘天台花园", x1:  16, z1: -30, x2:  40, z2: -12, floor: 0x7c8594, labelX:  28, labelZ: -21 },
-    { id: "elec",      name: "社团配电室",   x1: -40, z1: -10, x2: -16, z2:   8, floor: 0x525b6c, labelX: -28, labelZ:  -1 },
-    { id: "hall",      name: "三楼中央大厅", x1: -14, z1: -10, x2:  14, z2:   8, floor: 0x6e7685, labelX:   0, labelZ:  -1 },
-    { id: "stage",     name: "大讲堂Live舞台", x1: 16, z1: -10, x2:  40, z2:   8, floor: 0x7a4b3a, labelX:  28, labelZ:  -1 },
-    { id: "library",   name: "二楼古典图书室", x1: -40, z1:  10, x2: -16, z2:  28, floor: 0x7d5638, labelX: -28, labelZ:  19 },
-    { id: "courtyard", name: "樱花中庭花园", x1: -14, z1:  10, x2:  14, z2:  28, floor: 0x4d7c4f, labelX:   0, labelZ:  19 },
-    { id: "cafeteria", name: "学生食堂小卖部", x1: 16, z1:  10, x2:  40, z2:  28, floor: 0x9a7b56, labelX:  28, labelZ:  19 }
+    { id: "prep",      name: "旧校舍3F·音乐准备室",   x1: -40, z1: -30, x2: -16, z2: -12, floor: 0x9b7049, wood: true, labelX: -28, labelZ: -21 },
+    { id: "music",     name: "旧校舍3F·轻音部活动室", x1: -14, z1: -30, x2:  14, z2: -12, floor: 0xb07f4f, wood: true, labelX:   0, labelZ: -21 },
+    { id: "rooftop",   name: "旧校舍3F·屋顶天台",     x1:  16, z1: -30, x2:  40, z2: -12, floor: 0x7c8594, wood: false, labelX:  28, labelZ: -21 },
+    { id: "elec",      name: "旧校舍·社团配电室",     x1: -40, z1: -10, x2: -16, z2:   8, floor: 0x525b6c, wood: false, labelX: -28, labelZ:  -1 },
+    { id: "hall",      name: "龟兔铜像中央楼梯厅",    x1: -14, z1: -10, x2:  14, z2:   8, floor: 0x8e7c66, wood: true, labelX:   0, labelZ:  -1 },
+    { id: "stage",     name: "樱高大讲堂·Live舞台",   x1:  16, z1: -10, x2:  40, z2:   8, floor: 0x85503c, wood: true, labelX:  28, labelZ:  -1 },
+    { id: "library",   name: "2F·图书室与学生会室",   x1: -40, z1:  10, x2: -16, z2:  28, floor: 0x8d623f, wood: true, labelX: -28, labelZ:  19 },
+    { id: "courtyard", name: "樱高正门·樱花中庭",     x1: -14, z1:  10, x2:  14, z2:  28, floor: 0x4d7c4f, wood: false, labelX:   0, labelZ:  19 },
+    { id: "cafeteria", name: "1F·学生食堂小卖部",     x1:  16, z1:  10, x2:  40, z2:  28, floor: 0xa4835b, wood: false, labelX:  28, labelZ:  19 }
   ];
 
   // Connector passages between rooms so walking between adjacent rooms is seamless
@@ -164,14 +172,14 @@
 
   // 8 Interactive Club Tasks + 5 Secret Duck Vents + Meeting Bell
   var TASKS = [
-    { id: "tea",     name: "冲泡大吉岭红茶",   room: "轻音部音乐室", x: -3.6, z: -20.6, kind: "hold",   icon: "🍵" },
-    { id: "guitar",  name: "给吉太六弦调音",   room: "轻音部音乐室", x: 11.2, z: -16.0, kind: "sliders",icon: "🎸" },
-    { id: "sheet",   name: "整理音乐室乐谱",   room: "轻音部音乐室", x:-11.5, z: -25.0, kind: "order",  icon: "🎼" },
-    { id: "tonchan", name: "给吨酱换水喂食",   room: "器材准备室",   x:-36.5, z: -15.5, kind: "tap3",   icon: "🐢" },
+    { id: "tea",     name: "泡红茶",           room: "轻音部活动室", x: -3.6, z: -20.6, kind: "hold",   icon: "🍵" },
+    { id: "guitar",  name: "给吉他调音",       room: "轻音部活动室", x: 11.2, z: -16.0, kind: "sliders",icon: "🎸" },
+    { id: "sheet",   name: "整理音乐室乐谱",   room: "轻音部活动室", x:-11.5, z: -25.0, kind: "order",  icon: "🎼" },
+    { id: "tonchan", name: "给吨酱换水喂食",   room: "音乐准备室",   x:-36.5, z: -15.5, kind: "tap3",   icon: "🐢" },
     { id: "power",   name: "配电室巡检合闸",   room: "社团配电室",   x:-37.2, z:  -1.0, kind: "switch4",icon: "⚡" },
-    { id: "mixer",   name: "礼堂舞台试音校准", room: "大讲堂Live舞台",x: 24.5, z:  -1.0, kind: "sliders",icon: "🎤" },
-    { id: "lyrics",  name: "归还秋山澪词谱",   room: "二楼古典图书室",x:-37.0, z:  24.0, kind: "order",  icon: "📚" },
-    { id: "bread",   name: "抢购食堂炒面面包", room: "学生食堂小卖部",x: 36.0, z:  13.5, kind: "tap3",   icon: "🥖" }
+    { id: "mixer",   name: "大讲堂舞台试音",   room: "樱高大讲堂",   x: 24.5, z:  -1.0, kind: "sliders",icon: "🎤" },
+    { id: "lyrics",  name: "学生会审批社团经费", room: "图书室与学生会", x:-37.0, z:  24.0, kind: "order",  icon: "📚" },
+    { id: "bread",   name: "抢购食堂炒面面包", room: "学生食堂小卖部", x: 36.0, z:  13.5, kind: "tap3",   icon: "🥖" }
   ];
 
   var VENTS = [
@@ -1079,41 +1087,94 @@
 
   function makeProceduralChibiDataURL(cInfo, pose) {
     var cv = document.createElement("canvas");
-    cv.width = 128; cv.height = 160;
+    cv.width = 160; cv.height = 196;
     var g = cv.getContext("2d");
-    var legOff = pose === 1 ? -5 : (pose === 2 ? 5 : 0);
-    // Shoes & Legs
-    g.fillStyle = "#f8fafc";
-    g.fillRect(46, 122 + legOff, 12, 22);
-    g.fillRect(70, 122 - legOff, 12, 22);
-    g.fillStyle = "#451a03";
-    g.fillRect(44, 140 + legOff, 16, 8);
-    g.fillRect(68, 140 - legOff, 16, 8);
-    // Sakuragaoka Navy Blazer & Pleated Skirt
-    g.fillStyle = "#334155";
-    g.beginPath(); g.moveTo(40, 102); g.lineTo(88, 102); g.lineTo(94, 126); g.lineTo(34, 126); g.closePath(); g.fill();
-    g.fillStyle = cInfo.key === "sawako" ? "#f8fafc" : "#1e3a5f";
-    g.beginPath(); g.roundRect ? g.roundRect(38, 72, 52, 36, 10) : g.fillRect(38, 72, 52, 36); g.fill();
-    // Red Ribbon
-    g.fillStyle = "#ef4444";
-    g.beginPath(); g.arc(64, 78, 6, 0, Math.PI * 2); g.fill();
-    // Head & Hair
+    var legOff = pose === 1 ? -6 : (pose === 2 ? 6 : 0);
+    // Back Hair Silhouette (Distinct per K-ON! character!)
     g.fillStyle = cInfo.hair;
-    g.beginPath(); g.arc(64, 44, 32, 0, Math.PI * 2); g.fill();
-    g.fillStyle = "#ffe4d6";
-    g.beginPath(); g.arc(64, 48, 24, 0, Math.PI * 2); g.fill();
-    // Bangs
+    if (cInfo.key === "sawako") {
+      // Sawako-sensei: Long wavy brown hair down to waist
+      g.beginPath();
+      g.ellipse(80, 96, 44, 58, 0, 0, Math.PI * 2);
+      g.fill();
+    } else if (cInfo.key === "ui") {
+      // Hirasawa Ui: Chestnut shoulder-length bob with signature cute outward flips
+      g.beginPath(); g.arc(80, 62, 42, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.ellipse(42, 92, 14, 10, -0.4, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.ellipse(118, 92, 14, 10, 0.4, 0, Math.PI * 2); g.fill();
+    } else if (cInfo.key === "nodoka") {
+      // Manabe Nodoka: Neat burgundy chin-length bob
+      g.beginPath(); g.arc(80, 62, 40, 0, Math.PI * 2); g.fill();
+      g.fillRect(42, 62, 76, 36);
+    } else {
+      g.beginPath(); g.arc(80, 60, 40, 0, Math.PI * 2); g.fill();
+    }
+    // Socks & Loafers
+    g.fillStyle = cInfo.key === "sawako" ? "#ffe4d6" : "#f8fafc";
+    g.fillRect(58, 148 + legOff, 14, 28);
+    g.fillRect(88, 148 - legOff, 14, 28);
+    g.fillStyle = cInfo.key === "sawako" ? "#7f1d1d" : "#451a03";
+    g.fillRect(55, 172 + legOff, 20, 10);
+    g.fillRect(85, 172 - legOff, 20, 10);
+    // Outfit: Sawako white teacher cardigan + purple knit & long skirt vs Sakuragaoka navy blazer & pleated skirt
+    if (cInfo.key === "sawako") {
+      g.fillStyle = "#581c87"; // Dark purple teacher skirt
+      g.beginPath(); g.moveTo(50, 126); g.lineTo(110, 126); g.lineTo(118, 160); g.lineTo(42, 160); g.closePath(); g.fill();
+      g.fillStyle = "#f8fafc"; // White teacher outer coat
+      g.fillRect(46, 92, 68, 44);
+      g.fillStyle = "#7e22ce"; // Inner sweater
+      g.fillRect(66, 94, 28, 38);
+    } else {
+      // Sakuragaoka Uniform (Blue-grey pleated skirt + Navy blazer + Red/Blue ribbon)
+      g.fillStyle = "#475569";
+      g.beginPath(); g.moveTo(50, 126); g.lineTo(110, 126); g.lineTo(118, 154); g.lineTo(42, 154); g.closePath(); g.fill();
+      g.fillStyle = "#1e3a5f";
+      g.fillRect(48, 92, 64, 40);
+      // White shirt collar
+      g.fillStyle = "#ffffff";
+      g.beginPath(); g.moveTo(64, 92); g.lineTo(96, 92); g.lineTo(80, 112); g.closePath(); g.fill();
+      // Ribbon (Ui: warm red-orange, Nodoka: student council crimson + armband)
+      g.fillStyle = cInfo.key === "ui" ? "#fb923c" : "#dc2626";
+      g.beginPath(); g.arc(80, 102, 7, 0, Math.PI * 2); g.fill();
+      if (cInfo.key === "nodoka") {
+        // Student Council Red Armband
+        g.fillStyle = "#dc2626"; g.fillRect(46, 108, 12, 10);
+        g.fillStyle = "#facc15"; g.fillRect(48, 112, 8, 2);
+      }
+    }
+    // Anime Chibi Face
+    g.fillStyle = "#ffeadc";
+    g.beginPath(); g.arc(80, 66, 30, 0, Math.PI * 2); g.fill();
+    // Rosy cheeks
+    g.fillStyle = "rgba(251, 113, 133, 0.35)";
+    g.beginPath(); g.ellipse(60, 74, 6, 3.5, 0, 0, Math.PI * 2); g.ellipse(100, 74, 6, 3.5, 0, 0, Math.PI * 2); g.fill();
+    // Front Bangs + Hair Highlight
     g.fillStyle = cInfo.hair;
-    g.beginPath(); g.arc(64, 34, 25, Math.PI, Math.PI * 2); g.fill();
-    // Eyes
-    g.fillStyle = "#1e293b";
-    g.beginPath(); g.arc(54, 50, 4, 0, Math.PI * 2); g.arc(74, 50, 4, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.arc(80, 48, 32, Math.PI, Math.PI * 2); g.fill();
+    g.fillRect(52, 44, 56, 14);
+    g.fillStyle = "rgba(255,255,255,0.28)";
+    g.beginPath(); g.ellipse(68, 38, 12, 4, -0.2, 0, Math.PI * 2); g.ellipse(94, 38, 10, 4, 0.2, 0, Math.PI * 2); g.fill();
+    // Expressive K-ON! Eyes
+    g.fillStyle = cInfo.key === "ui" ? "#9a3412" : (cInfo.key === "sawako" ? "#451a03" : "#3b0764");
+    g.beginPath(); g.ellipse(67, 68, 5, 6.5, 0, 0, Math.PI * 2); g.ellipse(93, 68, 5, 6.5, 0, 0, Math.PI * 2); g.fill();
     g.fillStyle = "#ffffff";
-    g.beginPath(); g.arc(55, 48.5, 1.5, 0, Math.PI * 2); g.arc(75, 48.5, 1.5, 0, Math.PI * 2); g.fill();
-    // Glasses for Sawako / Nodoka
-    if (cInfo.key === "sawako" || cInfo.key === "nodoka") {
-      g.strokeStyle = "#dc2626"; g.lineWidth = 2.5;
-      g.strokeRect(46, 45, 16, 10); g.strokeRect(66, 45, 16, 10);
+    g.beginPath(); g.arc(65, 65, 2.3, 0, Math.PI * 2); g.arc(91, 65, 2.3, 0, Math.PI * 2); g.fill();
+    // Cute Smile
+    g.strokeStyle = "#b45309"; g.lineWidth = 2;
+    g.beginPath(); g.arc(80, 76, 5, 0.15 * Math.PI, 0.85 * Math.PI); g.stroke();
+    // Signature Glasses for Sawako & Nodoka
+    if (cInfo.key === "sawako") {
+      g.strokeStyle = "#dc2626"; g.lineWidth = 2.6;
+      g.strokeRect(56, 61, 20, 13); g.strokeRect(84, 61, 20, 13);
+      g.beginPath(); g.moveTo(76, 67); g.lineTo(84, 67); g.stroke();
+    } else if (cInfo.key === "nodoka") {
+      // Nodoka's signature red under-rim glasses
+      g.strokeStyle = "#e11d48"; g.lineWidth = 2.8;
+      g.beginPath();
+      g.moveTo(57, 73); g.lineTo(75, 73); g.lineTo(75, 65);
+      g.moveTo(85, 65); g.lineTo(85, 73); g.lineTo(103, 73);
+      g.moveTo(75, 69); g.lineTo(85, 69);
+      g.stroke();
     }
     return cv.toDataURL("image/png");
   }
@@ -1214,12 +1275,30 @@
     baseMesh.position.y = -0.06;
     scene3D.add(baseMesh);
 
-    // 9 Rooms Floors + Passages
+    // 9 Rooms Floors (Warm Sakuragaoka Wood-Plank Texture matching concept art 1:1!)
+    var woodCv = document.createElement("canvas");
+    woodCv.width = 256; woodCv.height = 256;
+    var wg2 = woodCv.getContext("2d");
+    wg2.fillStyle = "#b07d4b"; wg2.fillRect(0, 0, 256, 256);
+    for (var py = 0; py < 256; py += 32) {
+      wg2.fillStyle = (py / 32) % 2 === 0 ? "#b88450" : "#a57242";
+      wg2.fillRect(0, py, 256, 30);
+      wg2.fillStyle = "#7a522d";
+      wg2.fillRect(0, py + 30, 256, 2);
+      var seamX = ((py * 3) % 256);
+      wg2.fillRect(seamX, py, 2, 30);
+    }
+    var woodTex = new THREE.CanvasTexture(woodCv);
+    woodTex.wrapS = THREE.RepeatWrapping; woodTex.wrapT = THREE.RepeatWrapping;
+    woodTex.repeat.set(6, 5);
+
     for (var i = 0; i < ROOMS.length; i++) {
       var r = ROOMS[i];
       var rw = r.x2 - r.x1, rd = r.z2 - r.z1;
       var fg = new THREE.PlaneGeometry(rw, rd);
-      var fm = new THREE.MeshLambertMaterial({ color: r.floor });
+      var fm = r.wood
+        ? new THREE.MeshLambertMaterial({ map: woodTex, color: 0xffe8cc })
+        : new THREE.MeshLambertMaterial({ color: r.floor });
       var fmesh = new THREE.Mesh(fg, fm);
       fmesh.rotation.x = -Math.PI / 2;
       fmesh.position.set((r.x1 + r.x2) / 2, 0, (r.z1 + r.z2) / 2);
@@ -1235,24 +1314,82 @@
       scene3D.add(pmesh);
     }
 
-    // Low-Poly 3D Walls & Props
+    // Low-Poly 3D Walls & Props + Golden Concept-Art Highlight Outlines on Piano & Tea Table
+    function addGoldOutline(mesh) {
+      var edges = new THREE.EdgesGeometry(mesh.geometry);
+      var line = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0xfde047 }));
+      line.position.copy(mesh.position);
+      scene3D.add(line);
+    }
     for (var wi = 0; wi < WALLS.length; wi++) {
       var w = WALLS[wi];
       var ww = w.x2 - w.x1, wd = w.z2 - w.z1;
-      // Cutaway front walls slightly lower (1.7m vs 3.1m) so 45-deg isometric camera never obscures players!
-      var wh = w.sight ? (wd < 2.5 && w.z1 > -15 ? 2.15 : 2.85) : w.h;
+      var wh = w.sight ? (wd < 2.5 && w.z1 > -15 ? 2.15 : 2.95) : w.h;
       var wg = new THREE.BoxGeometry(ww, wh, wd);
-      var wm = new THREE.MeshLambertMaterial({ color: w.color });
+      var wm = new THREE.MeshLambertMaterial({ color: w.sight ? 0xe8e0cf : w.color });
       var wmesh = new THREE.Mesh(wg, wm);
       wmesh.position.set((w.x1 + w.x2) / 2, wh / 2, (w.z1 + w.z2) / 2);
       scene3D.add(wmesh);
+      // Golden interactive highlight outline on Music Room Tea Table & Upright Piano (1:1 Concept Art!)
+      if (!w.sight && ((w.x1 === -3.2 && w.z1 === -22.2) || (w.x1 === 4.0 && w.z1 === -29.2))) {
+        addGoldOutline(wmesh);
+      }
     }
 
-    // Music Room Tea Set & Cake Prop on Center Tea Table
+    // 1:1 Concept Art Music Room Details:
+    // 1) Green Chalkboard with "放課後ティータイム♪"
+    var bbCv = document.createElement("canvas"); bbCv.width = 256; bbCv.height = 96;
+    var bbg = bbCv.getContext("2d");
+    bbg.fillStyle = "#1e4633"; bbg.fillRect(0, 0, 256, 96);
+    bbg.strokeStyle = "#8b5a2b"; bbg.lineWidth = 8; bbg.strokeRect(4, 4, 248, 88);
+    bbg.fillStyle = "rgba(255,255,255,0.85)"; bbg.font = "bold 18px sans-serif"; bbg.textAlign = "center";
+    bbg.fillText("放課後ティータイム ♪", 128, 46);
+    bbg.font = "13px sans-serif"; bbg.fillText("桜が丘高校 軽音部", 128, 72);
+    var bbMesh = new THREE.Mesh(new THREE.BoxGeometry(7.2, 2.0, 0.2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(bbCv) }));
+    bbMesh.position.set(-8.5, 1.9, -29.7); scene3D.add(bbMesh);
+
+    // 2) Upright Piano White Keys & Bench
+    var keysMesh = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.16, 0.65), new THREE.MeshLambertMaterial({ color: 0xf8fafc }));
+    keysMesh.position.set(6.4, 1.05, -25.4); scene3D.add(keysMesh);
+    var benchMesh = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.55, 0.8), new THREE.MeshLambertMaterial({ color: 0x262626 }));
+    benchMesh.position.set(6.4, 0.28, -24.2); scene3D.add(benchMesh);
+
+    // 3) 6 Blue Cushioned Chairs around Tea Table (1:1 Concept Art!)
+    var chairCoords = [[-2.0, -23.1], [0.0, -23.1], [2.0, -23.1], [-2.0, -18.3], [0.0, -18.3], [2.0, -18.3]];
+    var chairMat = new THREE.MeshLambertMaterial({ color: 0x3b82f6 });
+    for (var ci = 0; ci < chairCoords.length; ci++) {
+      var chm = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.72, 0.95), chairMat);
+      chm.position.set(chairCoords[ci][0], 0.36, chairCoords[ci][1]);
+      scene3D.add(chm);
+    }
+
+    // 4) Tea Set (Porcelain Teapot + Cups + Strawberry Cake)
     var pot = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 10), new THREE.MeshLambertMaterial({ color: 0xf8fafc }));
-    pot.position.set(-0.6, 1.35, -20.6); scene3D.add(pot);
-    var cake = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.25, 12), new THREE.MeshLambertMaterial({ color: 0xfda4af }));
-    cake.position.set(0.8, 1.25, -20.6); scene3D.add(cake);
+    pot.position.set(-0.8, 1.32, -20.7); scene3D.add(pot);
+    var cake = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.26, 12), new THREE.MeshLambertMaterial({ color: 0xfda4af }));
+    cake.position.set(0.9, 1.24, -20.7); scene3D.add(cake);
+
+    // 5) Golden Cymbals on Ritsu's Red Drum Kit + Guitar Stand (Red Giita & Black Bass)
+    var cymMat = new THREE.MeshLambertMaterial({ color: 0xfacc15 });
+    var cym1 = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 0.08, 14), cymMat);
+    cym1.position.set(-8.6, 1.75, -26.4); scene3D.add(cym1);
+    var cym2 = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 0.08, 14), cymMat);
+    cym2.position.set(-5.2, 1.75, -26.4); scene3D.add(cym2);
+    var giita = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.75, 0.24), new THREE.MeshLambertMaterial({ color: 0xd97706 }));
+    giita.position.set(11.4, 0.9, -16.2); scene3D.add(giita);
+    var eliz = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.85, 0.24), new THREE.MeshLambertMaterial({ color: 0x7c2d12 }));
+    eliz.position.set(10.5, 0.95, -16.2); scene3D.add(eliz);
+
+    // 6) Sunlit Floor Glow Patches near Music Room Windows
+    var sunMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7, transparent: true, opacity: 0.22 });
+    var sun1 = new THREE.Mesh(new THREE.PlaneGeometry(4.5, 6.2), sunMat);
+    sun1.rotation.x = -Math.PI / 2; sun1.position.set(-6.5, 0.02, -24.5); scene3D.add(sun1);
+
+    // 7) Central Hall Iconic K-ON! Tortoise & Hare Bronze Statue
+    var statueBase = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.3, 0.7, 10), new THREE.MeshLambertMaterial({ color: 0x78716c }));
+    statueBase.position.set(0, 2.75, 0); scene3D.add(statueBase);
+    var bronzeTortoise = new THREE.Mesh(new THREE.SphereGeometry(0.55, 10, 10), new THREE.MeshLambertMaterial({ color: 0xb45309 }));
+    bronzeTortoise.position.set(0, 3.25, 0); scene3D.add(bronzeTortoise);
 
     // 4 Blooming Low-Poly Sakura Trees in Sakura Courtyard
     var treeCoords = [[-8, 14], [8, 14], [-8, 24], [8, 24]];
@@ -1370,7 +1507,13 @@
       pm.lspr.position.set(p.x, 3.15 + bob, p.z);
 
       var bubbleActive = (p.bubble && p.bubbleUntil > Date.now()) ? p.bubble : "";
-      var dispName = p.disguise ? "神秘部员" : p.name;
+      var cMeta = null;
+      for (var cmi = 0; cmi < CHAR_CATALOG.length; cmi++) {
+        if (CHAR_CATALOG[cmi].key === (p.disguise || p.charKey)) { cMeta = CHAR_CATALOG[cmi]; break; }
+      }
+      var dispName = p.disguise
+        ? (cMeta ? (cMeta.en + " (" + cMeta.name + ")") : "神秘部员")
+        : (cMeta ? (cMeta.en + " (" + cMeta.name + ")") : p.name);
       var tagKey = dispName + "|" + (pid === state.myId ? "YOU" : "") + "|" + bubbleActive + "|" + p.alive;
       if (pm.lastTag !== tagKey) {
         pm.lastTag = tagKey;
@@ -1378,18 +1521,25 @@
         g.clearRect(0, 0, 256, 80);
         if (bubbleActive) {
           g.fillStyle = "rgba(255,255,255,0.95)";
-          g.fillRect(10, 2, 236, 30);
+          g.fillRect(10, 2, 236, 26);
           g.fillStyle = "#111827";
-          g.font = "bold 15px sans-serif";
+          g.font = "bold 14px sans-serif";
           g.textAlign = "center";
-          g.fillText(bubbleActive.substring(0, 14), 128, 22);
+          g.fillText(bubbleActive.substring(0, 14), 128, 20);
         }
-        g.font = "bold 17px sans-serif";
+        g.font = "bold 16px sans-serif";
         g.textAlign = "center";
-        g.fillStyle = "rgba(0,0,0,0.75)";
-        g.fillText(dispName + (pid === state.myId ? " [You]" : ""), 129, 62);
-        g.fillStyle = pid === state.myId ? "#facc15" : "#ffffff";
-        g.fillText(dispName + (pid === state.myId ? " [You]" : ""), 128, 61);
+        g.fillStyle = "rgba(0,0,0,0.8)";
+        g.fillText(dispName, 129, 52);
+        g.fillStyle = "#ffffff";
+        g.fillText(dispName, 128, 51);
+        if (pid === state.myId) {
+          g.font = "bold 14px sans-serif";
+          g.fillStyle = "rgba(0,0,0,0.85)";
+          g.fillText("[You]", 129, 71);
+          g.fillStyle = "#fde047";
+          g.fillText("[You]", 128, 70);
+        }
         pm.ltex.needsUpdate = true;
       }
     }
@@ -1651,7 +1801,12 @@
 
     var pct = Math.min(100, Math.round((state.taskDone / Math.max(1, state.taskTotal)) * 100));
     document.getElementById("hud-task-pct").textContent = "社团任务进度 (Tasks): " + pct + "%";
-    document.getElementById("hud-task-fill").style.width = pct + "%";
+    var s1 = document.getElementById("tseg-1"), s2 = document.getElementById("tseg-2"), s3 = document.getElementById("tseg-3");
+    if (s1 && s2 && s3) {
+      s1.className = "task-seg" + (pct >= 34 ? " done" : (pct > 0 ? " mid" : "")); s1.textContent = pct >= 34 ? "✔" : "";
+      s2.className = "task-seg" + (pct >= 67 ? " done" : (pct >= 34 ? " mid" : "")); s2.textContent = pct >= 67 ? "✔" : (pct >= 34 ? "✔" : "");
+      s3.className = "task-seg" + (pct >= 100 ? " done" : (pct >= 67 ? " mid" : "")); s3.textContent = pct >= 100 ? "✔" : "";
+    }
 
     var tHtml = "";
     for (var i = 0; i < state.myTasks.length; i++) {
@@ -2073,14 +2228,20 @@
   function updateLobbyUI() {
     ensureMyPlayer();
     var cGrid = document.getElementById("char-picker");
+    var selCharObj = CHAR_CATALOG[0];
     if (cGrid) {
       var ch = "";
       for (var i = 0; i < CHAR_CATALOG.length; i++) {
         var c = CHAR_CATALOG[i];
         var sel = (state.myChar === c.key);
-        ch += '<button class="char-chip' + (sel ? " sel" : "") + '" onclick="HTT_GD.onSelectChar(\'' + c.key + '\')">' + c.name + '</button>';
+        if (sel) selCharObj = c;
+        ch += '<button class="char-chip' + (sel ? " sel" : "") + '" onclick="HTT_GD.onSelectChar(\'' + c.key + '\')">' + c.en + ' (' + c.name + ')</button>';
       }
       cGrid.innerHTML = ch;
+    }
+    var bioBox = document.getElementById("char-bio-box");
+    if (bioBox && selCharObj) {
+      bioBox.innerHTML = '<b>✨ 角色档案 · ' + selCharObj.en + ' (' + selCharObj.name + ')：</b>' + (selCharObj.bio || "");
     }
     var list = [];
     for (var pid in state.players) {

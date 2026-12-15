@@ -674,7 +674,7 @@ fun KOnGameRoomSheetDialog(onDismiss: () -> Unit) {
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                tr("🕵️ 樱丘推理", "🕵️ 櫻丘推理", "🕵️ Deduction"),
+                                tr("🕵️ 樱高推理", "🕵️ 櫻高推理", "🕵️ Sakurako"),
                                 color = Color.White,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Black,

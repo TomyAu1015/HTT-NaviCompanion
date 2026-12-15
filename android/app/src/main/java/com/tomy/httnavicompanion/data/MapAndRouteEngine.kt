@@ -556,10 +556,17 @@ object MapAndRouteEngine {
             }
         }
 
-        val endpoints = listOf(
-            "https://routing.openstreetmap.de/$fossgisService/route/v1/$osrmProfile/${startWgs.longitude},${startWgs.latitude};${destWgs.longitude},${destWgs.latitude}?overview=full&geometries=geojson&steps=true&alternatives=true$excludeParam",
-            "https://router.project-osrm.org/route/v1/$osrmProfile/${startWgs.longitude},${startWgs.latitude};${destWgs.longitude},${destWgs.latitude}?overview=full&geometries=geojson&steps=true&alternatives=true"
-        )
+        val endpoints = if (travelMode == NavigationTravelMode.DRIVING) {
+            listOf(
+                "https://routing.openstreetmap.de/$fossgisService/route/v1/$osrmProfile/${startWgs.longitude},${startWgs.latitude};${destWgs.longitude},${destWgs.latitude}?overview=full&geometries=geojson&steps=true&alternatives=true$excludeParam",
+                "https://router.project-osrm.org/route/v1/$osrmProfile/${startWgs.longitude},${startWgs.latitude};${destWgs.longitude},${destWgs.latitude}?overview=full&geometries=geojson&steps=true&alternatives=true"
+            )
+        } else {
+            // 步行与骑行绝不回退到仅含汽车路网的 router.project-osrm.org！
+            listOf(
+                "https://routing.openstreetmap.de/$fossgisService/route/v1/$osrmProfile/${startWgs.longitude},${startWgs.latitude};${destWgs.longitude},${destWgs.latitude}?overview=full&geometries=geojson&steps=true&alternatives=true"
+            )
+        }
 
         val routes = ArrayList<ComputedRoute>()
         val userAmapKey = KOnPrefsStore.amapWebKey
@@ -922,9 +929,13 @@ object MapAndRouteEngine {
 
         val bIdx = (basePts.size * 0.15).toInt().coerceIn(1, basePts.size - 3)
         val aIdx = (basePts.size * 0.85).toInt().coerceIn(bIdx + 1, basePts.size - 2)
-        val w1Pts = basePts.subList(0, bIdx + 1)
+        val boardPt = basePts[bIdx]
+        val alightPt = basePts[aIdx]
+        val w1Pts = fetchRoadPolyline(startWgs, boardPt, if (firstLegUseBike) "routed-bike" else "routed-foot", if (firstLegUseBike) "bike" else "foot")
+            ?: basePts.subList(0, bIdx + 1)
         val trPts = basePts.subList(bIdx, aIdx + 1)
-        val w2Pts = basePts.subList(aIdx, basePts.size)
+        val w2Pts = fetchRoadPolyline(alightPt, destWgs, "routed-foot", "foot")
+            ?: basePts.subList(aIdx, basePts.size)
         val w1Dist = polylineMeters(w1Pts)
         val trDist = polylineMeters(trPts)
         val w2Dist = polylineMeters(w2Pts)
@@ -1283,16 +1294,57 @@ object MapAndRouteEngine {
     }
 
     private fun fetchRoadPolyline(from: LatLng, to: LatLng, fossgisService: String, osrmProfile: String): List<LatLng>? {
-        val urls = listOf(
-            "https://routing.openstreetmap.de/$fossgisService/route/v1/$osrmProfile/${from.longitude},${from.latitude};${to.longitude},${to.latitude}?overview=full&geometries=geojson",
-            "https://router.project-osrm.org/route/v1/$osrmProfile/${from.longitude},${from.latitude};${to.longitude},${to.latitude}?overview=full&geometries=geojson"
-        )
+        val userKey = KOnPrefsStore.amapWebKey
+        if (userKey.isNotBlank() && CoordinateConverter.isInMainlandChina(from.latitude, from.longitude)) {
+            try {
+                val g1 = CoordinateConverter.wgs84ToGCJ02(from)
+                val g2 = CoordinateConverter.wgs84ToGCJ02(to)
+                val u = when (osrmProfile) {
+                    "foot" -> "https://restapi.amap.com/v3/direction/walking?key=$userKey&origin=${g1.longitude},${g1.latitude}&destination=${g2.longitude},${g2.latitude}"
+                    "bike" -> "https://restapi.amap.com/v4/direction/bicycling?key=$userKey&origin=${g1.longitude},${g1.latitude}&destination=${g2.longitude},${g2.latitude}"
+                    else -> "https://restapi.amap.com/v3/direction/driving?key=$userKey&origin=${g1.longitude},${g1.latitude}&destination=${g2.longitude},${g2.latitude}&strategy=10"
+                }
+                val conn = (URL(u).openConnection() as HttpURLConnection).apply { connectTimeout = 4000; readTimeout = 4000 }
+                if (conn.responseCode == 200) {
+                    val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                    val root = JSONObject(body)
+                    val path = root.optJSONObject("route")?.optJSONArray("paths")?.optJSONObject(0)
+                        ?: root.optJSONObject("data")?.optJSONArray("paths")?.optJSONObject(0)
+                    val stepsArr = path?.optJSONArray("steps")
+                    if (stepsArr != null) {
+                        val pts = ArrayList<LatLng>()
+                        for (i in 0 until stepsArr.length()) {
+                            val poly = stepsArr.getJSONObject(i).optString("polyline", "")
+                            for (pair in poly.split(";")) {
+                                val xy = pair.split(",")
+                                val lo = xy.getOrNull(0)?.toDoubleOrNull()
+                                val la = xy.getOrNull(1)?.toDoubleOrNull()
+                                if (la != null && lo != null) pts.add(CoordinateConverter.gcj02ToWGS84(LatLng(la, lo)))
+                            }
+                        }
+                        if (pts.size >= 2) { conn.disconnect(); return pts }
+                    }
+                }
+                conn.disconnect()
+            } catch (_: Exception) {}
+        }
+        // 步行/骑行严格不回退到汽车专用 router.project-osrm.org
+        val urls = if (osrmProfile == "driving") {
+            listOf(
+                "https://routing.openstreetmap.de/$fossgisService/route/v1/$osrmProfile/${from.longitude},${from.latitude};${to.longitude},${to.latitude}?overview=full&geometries=geojson",
+                "https://router.project-osrm.org/route/v1/$osrmProfile/${from.longitude},${from.latitude};${to.longitude},${to.latitude}?overview=full&geometries=geojson"
+            )
+        } else {
+            listOf(
+                "https://routing.openstreetmap.de/$fossgisService/route/v1/$osrmProfile/${from.longitude},${from.latitude};${to.longitude},${to.latitude}?overview=full&geometries=geojson"
+            )
+        }
         for (urlStr in urls) {
             try {
                 val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 3000
-                    readTimeout = 3000
-                    setRequestProperty("User-Agent", "HTT-NaviCompanion-Android/1.6.5")
+                    connectTimeout = 6000
+                    readTimeout = 6000
+                    setRequestProperty("User-Agent", "HTT-NaviCompanion-Android/3.0")
                 }
                 if (conn.responseCode == 200) {
                     val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }

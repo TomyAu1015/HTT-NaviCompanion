@@ -546,7 +546,7 @@ enum NavigationTravelMode: String, CaseIterable, Identifiable {
     var mkTransportType: MKDirectionsTransportType {
         switch self {
         case .driving: return .automobile
-        case .ebike: return .automobile // Uses real road centerline (avoiding highways) so e-bike never drifts onto left/right sidewalks!
+        case .ebike: return .walking // 骑行/电动车严格使用非机动/步行路网，绝不走汽车高速与高架！
         case .walking: return .walking
         case .transit: return .transit
         }
@@ -6809,7 +6809,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
                 let legReq = MKDirections.Request()
                 legReq.source = MKMapItem(placemark: MKPlacemark(coordinate: self.userCoordinate))
                 legReq.destination = MKMapItem(placemark: MKPlacemark(coordinate: boardCoord))
-                legReq.transportType = useBike ? .automobile : .walking
+                legReq.transportType = .walking // 公交/地铁首段步行或骑行严格禁止走汽车机动车道
                 legReq.requestsAlternateRoutes = true
 
                 MKDirections(request: legReq).calculate { [weak self] resp, _ in
@@ -8417,7 +8417,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         reqWalk.requestsAlternateRoutes = true
         
         if travelMode == .ebike {
-            let dir = MKDirections(request: reqAuto)
+            let dir = MKDirections(request: reqWalk)
             self.activeDirectionsRequest = dir
             dir.calculate { [weak self] resp, err in
                 DispatchQueue.main.async {
@@ -8427,9 +8427,9 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
                         return
                     }
                     self.isRecalculatingRoute = false
-                    if let autoRoutes = resp?.routes, !autoRoutes.isEmpty {
-                        let surfaceRoutes = autoRoutes.filter { !self.routeContainsHighway($0) }
-                        let candidates = surfaceRoutes.isEmpty ? autoRoutes : surfaceRoutes
+                    if let walkRoutes = resp?.routes, !walkRoutes.isEmpty {
+                        let surfaceRoutes = walkRoutes.filter { !self.routeContainsOverpassOrHighway($0) }
+                        let candidates = surfaceRoutes.isEmpty ? walkRoutes : surfaceRoutes
                         let sorted = candidates.sorted { $0.distance < $1.distance }
                         self.candidateRoutes = sorted
                         self.selectedRouteIndex = 0
@@ -9025,9 +9025,15 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             let rawInstr = curStep.instructions.isEmpty ? (nextStep?.instructions.isEmpty == false ? nextStep!.instructions : title) : curStep.instructions
             self.currentStepInstruction = self.verifiedTurnInstruction(raw: rawInstr, prevStep: curStep, nextStep: nextStep)
             self.distanceToNextStepMeters = curStep.distance
-            self.updateRoadLanes(for: self.currentStepInstruction)
-            if !silentFilterUpdate {
-                self.evaluateRoadSpeedLimitAndNotify(for: self.currentStepInstruction.isEmpty ? route.name : self.currentStepInstruction)
+            if self.travelMode == .driving {
+                self.updateRoadLanes(for: self.currentStepInstruction)
+                if !silentFilterUpdate {
+                    self.evaluateRoadSpeedLimitAndNotify(for: self.currentStepInstruction.isEmpty ? route.name : self.currentStepInstruction)
+                }
+            } else {
+                // 步行 / 骑行 / 公交步行段：清空汽车车道线与汽车限速电子眼
+                self.currentRoadLanes = []
+                self.speedLimitKmh = 0
             }
         }
         self.remainingRouteDistanceKm = route.distance / 1000.0

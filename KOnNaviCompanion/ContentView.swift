@@ -11663,7 +11663,7 @@ struct KOnGameRoomSheetView: View {
                         }) {
                             HStack(spacing: 3) {
                                 Text("🕵️")
-                                Text(tr("樱丘推理", "櫻丘推理", "Deduction"))
+                                Text(tr("樱高推理", "櫻高推理", "Sakurako"))
                                     .font(.system(size: 11, weight: .black))
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.75)

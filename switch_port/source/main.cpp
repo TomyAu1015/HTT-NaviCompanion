@@ -2668,7 +2668,7 @@ static void renderTopBar() {
     if (gScreen == MODE_LOBBY) {
         drawRoundedRectFill(176, 9, 224, 32, 16, {88, 28, 135, 240});
         drawRoundedRectOutline(176, 9, 224, 32, 16, COL_GOLD, 1);
-        drawText(gFontSmall, "[ZL] 樱丘大推理(鹅鸭杀)", 288, 15, COL_GOLD, true);
+        drawText(gFontSmall, "[ZL] 樱高推理(鹅鸭杀)", 288, 15, COL_GOLD, true);
 
         drawRoundedRectFill(SCREEN_W - 348, 9, 198, 32, 16, {48, 22, 88, 240});
         drawRoundedRectOutline(SCREEN_W - 348, 9, 198, 32, 16, COL_GOLD, 1);
@@ -4050,7 +4050,7 @@ int main(int argc, char* argv[]) {
             HttDeductionNX::updateAndHandleInput(kDown, kHeld, stickL, exitGd);
             if (exitGd) {
                 gScreen = MODE_LOBBY;
-                gStatusBanner = "已从樱丘大推理返回棋牌室大厅";
+                gStatusBanner = "已从樱高推理返回棋牌室大厅";
             }
         } else if (gScreen == MODE_HTT_SUITE) {
             bool exitSuite = false;

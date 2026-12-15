@@ -23,15 +23,15 @@ struct GdRoomZone {
 };
 
 static const GdRoomZone kGdRooms[] = {
-    {"prep",      "器材准备室",     -40, -30, -16, -12, {118, 86, 56, 255}},
-    {"music",     "轻音部音乐室",   -14, -30,  14, -12, {146, 102, 62, 255}},
-    {"rooftop",   "樱丘天台花园",    16, -30,  40, -12, {104, 115, 132, 255}},
-    {"elec",      "社团配电室",     -40, -10, -16,   8, {72, 82, 98, 255}},
-    {"hall",      "三楼中央大厅",   -14, -10,  14,   8, {98, 106, 120, 255}},
-    {"stage",     "大讲堂Live舞台",  16, -10,  40,   8, {114, 68, 54, 255}},
-    {"library",   "二楼古典图书室", -40,  10, -16,  28, {110, 76, 50, 255}},
-    {"courtyard", "樱花中庭花园",   -14,  10,  14,  28, {66, 114, 70, 255}},
-    {"cafeteria", "学生食堂小卖部",  16,  10,  40,  28, {138, 108, 74, 255}}
+    {"prep",      "旧校舍3F·音乐准备室", -40, -30, -16, -12, {118, 86, 56, 255}},
+    {"music",     "旧校舍3F·轻音部活动室", -14, -30,  14, -12, {146, 102, 62, 255}},
+    {"rooftop",   "旧校舍3F·屋顶天台",    16, -30,  40, -12, {104, 115, 132, 255}},
+    {"elec",      "旧校舍·社团配电室",   -40, -10, -16,   8, {72, 82, 98, 255}},
+    {"hall",      "龟兔铜像中央楼梯厅",  -14, -10,  14,   8, {98, 106, 120, 255}},
+    {"stage",     "樱高大讲堂·Live舞台",  16, -10,  40,   8, {114, 68, 54, 255}},
+    {"library",   "2F·图书室与学生会室", -40,  10, -16,  28, {110, 76, 50, 255}},
+    {"courtyard", "樱高正门·樱花中庭",   -14,  10,  14,  28, {66, 114, 70, 255}},
+    {"cafeteria", "1F·学生食堂小卖部",    16,  10,  40,  28, {138, 108, 74, 255}}
 };
 static const int kGdRoomCount = 9;
 
@@ -156,7 +156,7 @@ static void connectSingaporeRoom() {
         gWs.connectToRelay("azusa.online", "443", "/ddz");
     }
     sendGdPacket("gd_hello", "\"name\":\"" + MiniJson::esc(gMyDisplayName) + "\",\"charKey\":\"" + charIdToKey(gMyCharId) + "\",\"plat\":\"switch\"");
-    sBanner = "已接入新加坡节点 · 樱丘推理房间 #" + sGdRoom + " (等待房主开局或按 [A] 请求开局)";
+    sBanner = "已接入新加坡节点 · 樱高推理房间 #" + sGdRoom + " (等待房主开局或按 [A] 请求开局)";
 }
 
 static void onWsPacket(const std::string& raw, const std::string& kind) {
@@ -246,7 +246,7 @@ static void updateAndHandleInput(u64 kDown, u64 kHeld, const HidAnalogStickState
 
     if (sPhase == "lobby") {
         if (kDown & HidNpadButton_Y) {
-            HttSwitchSuite::openSwkbdInput("输入樱丘大推理联机房号", "例如 104", sGdRoom, 12);
+            HttSwitchSuite::openSwkbdInput("输入樱高推理联机房号", "例如 104", sGdRoom, 12);
         }
         if (kDown & HidNpadButton_X) {
             connectSingaporeRoom();
@@ -424,7 +424,7 @@ static void render() {
     drawRoundedRectFill(18, 12, 1244, 52, 12, {15, 23, 42, 235});
     drawRoundedRectOutline(18, 12, 1244, 52, 12, {250, 204, 21, 255}, 2);
     int pct = (sTaskDone * 100) / std::max(1, sTaskTotal);
-    drawText(gFontMed, "樱丘大推理 #" + sGdRoom + " | 任务进度: " + std::to_string(pct) + "% | 身份: " + roleDisplayName(sMyRole), 34, 24, {250, 204, 21, 255});
+    drawText(gFontMed, "樱高推理 #" + sGdRoom + " | 任务进度: " + std::to_string(pct) + "% | 身份: " + roleDisplayName(sMyRole), 34, 24, {250, 204, 21, 255});
     drawText(gFontSmall, "[-] 退出大厅  [L] 全校地图", 1240, 28, {210, 220, 235, 255}, false, true);
 
     // Meeting Overlay

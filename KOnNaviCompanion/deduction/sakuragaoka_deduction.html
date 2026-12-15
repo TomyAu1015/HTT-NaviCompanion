@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-<title>放课后茶会伴侣 - 樱丘大推理 (HTT Deduction)</title>
+<title>放课后茶会伴侣 - 樱高推理 (HTT Deduction)</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
   html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #151a24; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; color: #f8fafc; }
@@ -15,8 +15,10 @@
   #hud-room { color: #4ade80; display: inline-block; margin-bottom: 6px; }
   .task-box { background: rgba(15, 23, 42, 0.80); border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 12px; padding: 8px 10px; }
   #hud-task-pct { font-size: 12px; font-weight: 900; color: #fde047; margin-bottom: 5px; }
-  .task-bar-bg { width: 100%; height: 12px; background: #1e293b; border-radius: 7px; overflow: hidden; border: 1px solid rgba(255,255,255,0.2); margin-bottom: 6px; }
-  #hud-task-fill { width: 0%; height: 100%; background: linear-gradient(90deg, #22c55e, #facc15); transition: width 0.3s ease; }
+  .task-bar-bg { width: 100%; height: 14px; background: #1e293b; border-radius: 7px; overflow: hidden; border: 1.5px solid rgba(255,255,255,0.28); margin-bottom: 6px; display: flex; display: -webkit-flex; gap: 2px; padding: 1px; }
+  .task-seg { flex: 1; height: 100%; border-radius: 5px; background: #334155; font-size: 9px; line-height: 11px; text-align: center; font-weight: 900; color: #111827; transition: background 0.3s; }
+  .task-seg.done { background: linear-gradient(90deg, #4ade80, #22c55e); }
+  .task-seg.mid { background: linear-gradient(90deg, #fde047, #facc15); }
   #hud-task-list { font-size: 11px; line-height: 1.45; }
   .t-done { color: #4ade80; text-decoration: line-through; }
   .t-todo { color: #fef08a; }
@@ -77,15 +79,19 @@
   <div id="hud-room" class="pill-dark">房间 #104 | 新加坡节点 (28ms)</div>
   <div class="task-box">
     <div id="hud-task-pct">社团任务进度 (Tasks): 0%</div>
-    <div class="task-bar-bg"><div id="hud-task-fill"></div></div>
+    <div class="task-bar-bg">
+      <div id="tseg-1" class="task-seg"></div>
+      <div id="tseg-2" class="task-seg"></div>
+      <div id="tseg-3" class="task-seg"></div>
+    </div>
     <div id="hud-task-list"></div>
   </div>
 </div>
 
 <!-- Top-Center HUD -->
 <div class="hud-top-center">
-  <div class="title-banner">放课后茶会伴侣 - 樱丘大推理 (HTT Deduction)</div>
-  <div id="hud-role-pill">📍轻音部音乐室 · 🎸 轻音部员</div>
+  <div class="title-banner">放课后茶会伴侣 - 樱高推理 (HTT Deduction)</div>
+  <div id="hud-role-pill">📍旧校舍3F·轻音部活动室 · 🎸 轻音部员</div>
   <div id="sab-alarm"></div>
 </div>
 
@@ -131,7 +137,7 @@
 <div id="lobby-overlay" class="overlay-mask">
   <div class="panel-card">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-      <div style="font-size:18px;font-weight:900;color:#facc15">🕵️ 樱丘大推理 · 鹅鸭杀联机大厅 (4~10人跨端互通)</div>
+      <div style="font-size:18px;font-weight:900;color:#facc15">🕵️ 樱高推理 · 樱丘女子高校鹅鸭杀 (4~10人跨端互通)</div>
       <button class="char-chip" style="background:#991b1b;color:#fff" onclick="HTT_GD.onExitApp()">退出返回</button>
     </div>
     <div id="lobby-status" style="font-size:12px;color:#4ade80;margin-bottom:10px"></div>
@@ -152,10 +158,11 @@
       <input id="inp-ws" class="lobby-inp" style="flex:1;min-width:190px" value="wss://azusa.online/ddz" />
       <button class="big-gold-btn" style="background:#38bdf8" onclick="HTT_GD.onConnectLobby()">📡 连接联机房</button>
     </div>
-    <div style="font-size:12px;color:#cbd5e1;margin-bottom:5px">选择你的出战轻音角色：</div>
+    <div style="font-size:12px;color:#cbd5e1;margin-bottom:5px">选择你的出战樱高角色：</div>
     <div id="char-picker" class="lobby-row"></div>
+    <div id="char-bio-box" style="font-size:11.5px;color:#fef08a;background:rgba(15,23,42,0.92);border:1px solid rgba(250,204,21,0.45);padding:7px 10px;border-radius:10px;margin-bottom:8px;line-height:1.45"></div>
     <div style="font-size:11px;color:#94a3b8;line-height:1.5;background:#0f172a;padding:8px 10px;border-radius:10px;margin-bottom:12px">
-      <b>🎯 樱丘鹅鸭杀核心规则：</b>9 大校园区域（音乐室/器材室/天台/配电室/中央大厅/大讲堂舞台/图书室/樱花中庭/食堂）。<br/>
+      <b>🎯 樱高鹅鸭杀核心规则（还原《轻音少女》樱丘女子高校旧校舍）：</b>9 大樱高区域（轻音部活动室 / 音乐准备室 / 屋顶天台 / 龟兔铜像楼梯厅 / 大讲堂舞台 / 图书室与学生会室 / 社团配电室 / 正门樱花中庭 / 学生食堂小卖部）。<br/>
       • <b>好人阵营</b>（轻音部员 / <b>风纪警长·澪</b>[误砍好人自己出局] / <b>学生会长·和</b>[被刀自动报警] / <b>侦探·唯</b> / <b>红茶护盾·紬</b>）：做满任务或投出所有坏人获胜！<br/>
       • <b>坏人阵营</b>（<b>佐和子老师</b> / <b>轻音怪盗[变形鸭]</b>）：偷袭、钻 5 处器材柜暗道、拉闸断电/锁门/音响暴走倒计时！<br/>
       • <b>中立独赢</b>（<b>呆呆鸟·小忧</b>[被投票出局直接独赢！] / <b>玩偶换装师</b>[给全员套上吨酱玩偶服独赢！]）。
