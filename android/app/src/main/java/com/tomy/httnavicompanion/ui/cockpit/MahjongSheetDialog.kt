@@ -2699,6 +2699,8 @@ fun KOnSakuragaokaDeductionAndroidView(
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
+                    useWideViewPort = true
+                    loadWithOverviewMode = true
                     allowFileAccess = true
                     @Suppress("DEPRECATION")
                     allowFileAccessFromFileURLs = true

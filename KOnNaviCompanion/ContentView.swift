@@ -11691,20 +11691,21 @@ struct KOnGameRoomSheetView: View {
                         selectedGame = 0
                         AppDelegate.setOrientation(.all, preferred: .portrait)
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .ignoresSafeArea()
                 }
             }
         }
         .onChange(of: ddz.phase) { newPhase in
-            let inGame = (selectedGame == 0 && newPhase != .lobby) || (selectedGame == 1 && mj.phase != .lobby) || (selectedGame == 2 && rmk.phase != .lobby)
+            let inGame = (selectedGame == 3) || (selectedGame == 0 && newPhase != .lobby) || (selectedGame == 1 && mj.phase != .lobby) || (selectedGame == 2 && rmk.phase != .lobby)
             AppDelegate.setOrientation(inGame ? .landscape : .all, preferred: inGame ? .landscapeRight : .portrait)
         }
         .onChange(of: mj.phase) { newPhase in
-            let inGame = (selectedGame == 0 && ddz.phase != .lobby) || (selectedGame == 1 && newPhase != .lobby) || (selectedGame == 2 && rmk.phase != .lobby)
+            let inGame = (selectedGame == 3) || (selectedGame == 0 && ddz.phase != .lobby) || (selectedGame == 1 && newPhase != .lobby) || (selectedGame == 2 && rmk.phase != .lobby)
             AppDelegate.setOrientation(inGame ? .landscape : .all, preferred: inGame ? .landscapeRight : .portrait)
         }
         .onChange(of: rmk.phase) { newPhase in
-            let inGame = (selectedGame == 0 && ddz.phase != .lobby) || (selectedGame == 1 && mj.phase != .lobby) || (selectedGame == 2 && newPhase != .lobby)
+            let inGame = (selectedGame == 3) || (selectedGame == 0 && ddz.phase != .lobby) || (selectedGame == 1 && mj.phase != .lobby) || (selectedGame == 2 && newPhase != .lobby)
             AppDelegate.setOrientation(inGame ? .landscape : .all, preferred: inGame ? .landscapeRight : .portrait)
         }
         .httDefersSystemGestures()

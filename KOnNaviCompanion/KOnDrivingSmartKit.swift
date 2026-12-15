@@ -276,6 +276,33 @@ struct KOnDrivingSmartSheetView: View {
 // ============================================================================
 import WebKit
 
+final class HttDeductionWebView: WKWebView {
+    private var lastReportedSize: CGSize = .zero
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        notifyResizeIfNeeded()
+    }
+
+    func notifyResizeIfNeeded() {
+        let sz = bounds.size
+        guard sz.width > 10, sz.height > 10 else { return }
+        if abs(sz.width - lastReportedSize.width) > 0.5 || abs(sz.height - lastReportedSize.height) > 0.5 {
+            lastReportedSize = sz
+            let w = Int(round(sz.width))
+            let h = Int(round(sz.height))
+            let js = "window.__httForceResize && window.__httForceResize(\(w), \(h));"
+            evaluateJavaScript(js, completionHandler: nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                guard let self = self else { return }
+                let s2 = self.bounds.size
+                let js2 = "window.__httForceResize && window.__httForceResize(\(Int(round(s2.width))), \(Int(round(s2.height))));"
+                self.evaluateJavaScript(js2, completionHandler: nil)
+            }
+        }
+    }
+}
+
 struct KOnSakuragaokaDeductionView: UIViewRepresentable {
     @ObservedObject var manager: AudioPlayerManager
     var onExit: () -> Void
@@ -284,12 +311,13 @@ struct KOnSakuragaokaDeductionView: UIViewRepresentable {
         Coordinator(manager: manager, onExit: onExit)
     }
 
-    func makeUIView(context: Context) -> WKWebView {
+    func makeUIView(context: Context) -> HttDeductionWebView {
         let cfg = WKWebViewConfiguration()
         cfg.allowsInlineMediaPlayback = true
         cfg.userContentController.add(context.coordinator, name: "httDeduction")
         cfg.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
-        let wv = WKWebView(frame: .zero, configuration: cfg)
+        let wv = HttDeductionWebView(frame: UIScreen.main.bounds, configuration: cfg)
+        wv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         wv.isOpaque = false
         wv.backgroundColor = UIColor(red: 0.08, green: 0.10, blue: 0.14, alpha: 1.0)
         wv.scrollView.isScrollEnabled = false
@@ -318,7 +346,9 @@ struct KOnSakuragaokaDeductionView: UIViewRepresentable {
         return wv
     }
 
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    func updateUIView(_ uiView: HttDeductionWebView, context: Context) {
+        uiView.notifyResizeIfNeeded()
+    }
 
     final class Coordinator: NSObject, WKScriptMessageHandler {
         let manager: AudioPlayerManager
