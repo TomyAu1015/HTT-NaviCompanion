@@ -23,9 +23,10 @@
   .t-done { color: #4ade80; text-decoration: line-through; }
   .t-todo { color: #fef08a; }
 
-  .hud-top-center { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 10; text-align: center; pointer-events: none; }
-  .title-banner { background: rgba(15, 23, 42, 0.86); border: 1px solid rgba(250, 204, 21, 0.55); border-radius: 16px; padding: 6px 16px; font-size: 13px; font-weight: 900; color: #fff; white-space: nowrap; }
-  #hud-role-pill { margin-top: 4px; font-size: 11px; font-weight: 800; background: rgba(15,23,42,0.82); padding: 3px 10px; border-radius: 10px; display: inline-block; }
+  .hud-top-center { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 10; text-align: center; }
+  .title-banner { background: rgba(15, 23, 42, 0.88); border: 1.5px solid rgba(250, 204, 21, 0.65); border-radius: 16px; padding: 6px 16px; font-size: 13px; font-weight: 900; color: #fff; white-space: nowrap; pointer-events: none; }
+  #hud-role-pill { margin-top: 4px; font-size: 11px; font-weight: 800; background: rgba(15,23,42,0.86); border: 1px solid rgba(250,204,21,0.45); padding: 4px 11px; border-radius: 11px; display: inline-block; cursor: pointer; }
+  #hud-guide-tip { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 14; background: rgba(15, 23, 42, 0.88); border: 1.5px solid rgba(250, 204, 21, 0.55); border-radius: 14px; padding: 6px 14px; font-size: 11.5px; font-weight: 800; color: #fef08a; max-width: 44vw; text-align: center; pointer-events: none; box-shadow: 0 4px 14px rgba(0,0,0,0.45); }
   #sab-alarm { display: none; margin-top: 5px; background: rgba(220, 38, 38, 0.92); color: #fff; font-size: 12px; font-weight: 900; padding: 5px 12px; border-radius: 10px; animation: pulseRed 0.9s infinite alternate; }
   @keyframes pulseRed { from { opacity: 0.78; } to { opacity: 1; transform: scale(1.03); } }
 
@@ -91,9 +92,10 @@
 <!-- Top-Center HUD -->
 <div class="hud-top-center">
   <div class="title-banner">放课后茶会伴侣 - 樱高推理 (HTT Deduction)</div>
-  <div id="hud-role-pill">📍旧校舍3F·轻音部活动室 · 🎸 轻音部员</div>
+  <div id="hud-role-pill" onclick="HTT_GD.onShowRole()" title="点击随时查看身份与玩法说明">📍轻音部演奏室 · 🎸 轻音部员 (点我看技能)</div>
   <div id="sab-alarm"></div>
 </div>
+<div id="hud-guide-tip">🎯 推动左下角摇杆移动，跟随角色脚边金色箭头前往任务点！</div>
 
 <!-- Top-Right HUD & Radar -->
 <div class="hud-top-right">
@@ -162,7 +164,7 @@
     <div id="char-picker" class="lobby-row"></div>
     <div id="char-bio-box" style="font-size:11.5px;color:#fef08a;background:rgba(15,23,42,0.92);border:1px solid rgba(250,204,21,0.45);padding:7px 10px;border-radius:10px;margin-bottom:8px;line-height:1.45"></div>
     <div style="font-size:11px;color:#94a3b8;line-height:1.5;background:#0f172a;padding:8px 10px;border-radius:10px;margin-bottom:12px">
-      <b>🎯 樱高鹅鸭杀核心规则（还原《轻音少女》樱丘女子高校旧校舍）：</b>9 大樱高区域（轻音部活动室 / 音乐准备室 / 屋顶天台 / 龟兔铜像楼梯厅 / 大讲堂舞台 / 图书室与学生会室 / 社团配电室 / 正门樱花中庭 / 学生食堂小卖部）。<br/>
+      <b>🎯 樱高鹅鸭杀核心规则（还原《轻音少女》樱丘女子高校全校舍）：</b>9 大樱高场景（<b>轻音部演奏室 / 演奏室杂物房 / 演奏室外三楼走廊 / 樱高三年二班课室 / 龟兔铜像楼梯厅 / 樱高大讲堂 / 樱高大操场 / 社团配电室 / 学生食堂小卖部</b>）。<br/>
       • <b>好人阵营</b>（轻音部员 / <b>风纪警长·澪</b>[误砍好人自己出局] / <b>学生会长·和</b>[被刀自动报警] / <b>侦探·唯</b> / <b>红茶护盾·紬</b>）：做满任务或投出所有坏人获胜！<br/>
       • <b>坏人阵营</b>（<b>佐和子老师</b> / <b>轻音怪盗[变形鸭]</b>）：偷袭、钻 5 处器材柜暗道、拉闸断电/锁门/音响暴走倒计时！<br/>
       • <b>中立独赢</b>（<b>呆呆鸟·小忧</b>[被投票出局直接独赢！] / <b>玩偶换装师</b>[给全员套上吨酱玩偶服独赢！]）。

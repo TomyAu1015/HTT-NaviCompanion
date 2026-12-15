@@ -859,6 +859,123 @@ object MapAndRouteEngine {
         isChina: Boolean,
         firstLegUseBike: Boolean = false
     ): List<ComputedRoute> {
+        // Priority 0: 用户自填高德 Web Key 直连高德真实公交/地铁综合换乘 API（真实线路名、上下车站、精确步行+地铁折线）
+        val userAmapKey = KOnPrefsStore.amapWebKey
+        if (isChina && userAmapKey.isNotBlank()) {
+            try {
+                val g1 = CoordinateConverter.wgs84ToGCJ02(startWgs)
+                val g2 = CoordinateConverter.wgs84ToGCJ02(destWgs)
+                var cityCode = "0755"
+                runCatching {
+                    val rcConn = (URL("https://restapi.amap.com/v3/geocode/regeo?key=$userAmapKey&location=${g1.longitude},${g1.latitude}").openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 3500; readTimeout = 3500
+                    }
+                    if (rcConn.responseCode == 200) {
+                        val rObj = JSONObject(BufferedReader(InputStreamReader(rcConn.inputStream)).use { it.readText() })
+                        val ac = rObj.optJSONObject("regeocode")?.optJSONObject("addressComponent")
+                        val cc = ac?.optString("citycode", "")?.trim() ?: ""
+                        if (cc.isNotEmpty()) cityCode = cc
+                    }
+                    rcConn.disconnect()
+                }
+                val encCity = URLEncoder.encode(cityCode, "UTF-8")
+                val trUrl = "https://restapi.amap.com/v3/direction/transit/integrated?key=$userAmapKey&origin=${g1.longitude},${g1.latitude}&destination=${g2.longitude},${g2.latitude}&city=$encCity&cityd=$encCity&strategy=0"
+                val conn = (URL(trUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5000; readTimeout = 5000
+                }
+                if (conn.responseCode == 200) {
+                    val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                    val root = JSONObject(body)
+                    val transits = root.optJSONObject("route")?.optJSONArray("transits")
+                    if (root.optString("status") == "1" && transits != null && transits.length() > 0) {
+                        val amapRoutes = ArrayList<ComputedRoute>()
+                        for (tIdx in 0 until minOf(transits.length(), 3)) {
+                            val tr = transits.getJSONObject(tIdx)
+                            val durS = tr.optString("duration", "0").toDoubleOrNull() ?: 0.0
+                            val costStr = tr.optString("cost", "2").ifBlank { "2" }
+                            val segsArr = tr.optJSONArray("segments") ?: continue
+                            val allPts = ArrayList<LatLng>()
+                            val routeSegs = ArrayList<RouteSegment>()
+                            val steps = ArrayList<RouteStepInfo>()
+                            val lineLabels = ArrayList<String>()
+                            var totalDistM = 0.0
+
+                            for (sIdx in 0 until segsArr.length()) {
+                                val seg = segsArr.getJSONObject(sIdx)
+                                val walk = seg.optJSONObject("walking")
+                                if (walk != null) {
+                                    val wDist = walk.optString("distance", "0").toDoubleOrNull() ?: 0.0
+                                    val wSteps = walk.optJSONArray("steps")
+                                    val wPts = ArrayList<LatLng>()
+                                    if (wSteps != null) {
+                                        for (wi in 0 until wSteps.length()) {
+                                            val ws = wSteps.getJSONObject(wi)
+                                            val instr = ws.optString("instruction", "步行前进")
+                                            val sDist = ws.optString("distance", "0").toDoubleOrNull() ?: 0.0
+                                            var firstPt: LatLng? = null
+                                            for (pair in ws.optString("polyline", "").split(";")) {
+                                                val xy = pair.split(",")
+                                                val lo = xy.getOrNull(0)?.toDoubleOrNull()
+                                                val la = xy.getOrNull(1)?.toDoubleOrNull()
+                                                if (la != null && lo != null) {
+                                                    val wgs = CoordinateConverter.gcj02ToWGS84(LatLng(la, lo))
+                                                    if (firstPt == null) firstPt = wgs
+                                                    wPts.add(wgs)
+                                                    if (allPts.isEmpty() || allPts.last() != wgs) allPts.add(wgs)
+                                                }
+                                            }
+                                            if (firstPt != null) steps.add(RouteStepInfo("🚶 $instr", sDist, firstPt))
+                                        }
+                                    }
+                                    if (wPts.size >= 2) {
+                                        routeSegs.add(RouteSegment(wPts, "WALK"))
+                                        totalDistM += wDist
+                                    }
+                                }
+                                val buslines = seg.optJSONObject("bus")?.optJSONArray("buslines")
+                                if (buslines != null && buslines.length() > 0) {
+                                    val bl = buslines.getJSONObject(0)
+                                    val lname = bl.optString("name", "公交/地铁").substringBefore("(")
+                                    val dep = bl.optJSONObject("departure_stop")?.optString("name", "上车站") ?: "上车站"
+                                    val arr = bl.optJSONObject("arrival_stop")?.optString("name", "下车站") ?: "下车站"
+                                    val bDist = bl.optString("distance", "0").toDoubleOrNull() ?: 0.0
+                                    val viaCnt = (bl.optJSONArray("via_stops")?.length() ?: 0) + 1
+                                    lineLabels.add(lname)
+                                    val bPts = ArrayList<LatLng>()
+                                    for (pair in bl.optString("polyline", "").split(";")) {
+                                        val xy = pair.split(",")
+                                        val lo = xy.getOrNull(0)?.toDoubleOrNull()
+                                        val la = xy.getOrNull(1)?.toDoubleOrNull()
+                                        if (la != null && lo != null) {
+                                            val wgs = CoordinateConverter.gcj02ToWGS84(LatLng(la, lo))
+                                            bPts.add(wgs)
+                                            if (allPts.isEmpty() || allPts.last() != wgs) allPts.add(wgs)
+                                        }
+                                    }
+                                    if (bPts.size >= 2) {
+                                        routeSegs.add(RouteSegment(bPts, "TRANSIT"))
+                                        totalDistM += bDist
+                                        steps.add(RouteStepInfo("🚇 在 $dep 乘坐 $lname（${viaCnt}站）至 $arr 下车", bDist, bPts.last()))
+                                    }
+                                }
+                            }
+                            if (allPts.size >= 2 && durS > 0.0) {
+                                val title = (if (lineLabels.isEmpty()) "步行直达" else lineLabels.joinToString("→")) + " (¥$costStr)"
+                                amapRoutes.add(ComputedRoute(title, allPts, steps, totalDistM, durS, routeSegs))
+                            }
+                        }
+                        if (amapRoutes.isNotEmpty()) {
+                            conn.disconnect()
+                            return amapRoutes
+                        }
+                    }
+                }
+                conn.disconnect()
+            } catch (e: Exception) {
+                Log.w(TAG, "Amap direct transit fallback: ${e.message}")
+            }
+        }
+
         val boardStation = resolveNearestStationWithNameSync(startWgs, isChina)
         val alightStation = resolveNearestStationWithNameSync(destWgs, isChina)
         val directMeters = CoordinateConverter.distanceMeters(startWgs, destWgs)
@@ -870,7 +987,7 @@ object MapAndRouteEngine {
 
         if (useStations && boardStation != null && alightStation != null) {
             val w1Pts = if (firstLegUseBike) {
-                fetchRoadPolyline(startWgs, boardStation.coord, "routed-bike", "cycling")
+                fetchRoadPolyline(startWgs, boardStation.coord, "routed-bike", "bike")
                     ?: fetchRoadPolyline(startWgs, boardStation.coord, "routed-foot", "foot")
                     ?: listOf(startWgs, boardStation.coord)
             } else {

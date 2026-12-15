@@ -65,17 +65,17 @@
     }
   };
 
-  // ── 2. 9-Room 樱丘女子高校 (K-ON! 丰乡旧校舍原型 80m x 58m) ───────────────
+  // ── 2. 9-Room 《轻音少女》樱丘女子高校全校舍 (丰乡旧校舍原型 80m x 58m) ───────
   var ROOMS = [
-    { id: "prep",      name: "旧校舍3F·音乐准备室",   x1: -40, z1: -30, x2: -16, z2: -12, floor: 0x9b7049, wood: true, labelX: -28, labelZ: -21 },
-    { id: "music",     name: "旧校舍3F·轻音部活动室", x1: -14, z1: -30, x2:  14, z2: -12, floor: 0xb07f4f, wood: true, labelX:   0, labelZ: -21 },
-    { id: "rooftop",   name: "旧校舍3F·屋顶天台",     x1:  16, z1: -30, x2:  40, z2: -12, floor: 0x7c8594, wood: false, labelX:  28, labelZ: -21 },
-    { id: "elec",      name: "旧校舍·社团配电室",     x1: -40, z1: -10, x2: -16, z2:   8, floor: 0x525b6c, wood: false, labelX: -28, labelZ:  -1 },
-    { id: "hall",      name: "龟兔铜像中央楼梯厅",    x1: -14, z1: -10, x2:  14, z2:   8, floor: 0x8e7c66, wood: true, labelX:   0, labelZ:  -1 },
-    { id: "stage",     name: "樱高大讲堂·Live舞台",   x1:  16, z1: -10, x2:  40, z2:   8, floor: 0x85503c, wood: true, labelX:  28, labelZ:  -1 },
-    { id: "library",   name: "2F·图书室与学生会室",   x1: -40, z1:  10, x2: -16, z2:  28, floor: 0x8d623f, wood: true, labelX: -28, labelZ:  19 },
-    { id: "courtyard", name: "樱高正门·樱花中庭",     x1: -14, z1:  10, x2:  14, z2:  28, floor: 0x4d7c4f, wood: false, labelX:   0, labelZ:  19 },
-    { id: "cafeteria", name: "1F·学生食堂小卖部",     x1:  16, z1:  10, x2:  40, z2:  28, floor: 0xa4835b, wood: false, labelX:  28, labelZ:  19 }
+    { id: "prep",       name: "演奏室杂物房",     x1: -40, z1: -30, x2: -16, z2: -12, floor: 0x9b7049, style: "wood",       labelX: -28, labelZ: -21 },
+    { id: "music",      name: "轻音部演奏室",     x1: -14, z1: -30, x2:  14, z2: -12, floor: 0xb07f4f, style: "wood",       labelX:   0, labelZ: -21 },
+    { id: "corridor",   name: "演奏室外三楼走廊", x1:  16, z1: -30, x2:  40, z2: -12, floor: 0x9e7a54, style: "corridor",   labelX:  28, labelZ: -21 },
+    { id: "elec",       name: "社团配电室",       x1: -40, z1: -10, x2: -16, z2:   8, floor: 0x4b5563, style: "tile",       labelX: -28, labelZ:  -1 },
+    { id: "hall",       name: "龟兔铜像楼梯厅",   x1: -14, z1: -10, x2:  14, z2:   8, floor: 0x96826b, style: "wood",       labelX:   0, labelZ:  -1 },
+    { id: "classroom",  name: "樱高三年二班课室", x1:  16, z1: -10, x2:  40, z2:   8, floor: 0xa67c52, style: "wood",       labelX:  28, labelZ:  -1 },
+    { id: "auditorium", name: "樱高大讲堂舞台",   x1: -40, z1:  10, x2: -16, z2:  28, floor: 0x7c4338, style: "stage",      labelX: -28, labelZ:  19 },
+    { id: "playground", name: "樱高大操场",       x1: -14, z1:  10, x2:  14, z2:  28, floor: 0x4d8b4f, style: "playground", labelX:   0, labelZ:  19 },
+    { id: "cafeteria",  name: "学生食堂小卖部",   x1:  16, z1:  10, x2:  40, z2:  28, floor: 0xc2a882, style: "checker",    labelX:  28, labelZ:  19 }
   ];
 
   // Connector passages between rooms so walking between adjacent rooms is seamless
@@ -142,22 +142,20 @@
     addWall(-3.2, -22.2, 3.2, -19.2, 1.1, 0xa86b3c, false); // Tea Table (Emergency Bell + Tea Task)
     addWall( 4.0, -29.2, 8.8, -25.6, 1.6, 0x1e1e24, false); // Grand Piano
     addWall(-9.2, -29.0, -4.8, -25.8, 1.4, 0xb91c1c, false); // Ritsu Drum Kit
-    // Prep Room: Cosplay Wardrobe & Amp Stack
-    addWall(-32, -29, -25, -26.8, 2.3, 0x6b442a, true);
-    // Rooftop: Bench & Vending Machine
-    addWall(24, -29, 31, -27.2, 2.1, 0x2563eb, false);
-    // Electrical: Breaker Machinery
+    // Prep Room (演奏室杂物房): Cosplay Wardrobe & Amp Stack
+    addWall(-32, -29, -25, -26.8, 2.3, 0x7c2d12, true);
+    // 3F Corridor (演奏室外三楼走廊): Blue Student Lockers Row
+    addWall(24, -29, 32, -27.2, 2.1, 0x2563eb, false);
+    // Electrical (社团配电室): Breaker Machinery
     addWall(-31, -4, -26, -1, 2.2, 0x374151, true);
-    // Central Hall: Trophy Pillar
+    // Central Hall (龟兔铜像楼梯厅): Tortoise & Hare Statue Pillar
     addWall(-2.0, -2.0, 2.0, 2.0, 2.4, 0xd97706, true);
-    // Stage: Live Stage Back Speakers
-    addWall(34, -6, 38.5, 4, 1.8, 0x1f2937, false);
-    // Library: Tall Bookshelf Corridors (Blocks line of sight!)
-    addWall(-35, 14, -33, 24, 2.7, 0x5c3a21, true);
-    addWall(-26, 14, -24, 24, 2.7, 0x5c3a21, true);
-    // Courtyard: Stone Sakura Fountain
-    addWall(-2.4, 16.8, 2.4, 21.2, 1.3, 0x94a3b8, false);
-    // Cafeteria: Dining Tables
+    // Classroom 3-2 (樱高三年二班课室): Teacher Podium
+    addWall(34.5, -4.5, 37.5, 2.5, 1.3, 0x8b5a2b, false);
+    // Auditorium Stage (樱高大讲堂舞台): Stage Speaker Towers
+    addWall(-38.5, 13, -35.5, 16, 2.4, 0x1f2937, false);
+    addWall(-38.5, 22, -35.5, 25, 2.4, 0x1f2937, false);
+    // Cafeteria (学生食堂小卖部): Dining Tables
     addWall(22, 16, 27, 19, 1.1, 0xd97706, false);
     addWall(30, 21, 35, 24, 1.1, 0xd97706, false);
   }
@@ -172,27 +170,27 @@
 
   // 8 Interactive Club Tasks + 5 Secret Duck Vents + Meeting Bell
   var TASKS = [
-    { id: "tea",     name: "泡红茶",           room: "轻音部活动室", x: -3.6, z: -20.6, kind: "hold",   icon: "🍵" },
-    { id: "guitar",  name: "给吉他调音",       room: "轻音部活动室", x: 11.2, z: -16.0, kind: "sliders",icon: "🎸" },
-    { id: "sheet",   name: "整理音乐室乐谱",   room: "轻音部活动室", x:-11.5, z: -25.0, kind: "order",  icon: "🎼" },
-    { id: "tonchan", name: "给吨酱换水喂食",   room: "音乐准备室",   x:-36.5, z: -15.5, kind: "tap3",   icon: "🐢" },
-    { id: "power",   name: "配电室巡检合闸",   room: "社团配电室",   x:-37.2, z:  -1.0, kind: "switch4",icon: "⚡" },
-    { id: "mixer",   name: "大讲堂舞台试音",   room: "樱高大讲堂",   x: 24.5, z:  -1.0, kind: "sliders",icon: "🎤" },
-    { id: "lyrics",  name: "学生会审批社团经费", room: "图书室与学生会", x:-37.0, z:  24.0, kind: "order",  icon: "📚" },
-    { id: "bread",   name: "抢购食堂炒面面包", room: "学生食堂小卖部", x: 36.0, z:  13.5, kind: "tap3",   icon: "🥖" }
+    { id: "tea",     name: "泡红茶",             room: "轻音部演奏室",     x: -3.6, z: -20.6, kind: "hold",   icon: "🍵" },
+    { id: "guitar",  name: "给吉他调音",         room: "轻音部演奏室",     x: 11.2, z: -16.0, kind: "sliders",icon: "🎸" },
+    { id: "sheet",   name: "整理音乐室乐谱",     room: "轻音部演奏室",     x:-11.5, z: -25.0, kind: "order",  icon: "🎼" },
+    { id: "tonchan", name: "给杂物房吨酱喂食",   room: "演奏室杂物房",     x:-36.5, z: -15.5, kind: "tap3",   icon: "🐢" },
+    { id: "power",   name: "配电室巡检合闸",     room: "社团配电室",       x:-37.2, z:  -1.0, kind: "switch4",icon: "⚡" },
+    { id: "mixer",   name: "课室黑板值日擦拭",   room: "樱高三年二班课室", x: 24.5, z:  -1.0, kind: "sliders",icon: "✏️" },
+    { id: "lyrics",  name: "大讲堂舞台调音校准", room: "樱高大讲堂舞台",   x:-37.0, z:  24.0, kind: "order",  icon: "🎤" },
+    { id: "bread",   name: "抢购食堂炒面面包",   room: "学生食堂小卖部",   x: 36.0, z:  13.5, kind: "tap3",   icon: "🥖" }
   ];
 
   var VENTS = [
-    { id: 0, name: "准备室服装柜", x: -36.5, z: -27.0 },
-    { id: 1, name: "音乐室储物柜", x:  11.8, z: -27.5 },
-    { id: 2, name: "天台空调风口", x:  36.5, z: -27.0 },
-    { id: 3, name: "大讲堂后台井", x:  36.5, z:   5.5 },
+    { id: 0, name: "杂物房服装柜", x: -36.5, z: -27.0 },
+    { id: 1, name: "演奏室储物柜", x:  11.8, z: -27.5 },
+    { id: 2, name: "三楼走廊清洁柜", x:  36.5, z: -27.0 },
+    { id: 3, name: "三年二班后门柜", x:  36.5, z:   5.5 },
     { id: 4, name: "配电室检修口", x: -36.8, z:   5.5 }
   ];
 
   var BELL_POS = { x: 0.0, z: -18.2 }; // Music Room Tea Table Bell
   var ELEC_FIX_POS = { x: -37.2, z: -1.0 };
-  var AMP_FIX_POS  = { x:  24.5, z: -1.0 };
+  var AMP_FIX_POS  = { x: -37.0, z: 24.0 };
 
   var QUICK_PHRASES = [
     "刚看TA在器材室附近鬼鬼祟祟！",
@@ -607,11 +605,12 @@
 
     state.bodies = [];
     state.taskDone = 0;
-    state.taskTotal = Math.max(8, goodCount * 4);
-    state.sabotage = { type: "", timer: 0, doorUntil: 0, cd: 8 };
+    // 正常鹅鸭杀 10~20 分钟节奏：每位好人需完成 6 项任务配额，绝不秒结束！
+    state.taskTotal = Math.max(24, goodCount * 6);
+    state.sabotage = { type: "", timer: 0, doorUntil: 0, cd: 20 };
     state.meeting = null;
     state.winner = null;
-    state.matchGraceUntil = Date.now() + 5000;
+    state.matchGraceUntil = Date.now() + 12000;
     state.phase = "playing";
     setupLocalRoundRole();
     broadcastRoomSync();
@@ -1011,20 +1010,25 @@
     for (var pid in state.players) {
       var bot = state.players[pid];
       if (!bot.isBot || !bot.alive) continue;
-      bot.botCd = Math.max(0, (bot.botCd || 14) - dt);
+      if (bot.botCd === undefined) bot.botCd = 32;
+      bot.botCd = Math.max(0, bot.botCd - dt);
+      if (bot.botTaskCd === undefined) bot.botTaskCd = 28 + Math.random() * 18;
+      bot.botTaskCd = Math.max(0, bot.botTaskCd - dt);
 
       if (bot.botWait > 0) {
         bot.botWait -= dt;
         bot.vx = 0; bot.vz = 0;
         if (bot.botWait <= 0) {
-          var targetSpot = TASKS[Math.floor(Math.random() * TASKS.length)];
-          bot.botGoalX = targetSpot.x + (Math.random() - 0.5) * 3;
-          bot.botGoalZ = targetSpot.z + (Math.random() - 0.5) * 3;
-          // Good bots slowly contribute to tasks
-          if ((ROLES[bot.role] || ROLES.crew_member).faction === "good" && Math.random() < 0.42) {
+          // 只有真正走到任务点并冷却结束，好人 AI 才会极慢速推进 1 点任务（杜绝撞墙秒结束！）
+          if (bot.botAtTask && (ROLES[bot.role] || ROLES.crew_member).faction === "good" && bot.botTaskCd <= 0) {
+            bot.botTaskCd = 38 + Math.random() * 22;
             state.taskDone = Math.min(state.taskTotal, state.taskDone + 1);
             checkVictoryConditions();
           }
+          bot.botAtTask = false;
+          var targetSpot = TASKS[Math.floor(Math.random() * TASKS.length)];
+          bot.botGoalX = targetSpot.x + (Math.random() - 0.5) * 2.4;
+          bot.botGoalZ = targetSpot.z + (Math.random() - 0.5) * 2.4;
         }
         continue;
       }
@@ -1032,20 +1036,28 @@
       var gx = (bot.botGoalX !== undefined ? bot.botGoalX : 0) - bot.x;
       var gz = (bot.botGoalZ !== undefined ? bot.botGoalZ : -18) - bot.z;
       var dist = Math.sqrt(gx * gx + gz * gz);
-      if (dist < 1.3) {
-        bot.botWait = 2.0 + Math.random() * 3.0;
+      if (dist < 1.8) {
+        bot.botAtTask = true;
+        bot.botWait = 8.0 + Math.random() * 6.0;
         continue;
       }
-      var spd = 4.6;
+      var spd = 4.2;
       var stepX = (gx / dist) * spd * dt;
       var stepZ = (gz / dist) * spd * dt;
-      if (!collidesAt(bot.x + stepX, bot.z)) { bot.x += stepX; bot.vx = gx / dist; }
-      else { bot.botWait = 0.2; }
-      if (!collidesAt(bot.x, bot.z + stepZ)) { bot.z += stepZ; bot.vz = gz / dist; }
-      else { bot.botWait = 0.2; }
+      var moved = false;
+      if (!collidesAt(bot.x + stepX, bot.z)) { bot.x += stepX; bot.vx = gx / dist; moved = true; }
+      if (!collidesAt(bot.x, bot.z + stepZ)) { bot.z += stepZ; bot.vz = gz / dist; moved = true; }
+      if (!moved) {
+        // 撞墙只换随机漫游点，绝不增加任务进度！
+        bot.botAtTask = false;
+        var curR = getRoomAt(bot.x, bot.z) || ROOMS[1];
+        bot.botGoalX = curR.labelX + (Math.random() - 0.5) * 10;
+        bot.botGoalZ = curR.labelZ + (Math.random() - 0.5) * 8;
+        bot.botWait = 1.2;
+      }
       if (Math.abs(stepX) > 0.001) bot.dir = stepX < 0 ? -1 : 1;
 
-      // Bad AI Duck stealth opportunistic attack (only when no 3rd witness nearby!)
+      // Bad AI Duck stealth opportunistic attack (真实 36s 冷却，只在落单时出手)
       if ((ROLES[bot.role] || ROLES.crew_member).faction === "bad" && bot.botCd <= 0) {
         var victim = null, witnesses = 0;
         for (var op in state.players) {
@@ -1053,10 +1065,10 @@
           if (!other.alive || other.id === bot.id) continue;
           var d2 = (other.x - bot.x) * (other.x - bot.x) + (other.z - bot.z) * (other.z - bot.z);
           if (d2 < 7.5 && (ROLES[other.role] || ROLES.crew_member).faction !== "bad") victim = other;
-          else if (d2 < 64.0) witnesses++;
+          else if (d2 < 81.0) witnesses++;
         }
         if (victim && witnesses === 0) {
-          bot.botCd = 24;
+          bot.botCd = 36;
           processAuthoritativeAction(bot.id, { sub: "kill", targetId: victim.id });
         }
       }
@@ -1084,6 +1096,7 @@
   var bodyMeshes = {};
   var taskBeacons = [];
   var ambientLight = null, dirLight = null;
+  var navArrowMesh = null;
 
   function makeProceduralChibiDataURL(cInfo, pose) {
     var cv = document.createElement("canvas");
@@ -1275,7 +1288,7 @@
     baseMesh.position.y = -0.06;
     scene3D.add(baseMesh);
 
-    // 9 Rooms Floors (Warm Sakuragaoka Wood-Plank Texture matching concept art 1:1!)
+    // 9 Rooms Procedural Floors (K-ON! Toyosato Old Schoolhouse 1:1 Aesthetic!)
     var woodCv = document.createElement("canvas");
     woodCv.width = 256; woodCv.height = 256;
     var wg2 = woodCv.getContext("2d");
@@ -1292,13 +1305,88 @@
     woodTex.wrapS = THREE.RepeatWrapping; woodTex.wrapT = THREE.RepeatWrapping;
     woodTex.repeat.set(6, 5);
 
+    // 3F Sunlit Corridor Wood Planks (Long horizontal planks with warm sunlit sheen)
+    var corrCv = document.createElement("canvas");
+    corrCv.width = 256; corrCv.height = 256;
+    var cg2 = corrCv.getContext("2d");
+    cg2.fillStyle = "#9c744c"; cg2.fillRect(0, 0, 256, 256);
+    for (var cy = 0; cy < 256; cy += 24) {
+      cg2.fillStyle = (cy / 24) % 2 === 0 ? "#a98056" : "#966d46";
+      cg2.fillRect(0, cy, 256, 22);
+      cg2.fillStyle = "#6e4b2a";
+      cg2.fillRect(0, cy + 22, 256, 2);
+    }
+    var corrTex = new THREE.CanvasTexture(corrCv);
+    corrTex.wrapS = THREE.RepeatWrapping; corrTex.wrapT = THREE.RepeatWrapping;
+    corrTex.repeat.set(5, 4);
+
+    // Sakuragaoka Playground (Red-White Running Track + Striped Green Soccer Lawn!)
+    var pgCv = document.createElement("canvas");
+    pgCv.width = 512; pgCv.height = 384;
+    var pgg = pgCv.getContext("2d");
+    pgg.fillStyle = "#b95642"; pgg.fillRect(0, 0, 512, 384); // Red clay running track
+    // White track lanes
+    pgg.strokeStyle = "rgba(255,255,255,0.75)"; pgg.lineWidth = 4;
+    pgg.strokeRect(20, 20, 472, 344);
+    pgg.strokeRect(42, 42, 428, 300);
+    // Striped green soccer field inside
+    pgg.fillStyle = "#3f8f45"; pgg.fillRect(68, 68, 376, 248);
+    pgg.fillStyle = "#4aa350";
+    for (var sx = 68; sx < 444; sx += 47) {
+      pgg.fillRect(sx, 68, 24, 248);
+    }
+    pgg.strokeStyle = "rgba(255,255,255,0.9)"; pgg.lineWidth = 4;
+    pgg.strokeRect(76, 76, 360, 232);
+    pgg.beginPath(); pgg.moveTo(256, 76); pgg.lineTo(256, 308); pgg.stroke();
+    pgg.beginPath(); pgg.arc(256, 192, 40, 0, Math.PI * 2); pgg.stroke();
+    var pgTex = new THREE.CanvasTexture(pgCv);
+
+    // Cafeteria Warm Checkerboard Tiles
+    var chkCv = document.createElement("canvas");
+    chkCv.width = 128; chkCv.height = 128;
+    var chg = chkCv.getContext("2d");
+    for (var ty = 0; ty < 4; ty++) {
+      for (var tx = 0; tx < 4; tx++) {
+        chg.fillStyle = (tx + ty) % 2 === 0 ? "#d9c2a3" : "#b89b74";
+        chg.fillRect(tx * 32, ty * 32, 32, 32);
+      }
+    }
+    var chkTex = new THREE.CanvasTexture(chkCv);
+    chkTex.wrapS = THREE.RepeatWrapping; chkTex.wrapT = THREE.RepeatWrapping;
+    chkTex.repeat.set(5, 4);
+
+    // Auditorium Crimson Carpet & Polished Stage Wood
+    var stgCv = document.createElement("canvas");
+    stgCv.width = 256; stgCv.height = 256;
+    var stg = stgCv.getContext("2d");
+    stg.fillStyle = "#6b2228"; stg.fillRect(0, 0, 256, 256);
+    stg.fillStyle = "#8a5a36"; stg.fillRect(0, 0, 120, 256); // Elevated stage deck on left
+    stg.fillStyle = "#facc15"; stg.fillRect(118, 0, 6, 256); // Golden stage edge strip
+    var stgTex = new THREE.CanvasTexture(stgCv);
+
+    // Electrical Room Industrial Tile
+    var tileCv = document.createElement("canvas");
+    tileCv.width = 128; tileCv.height = 128;
+    var tlg = tileCv.getContext("2d");
+    tlg.fillStyle = "#4b5563"; tlg.fillRect(0, 0, 128, 128);
+    tlg.strokeStyle = "#334155"; tlg.lineWidth = 2;
+    tlg.strokeRect(0, 0, 64, 64); tlg.strokeRect(64, 64, 64, 64);
+    var tileTex = new THREE.CanvasTexture(tileCv);
+    tileTex.wrapS = THREE.RepeatWrapping; tileTex.wrapT = THREE.RepeatWrapping;
+    tileTex.repeat.set(6, 5);
+
     for (var i = 0; i < ROOMS.length; i++) {
       var r = ROOMS[i];
       var rw = r.x2 - r.x1, rd = r.z2 - r.z1;
       var fg = new THREE.PlaneGeometry(rw, rd);
-      var fm = r.wood
-        ? new THREE.MeshLambertMaterial({ map: woodTex, color: 0xffe8cc })
-        : new THREE.MeshLambertMaterial({ color: r.floor });
+      var fm;
+      if (r.style === "wood") fm = new THREE.MeshLambertMaterial({ map: woodTex, color: 0xffe8cc });
+      else if (r.style === "corridor") fm = new THREE.MeshLambertMaterial({ map: corrTex, color: 0xffe6c4 });
+      else if (r.style === "playground") fm = new THREE.MeshLambertMaterial({ map: pgTex });
+      else if (r.style === "checker") fm = new THREE.MeshLambertMaterial({ map: chkTex });
+      else if (r.style === "stage") fm = new THREE.MeshLambertMaterial({ map: stgTex });
+      else if (r.style === "tile") fm = new THREE.MeshLambertMaterial({ map: tileTex });
+      else fm = new THREE.MeshLambertMaterial({ color: r.floor });
       var fmesh = new THREE.Mesh(fg, fm);
       fmesh.rotation.x = -Math.PI / 2;
       fmesh.position.set((r.x1 + r.x2) / 2, 0, (r.z1 + r.z2) / 2);
@@ -1391,8 +1479,56 @@
     var bronzeTortoise = new THREE.Mesh(new THREE.SphereGeometry(0.55, 10, 10), new THREE.MeshLambertMaterial({ color: 0xb45309 }));
     bronzeTortoise.position.set(0, 3.25, 0); scene3D.add(bronzeTortoise);
 
-    // 4 Blooming Low-Poly Sakura Trees in Sakura Courtyard
-    var treeCoords = [[-8, 14], [8, 14], [-8, 24], [8, 24]];
+    // 8) Prep Room (演奏室杂物房): Ton-chan Glowing Terrarium & Spare Guitar Amps
+    var tankGlass = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.1, 1.3), new THREE.MeshLambertMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.75 }));
+    tankGlass.position.set(-36.5, 0.75, -13.6); scene3D.add(tankGlass);
+    var tonGreen = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 10), new THREE.MeshLambertMaterial({ color: 0x22c55e }));
+    tonGreen.position.set(-36.5, 0.65, -13.6); scene3D.add(tonGreen);
+    var ampSpare = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.3, 1.1), new THREE.MeshLambertMaterial({ color: 0x1e293b }));
+    ampSpare.position.set(-20.0, 0.65, -28.0); scene3D.add(ampSpare);
+
+    // 9) 3F Corridor (演奏室外三楼走廊): Sunlit Window Beams + Club Notice Board
+    var sun2 = new THREE.Mesh(new THREE.PlaneGeometry(5.5, 5.2), sunMat);
+    sun2.rotation.x = -Math.PI / 2; sun2.position.set(22.0, 0.02, -21.0); scene3D.add(sun2);
+    var sun3 = new THREE.Mesh(new THREE.PlaneGeometry(5.5, 5.2), sunMat);
+    sun3.rotation.x = -Math.PI / 2; sun3.position.set(33.0, 0.02, -21.0); scene3D.add(sun3);
+    var noticeCv = document.createElement("canvas"); noticeCv.width = 256; noticeCv.height = 96;
+    var nbg = noticeCv.getContext("2d");
+    nbg.fillStyle = "#b45309"; nbg.fillRect(0, 0, 256, 96);
+    nbg.fillStyle = "#fef3c7"; nbg.fillRect(14, 14, 100, 68); nbg.fillRect(136, 14, 106, 68);
+    nbg.fillStyle = "#b91c1c"; nbg.font = "bold 16px sans-serif"; nbg.textAlign = "center";
+    nbg.fillText("軽音部員募集中", 64, 54);
+    nbg.fillStyle = "#1d4ed8"; nbg.fillText("学園祭 LIVE!", 189, 54);
+    var noticeMesh = new THREE.Mesh(new THREE.BoxGeometry(5.2, 1.7, 0.2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(noticeCv) }));
+    noticeMesh.position.set(20.0, 1.9, -29.7); scene3D.add(noticeMesh);
+
+    // 10) Classroom 3-2 (樱高三年二班课室): Chalkboard + 6 Wooden Student Desks
+    var clsCv = document.createElement("canvas"); clsCv.width = 256; clsCv.height = 96;
+    var clg = clsCv.getContext("2d");
+    clg.fillStyle = "#1e4633"; clg.fillRect(0, 0, 256, 96);
+    clg.strokeStyle = "#8b5a2b"; clg.lineWidth = 8; clg.strokeRect(4, 4, 248, 88);
+    clg.fillStyle = "#ffffff"; clg.font = "bold 18px sans-serif"; clg.textAlign = "center";
+    clg.fillText("3年2組 · 桜が丘高校", 128, 44);
+    clg.font = "13px sans-serif"; clg.fillText("日直：平沢唯 / 秋山澪", 128, 72);
+    var clsBoard = new THREE.Mesh(new THREE.BoxGeometry(0.2, 2.0, 7.6), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(clsCv) }));
+    clsBoard.position.set(39.7, 1.9, -1.0); scene3D.add(clsBoard);
+    var deskMat = new THREE.MeshLambertMaterial({ color: 0xc28b52 });
+    var deskCoords = [[21, -6], [26, -6], [21, -1], [26, -1], [21, 4], [26, 4]];
+    for (var dki = 0; dki < deskCoords.length; dki++) {
+      var dkm = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.85, 1.3), deskMat);
+      dkm.position.set(deskCoords[dki][0], 0.43, deskCoords[dki][1]);
+      scene3D.add(dkm);
+    }
+
+    // 11) Auditorium Stage (樱高大讲堂舞台): Crimson Velvet Curtain + Spotlights
+    var curtainMesh = new THREE.Mesh(new THREE.BoxGeometry(0.6, 3.0, 15.0), new THREE.MeshLambertMaterial({ color: 0x991b1b }));
+    curtainMesh.position.set(-39.5, 1.5, 19.0); scene3D.add(curtainMesh);
+    var spotMat = new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.28 });
+    var spot1 = new THREE.Mesh(new THREE.CircleGeometry(2.6, 18), spotMat);
+    spot1.rotation.x = -Math.PI / 2; spot1.position.set(-31.0, 0.03, 19.0); scene3D.add(spot1);
+
+    // 12) Playground (樱高大操场): 4 Blooming Sakura Trees at Corners + Soccer Goals
+    var treeCoords = [[-11.8, 12.2], [11.8, 12.2], [-11.8, 25.8], [11.8, 25.8]];
     for (var ti = 0; ti < treeCoords.length; ti++) {
       var tx = treeCoords[ti][0], tz = treeCoords[ti][1];
       var trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.4, 2.2, 7), new THREE.MeshLambertMaterial({ color: 0x5c3a21 }));
@@ -1400,6 +1536,18 @@
       var crown = new THREE.Mesh(new THREE.DodecahedronGeometry(1.75), new THREE.MeshLambertMaterial({ color: 0xf9a8d4 }));
       crown.position.set(tx, 2.7, tz); scene3D.add(crown);
     }
+    var goalMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
+    var goalL = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.8, 4.2), goalMat);
+    goalL.position.set(-10.2, 0.9, 19.0); scene3D.add(goalL);
+    var goalR = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.8, 4.2), goalMat);
+    goalR.position.set(10.2, 0.9, 19.0); scene3D.add(goalR);
+
+    // 13) Golden 3D Navigation Arrow around Player (Points to Nearest Incomplete Task / Sabotage!)
+    var arrowGeo = new THREE.ConeGeometry(0.42, 1.15, 6);
+    arrowGeo.rotateX(Math.PI / 2);
+    navArrowMesh = new THREE.Mesh(arrowGeo, new THREE.MeshBasicMaterial({ color: 0xfde047 }));
+    navArrowMesh.visible = false;
+    scene3D.add(navArrowMesh);
 
     // 5 Secret Duck Vent Hatches
     for (var vi = 0; vi < VENTS.length; vi++) {
@@ -1473,8 +1621,35 @@
       for (var ti = 0; ti < state.myTasks.length; ti++) {
         if (state.myTasks[ti].id === bc.id) myT = state.myTasks[ti];
       }
-      bc.mesh.visible = !!(myT && !myT.done) || (bc.id === "power" && state.sabotage.type === "lights") || (bc.id === "mixer" && state.sabotage.type === "meltdown");
+      bc.mesh.visible = !!(myT && !myT.done) || (bc.id === "power" && state.sabotage.type === "lights") || (bc.id === "lyrics" && state.sabotage.type === "meltdown");
       bc.mesh.scale.set(pulse, pulse, 1);
+    }
+
+    // Update Golden 3D Navigation Guide Arrow toward Nearest Objective
+    if (navArrowMesh) {
+      var navGoal = null;
+      if (state.phase === "playing") {
+        if (state.sabotage.type === "lights") navGoal = ELEC_FIX_POS;
+        else if (state.sabotage.type === "meltdown") navGoal = AMP_FIX_POS;
+        else {
+          var bestD = 1e9;
+          for (var nti = 0; nti < state.myTasks.length; nti++) {
+            var ntObj = state.myTasks[nti];
+            if (ntObj.done) continue;
+            var nd = distSq(me.x, me.z, ntObj.x, ntObj.z);
+            if (nd < bestD) { bestD = nd; navGoal = ntObj; }
+          }
+        }
+      }
+      if (navGoal && distSq(me.x, me.z, navGoal.x, navGoal.z) > 5.0) {
+        var ang = Math.atan2(navGoal.x - me.x, navGoal.z - me.z);
+        navArrowMesh.visible = true;
+        navArrowMesh.position.set(me.x + Math.sin(ang) * 2.1, 0.55 + Math.sin(Date.now() * 0.008) * 0.12, me.z + Math.cos(ang) * 2.1);
+        navArrowMesh.rotation.y = ang;
+        navArrowMesh.material.color.setHex(state.sabotage.type ? 0xef4444 : 0xfde047);
+      } else {
+        navArrowMesh.visible = false;
+      }
     }
 
     // Sync Players & Billboard Animations
@@ -1836,6 +2011,40 @@
     var nearBell = me.alive && !state.sabotage.type && state.emergencyLeft > 0 && distSq(me.x, me.z, BELL_POS.x, BELL_POS.z) < 13.0;
     var nearVent = (me.alive && rInfo.faction === "bad") ? findNearestVent(me) : -1;
 
+    // Live Bottom-Center Intuitive Chinese Objective Guide Bar
+    var guideEl = document.getElementById("hud-guide-tip");
+    if (guideEl) {
+      if (state.phase !== "playing") {
+        guideEl.style.display = "none";
+      } else {
+        guideEl.style.display = "block";
+        if (state.sabotage.type === "lights") {
+          guideEl.textContent = "⚡ 全校断电！顺着脚下红色箭头前往【社团配电室】点【互动】合闸";
+        } else if (state.sabotage.type === "meltdown") {
+          guideEl.textContent = "🚨 礼堂音响暴走！顺着红色箭头冲向【樱高大讲堂舞台】点【互动】关闭";
+        } else if (nearBody) {
+          guideEl.textContent = "⚠️ 发现倒地部员！立刻点击右下角【报告 (REPORT)】召开茶会投票！";
+        } else if (nearTask) {
+          guideEl.textContent = "✨ 已到达【" + nearTask.name + "】！点击右下角【互动 / 任务 (USE)】开始操作";
+        } else if (rInfo.faction === "bad") {
+          guideEl.textContent = "😈 捣蛋鬼目标：趁单独行动靠近部员点【偷袭】，或点【破坏】制造混乱，也可钻柜子转移";
+        } else {
+          var nextT = null, minD = 1e9;
+          for (var gi = 0; gi < state.myTasks.length; gi++) {
+            if (!state.myTasks[gi].done) {
+              var dd = distSq(me.x, me.z, state.myTasks[gi].x, state.myTasks[gi].z);
+              if (dd < minD) { minD = dd; nextT = state.myTasks[gi]; }
+            }
+          }
+          if (nextT) {
+            guideEl.textContent = "🎯 跟着脚下金色箭头去【" + nextT.room + "】做「" + nextT.name + "」｜点顶部身份可查技能";
+          } else {
+            guideEl.textContent = "✅ 你的个人任务全满！去各教室巡逻揪出捣蛋鬼，或回演奏室茶桌按警铃开会";
+          }
+        }
+      }
+    }
+
     setBtnState("btn-use", !!(nearTask || nearVent >= 0 || state.ventIdx >= 0), state.ventIdx >= 0 ? "钻往下一柜\n(VENT)" : (nearVent >= 0 && !nearTask ? "钻器材柜\n(VENT)" : "互动 / 任务\n(USE)"));
     setBtnState("btn-report", !!nearBody, "报告\n(REPORT)");
     setBtnState("btn-meet", nearBell, "开会 / 警铃\n(MEETING)");
@@ -1963,6 +2172,7 @@
     },
     onSabotageMenu: function () { openSabotageModal(); },
     onMap: function () { openCampusMapModal(); },
+    onShowRole: function () { if (state.phase === "playing") showRoleRevealModal(); },
     onCloseModal: function () { closeModal(); },
     onConnectLobby: function () {
       state.myName = (document.getElementById("inp-nick").value || "轻音部员").trim();
