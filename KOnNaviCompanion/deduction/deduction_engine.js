@@ -679,9 +679,9 @@
     var goodBotOrder = 0;
     for (var idx = 0; idx < allIds.length; idx++) {
       var p = state.players[allIds[idx]];
-      var angle = (idx / allIds.length) * Math.PI * 2;
-      p.x = Math.cos(angle) * 4.5;
-      p.z = -18.5 + Math.sin(angle) * 2.4;
+      var angle = (idx / allIds.length) * Math.PI * 2 + 0.35;
+      p.x = Math.cos(angle) * 5.2;
+      p.z = -20.7 + Math.sin(angle) * 4.2;
       p.tx = p.x; p.tz = p.z;
       p.alive = true;
       p.role = roles[idx];
@@ -1233,23 +1233,32 @@
     }
   }
 
-  // ── 8. Three.js 2.5D Upgraded Schoolhouse Art + Viewport Sync + 2D Fallback ─
+  // ── 8. Three.js 2.5D Upgraded Schoolhouse Art + PSP 3D Characters + 2D Fallback ─
   var renderer3D = null, scene3D = null, camera3D = null;
   var use2DFallback = false;
   var canvas2D = null, ctx2D = null;
   var spriteTextures = {};
+  var spriteImages2D = {};
+  var pspModelCache = {};
+  var softShadowTex = null;
   var playerMeshes = {};
   var bodyMeshes = {};
   var taskBeacons = [];
   var lockedDoorMeshes = [];
-  var ambientLight = null, hemiLight = null, dirLight = null;
+  var sakuraPetals3D = [];
+  var sakuraPetals2D = [];
+  var elecBeaconLight = null;
+  var ambientLight = null, hemiLight = null, dirLight = null, rimLight = null;
   var navArrowMesh = null;
   var lastViewW = 0, lastViewH = 0, lastDpr = 0, lastFrustum = 0;
 
+  var PSP_CHAR_SCALE = 0.062;
+  var PSP_ARM_DROP = 1.15;
+
   function getTargetFrustum() {
-    if (state.settings.zoomMode === "near") return 10.0;
-    if (state.settings.zoomMode === "wide") return 15.0;
-    return 12.2;
+    if (state.settings.zoomMode === "near") return 8.6;
+    if (state.settings.zoomMode === "wide") return 13.8;
+    return 10.8;
   }
 
   function getViewportDims() {
@@ -1369,13 +1378,35 @@
     return cv.toDataURL("image/png");
   }
 
+  function loadCharImages2D() {
+    var atlas = window.HTT_CHIBI_SPRITES || {};
+    for (var i = 0; i < CHAR_CATALOG.length; i++) {
+      var c = CHAR_CATALOG[i];
+      var src = (atlas[c.key] && atlas[c.key].idle) ? atlas[c.key].idle : makeProceduralChibiDataURL(c, 0);
+      var img = new Image();
+      img.src = src;
+      spriteImages2D[c.key] = img;
+    }
+    sakuraPetals2D = [];
+    for (var pi = 0; pi < 36; pi++) {
+      sakuraPetals2D.push({
+        x: (Math.random() - 0.5) * 84,
+        z: (Math.random() - 0.5) * 62,
+        vx: 0.45 + Math.random() * 0.65,
+        vz: 0.35 + Math.random() * 0.55,
+        ph: Math.random() * Math.PI * 2,
+        sz: 0.24 + Math.random() * 0.16
+      });
+    }
+  }
+
   function initRenderer() {
     var container = document.getElementById("stage-wrap");
     var force2D = (params.mode === "2d" || state.platform === "ios6" || typeof window.THREE === "undefined");
     if (!force2D) {
       try {
         renderer3D = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
-        renderer3D.setClearColor(0x283848, 1);
+        renderer3D.setClearColor(0x283a4e, 1);
         container.appendChild(renderer3D.domElement);
         buildThreeScene();
       } catch (e) {
@@ -1391,6 +1422,7 @@
       canvas2D.style.height = "100%";
       container.appendChild(canvas2D);
       ctx2D = canvas2D.getContext("2d");
+      loadCharImages2D();
     }
 
     syncViewportSize(true);
@@ -1408,6 +1440,214 @@
     if (window.visualViewport && window.visualViewport.addEventListener) {
       window.visualViewport.addEventListener("resize", onResizeEvt);
     }
+  }
+
+  // ── 8A. PSP K-ON! Ho-kago Live!! SD 3D Character Decoder & Articulation (ES5) ──
+  function pspB64ToBytes(b64) {
+    var bin = window.atob(b64);
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function decodePspMeshPart(part) {
+    var pb = pspB64ToBytes(part.p);
+    var pv = new DataView(pb.buffer, pb.byteOffset, pb.byteLength);
+    var pos = new Float32Array(part.nv * 3);
+    for (var i = 0; i < pos.length; i++) pos[i] = pv.getInt16(i * 2, true) / 100.0;
+
+    var ub = pspB64ToBytes(part.u);
+    var uvView = new DataView(ub.buffer, ub.byteOffset, ub.byteLength);
+    var uvs = new Float32Array(part.nv * 2);
+    for (var j = 0; j < uvs.length; j++) uvs[j] = uvView.getUint16(j * 2, true) / 65535.0;
+
+    var ib = pspB64ToBytes(part.i);
+    var iv = new DataView(ib.buffer, ib.byteOffset, ib.byteLength);
+    var idx = new Uint16Array(part.nt * 3);
+    for (var k = 0; k < idx.length; k++) idx[k] = iv.getUint16(k * 2, true);
+
+    var skin = part.s ? pspB64ToBytes(part.s) : null;
+    return { pos: pos, uvs: uvs, idx: idx, skin: skin, nv: part.nv };
+  }
+
+  function rotPspPoint(x, y, z, cx, cy, cz, rz, rx) {
+    var dx = x - cx, dy = y - cy, dz = z - cz;
+    var czr = Math.cos(rz), szr = Math.sin(rz);
+    var x1 = dx * czr - dy * szr;
+    var y1 = dx * szr + dy * czr;
+    var cxr = Math.cos(rx), sxr = Math.sin(rx);
+    var y2 = y1 * cxr - dz * sxr;
+    var z2 = y1 * sxr + dz * cxr;
+    return [x1 + cx, y2 + cy, z2 + cz];
+  }
+
+  function applyPspBodyPose(basePos, skin, joints, dstPos, armDrop, swingL, swingR, legL, legR) {
+    var rSh = joints.rSh, lSh = joints.lSh, rHip = joints.rHip, lHip = joints.lHip;
+    var nv = basePos.length / 3;
+    for (var v = 0; v < nv; v++) {
+      var bx = basePos[v * 3], by = basePos[v * 3 + 1], bz = basePos[v * 3 + 2];
+      var b0 = skin[v * 3], b1 = skin[v * 3 + 1], w0 = skin[v * 3 + 2] / 255.0;
+      var w1 = 1.0 - w0;
+      var rx = 0, ry = 0, rz = 0;
+      for (var pass = 0; pass < 2; pass++) {
+        var b = (pass === 0) ? b0 : b1;
+        var w = (pass === 0) ? w0 : w1;
+        if (w <= 0.001) continue;
+        var pt;
+        if (b === 1 || b === 2) {
+          pt = rotPspPoint(bx, by, bz, rSh[0], rSh[1], rSh[2], armDrop, swingR);
+        } else if (b === 3 || b === 4) {
+          pt = rotPspPoint(bx, by, bz, lSh[0], lSh[1], lSh[2], -armDrop, swingL);
+        } else if (b === 5) {
+          pt = rotPspPoint(bx, by, bz, rHip[0], rHip[1], rHip[2], 0, legR);
+        } else if (b === 6) {
+          pt = rotPspPoint(bx, by, bz, lHip[0], lHip[1], lHip[2], 0, legL);
+        } else {
+          pt = [bx, by, bz];
+        }
+        rx += pt[0] * w;
+        ry += pt[1] * w;
+        rz += pt[2] * w;
+      }
+      dstPos[v * 3] = rx;
+      dstPos[v * 3 + 1] = ry;
+      dstPos[v * 3 + 2] = rz;
+    }
+  }
+
+  function getCachedPspModel(charKey) {
+    if (!window.HTT_PSP_MODELS || !window.DataView || !window.Uint8Array) return null;
+    var key = window.HTT_PSP_MODELS[charKey] ? charKey : "yui";
+    if (pspModelCache[key]) return pspModelCache[key];
+    var raw = window.HTT_PSP_MODELS[key];
+    if (!raw) return null;
+
+    var loader = new THREE.TextureLoader();
+    function makePspTex(url) {
+      var t = loader.load(url);
+      t.magFilter = THREE.LinearFilter;
+      t.minFilter = THREE.LinearFilter;
+      return t;
+    }
+
+    var faceDec = decodePspMeshPart(raw.face);
+    var hairDec = decodePspMeshPart(raw.hair);
+    var bodyDec = decodePspMeshPart(raw.body);
+
+    // Offset face & hair vertices relative to neck pivot for natural head bob/tilt
+    var nk = raw.joints.neck;
+    var faceRel = new Float32Array(faceDec.pos.length);
+    for (var fi = 0; fi < faceDec.nv; fi++) {
+      faceRel[fi * 3]     = faceDec.pos[fi * 3]     - nk[0];
+      faceRel[fi * 3 + 1] = faceDec.pos[fi * 3 + 1] - nk[1];
+      faceRel[fi * 3 + 2] = faceDec.pos[fi * 3 + 2] - nk[2];
+    }
+    var hairRel = new Float32Array(hairDec.pos.length);
+    for (var hi = 0; hi < hairDec.nv; hi++) {
+      hairRel[hi * 3]     = hairDec.pos[hi * 3]     - nk[0];
+      hairRel[hi * 3 + 1] = hairDec.pos[hi * 3 + 1] - nk[1];
+      hairRel[hi * 3 + 2] = hairDec.pos[hi * 3 + 2] - nk[2];
+    }
+
+    var faceGeo = new THREE.BufferGeometry();
+    faceGeo.setAttribute("position", new THREE.BufferAttribute(faceRel, 3));
+    faceGeo.setAttribute("uv", new THREE.BufferAttribute(faceDec.uvs, 2));
+    faceGeo.setIndex(new THREE.BufferAttribute(faceDec.idx, 1));
+    faceGeo.computeVertexNormals();
+
+    var hairGeo = new THREE.BufferGeometry();
+    hairGeo.setAttribute("position", new THREE.BufferAttribute(hairRel, 3));
+    hairGeo.setAttribute("uv", new THREE.BufferAttribute(hairDec.uvs, 2));
+    hairGeo.setIndex(new THREE.BufferAttribute(hairDec.idx, 1));
+    hairGeo.computeVertexNormals();
+
+    var cached = {
+      key: key,
+      joints: raw.joints,
+      faceGeo: faceGeo,
+      hairGeo: hairGeo,
+      bodyDec: bodyDec,
+      texFace: makePspTex(raw.tex.face),
+      texHair: makePspTex(raw.tex.hair),
+      texBody: makePspTex(raw.tex.body)
+    };
+    pspModelCache[key] = cached;
+    return cached;
+  }
+
+  function makeTonchanSuit3D() {
+    var g = new THREE.Group();
+    var mShell = new THREE.MeshLambertMaterial({ color: 0x16a34a });
+    var mBelly = new THREE.MeshLambertMaterial({ color: 0xfef08a });
+    var mSkin = new THREE.MeshLambertMaterial({ color: 0x4ade80 });
+    var mEye = new THREE.MeshBasicMaterial({ color: 0x111827 });
+    var mBlush = new THREE.MeshBasicMaterial({ color: 0xfb7185 });
+    var body = new THREE.Mesh(new THREE.SphereGeometry(0.95, 16, 14), mShell);
+    body.scale.set(1.0, 1.15, 0.92);
+    body.position.set(0, 1.38, -0.05);
+    g.add(body);
+    var belly = new THREE.Mesh(new THREE.SphereGeometry(0.76, 14, 12), mBelly);
+    belly.scale.set(0.92, 1.05, 0.55);
+    belly.position.set(0, 1.32, 0.48);
+    g.add(belly);
+    var head = new THREE.Mesh(new THREE.SphereGeometry(0.62, 14, 12), mSkin);
+    head.position.set(0, 2.48, 0.25);
+    g.add(head);
+    var e1 = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 8), mEye);
+    e1.position.set(-0.22, 2.55, 0.78); g.add(e1);
+    var e2 = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 8), mEye);
+    e2.position.set( 0.22, 2.55, 0.78); g.add(e2);
+    var b1 = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 8), mBlush);
+    b1.position.set(-0.34, 2.42, 0.72); g.add(b1);
+    var b2 = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 8), mBlush);
+    b2.position.set( 0.34, 2.42, 0.72); g.add(b2);
+    var f1 = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.55, 10), mSkin);
+    f1.position.set(-0.42, 0.30, 0.08); g.add(f1);
+    var f2 = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.55, 10), mSkin);
+    f2.position.set( 0.42, 0.30, 0.08); g.add(f2);
+    return g;
+  }
+
+  function createPspRigInstance(charKey, tintHex) {
+    var cached = getCachedPspModel(charKey);
+    if (!cached) return null;
+    var visual = new THREE.Group();
+    visual.scale.set(PSP_CHAR_SCALE, PSP_CHAR_SCALE, PSP_CHAR_SCALE);
+
+    var matColor = tintHex ? new THREE.Color(tintHex) : new THREE.Color(0xfefcf8);
+    var matEmissive = new THREE.Color(0x16120e);
+    var matFace = new THREE.MeshLambertMaterial({ map: cached.texFace, color: matColor, emissive: matEmissive, side: THREE.DoubleSide });
+    var matHair = new THREE.MeshLambertMaterial({ map: cached.texHair, color: matColor, emissive: matEmissive, side: THREE.DoubleSide });
+    var matBody = new THREE.MeshLambertMaterial({ map: cached.texBody, color: matColor, emissive: matEmissive, side: THREE.DoubleSide });
+
+    var nk = cached.joints.neck;
+    var headGroup = new THREE.Group();
+    headGroup.position.set(nk[0], nk[1], nk[2]);
+    headGroup.add(new THREE.Mesh(cached.faceGeo, matFace));
+    headGroup.add(new THREE.Mesh(cached.hairGeo, matHair));
+    visual.add(headGroup);
+
+    var bodyPos = new Float32Array(cached.bodyDec.pos.length);
+    applyPspBodyPose(cached.bodyDec.pos, cached.bodyDec.skin, cached.joints, bodyPos, PSP_ARM_DROP, 0, 0, 0, 0);
+    var bodyGeo = new THREE.BufferGeometry();
+    var bodyPosAttr = new THREE.BufferAttribute(bodyPos, 3);
+    bodyGeo.setAttribute("position", bodyPosAttr);
+    bodyGeo.setAttribute("uv", new THREE.BufferAttribute(cached.bodyDec.uvs, 2));
+    bodyGeo.setIndex(new THREE.BufferAttribute(cached.bodyDec.idx, 1));
+    bodyGeo.computeVertexNormals();
+    var bodyMesh = new THREE.Mesh(bodyGeo, matBody);
+    visual.add(bodyMesh);
+
+    return {
+      charKey: cached.key,
+      cached: cached,
+      visual: visual,
+      headGroup: headGroup,
+      bodyMesh: bodyMesh,
+      bodyPos: bodyPos,
+      bodyPosAttr: bodyPosAttr,
+      mats: [matFace, matHair, matBody]
+    };
   }
 
   function loadCharTextures() {
@@ -1429,13 +1669,20 @@
         spriteTextures[c.key] = { idle: t0, walkL: [t1, t0, t2, t0], walkR: [t1, t0, t2, t0] };
       }
     }
-    var tc = document.createElement("canvas"); tc.width = 128; tc.height = 160;
-    var tg = tc.getContext("2d");
-    tg.fillStyle = "#15803d"; tg.beginPath(); tg.arc(64, 92, 42, 0, Math.PI * 2); tg.fill();
-    tg.fillStyle = "#4ade80"; tg.beginPath(); tg.arc(64, 48, 26, 0, Math.PI * 2); tg.fill();
-    tg.fillStyle = "#fef08a"; tg.beginPath(); tg.arc(64, 98, 28, 0, Math.PI * 2); tg.fill();
-    tg.fillStyle = "#000"; tg.beginPath(); tg.arc(54, 44, 4, 0, Math.PI * 2); tg.arc(74, 44, 4, 0, Math.PI * 2); tg.fill();
-    spriteTextures.tonchan = { idle: loader.load(tc.toDataURL()), walkL: [], walkR: [] };
+    softShadowTex = makeCanvasTex(64, 64, function (g, w, h) {
+      var grd = g.createRadialGradient(32, 32, 4, 32, 32, 30);
+      grd.addColorStop(0, "rgba(15, 23, 42, 0.50)");
+      grd.addColorStop(0.55, "rgba(15, 23, 42, 0.24)");
+      grd.addColorStop(1, "rgba(15, 23, 42, 0.0)");
+      g.fillStyle = grd;
+      g.fillRect(0, 0, w, h);
+    });
+    // Pre-warm PSP 3D character models for all 8 characters synchronously
+    if (window.HTT_PSP_MODELS) {
+      for (var pi = 0; pi < CHAR_CATALOG.length; pi++) {
+        getCachedPspModel(CHAR_CATALOG[pi].key);
+      }
+    }
   }
 
   // Procedural Canvas Textures for Rich Non-Boxy Toyosato Schoolhouse Visuals
@@ -1460,97 +1707,118 @@
     var frustum = getTargetFrustum();
     camera3D = new THREE.OrthographicCamera(-frustum * aspect, frustum * aspect, frustum, -frustum, -140, 260);
 
-    // Warm Golden-Hour Toyosato Lighting
-    ambientLight = new THREE.AmbientLight(0xfff4e0, 0.56);
+    // Warm Golden-Hour Kyoto-Animation Toyosato Lighting (balanced for vibrant PSP anime models!)
+    ambientLight = new THREE.AmbientLight(0xfff1dc, 0.46);
     scene3D.add(ambientLight);
-    hemiLight = new THREE.HemisphereLight(0xfff7e6, 0x3b4963, 0.45);
+    hemiLight = new THREE.HemisphereLight(0xfff8eb, 0x4c5d78, 0.44);
     scene3D.add(hemiLight);
-    dirLight = new THREE.DirectionalLight(0xffe4b8, 0.72);
-    dirLight.position.set(22, 42, 26);
+    dirLight = new THREE.DirectionalLight(0xffe0ad, 0.62);
+    dirLight.position.set(24, 38, 22);
     scene3D.add(dirLight);
+    rimLight = new THREE.DirectionalLight(0xdbeafe, 0.22);
+    rimLight.position.set(-22, 18, -18);
+    scene3D.add(rimLight);
 
     loadCharTextures();
 
-    // ── A. Extended Scenic Campus Grounds (Eliminates dark edge void!) ──
+    // ── A. Extended Scenic Campus Grounds (Springtime Sakuragaoka Lawn & Stone Courtyard) ──
     var lawnTex = makeCanvasTex(256, 256, function (g, w, h) {
-      g.fillStyle = "#48764b"; g.fillRect(0, 0, w, h);
-      for (var i = 0; i < 40; i++) {
-        g.fillStyle = (i % 2 === 0) ? "rgba(92,150,86,0.28)" : "rgba(44,88,52,0.22)";
+      g.fillStyle = "#4d7d4e"; g.fillRect(0, 0, w, h);
+      for (var i = 0; i < 65; i++) {
+        g.fillStyle = (i % 3 === 0) ? "rgba(116,184,102,0.28)" : ((i % 3 === 1) ? "rgba(44,96,52,0.24)" : "rgba(251,207,232,0.22)");
         g.beginPath();
-        g.arc((i * 53) % w, (i * 89) % h, 14 + (i % 10), 0, Math.PI * 2);
+        g.arc((i * 53 + 17) % w, (i * 89 + 29) % h, (i % 3 === 2) ? 4 : (12 + (i % 10)), 0, Math.PI * 2);
         g.fill();
       }
     }, 10, 8);
-    var outerGround = new THREE.Mesh(new THREE.PlaneGeometry(180, 150), new THREE.MeshLambertMaterial({ map: lawnTex }));
+    var outerGround = new THREE.Mesh(new THREE.PlaneGeometry(184, 154), new THREE.MeshLambertMaterial({ map: lawnTex }));
     outerGround.rotation.x = -Math.PI / 2;
     outerGround.position.set(0, -0.14, 0);
     scene3D.add(outerGround);
 
-    // Stone Perimeter Walkway framing the Schoolhouse
-    var stoneTex = makeCanvasTex(128, 128, function (g, w, h) {
-      g.fillStyle = "#8a857b"; g.fillRect(0, 0, w, h);
-      g.strokeStyle = "#6b665d"; g.lineWidth = 2;
+    // Warm Sandstone Perimeter Walkway framing the Toyosato Schoolhouse
+    var stoneTex = makeCanvasTex(256, 256, function (g, w, h) {
+      g.fillStyle = "#9b9387"; g.fillRect(0, 0, w, h);
+      g.strokeStyle = "#766e64"; g.lineWidth = 2;
       for (var y = 0; y < h; y += 32) {
-        for (var x = 0; x < w; x += 32) {
-          g.fillStyle = ((x + y) / 32) % 2 === 0 ? "#959086" : "#827d73";
-          g.fillRect(x + 1, y + 1, 30, 30);
-          g.strokeRect(x, y, 32, 32);
+        var rowOff = ((y / 32) % 2) * 16;
+        for (var x = -16; x < w; x += 32) {
+          g.fillStyle = (((x + y) / 32) % 2 === 0) ? "#a79f92" : "#91897d";
+          g.fillRect(x + rowOff + 1, y + 1, 30, 30);
+          g.strokeRect(x + rowOff, y, 32, 32);
         }
       }
-    }, 14, 11);
+    }, 12, 10);
     var stoneApron = new THREE.Mesh(new THREE.PlaneGeometry(92, 70), new THREE.MeshLambertMaterial({ map: stoneTex }));
     stoneApron.rotation.x = -Math.PI / 2;
     stoneApron.position.set(0, -0.07, -1);
     scene3D.add(stoneApron);
 
-    // ── B. 9 Bespoke Procedural Room Floor Textures ──
-    var woodTex = makeCanvasTex(256, 256, function (g, w, h) {
-      g.fillStyle = "#b58250"; g.fillRect(0, 0, w, h);
+    // ── B. 9 High-Resolution Bespoke Procedural Room Floor Textures (512px!) ──
+    var woodTex = makeCanvasTex(512, 512, function (g, w, h) {
+      g.fillStyle = "#ba8652"; g.fillRect(0, 0, w, h);
+      var pColors = ["#c48f58", "#b47f4a", "#bf8a54", "#ac7642"];
       for (var py = 0; py < h; py += 32) {
-        g.fillStyle = (py / 32) % 2 === 0 ? "#bd8954" : "#a97543";
+        var row = py / 32;
+        g.fillStyle = pColors[row % 4];
         g.fillRect(0, py, w, 30);
-        // Subtle wood grain waves
-        g.strokeStyle = "rgba(110,68,32,0.22)"; g.lineWidth = 1.4;
-        g.beginPath(); g.moveTo(0, py + 10); g.bezierCurveTo(80, py + 6, 170, py + 16, w, py + 10); g.stroke();
-        g.beginPath(); g.moveTo(0, py + 22); g.bezierCurveTo(90, py + 26, 180, py + 17, w, py + 22); g.stroke();
-        g.fillStyle = "#774d28"; g.fillRect(0, py + 30, w, 2);
-        g.fillRect(((py * 5 + 40) % w), py, 2, 30);
-      }
-    }, 6, 5);
-
-    var corrTex = makeCanvasTex(256, 256, function (g, w, h) {
-      g.fillStyle = "#a37a52"; g.fillRect(0, 0, w, h);
-      for (var cy = 0; cy < h; cy += 22) {
-        g.fillStyle = (cy / 22) % 2 === 0 ? "#b0865d" : "#9c734b";
-        g.fillRect(0, cy, w, 20);
-        g.fillStyle = "rgba(255,244,214,0.08)"; g.fillRect(0, cy + 2, w, 5);
-        g.fillStyle = "#6c4a28"; g.fillRect(0, cy + 20, w, 2);
+        // Subtle sunlit sheen band
+        g.fillStyle = "rgba(255, 245, 220, 0.08)";
+        g.fillRect(0, py + 3, w, 8);
+        // Flowing cedar wood grain curves
+        g.strokeStyle = "rgba(105, 62, 26, 0.22)"; g.lineWidth = 1.5;
+        g.beginPath(); g.moveTo(0, py + 9); g.bezierCurveTo(140, py + 4, 340, py + 15, w, py + 9); g.stroke();
+        g.beginPath(); g.moveTo(0, py + 21); g.bezierCurveTo(180, py + 27, 360, py + 16, w, py + 21); g.stroke();
+        // Plank seams & staggered end-joints
+        g.fillStyle = "#764b24"; g.fillRect(0, py + 30, w, 2);
+        var jx1 = (row * 97 + 64) % w;
+        var jx2 = (jx1 + 256) % w;
+        g.fillRect(jx1, py, 2, 30);
+        g.fillRect(jx2, py, 2, 30);
       }
     }, 5, 4);
 
-    var hallTex = makeCanvasTex(512, 384, function (g, w, h) {
-      // Warm parquet landing + central crimson ceremonial carpet + grand stair steps
-      g.fillStyle = "#a68b6c"; g.fillRect(0, 0, w, h);
-      g.strokeStyle = "rgba(92,64,38,0.25)"; g.lineWidth = 2;
-      for (var x = 0; x < w; x += 32) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
-      for (var y = 0; y < h; y += 32) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
-      // Decorative marble border
-      g.strokeStyle = "#dfd5c3"; g.lineWidth = 10; g.strokeRect(18, 18, w - 36, h - 36);
-      // Crimson runner carpet north-south & east-west
-      g.fillStyle = "#881b28"; g.fillRect(w / 2 - 44, 0, 88, h); g.fillRect(0, h / 2 - 38, w, 76);
-      g.strokeStyle = "#eab308"; g.lineWidth = 3;
-      g.strokeRect(w / 2 - 38, 4, 76, h - 8); g.strokeRect(4, h / 2 - 32, w - 8, 64);
-      // Painted stair steps on left & right wings
-      for (var s = 0; s < 6; s++) {
-        g.fillStyle = s % 2 === 0 ? "#bfa588" : "#9b8164";
-        g.fillRect(36, 40 + s * 14, 110, 12);
-        g.fillRect(w - 146, 40 + s * 14, 110, 12);
+    var corrTex = makeCanvasTex(512, 512, function (g, w, h) {
+      g.fillStyle = "#ab8056"; g.fillRect(0, 0, w, h);
+      for (var cy = 0; cy < h; cy += 24) {
+        g.fillStyle = ((cy / 24) % 2 === 0) ? "#b88c61" : "#a3784e";
+        g.fillRect(0, cy, w, 22);
+        g.fillStyle = "rgba(255,248,225,0.12)"; g.fillRect(0, cy + 3, w, 6);
+        g.fillStyle = "#6e4b28"; g.fillRect(0, cy + 22, w, 2);
       }
+      // Subtle floorboard reflection strips along corridor
+      var gl = g.createLinearGradient(0, 0, 0, h);
+      gl.addColorStop(0, "rgba(254,243,199,0.14)");
+      gl.addColorStop(0.5, "rgba(254,243,199,0.0)");
+      gl.addColorStop(1, "rgba(15,23,42,0.10)");
+      g.fillStyle = gl; g.fillRect(0, 0, w, h);
+    }, 4, 3);
+
+    var hallTex = makeCanvasTex(512, 384, function (g, w, h) {
+      // Toyosato warm herringbone marble-framed parquet + crimson ceremonial runner + ornate stair landing
+      g.fillStyle = "#b09474"; g.fillRect(0, 0, w, h);
+      for (var y = 0; y < h; y += 24) {
+        for (var x = 0; x < w; x += 24) {
+          g.fillStyle = (((x + y) / 24) % 2 === 0) ? "#b99e7d" : "#a78b6b";
+          g.fillRect(x, y, 23, 23);
+        }
+      }
+      // Cream marble decorative inlay border
+      g.strokeStyle = "#ede4d3"; g.lineWidth = 12; g.strokeRect(18, 18, w - 36, h - 36);
+      g.strokeStyle = "#8a6d4f"; g.lineWidth = 2; g.strokeRect(25, 25, w - 50, h - 50);
+      // Royal crimson carpet runners + woven gold filigree edges
+      g.fillStyle = "#8c1d2b"; g.fillRect(w / 2 - 48, 0, 96, h); g.fillRect(0, h / 2 - 40, w, 80);
+      g.fillStyle = "#a32435"; g.fillRect(w / 2 - 36, 0, 72, h); g.fillRect(0, h / 2 - 28, w, 56);
+      g.strokeStyle = "#facc15"; g.lineWidth = 3;
+      g.strokeRect(w / 2 - 42, 2, 84, h - 4); g.strokeRect(2, h / 2 - 34, w - 4, 68);
+      // Central brass compass medallion around statue base
+      g.strokeStyle = "rgba(250,204,21,0.75)"; g.lineWidth = 4;
+      g.beginPath(); g.arc(w / 2, h / 2, 68, 0, Math.PI * 2); g.stroke();
+      g.beginPath(); g.arc(w / 2, h / 2, 58, 0, Math.PI * 2); g.stroke();
     });
 
     var pgTex = makeCanvasTex(512, 384, function (g, w, h) {
-      g.fillStyle = "#48864b"; g.fillRect(0, 0, w, h);
-      // Rounded Stadium Red Clay Running Track
+      g.fillStyle = "#4d9150"; g.fillRect(0, 0, w, h);
       function roundTrack(pad, strokeCol, fillCol, lw) {
         var r = 74 - pad * 0.45;
         if (r < 24) r = 24;
@@ -1564,77 +1832,96 @@
         if (fillCol) { g.fillStyle = fillCol; g.fill(); }
         if (strokeCol) { g.strokeStyle = strokeCol; g.lineWidth = lw || 3; g.stroke(); }
       }
-      roundTrack(14, "rgba(255,255,255,0.65)", "#bc5b45", 3);
-      roundTrack(34, "rgba(255,255,255,0.7)", null, 2.5);
-      roundTrack(54, "rgba(255,255,255,0.75)", "#3c8c42", 3);
-      // Mowed Striped Soccer Lawn inside track
+      roundTrack(12, "rgba(255,255,255,0.75)", "#c45f47", 3);
+      roundTrack(26, "rgba(255,255,255,0.55)", null, 1.8);
+      roundTrack(40, "rgba(255,255,255,0.55)", null, 1.8);
+      roundTrack(54, "rgba(255,255,255,0.82)", "#3e9144", 3);
+      // Start/finish white chalk line on south straight
+      g.fillStyle = "rgba(255,255,255,0.85)";
+      g.fillRect(w / 2 - 2, h - 54, 5, 42);
+      // Striped mowed soccer field inside track
       g.save();
       roundTrack(56, null, null, 0);
       g.clip();
-      for (var sx = 56; sx < w - 56; sx += 44) {
-        g.fillStyle = ((sx / 44) | 0) % 2 === 0 ? "#489f4e" : "#3a8840";
-        g.fillRect(sx, 56, 44, h - 112);
+      for (var sx = 56; sx < w - 56; sx += 36) {
+        g.fillStyle = (((sx / 36) | 0) % 2 === 0) ? "#4fa855" : "#3f9145";
+        g.fillRect(sx, 56, 36, h - 112);
       }
       g.restore();
-      // White soccer pitch markings
-      g.strokeStyle = "rgba(255,255,255,0.92)"; g.lineWidth = 3.5;
+      // Crisp white soccer pitch lines
+      g.strokeStyle = "rgba(255,255,255,0.94)"; g.lineWidth = 3.2;
       g.strokeRect(86, 78, w - 172, h - 156);
       g.beginPath(); g.moveTo(w / 2, 78); g.lineTo(w / 2, h - 78); g.stroke();
       g.beginPath(); g.arc(w / 2, h / 2, 38, 0, Math.PI * 2); g.stroke();
+      g.fillStyle = "#ffffff"; g.beginPath(); g.arc(w / 2, h / 2, 4, 0, Math.PI * 2); g.fill();
       g.strokeRect(86, h / 2 - 46, 40, 92);
       g.strokeRect(w - 126, h / 2 - 46, 40, 92);
     });
 
-    var chkTex = makeCanvasTex(256, 256, function (g, w, h) {
+    var chkTex = makeCanvasTex(512, 512, function (g, w, h) {
       for (var ty = 0; ty < 8; ty++) {
         for (var tx = 0; tx < 8; tx++) {
-          g.fillStyle = (tx + ty) % 2 === 0 ? "#e4d2b8" : "#c7aa84";
-          g.fillRect(tx * 32, ty * 32, 32, 32);
-          g.strokeStyle = "rgba(120,90,60,0.22)"; g.lineWidth = 1;
-          g.strokeRect(tx * 32, ty * 32, 32, 32);
+          var even = ((tx + ty) % 2 === 0);
+          g.fillStyle = even ? "#efe1ca" : "#cfa97e";
+          g.fillRect(tx * 64, ty * 64, 64, 64);
+          g.fillStyle = even ? "rgba(255,255,255,0.22)" : "rgba(255,245,220,0.10)";
+          g.fillRect(tx * 64 + 4, ty * 64 + 4, 56, 12);
+          g.strokeStyle = "rgba(120,86,52,0.26)"; g.lineWidth = 2;
+          g.strokeRect(tx * 64, ty * 64, 64, 64);
         }
       }
-    }, 4, 3);
+    }, 3, 2);
 
     var stgTex = makeCanvasTex(512, 384, function (g, w, h) {
-      // Plush crimson theater carpet + aisle gold trim + polished stage cedar deck
-      g.fillStyle = "#6e1d28"; g.fillRect(0, 0, w, h);
-      g.fillStyle = "#8a2634"; g.fillRect(220, h / 2 - 36, w - 220, 72);
-      g.fillStyle = "#eab308"; g.fillRect(220, h / 2 - 38, w - 220, 4); g.fillRect(220, h / 2 + 34, w - 220, 4);
-      // Stage deck on left
-      g.fillStyle = "#915d36"; g.fillRect(0, 0, 214, h);
-      for (var py = 0; py < h; py += 24) {
-        g.fillStyle = (py / 24) % 2 === 0 ? "#9b653c" : "#87542f";
-        g.fillRect(0, py, 214, 22);
+      // Plush royal crimson theater carpet + woven gold aisle + polished cedar concert stage
+      g.fillStyle = "#6c1c28"; g.fillRect(0, 0, w, h);
+      for (var cy = 0; cy < h; cy += 16) {
+        g.fillStyle = "rgba(255,200,150,0.03)"; g.fillRect(220, cy, w - 220, 4);
       }
-      g.fillStyle = "#facc15"; g.fillRect(210, 0, 10, h);
-      // Footlight glow spots along stage lip
-      for (var fy = 36; fy < h; fy += 64) {
-        g.fillStyle = "#fef08a"; g.beginPath(); g.arc(215, fy, 7, 0, Math.PI * 2); g.fill();
+      g.fillStyle = "#8f2737"; g.fillRect(220, h / 2 - 38, w - 220, 76);
+      g.fillStyle = "#facc15"; g.fillRect(220, h / 2 - 40, w - 220, 5); g.fillRect(220, h / 2 + 35, w - 220, 5);
+      // Warm cedar concert stage on left
+      g.fillStyle = "#9c643b"; g.fillRect(0, 0, 214, h);
+      for (var py = 0; py < h; py += 20) {
+        g.fillStyle = ((py / 20) % 2 === 0) ? "#a66c41" : "#915b34";
+        g.fillRect(0, py, 214, 18);
+        g.fillStyle = "rgba(255,244,214,0.09)"; g.fillRect(0, py + 2, 214, 4);
+      }
+      g.fillStyle = "#facc15"; g.fillRect(208, 0, 12, h);
+      for (var fy = 32; fy < h; fy += 54) {
+        g.fillStyle = "rgba(254,240,138,0.42)"; g.beginPath(); g.arc(214, fy, 12, 0, Math.PI * 2); g.fill();
+        g.fillStyle = "#fef9c3"; g.beginPath(); g.arc(214, fy, 6, 0, Math.PI * 2); g.fill();
       }
     });
 
-    var tileTex = makeCanvasTex(256, 256, function (g, w, h) {
-      g.fillStyle = "#485260"; g.fillRect(0, 0, w, h);
-      g.strokeStyle = "#333c48"; g.lineWidth = 2;
+    var tileTex = makeCanvasTex(512, 512, function (g, w, h) {
+      g.fillStyle = "#475262"; g.fillRect(0, 0, w, h);
+      g.strokeStyle = "#313b47"; g.lineWidth = 3;
       for (var y = 0; y < h; y += 64) {
         for (var x = 0; x < w; x += 64) {
-          g.fillStyle = ((x + y) / 64) % 2 === 0 ? "#4e5968" : "#444e5c";
+          g.fillStyle = (((x + y) / 64) % 2 === 0) ? "#4f5b6c" : "#444f5e";
           g.fillRect(x + 2, y + 2, 60, 60);
           g.strokeRect(x, y, 64, 64);
+          // Diamond tread plate dots
+          g.fillStyle = "rgba(203,213,225,0.12)";
+          g.fillRect(x + 18, y + 20, 8, 3);
+          g.fillRect(x + 38, y + 40, 8, 3);
         }
       }
-      // Subtle diagonal safety stripe corner
-      g.fillStyle = "rgba(250,204,21,0.18)";
-      g.fillRect(0, 0, w, 10);
-    }, 4, 3);
+      // Yellow/black industrial safety border strip
+      g.fillStyle = "#facc15"; g.fillRect(0, 0, w, 16);
+      g.fillStyle = "#111827";
+      for (var hx = 0; hx < w; hx += 32) {
+        g.beginPath(); g.moveTo(hx, 0); g.lineTo(hx + 16, 0); g.lineTo(hx + 8, 16); g.lineTo(hx - 8, 16); g.closePath(); g.fill();
+      }
+    }, 3, 2);
 
     for (var ri = 0; ri < ROOMS.length; ri++) {
       var r = ROOMS[ri];
       var rw = r.x2 - r.x1, rd = r.z2 - r.z1;
       var fm;
-      if (r.style === "wood") fm = new THREE.MeshLambertMaterial({ map: woodTex, color: 0xffecd2 });
-      else if (r.style === "corridor") fm = new THREE.MeshLambertMaterial({ map: corrTex, color: 0xffe8c6 });
+      if (r.style === "wood") fm = new THREE.MeshLambertMaterial({ map: woodTex, color: 0xfff0d8 });
+      else if (r.style === "corridor") fm = new THREE.MeshLambertMaterial({ map: corrTex, color: 0xffecd0 });
       else if (r.style === "hall") fm = new THREE.MeshLambertMaterial({ map: hallTex });
       else if (r.style === "playground") fm = new THREE.MeshLambertMaterial({ map: pgTex });
       else if (r.style === "checker") fm = new THREE.MeshLambertMaterial({ map: chkTex });
@@ -1647,8 +1934,9 @@
       scene3D.add(fmesh);
     }
 
-    // Passages + Wooden Doorway Thresholds & Jamb Pillars
+    // Passages + Wooden Doorway Thresholds, Jamb Pillars & Brass Kickplates
     var jambMat = new THREE.MeshLambertMaterial({ color: 0x6b4423 });
+    var threshMat = new THREE.MeshLambertMaterial({ color: 0x8f663c });
     for (var pi = 0; pi < PASSAGES.length; pi++) {
       var ps = PASSAGES[pi];
       var pm = new THREE.MeshLambertMaterial({ color: ps.floor });
@@ -1656,17 +1944,20 @@
       pmesh.rotation.x = -Math.PI / 2;
       pmesh.position.set((ps.x1 + ps.x2) / 2, 0.01, (ps.z1 + ps.z2) / 2);
       scene3D.add(pmesh);
-      // Doorframe pillars flanking every doorway
       if (ps.horiz) {
-        var jp1 = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 2.0, 8), jambMat);
-        jp1.position.set(ps.x1 + 0.15, 1.0, (ps.z1 + ps.z2) / 2); scene3D.add(jp1);
-        var jp2 = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 2.0, 8), jambMat);
-        jp2.position.set(ps.x2 - 0.15, 1.0, (ps.z1 + ps.z2) / 2); scene3D.add(jp2);
+        var thH = new THREE.Mesh(new THREE.BoxGeometry(ps.x2 - ps.x1, 0.04, 0.28), threshMat);
+        thH.position.set((ps.x1 + ps.x2) / 2, 0.02, (ps.z1 + ps.z2) / 2); scene3D.add(thH);
+        var jp1 = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.21, 2.05, 10), jambMat);
+        jp1.position.set(ps.x1 + 0.16, 1.02, (ps.z1 + ps.z2) / 2); scene3D.add(jp1);
+        var jp2 = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.21, 2.05, 10), jambMat);
+        jp2.position.set(ps.x2 - 0.16, 1.02, (ps.z1 + ps.z2) / 2); scene3D.add(jp2);
       } else {
-        var jp3 = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 2.0, 8), jambMat);
-        jp3.position.set((ps.x1 + ps.x2) / 2, 1.0, ps.z1 + 0.15); scene3D.add(jp3);
-        var jp4 = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 2.0, 8), jambMat);
-        jp4.position.set((ps.x1 + ps.x2) / 2, 1.0, ps.z2 - 0.15); scene3D.add(jp4);
+        var thV = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.04, ps.z2 - ps.z1), threshMat);
+        thV.position.set((ps.x1 + ps.x2) / 2, 0.02, (ps.z1 + ps.z2) / 2); scene3D.add(thV);
+        var jp3 = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.21, 2.05, 10), jambMat);
+        jp3.position.set((ps.x1 + ps.x2) / 2, 1.02, ps.z1 + 0.16); scene3D.add(jp3);
+        var jp4 = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.21, 2.05, 10), jambMat);
+        jp4.position.set((ps.x1 + ps.x2) / 2, 1.02, ps.z2 - 0.16); scene3D.add(jp4);
       }
     }
 
@@ -1685,19 +1976,31 @@
       lockedDoorMeshes.push(lbm);
     }
 
-    // ── C. Textured Schoolhouse Wainscoting Walls + Wood Top Coping ──
-    var wallTex = makeCanvasTex(256, 128, function (g, w, h) {
-      g.fillStyle = "#efe7d6"; g.fillRect(0, 0, w, h * 0.56); // Cream plaster top
-      g.fillStyle = "#8a5a32"; g.fillRect(0, h * 0.56, w, 6); // Chair rail
-      g.fillStyle = "#b07c4a"; g.fillRect(0, h * 0.60, w, h * 0.34); // Honey wood wainscot
-      g.strokeStyle = "rgba(88,52,22,0.35)"; g.lineWidth = 2;
+    // ── C. High-Res Schoolhouse Wainscoting Walls + Molding & Baseboard ──
+    var wallTex = makeCanvasTex(512, 256, function (g, w, h) {
+      g.fillStyle = "#f4ecdc"; g.fillRect(0, 0, w, h * 0.54);
+      // Subtle plaster warmth gradient
+      var pg = g.createLinearGradient(0, 0, 0, h * 0.54);
+      pg.addColorStop(0, "rgba(255,250,240,0.35)");
+      pg.addColorStop(1, "rgba(180,150,110,0.12)");
+      g.fillStyle = pg; g.fillRect(0, 0, w, h * 0.54);
+      // Top cornice & mahogany chair rail
+      g.fillStyle = "#7c4e29"; g.fillRect(0, 0, w, 10);
+      g.fillStyle = "#8a5830"; g.fillRect(0, h * 0.53, w, 12);
+      g.fillStyle = "#a36c3e"; g.fillRect(0, h * 0.54, w, 4);
+      // Honey oak vertical wainscot paneling
+      g.fillStyle = "#b8824e"; g.fillRect(0, h * 0.58, w, h * 0.34);
       for (var wx = 0; wx < w; wx += 32) {
-        g.beginPath(); g.moveTo(wx, h * 0.60); g.lineTo(wx, h * 0.94); g.stroke();
+        g.fillStyle = ((wx / 32) % 2 === 0) ? "rgba(255,244,220,0.08)" : "rgba(80,45,16,0.06)";
+        g.fillRect(wx + 2, h * 0.58, 28, h * 0.34);
+        g.fillStyle = "rgba(88,52,22,0.38)";
+        g.fillRect(wx, h * 0.58, 2, h * 0.34);
       }
-      g.fillStyle = "#5c391c"; g.fillRect(0, h * 0.94, w, h * 0.06); // Baseboard
+      // Dark mahogany baseboard kickplate
+      g.fillStyle = "#543218"; g.fillRect(0, h * 0.92, w, h * 0.08);
     }, 3, 1);
     var wallSideMat = new THREE.MeshLambertMaterial({ map: wallTex });
-    var wallTopMat = new THREE.MeshLambertMaterial({ color: 0x6f4b2c });
+    var wallTopMat = new THREE.MeshLambertMaterial({ color: 0x6b4729 });
     var wallMats = [wallSideMat, wallSideMat, wallTopMat, wallTopMat, wallSideMat, wallSideMat];
 
     for (var wi = 0; wi < WALLS.length; wi++) {
@@ -1709,7 +2012,6 @@
       scene3D.add(wmesh);
     }
 
-    // Helper constructors for rich non-boxy geometry
     function addMesh(geo, mat, x, y, z, rx, ry, rz) {
       var m = new THREE.Mesh(geo, mat);
       m.position.set(x, y, z);
@@ -1720,80 +2022,110 @@
       return m;
     }
 
-    // Shared materials
     var matWoodDark  = new THREE.MeshLambertMaterial({ color: 0x5c381d });
     var matWoodWarm  = new THREE.MeshLambertMaterial({ color: 0xa66b38 });
-    var matWoodLight = new THREE.MeshLambertMaterial({ color: 0xc89258 });
-    var matBrass     = new THREE.MeshPhongMaterial({ color: 0xfacc15, shininess: 85 });
-    var matChrome    = new THREE.MeshPhongMaterial({ color: 0xdbeafe, shininess: 95 });
-    var matEbony     = new THREE.MeshPhongMaterial({ color: 0x1b1e26, shininess: 75 });
-    var matPorcelain = new THREE.MeshPhongMaterial({ color: 0xf8fafc, shininess: 90 });
+    var matWoodLight = new THREE.MeshLambertMaterial({ color: 0xce985d });
+    var matBrass     = new THREE.MeshPhongMaterial({ color: 0xfacc15, shininess: 90 });
+    var matChrome    = new THREE.MeshPhongMaterial({ color: 0xe2e8f0, shininess: 95 });
+    var matEbony     = new THREE.MeshPhongMaterial({ color: 0x1a1d26, shininess: 80 });
+    var matPorcelain = new THREE.MeshPhongMaterial({ color: 0xf8fafc, shininess: 92 });
     var matBlueSeat  = new THREE.MeshLambertMaterial({ color: 0x3b82f6 });
     var matCrimson   = new THREE.MeshLambertMaterial({ color: 0x991b1b });
-    var matGlass     = new THREE.MeshPhongMaterial({ color: 0x93c5fd, transparent: true, opacity: 0.45, shininess: 100 });
-    var matSunGlow   = new THREE.MeshBasicMaterial({ color: 0xfef3c7, transparent: true, opacity: 0.22 });
+    var matNavyBag   = new THREE.MeshLambertMaterial({ color: 0x1e3a5f });
+    var matGlass     = new THREE.MeshPhongMaterial({ color: 0x93c5fd, transparent: true, opacity: 0.42, shininess: 100 });
+    var matSunGlow   = new THREE.MeshBasicMaterial({ color: 0xfef3c7, transparent: true, opacity: 0.24, depthWrite: false });
 
-    // School Window Frames along North Walls (Music Room & 3F Corridor)
-    var winTex = makeCanvasTex(128, 96, function (g, w, h) {
+    // Framed School Windows with Paned Mullions + Golden Sunbeam Floor Patches
+    var winTex = makeCanvasTex(192, 128, function (g, w, h) {
       var grd = g.createLinearGradient(0, 0, 0, h);
-      grd.addColorStop(0, "#7dd3fc"); grd.addColorStop(1, "#fef3c7");
+      grd.addColorStop(0, "#7dd3fc");
+      grd.addColorStop(0.55, "#bae6fd");
+      grd.addColorStop(1, "#fef3c7");
       g.fillStyle = grd; g.fillRect(0, 0, w, h);
-      g.strokeStyle = "#784922"; g.lineWidth = 8; g.strokeRect(4, 4, w - 8, h - 8);
-      g.lineWidth = 4;
+      // Soft cherry blossom branches peeking outside window!
+      g.fillStyle = "rgba(249,168,212,0.55)";
+      g.beginPath(); g.arc(38, 30, 18, 0, Math.PI * 2); g.arc(58, 24, 15, 0, Math.PI * 2); g.arc(150, 34, 16, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = "#784922"; g.lineWidth = 10; g.strokeRect(5, 5, w - 10, h - 10);
+      g.lineWidth = 5;
       g.beginPath(); g.moveTo(w / 2, 0); g.lineTo(w / 2, h); g.moveTo(0, h / 2); g.lineTo(w, h / 2); g.stroke();
     });
     var winMat = new THREE.MeshBasicMaterial({ map: winTex });
-    var winXs = [-2.5, 11.0, 22.0, 33.5];
+    var winXs = [-23.5, -2.0, 10.5, 22.0, 33.5];
     for (var wxi = 0; wxi < winXs.length; wxi++) {
-      addMesh(new THREE.PlaneGeometry(3.4, 1.55), winMat, winXs[wxi], 1.75, -29.88, 0, 0, 0);
-      addMesh(new THREE.PlaneGeometry(4.0, 5.2), matSunGlow, winXs[wxi], 0.025, -25.8, -Math.PI / 2, 0, 0);
+      addMesh(new THREE.PlaneGeometry(3.8, 1.65), winMat, winXs[wxi], 1.78, -29.86, 0, 0, 0);
+      // Warm diagonal floor sunbeam patch with mullion bars
+      addMesh(new THREE.PlaneGeometry(4.2, 5.4), matSunGlow, winXs[wxi] + 0.5, 0.026, -25.6, -Math.PI / 2, 0, 0);
     }
+    // Classroom North Windows
+    addMesh(new THREE.PlaneGeometry(3.8, 1.4), winMat, 22.0, 1.15, -9.88, 0, 0, 0);
+    addMesh(new THREE.PlaneGeometry(4.0, 4.6), matSunGlow, 22.4, 0.026, -6.2, -Math.PI / 2, 0, 0);
 
-    // ── ROOM 1: 轻音部演奏室 (Music Room — Tea Table, Piano, Drums, Guitars, Chalkboard) ──
-    // 1) Sculpted Afternoon Tea Table with Lace Tablecloth + Tea Set + Strawberry Cake + Bell
-    var clothTex = makeCanvasTex(256, 128, function (g, w, h) {
-      g.fillStyle = "#fff8eb"; g.fillRect(0, 0, w, h);
-      g.strokeStyle = "#f5d0a9"; g.lineWidth = 6; g.strokeRect(8, 8, w - 16, h - 16);
+    // ── ROOM 1: 轻音部演奏室 (Music Room — Tea Table, Rug, 3 Guitars, Piano+Synth, Drums, Amps, Chalkboard) ──
+    // Warm cream & pastel floral rug beneath the afternoon tea table
+    var rugTex = makeCanvasTex(256, 160, function (g, w, h) {
+      g.fillStyle = "#fce7f3"; g.fillRect(0, 0, w, h);
+      g.strokeStyle = "#f472b6"; g.lineWidth = 10; g.strokeRect(10, 10, w - 20, h - 20);
+      g.strokeStyle = "#fde047"; g.lineWidth = 4; g.strokeRect(20, 20, w - 40, h - 40);
+      g.fillStyle = "#fffbeb"; g.fillRect(26, 26, w - 52, h - 52);
+    });
+    addMesh(new THREE.PlaneGeometry(9.6, 6.2), new THREE.MeshLambertMaterial({ map: rugTex }), 0, 0.018, -20.7, -Math.PI / 2);
+
+    // 1) Sculpted Afternoon Tea Table with Embroidered Lace Tablecloth + Tea Set + 2-Tier Strawberry Cake + Bell
+    var clothTex = makeCanvasTex(512, 256, function (g, w, h) {
+      g.fillStyle = "#fff9ef"; g.fillRect(0, 0, w, h);
+      g.strokeStyle = "#f3c79b"; g.lineWidth = 10; g.strokeRect(12, 12, w - 24, h - 24);
+      g.strokeStyle = "#f9a8d4"; g.lineWidth = 3; g.strokeRect(24, 24, w - 48, h - 48);
+      // Embroidered lace scallops
       g.fillStyle = "#fde68a";
-      for (var lx = 12; lx < w - 12; lx += 16) {
-        g.beginPath(); g.arc(lx, 12, 3, 0, Math.PI * 2); g.arc(lx, h - 12, 3, 0, Math.PI * 2); g.fill();
+      for (var lx = 18; lx < w - 18; lx += 22) {
+        g.beginPath(); g.arc(lx, 16, 4.5, 0, Math.PI * 2); g.arc(lx, h - 16, 4.5, 0, Math.PI * 2); g.fill();
       }
+      // Subtle center tea doily
+      g.strokeStyle = "rgba(244,114,182,0.35)"; g.lineWidth = 3;
+      g.beginPath(); g.ellipse(w / 2, h / 2, 120, 56, 0, 0, Math.PI * 2); g.stroke();
     });
     var teaTop = addMesh(new THREE.BoxGeometry(6.0, 0.16, 2.8), new THREE.MeshLambertMaterial({ map: clothTex }), 0, 0.98, -20.7);
-    // Golden outline highlight on Tea Table
     var teaEdges = new THREE.LineSegments(new THREE.EdgesGeometry(teaTop.geometry), new THREE.LineBasicMaterial({ color: 0xfde047 }));
     teaEdges.position.copy(teaTop.position); scene3D.add(teaEdges);
-    // 4 Tapered Wooden Legs
     var legOffs = [[-2.6, -21.8], [2.6, -21.8], [-2.6, -19.6], [2.6, -19.6]];
     for (var li = 0; li < legOffs.length; li++) {
       addMesh(new THREE.CylinderGeometry(0.11, 0.08, 0.92, 8), matWoodDark, legOffs[li][0], 0.46, legOffs[li][1]);
     }
-    // Porcelain Teapot (sphere body + torus handle + cone spout + lid knob)
-    addMesh(new THREE.SphereGeometry(0.32, 14, 12), matPorcelain, -1.1, 1.32, -20.7);
-    addMesh(new THREE.CylinderGeometry(0.16, 0.22, 0.14, 12), matPorcelain, -1.1, 1.58, -20.7);
-    addMesh(new THREE.TorusGeometry(0.18, 0.045, 8, 12, Math.PI), matPorcelain, -1.36, 1.35, -20.7, 0, 0, Math.PI / 2);
-    addMesh(new THREE.ConeGeometry(0.08, 0.34, 8), matPorcelain, -0.76, 1.38, -20.7, 0, 0, -0.9);
-    // 4 Teacups & Saucers
-    var cupCoords = [[-2.0, -21.2], [-2.0, -20.1], [2.0, -21.2], [2.0, -20.1]];
-    for (var cpi = 0; cpi < cupCoords.length; cpi++) {
-      addMesh(new THREE.CylinderGeometry(0.22, 0.16, 0.04, 12), matPorcelain, cupCoords[cpi][0], 1.09, cupCoords[cpi][1]);
-      addMesh(new THREE.CylinderGeometry(0.13, 0.10, 0.16, 12), matPorcelain, cupCoords[cpi][0], 1.18, cupCoords[cpi][1]);
-      addMesh(new THREE.CircleGeometry(0.11, 10), new THREE.MeshBasicMaterial({ color: 0xb45309 }), cupCoords[cpi][0], 1.265, cupCoords[cpi][1], -Math.PI / 2);
+    // Porcelain Teapot with Gold Rim & Lid
+    addMesh(new THREE.SphereGeometry(0.34, 14, 12), matPorcelain, -1.15, 1.33, -20.7);
+    addMesh(new THREE.TorusGeometry(0.32, 0.025, 8, 16), matBrass, -1.15, 1.38, -20.7, Math.PI / 2);
+    addMesh(new THREE.CylinderGeometry(0.16, 0.22, 0.14, 12), matPorcelain, -1.15, 1.60, -20.7);
+    addMesh(new THREE.SphereGeometry(0.06, 8, 8), matBrass, -1.15, 1.70, -20.7);
+    addMesh(new THREE.TorusGeometry(0.19, 0.045, 8, 12, Math.PI), matPorcelain, -1.42, 1.36, -20.7, 0, 0, Math.PI / 2);
+    addMesh(new THREE.ConeGeometry(0.08, 0.36, 8), matPorcelain, -0.78, 1.40, -20.7, 0, 0, -0.9);
+    // 5 HTT-Themed Teacups & Saucers (Orange/Blue/Yellow/Pink/Purple rims!)
+    var cupSpecs = [
+      [-2.15, -21.35, 0xf97316], [-2.15, -20.05, 0x38bdf8],
+      [ 2.15, -21.35, 0xfacc15], [ 2.15, -20.05, 0xf472b6], [0.0, -21.55, 0xa855f7]
+    ];
+    for (var cpi = 0; cpi < cupSpecs.length; cpi++) {
+      var cs = cupSpecs[cpi];
+      addMesh(new THREE.CylinderGeometry(0.22, 0.16, 0.04, 12), matPorcelain, cs[0], 1.09, cs[1]);
+      addMesh(new THREE.CylinderGeometry(0.13, 0.10, 0.16, 12), new THREE.MeshPhongMaterial({ color: cs[2], shininess: 80 }), cs[0], 1.18, cs[1]);
+      addMesh(new THREE.CircleGeometry(0.10, 10), new THREE.MeshBasicMaterial({ color: 0x92400e }), cs[0], 1.268, cs[1], -Math.PI / 2);
     }
-    // 2-Tier Strawberry Shortcake with Cream & Ruby Strawberries
-    addMesh(new THREE.CylinderGeometry(0.55, 0.52, 0.05, 16), matPorcelain, 1.0, 1.09, -20.7);
-    addMesh(new THREE.CylinderGeometry(0.44, 0.44, 0.24, 16), new THREE.MeshLambertMaterial({ color: 0xfff1f2 }), 1.0, 1.23, -20.7);
-    addMesh(new THREE.CylinderGeometry(0.45, 0.45, 0.06, 16), new THREE.MeshLambertMaterial({ color: 0xfb7185 }), 1.0, 1.24, -20.7);
-    for (var sbi = 0; sbi < 5; sbi++) {
-      var sba = (sbi / 5) * Math.PI * 2;
-      addMesh(new THREE.SphereGeometry(0.08, 8, 8), new THREE.MeshLambertMaterial({ color: 0xe11d48 }), 1.0 + Math.cos(sba) * 0.25, 1.40, -20.7 + Math.sin(sba) * 0.25);
+    // 2-Tier Strawberry Shortcake with Whipped Cream & Ruby Strawberries
+    addMesh(new THREE.CylinderGeometry(0.58, 0.54, 0.05, 16), matPorcelain, 1.0, 1.09, -20.7);
+    addMesh(new THREE.CylinderGeometry(0.46, 0.46, 0.24, 16), new THREE.MeshLambertMaterial({ color: 0xfff1f2 }), 1.0, 1.23, -20.7);
+    addMesh(new THREE.CylinderGeometry(0.47, 0.47, 0.06, 16), new THREE.MeshLambertMaterial({ color: 0xfb7185 }), 1.0, 1.24, -20.7);
+    addMesh(new THREE.CylinderGeometry(0.28, 0.30, 0.16, 14), new THREE.MeshLambertMaterial({ color: 0xfffbeb }), 1.0, 1.43, -20.7);
+    for (var sbi = 0; sbi < 6; sbi++) {
+      var sba = (sbi / 6) * Math.PI * 2;
+      addMesh(new THREE.SphereGeometry(0.075, 8, 8), new THREE.MeshLambertMaterial({ color: 0xe11d48 }), 1.0 + Math.cos(sba) * 0.28, 1.41, -20.7 + Math.sin(sba) * 0.28);
     }
-    // Golden Tea-Time Meeting Bell
-    addMesh(new THREE.CylinderGeometry(0.26, 0.28, 0.06, 14), matWoodDark, 0.0, 1.09, -19.7);
-    addMesh(new THREE.SphereGeometry(0.21, 12, 10, 0, Math.PI * 2, 0, Math.PI / 2), matBrass, 0.0, 1.12, -19.7);
-    addMesh(new THREE.CylinderGeometry(0.04, 0.04, 0.1, 8), matBrass, 0.0, 1.34, -19.7);
+    addMesh(new THREE.SphereGeometry(0.09, 8, 8), new THREE.MeshLambertMaterial({ color: 0xe11d48 }), 1.0, 1.56, -20.7);
+    // Golden Tea-Time Meeting Bell on Crimson Velvet Coaster
+    addMesh(new THREE.CylinderGeometry(0.32, 0.34, 0.04, 14), matCrimson, 0.0, 1.08, -19.7);
+    addMesh(new THREE.CylinderGeometry(0.24, 0.26, 0.05, 14), matWoodDark, 0.0, 1.12, -19.7);
+    addMesh(new THREE.SphereGeometry(0.20, 12, 10, 0, Math.PI * 2, 0, Math.PI / 2), matBrass, 0.0, 1.15, -19.7);
+    addMesh(new THREE.CylinderGeometry(0.04, 0.04, 0.1, 8), matBrass, 0.0, 1.36, -19.7);
 
-    // 2) 6 Sculpted Chairs around Tea Table (Legs + Seat Cushion + Angled Backrest)
+    // 2) 6 Sculpted Chairs around Tea Table
     function addChair(x, z, rotY, seatMat) {
       var g = new THREE.Group();
       g.position.set(x, 0, z);
@@ -1817,7 +2149,7 @@
     addChair( 0.0, -18.3, Math.PI, matBlueSeat);
     addChair( 2.0, -18.3, Math.PI, matBlueSeat);
 
-    // 3) Sculpted Grand/Upright Piano with 88-Key Textured Keyboard & Bench
+    // 3) Grand/Upright Piano + Mugi's Silver Korg Triton Synthesizer on X-Stand!
     var keyTex = makeCanvasTex(256, 64, function (g, w, h) {
       g.fillStyle = "#f8fafc"; g.fillRect(0, 0, w, h);
       g.strokeStyle = "#cbd5e1"; g.lineWidth = 1;
@@ -1829,22 +2161,26 @@
       }
     });
     var pianoBody = addMesh(new THREE.BoxGeometry(4.4, 1.55, 1.7), matEbony, 6.4, 0.78, -28.0);
-    var pianoWing = addMesh(new THREE.CylinderGeometry(1.5, 1.5, 0.55, 16), matEbony, 7.2, 0.95, -26.8);
+    addMesh(new THREE.CylinderGeometry(1.5, 1.5, 0.55, 16), matEbony, 7.2, 0.95, -26.8);
     var pEdges = new THREE.LineSegments(new THREE.EdgesGeometry(pianoBody.geometry), new THREE.LineBasicMaterial({ color: 0xfde047 }));
     pEdges.position.copy(pianoBody.position); scene3D.add(pEdges);
     addMesh(new THREE.BoxGeometry(4.0, 0.14, 0.72), new THREE.MeshBasicMaterial({ map: keyTex }), 6.4, 1.02, -26.4);
-    addMesh(new THREE.BoxGeometry(1.8, 0.52, 0.06), matPorcelain, 6.4, 1.72, -27.2, -0.22); // Sheet music stand
+    addMesh(new THREE.BoxGeometry(1.8, 0.52, 0.06), matPorcelain, 6.4, 1.72, -27.2, -0.22);
     addMesh(new THREE.CylinderGeometry(0.08, 0.06, 0.85, 8), matEbony, 5.0, 0.42, -26.3);
     addMesh(new THREE.CylinderGeometry(0.08, 0.06, 0.85, 8), matEbony, 7.8, 0.42, -26.3);
-    addMesh(new THREE.BoxGeometry(0.6, 0.12, 0.3), matBrass, 6.4, 0.08, -26.6); // Brass pedals
-    // Cushioned Piano Bench
+    addMesh(new THREE.BoxGeometry(0.6, 0.12, 0.3), matBrass, 6.4, 0.08, -26.6);
     addMesh(new THREE.BoxGeometry(2.1, 0.14, 0.75), matEbony, 6.4, 0.56, -24.5);
     addMesh(new THREE.CylinderGeometry(0.06, 0.05, 0.52, 6), matEbony, 5.5, 0.26, -24.5);
     addMesh(new THREE.CylinderGeometry(0.06, 0.05, 0.52, 6), matEbony, 7.3, 0.26, -24.5);
+    // Mugi's Korg Triton Keyboard on Chrome X-Stand (near East wall of Music Room)
+    addMesh(new THREE.BoxGeometry(2.6, 0.16, 0.78), matChrome, 11.4, 1.06, -24.6, 0, -Math.PI / 2);
+    addMesh(new THREE.BoxGeometry(2.3, 0.08, 0.45), new THREE.MeshBasicMaterial({ map: keyTex }), 11.3, 1.15, -24.6, 0, -Math.PI / 2);
+    addMesh(new THREE.CylinderGeometry(0.04, 0.04, 1.25, 6), matEbony, 11.4, 0.52, -24.6, 0.55, 0, 0);
+    addMesh(new THREE.CylinderGeometry(0.04, 0.04, 1.25, 6), matEbony, 11.4, 0.52, -24.6, -0.55, 0, 0);
 
-    // 4) Ritsu's Yellow/Red Drum Kit (Cylindrical Bass Drum + Toms + Snare + Brass Cymbals!)
-    var drumRed = new THREE.MeshPhongMaterial({ color: 0xdc2626, shininess: 70 });
-    var drumGold = new THREE.MeshPhongMaterial({ color: 0xf59e0b, shininess: 80 });
+    // 4) Ritsu's Yellow/Red HTT Drum Kit (Bass Drum + Toms + Snare + 3 Brass Cymbals + Hi-hat)
+    var drumRed = new THREE.MeshPhongMaterial({ color: 0xdc2626, shininess: 75 });
+    var drumGold = new THREE.MeshPhongMaterial({ color: 0xf59e0b, shininess: 85 });
     var drumHeadTex = makeCanvasTex(128, 128, function (g, w, h) {
       g.fillStyle = "#fef9c3"; g.beginPath(); g.arc(64, 64, 60, 0, Math.PI * 2); g.fill();
       g.strokeStyle = "#b91c1c"; g.lineWidth = 6; g.stroke();
@@ -1852,27 +2188,25 @@
     });
     var bassMats = [drumGold, new THREE.MeshBasicMaterial({ map: drumHeadTex }), new THREE.MeshBasicMaterial({ map: drumHeadTex })];
     addMesh(new THREE.CylinderGeometry(0.95, 0.95, 1.1, 18), bassMats, -7.0, 0.95, -27.2, Math.PI / 2, 0, 0);
-    // Snare & Toms
     addMesh(new THREE.CylinderGeometry(0.45, 0.45, 0.36, 14), drumRed, -8.3, 1.05, -26.9);
     addMesh(new THREE.CylinderGeometry(0.42, 0.42, 0.38, 14), drumRed, -7.5, 1.68, -27.3, 0.28);
     addMesh(new THREE.CylinderGeometry(0.44, 0.44, 0.40, 14), drumRed, -6.5, 1.68, -27.3, 0.28);
     addMesh(new THREE.CylinderGeometry(0.55, 0.55, 0.75, 14), drumRed, -5.6, 0.65, -26.9);
-    // Chrome Cymbal Stands & Angled Brass Cymbals
     addMesh(new THREE.CylinderGeometry(0.04, 0.05, 1.95, 6), matChrome, -8.8, 0.98, -27.5);
     addMesh(new THREE.ConeGeometry(0.68, 0.14, 16), matBrass, -8.8, 1.98, -27.5, 0.18);
     addMesh(new THREE.CylinderGeometry(0.04, 0.05, 2.05, 6), matChrome, -5.1, 1.02, -27.4);
     addMesh(new THREE.ConeGeometry(0.72, 0.14, 16), matBrass, -5.1, 2.08, -27.4, -0.18);
-    // Round Drum Stool
+    addMesh(new THREE.CylinderGeometry(0.035, 0.04, 1.55, 6), matChrome, -9.1, 0.78, -26.4);
+    addMesh(new THREE.CylinderGeometry(0.42, 0.42, 0.05, 14), matBrass, -9.1, 1.52, -26.4);
     addMesh(new THREE.CylinderGeometry(0.36, 0.36, 0.12, 12), matEbony, -7.0, 0.64, -28.4);
     addMesh(new THREE.CylinderGeometry(0.06, 0.08, 0.60, 8), matChrome, -7.0, 0.30, -28.4);
 
-    // 5) Sculpted Guitars (Giita Sunburst + Elizabass) on Tubular Stands + Marshall Amp
-    function addGuitarProp(x, z, bodyCol, neckCol) {
+    // 5) 3 Iconic HTT Guitars on Stands (Yui's Giita + Mio's Elizabass + Azusa's Muttan) + Twin Marshall Amps
+    function addGuitarProp(x, z, bodyCol, neckCol, rotY) {
       var g = new THREE.Group();
       g.position.set(x, 0, z);
-      g.rotation.y = -0.5;
-      var bodyM = new THREE.MeshPhongMaterial({ color: bodyCol, shininess: 80 });
-      // Double-bout curved guitar body from overlapping flat cylinders!
+      g.rotation.y = rotY !== undefined ? rotY : -0.5;
+      var bodyM = new THREE.MeshPhongMaterial({ color: bodyCol, shininess: 85 });
       var lowBout = new THREE.Mesh(new THREE.CylinderGeometry(0.40, 0.40, 0.14, 14), bodyM);
       lowBout.rotation.x = Math.PI / 2; lowBout.position.set(0, 0.56, 0); g.add(lowBout);
       var upBout = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.31, 0.14, 14), bodyM);
@@ -1883,207 +2217,270 @@
       neck.position.set(0, 1.65, 0); g.add(neck);
       var head = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.28, 0.09), bodyM);
       head.position.set(0, 2.25, 0); g.add(head);
-      // A-frame stand
       var st1 = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.9, 6), matChrome);
       st1.position.set(-0.24, 0.45, -0.15); st1.rotation.z = -0.25; g.add(st1);
       var st2 = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.9, 6), matChrome);
       st2.position.set(0.24, 0.45, -0.15); st2.rotation.z = 0.25; g.add(st2);
       scene3D.add(g);
     }
-    addGuitarProp(11.6, -15.6, 0xd97706, 0x5c381d); // Yui's Giita
-    addGuitarProp(10.5, -16.8, 0x7c2d12, 0x3b1f12); // Mio's Elizabass
+    addGuitarProp(11.6, -15.4, 0xd97706, 0x5c381d, -0.5); // Yui's Giita
+    addGuitarProp(10.5, -16.6, 0x7c2d12, 0x3b1f12, -0.4); // Mio's Elizabass
+    addGuitarProp( 9.5, -15.2, 0xdc2626, 0x6b4423, -0.6); // Azusa's Muttan
 
-    var ampTex = makeCanvasTex(128, 128, function (g, w, h) {
-      g.fillStyle = "#1f2937"; g.fillRect(0, 0, w, h);
-      g.fillStyle = "#facc15"; g.fillRect(8, 10, w - 16, 22);
+    var ampTex = makeCanvasTex(192, 192, function (g, w, h) {
+      g.fillStyle = "#181e28"; g.fillRect(0, 0, w, h);
+      g.strokeStyle = "#d97706"; g.lineWidth = 4; g.strokeRect(4, 4, w - 8, h - 8);
+      g.fillStyle = "#facc15"; g.fillRect(10, 12, w - 20, 30);
       g.fillStyle = "#111827";
-      for (var k = 18; k < w - 18; k += 18) { g.beginPath(); g.arc(k, 21, 5, 0, Math.PI * 2); g.fill(); }
-      g.fillStyle = "#374151"; g.fillRect(10, 40, w - 20, h - 50);
-      g.strokeStyle = "#4b5563"; g.lineWidth = 2;
-      for (var gy = 46; gy < h - 12; gy += 8) { g.beginPath(); g.moveTo(10, gy); g.lineTo(w - 10, gy); g.stroke(); }
+      for (var k = 24; k < w - 24; k += 24) { g.beginPath(); g.arc(k, 27, 7, 0, Math.PI * 2); g.fill(); }
+      g.fillStyle = "#2d3748"; g.fillRect(12, 52, w - 24, h - 64);
+      g.strokeStyle = "#4a5568"; g.lineWidth = 2;
+      for (var gy = 58; gy < h - 14; gy += 10) { g.beginPath(); g.moveTo(12, gy); g.lineTo(w - 12, gy); g.stroke(); }
+      g.fillStyle = "#f8fafc"; g.font = "bold 18px sans-serif"; g.textAlign = "center"; g.fillText("HTT AMP", w / 2, 122);
     });
-    addMesh(new THREE.BoxGeometry(1.5, 1.35, 0.95), new THREE.MeshLambertMaterial({ map: ampTex }), 12.2, 0.68, -20.0);
+    var ampMat = new THREE.MeshLambertMaterial({ map: ampTex });
+    addMesh(new THREE.BoxGeometry(1.55, 1.45, 0.95), ampMat, 12.2, 0.72, -19.8);
+    addMesh(new THREE.BoxGeometry(1.40, 0.65, 0.85), ampMat, 12.2, 1.75, -19.8);
+    // Sheet Music Stand (near sheet music task!)
+    addMesh(new THREE.CylinderGeometry(0.04, 0.06, 1.35, 8), matEbony, -11.8, 0.68, -25.8);
+    addMesh(new THREE.BoxGeometry(0.95, 0.62, 0.05), matPorcelain, -11.8, 1.42, -25.8, -0.45, 0.4, 0);
 
-    // 6) Green Chalkboard with HTT Chalk Lettering & Wooden Chalk Tray
-    var bbTex = makeCanvasTex(320, 120, function (g, w, h) {
-      g.fillStyle = "#1c4a35"; g.fillRect(0, 0, w, h);
-      g.strokeStyle = "#7c4d25"; g.lineWidth = 10; g.strokeRect(5, 5, w - 10, h - 10);
-      g.fillStyle = "rgba(255,255,255,0.90)"; g.font = "bold 22px sans-serif"; g.textAlign = "center";
-      g.fillText("放課後ティータイム ♪", w / 2, 54);
-      g.fillStyle = "#fef08a"; g.font = "15px sans-serif";
-      g.fillText("桜が丘高校 軽音部 · 学園祭LIVE!", w / 2, 86);
+    // 6) High-Res 512px Green Chalkboard with HTT Chalk Art + Wall Clock
+    var bbTex = makeCanvasTex(512, 192, function (g, w, h) {
+      g.fillStyle = "#1a4732"; g.fillRect(0, 0, w, h);
+      g.fillStyle = "rgba(255,255,255,0.04)";
+      g.fillRect(18, 22, w - 36, h - 44);
+      g.strokeStyle = "#7c4d25"; g.lineWidth = 14; g.strokeRect(7, 7, w - 14, h - 14);
+      g.fillStyle = "rgba(255,255,255,0.94)"; g.font = "bold 34px sans-serif"; g.textAlign = "center";
+      g.fillText("放課後ティータイム ♪", w / 2, 74);
+      g.fillStyle = "#fef08a"; g.font = "bold 22px sans-serif";
+      g.fillText("桜が丘高校 軽音部 · 学園祭LIVE!", w / 2, 122);
+      g.fillStyle = "#f9a8d4"; g.font = "17px sans-serif";
+      g.fillText("♪ ふわふわ時間  ·  Don't say \"lazy\"  ·  お茶会 15:30 ♪", w / 2, 160);
     });
-    addMesh(new THREE.BoxGeometry(7.2, 1.9, 0.16), new THREE.MeshBasicMaterial({ map: bbTex }), -8.2, 1.65, -29.8);
-    addMesh(new THREE.BoxGeometry(7.3, 0.12, 0.34), matWoodWarm, -8.2, 0.68, -29.65);
+    addMesh(new THREE.BoxGeometry(7.6, 2.0, 0.16), new THREE.MeshBasicMaterial({ map: bbTex }), -8.2, 1.65, -29.8);
+    addMesh(new THREE.BoxGeometry(7.7, 0.12, 0.34), matWoodWarm, -8.2, 0.64, -29.65);
+    // School Wall Clock
+    var clkTex = makeCanvasTex(96, 96, function (g, w, h) {
+      g.fillStyle = "#fffbeb"; g.beginPath(); g.arc(48, 48, 44, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = "#784922"; g.lineWidth = 7; g.stroke();
+      g.strokeStyle = "#1e293b"; g.lineWidth = 4;
+      g.beginPath(); g.moveTo(48, 48); g.lineTo(48, 20); g.moveTo(48, 48); g.lineTo(70, 52); g.stroke();
+    });
+    addMesh(new THREE.CircleGeometry(0.55, 16), new THREE.MeshBasicMaterial({ map: clkTex }), 2.8, 2.1, -29.84);
 
-    // ── ROOM 2: 演奏室杂物房 (Prep Room — Ton-chan Terrarium + Wardrobe + Costume Rack) ──
-    // Wooden Terrarium Stand + Aqua Tank + Mossy Rock + Detailed Turtle Ton-chan + Gooseneck Lamp
-    addMesh(new THREE.BoxGeometry(2.6, 0.62, 1.45), matWoodWarm, -36.5, 0.31, -13.6);
-    addMesh(new THREE.BoxGeometry(2.35, 0.95, 1.25), matGlass, -36.5, 1.12, -13.6);
-    addMesh(new THREE.BoxGeometry(2.22, 0.36, 1.12), new THREE.MeshLambertMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.65 }), -36.5, 0.82, -13.6);
-    addMesh(new THREE.DodecahedronGeometry(0.32), new THREE.MeshLambertMaterial({ color: 0x78716c }), -37.1, 0.86, -13.7);
-    // Cute Sculpted Ton-chan Turtle
+    // ── ROOM 2: 演奏室杂物房 (Prep Room — Ton-chan Aquarium + Cosplay Wardrobe + Guitar Hardcases) ──
+    addMesh(new THREE.BoxGeometry(2.8, 0.64, 1.55), matWoodWarm, -36.5, 0.32, -13.6);
+    addMesh(new THREE.BoxGeometry(2.5, 0.98, 1.32), matGlass, -36.5, 1.13, -13.6);
+    addMesh(new THREE.BoxGeometry(2.36, 0.38, 1.18), new THREE.MeshLambertMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.68 }), -36.5, 0.83, -13.6);
+    addMesh(new THREE.DodecahedronGeometry(0.34), new THREE.MeshLambertMaterial({ color: 0x78716c }), -37.1, 0.88, -13.7);
     var tonShell = new THREE.MeshLambertMaterial({ color: 0x16a34a });
     var tonSkin = new THREE.MeshLambertMaterial({ color: 0x4ade80 });
-    addMesh(new THREE.SphereGeometry(0.30, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.6), tonShell, -36.1, 0.95, -13.5);
-    addMesh(new THREE.SphereGeometry(0.13, 10, 10), tonSkin, -35.75, 1.04, -13.5);
-    addMesh(new THREE.CylinderGeometry(0.04, 0.04, 1.1, 6), matChrome, -37.7, 1.15, -13.6);
-    addMesh(new THREE.ConeGeometry(0.28, 0.34, 12), matBrass, -37.3, 1.78, -13.6, 0, 0, 0.5);
-    // Sawako's Antique Wardrobe & Costume Rack
-    var wardTex = makeCanvasTex(192, 192, function (g, w, h) {
+    addMesh(new THREE.SphereGeometry(0.32, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.6), tonShell, -36.05, 0.96, -13.5);
+    addMesh(new THREE.SphereGeometry(0.14, 10, 10), tonSkin, -35.68, 1.06, -13.5);
+    addMesh(new THREE.CylinderGeometry(0.04, 0.04, 1.15, 6), matChrome, -37.8, 1.18, -13.6);
+    addMesh(new THREE.ConeGeometry(0.30, 0.36, 12), matBrass, -37.35, 1.82, -13.6, 0, 0, 0.5);
+    addMesh(new THREE.CircleGeometry(0.95, 14), matSunGlow, -36.4, 1.05, -13.6, -Math.PI / 2);
+
+    var wardTex = makeCanvasTex(256, 256, function (g, w, h) {
       g.fillStyle = "#6c361c"; g.fillRect(0, 0, w, h);
-      g.strokeStyle = "#451f0e"; g.lineWidth = 6; g.strokeRect(10, 12, 80, h - 24); g.strokeRect(102, 12, 80, h - 24);
-      g.fillStyle = "#facc15"; g.beginPath(); g.arc(80, h / 2, 6, 0, Math.PI * 2); g.arc(112, h / 2, 6, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = "#451f0e"; g.lineWidth = 8;
+      g.strokeRect(12, 14, 108, h - 28); g.strokeRect(136, 14, 108, h - 28);
+      g.fillStyle = "#facc15"; g.beginPath(); g.arc(106, h / 2, 7, 0, Math.PI * 2); g.arc(150, h / 2, 7, 0, Math.PI * 2); g.fill();
     });
     addMesh(new THREE.BoxGeometry(5.6, 2.25, 1.85), new THREE.MeshLambertMaterial({ map: wardTex }), -28.5, 1.12, -27.9);
-    // Hanging Cosplay Dresses on Chrome Rail
-    addMesh(new THREE.CylinderGeometry(0.05, 0.05, 3.2, 8), matChrome, -21.0, 1.65, -27.8, 0, 0, Math.PI / 2);
-    addMesh(new THREE.ConeGeometry(0.45, 1.15, 10), new THREE.MeshLambertMaterial({ color: 0xf472b6 }), -22.0, 1.0, -27.8);
-    addMesh(new THREE.ConeGeometry(0.45, 1.15, 10), new THREE.MeshLambertMaterial({ color: 0x38bdf8 }), -20.9, 1.0, -27.8);
-    addMesh(new THREE.ConeGeometry(0.45, 1.15, 10), new THREE.MeshLambertMaterial({ color: 0xfacc15 }), -19.8, 1.0, -27.8);
-    addMesh(new THREE.BoxGeometry(1.5, 1.25, 1.0), new THREE.MeshLambertMaterial({ map: ampTex }), -18.0, 0.62, -27.8);
+    // Chrome Cosplay Rack + Maid/Stage Dresses
+    addMesh(new THREE.CylinderGeometry(0.05, 0.05, 3.6, 8), matChrome, -21.0, 1.68, -27.8, 0, 0, Math.PI / 2);
+    addMesh(new THREE.CylinderGeometry(0.05, 0.05, 1.68, 6), matChrome, -22.7, 0.84, -27.8);
+    addMesh(new THREE.CylinderGeometry(0.05, 0.05, 1.68, 6), matChrome, -19.3, 0.84, -27.8);
+    addMesh(new THREE.ConeGeometry(0.46, 1.18, 12), new THREE.MeshLambertMaterial({ color: 0xf472b6 }), -22.0, 1.02, -27.8);
+    addMesh(new THREE.ConeGeometry(0.46, 1.18, 12), new THREE.MeshLambertMaterial({ color: 0x38bdf8 }), -20.9, 1.02, -27.8);
+    addMesh(new THREE.ConeGeometry(0.46, 1.18, 12), new THREE.MeshLambertMaterial({ color: 0xfacc15 }), -19.8, 1.02, -27.8);
+    addMesh(new THREE.BoxGeometry(1.5, 1.25, 1.0), ampMat, -18.0, 0.62, -27.8);
+    // Stacked Instrument Hardcases
+    addMesh(new THREE.BoxGeometry(2.2, 0.45, 0.95), matEbony, -35.8, 0.23, -23.5, 0, 0.25);
+    addMesh(new THREE.BoxGeometry(2.0, 0.42, 0.88), matWoodDark, -35.7, 0.66, -23.5, 0, 0.12);
 
-    // ── ROOM 3: 演奏室外三楼走廊 (3F Corridor — Louvered Lockers + Potted Plants + Notice Board) ──
-    var lockerTex = makeCanvasTex(256, 128, function (g, w, h) {
+    // ── ROOM 3: 演奏室外三楼走廊 (3F Corridor — Lockers, Notice Board, Hall Bench, Plants) ──
+    var lockerTex = makeCanvasTex(512, 256, function (g, w, h) {
       g.fillStyle = "#2563eb"; g.fillRect(0, 0, w, h);
-      for (var lx = 0; lx < w; lx += 42) {
-        g.strokeStyle = "#1d4ed8"; g.lineWidth = 3; g.strokeRect(lx + 2, 4, 38, h - 8);
+      for (var lx = 0; lx < w; lx += 64) {
+        g.strokeStyle = "#1d4ed8"; g.lineWidth = 4; g.strokeRect(lx + 3, 6, 58, h - 12);
         g.fillStyle = "#1e3a8a";
-        for (var sy = 16; sy < 36; sy += 5) g.fillRect(lx + 9, sy, 24, 2);
-        g.fillStyle = "#e2e8f0"; g.fillRect(lx + 30, h / 2 - 6, 4, 14);
+        for (var sy = 24; sy < 66; sy += 8) g.fillRect(lx + 14, sy, 36, 4);
+        g.fillStyle = "#f1f5f9"; g.fillRect(lx + 46, h / 2 - 12, 6, 26);
+        g.fillStyle = "#facc15"; g.fillRect(lx + 22, 76, 20, 10);
       }
     });
-    addMesh(new THREE.BoxGeometry(7.8, 2.05, 1.45), new THREE.MeshLambertMaterial({ map: lockerTex }), 28.0, 1.02, -28.1);
-    var noticeTex = makeCanvasTex(256, 96, function (g, w, h) {
-      g.fillStyle = "#92400e"; g.fillRect(0, 0, w, h);
-      g.fillStyle = "#d97706"; g.fillRect(8, 8, w - 16, h - 16);
-      g.fillStyle = "#fef3c7"; g.fillRect(18, 16, 102, 64); g.fillRect(136, 16, 102, 64);
-      g.fillStyle = "#b91c1c"; g.font = "bold 14px sans-serif"; g.textAlign = "center";
-      g.fillText("軽音部員募集中", 69, 54);
-      g.fillStyle = "#1d4ed8"; g.fillText("学園祭 LIVE!", 187, 54);
+    addMesh(new THREE.BoxGeometry(7.8, 2.08, 1.45), new THREE.MeshLambertMaterial({ map: lockerTex }), 28.0, 1.04, -28.1);
+    var noticeTex = makeCanvasTex(384, 144, function (g, w, h) {
+      g.fillStyle = "#78350f"; g.fillRect(0, 0, w, h);
+      g.fillStyle = "#d97706"; g.fillRect(10, 10, w - 20, h - 20);
+      g.fillStyle = "#fef3c7"; g.fillRect(22, 20, 152, 104); g.fillRect(194, 20, 166, 104);
+      g.fillStyle = "#dc2626"; g.beginPath(); g.arc(98, 28, 5, 0, Math.PI * 2); g.arc(277, 28, 5, 0, Math.PI * 2); g.fill();
+      g.fillStyle = "#b91c1c"; g.font = "bold 20px sans-serif"; g.textAlign = "center";
+      g.fillText("軽音部員募集中!", 98, 76);
+      g.fillStyle = "#1d4ed8"; g.fillText("桜高 学園祭 LIVE!", 277, 76);
     });
-    addMesh(new THREE.BoxGeometry(4.8, 1.55, 0.16), new THREE.MeshBasicMaterial({ map: noticeTex }), 19.8, 1.65, -29.8);
-    // Potted Hallway Plants
+    addMesh(new THREE.BoxGeometry(4.9, 1.6, 0.16), new THREE.MeshBasicMaterial({ map: noticeTex }), 19.8, 1.68, -29.8);
     function addPottedPlant(x, z) {
-      addMesh(new THREE.CylinderGeometry(0.42, 0.28, 0.65, 10), new THREE.MeshLambertMaterial({ color: 0xb45309 }), x, 0.33, z);
-      addMesh(new THREE.SphereGeometry(0.58, 10, 8), new THREE.MeshLambertMaterial({ color: 0x16a34a }), x, 1.02, z);
-      addMesh(new THREE.SphereGeometry(0.42, 8, 8), new THREE.MeshLambertMaterial({ color: 0x22c55e }), x + 0.25, 1.32, z - 0.15);
+      addMesh(new THREE.CylinderGeometry(0.44, 0.28, 0.66, 10), new THREE.MeshLambertMaterial({ color: 0xb45309 }), x, 0.33, z);
+      addMesh(new THREE.SphereGeometry(0.60, 10, 8), new THREE.MeshLambertMaterial({ color: 0x15803d }), x, 1.02, z);
+      addMesh(new THREE.SphereGeometry(0.44, 8, 8), new THREE.MeshLambertMaterial({ color: 0x22c55e }), x + 0.24, 1.34, z - 0.14);
+      addMesh(new THREE.SphereGeometry(0.34, 8, 8), new THREE.MeshLambertMaterial({ color: 0x4ade80 }), x - 0.20, 1.24, z + 0.16);
     }
     addPottedPlant(34.5, -27.8);
     addPottedPlant(18.0, -14.2);
+    // Corridor Wooden Rest Bench
+    addMesh(new THREE.BoxGeometry(3.4, 0.14, 0.95), matWoodWarm, 34.5, 0.56, -15.0);
+    addMesh(new THREE.BoxGeometry(0.18, 0.52, 0.80), matWoodDark, 33.1, 0.26, -15.0);
+    addMesh(new THREE.BoxGeometry(0.18, 0.52, 0.80), matWoodDark, 35.9, 0.26, -15.0);
 
-    // ── ROOM 4: 社团配电室 (Electrical Room — Gauges, Conduit Pipes, Transformer Coils) ──
-    var elecTex = makeCanvasTex(256, 192, function (g, w, h) {
+    // ── ROOM 4: 社团配电室 (Electrical Room — Gauges, Knife Switches, Transformers, Cable Trays, Beacon) ──
+    var elecTex = makeCanvasTex(384, 256, function (g, w, h) {
       g.fillStyle = "#334155"; g.fillRect(0, 0, w, h);
-      g.strokeStyle = "#64748b"; g.lineWidth = 5; g.strokeRect(8, 8, w - 16, h - 16);
-      // 3 Analog Gauges
+      g.strokeStyle = "#64748b"; g.lineWidth = 8; g.strokeRect(10, 10, w - 20, h - 20);
       for (var gi = 0; gi < 3; gi++) {
-        var gx = 54 + gi * 74;
-        g.fillStyle = "#f8fafc"; g.beginPath(); g.arc(gx, 54, 24, 0, Math.PI * 2); g.fill();
-        g.strokeStyle = "#0f172a"; g.lineWidth = 2; g.stroke();
-        g.strokeStyle = "#dc2626"; g.beginPath(); g.moveTo(gx, 54); g.lineTo(gx + 14, 40); g.stroke();
+        var gx = 76 + gi * 116;
+        g.fillStyle = "#f8fafc"; g.beginPath(); g.arc(gx, 72, 34, 0, Math.PI * 2); g.fill();
+        g.strokeStyle = "#0f172a"; g.lineWidth = 3; g.stroke();
+        g.strokeStyle = "#dc2626"; g.lineWidth = 3;
+        g.beginPath(); g.moveTo(gx, 72); g.lineTo(gx + 18, 50); g.stroke();
       }
-      // Status LEDs + Hazard Band
-      g.fillStyle = "#22c55e"; g.beginPath(); g.arc(54, 110, 7, 0, Math.PI * 2); g.fill();
-      g.fillStyle = "#facc15"; g.beginPath(); g.arc(82, 110, 7, 0, Math.PI * 2); g.fill();
-      g.fillStyle = "#ef4444"; g.beginPath(); g.arc(110, 110, 7, 0, Math.PI * 2); g.fill();
-      g.fillStyle = "#facc15"; g.fillRect(14, 146, w - 28, 24);
+      var leds = ["#22c55e", "#4ade80", "#facc15", "#ef4444"];
+      for (var li = 0; li < leds.length; li++) {
+        g.fillStyle = leds[li]; g.beginPath(); g.arc(64 + li * 42, 146, 10, 0, Math.PI * 2); g.fill();
+      }
+      g.fillStyle = "#facc15"; g.fillRect(18, 194, w - 36, 36);
       g.fillStyle = "#111827";
-      for (var hx = 14; hx < w - 20; hx += 28) g.fillRect(hx, 146, 14, 24);
+      for (var hx = 18; hx < w - 30; hx += 36) g.fillRect(hx, 194, 18, 36);
     });
-    addMesh(new THREE.BoxGeometry(4.6, 2.15, 2.5), new THREE.MeshLambertMaterial({ map: elecTex }), -28.5, 1.08, -2.5);
-    // Cylindrical Transformer Coils + Copper Rings + Conduit Pipes
-    var matCopper = new THREE.MeshPhongMaterial({ color: 0xd97706, shininess: 90 });
-    addMesh(new THREE.CylinderGeometry(0.55, 0.55, 1.6, 14), new THREE.MeshLambertMaterial({ color: 0x475569 }), -37.6, 0.8, -5.5);
-    addMesh(new THREE.TorusGeometry(0.58, 0.08, 8, 16), matCopper, -37.6, 1.1, -5.5, Math.PI / 2);
-    addMesh(new THREE.TorusGeometry(0.58, 0.08, 8, 16), matCopper, -37.6, 0.65, -5.5, Math.PI / 2);
-    addMesh(new THREE.CylinderGeometry(0.10, 0.10, 9.0, 8), matChrome, -39.3, 2.1, -2.0, Math.PI / 2);
-    addMesh(new THREE.SphereGeometry(0.24, 10, 10), new THREE.MeshBasicMaterial({ color: 0xf59e0b }), -28.5, 2.32, -2.5);
-
-    // ── ROOM 5: 龟兔铜像楼梯厅 (Central Hall — Sculpted Bronze Tortoise & Hare Statue!) ──
-    var matGranite = new THREE.MeshLambertMaterial({ color: 0x9ca3af });
-    var matBronze = new THREE.MeshPhongMaterial({ color: 0xb45309, shininess: 90 });
-    // Octagonal Tiered Pedestal
-    addMesh(new THREE.CylinderGeometry(1.75, 1.95, 0.45, 8), matGranite, 0, 0.22, 0);
-    addMesh(new THREE.CylinderGeometry(1.35, 1.50, 1.35, 8), matWoodDark, 0, 1.10, 0);
-    addMesh(new THREE.CylinderGeometry(1.48, 1.38, 0.22, 8), matGranite, 0, 1.88, 0);
-    // Bronze Tortoise (left side of pedestal)
-    addMesh(new THREE.SphereGeometry(0.52, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58), matBronze, -0.45, 2.02, 0.2);
-    addMesh(new THREE.SphereGeometry(0.20, 10, 10), matBronze, -0.05, 2.22, 0.45);
-    // Bronze Hare (right side of pedestal with upright long ears!)
-    addMesh(new THREE.SphereGeometry(0.36, 12, 10), matBronze, 0.52, 2.32, -0.15);
-    addMesh(new THREE.SphereGeometry(0.24, 10, 10), matBronze, 0.56, 2.75, -0.08);
-    addMesh(new THREE.CylinderGeometry(0.05, 0.07, 0.48, 8), matBronze, 0.48, 3.12, -0.12, 0, 0, 0.14);
-    addMesh(new THREE.CylinderGeometry(0.05, 0.07, 0.48, 8), matBronze, 0.64, 3.12, -0.12, 0, 0, -0.14);
-    // Grand Wooden Staircase Balustrade Posts flanking north stair wings
-    var balCoords = [[-10.5, -7.2], [-7.5, -7.2], [7.5, -7.2], [10.5, -7.2]];
-    for (var bci = 0; bci < balCoords.length; bci++) {
-      addMesh(new THREE.CylinderGeometry(0.16, 0.20, 1.35, 8), matWoodDark, balCoords[bci][0], 0.68, balCoords[bci][1]);
-      addMesh(new THREE.SphereGeometry(0.22, 10, 10), matBrass, balCoords[bci][0], 1.44, balCoords[bci][1]);
+    addMesh(new THREE.BoxGeometry(4.6, 2.2, 2.5), new THREE.MeshLambertMaterial({ map: elecTex }), -28.5, 1.1, -2.5);
+    // Red Knife-Switch Levers on Breaker Front
+    addMesh(new THREE.BoxGeometry(0.24, 0.55, 0.25), matCrimson, -29.6, 1.35, -1.15, 0.35);
+    addMesh(new THREE.BoxGeometry(0.24, 0.55, 0.25), matCrimson, -27.4, 1.35, -1.15, -0.35);
+    var matCopper = new THREE.MeshPhongMaterial({ color: 0xd97706, shininess: 92 });
+    var matSteel = new THREE.MeshLambertMaterial({ color: 0x475569 });
+    for (var tfi = 0; tfi < 2; tfi++) {
+      var tfz = tfi === 0 ? -6.0 : -3.2;
+      addMesh(new THREE.CylinderGeometry(0.56, 0.56, 1.65, 16), matSteel, -37.6, 0.82, tfz);
+      addMesh(new THREE.TorusGeometry(0.60, 0.08, 8, 18), matCopper, -37.6, 1.25, tfz, Math.PI / 2);
+      addMesh(new THREE.TorusGeometry(0.60, 0.08, 8, 18), matCopper, -37.6, 0.80, tfz, Math.PI / 2);
+      addMesh(new THREE.TorusGeometry(0.60, 0.08, 8, 18), matCopper, -37.6, 0.38, tfz, Math.PI / 2);
     }
-    addMesh(new THREE.CylinderGeometry(0.08, 0.08, 3.2, 8), matBrass, -9.0, 1.25, -7.2, 0, 0, Math.PI / 2);
-    addMesh(new THREE.CylinderGeometry(0.08, 0.08, 3.2, 8), matBrass,  9.0, 1.25, -7.2, 0, 0, Math.PI / 2);
+    // Overhead Steel Cable Bridge & Conduit Pipes
+    addMesh(new THREE.BoxGeometry(10.5, 0.14, 0.65), matSteel, -33.5, 2.25, -4.5);
+    addMesh(new THREE.CylinderGeometry(0.10, 0.10, 12.0, 8), matChrome, -39.3, 2.1, -1.0, Math.PI / 2);
+    addMesh(new THREE.CylinderGeometry(0.08, 0.08, 12.0, 8), matCopper, -39.0, 1.7, -1.0, Math.PI / 2);
+    elecBeaconLight = addMesh(new THREE.SphereGeometry(0.26, 12, 10), new THREE.MeshBasicMaterial({ color: 0xf59e0b }), -28.5, 2.38, -2.5);
 
-    // ── ROOM 6: 樱高三年二班课室 (Classroom 3-2 — Podium, Chalkboard, 6 School Desk+Chair Sets) ──
-    var clsTex = makeCanvasTex(320, 120, function (g, w, h) {
-      g.fillStyle = "#1c4a35"; g.fillRect(0, 0, w, h);
-      g.strokeStyle = "#7c4d25"; g.lineWidth = 10; g.strokeRect(5, 5, w - 10, h - 10);
-      g.fillStyle = "#ffffff"; g.font = "bold 22px sans-serif"; g.textAlign = "center";
-      g.fillText("3年2組 · 桜が丘高校", w / 2, 52);
-      g.fillStyle = "#fde047"; g.font = "15px sans-serif";
-      g.fillText("日直：平沢唯 / 秋山澪", w / 2, 84);
+    // ── ROOM 5: 龟兔铜像楼梯厅 (Toyosato Tortoise & Hare Statue + Real 3D Stepped Staircase Flights!) ──
+    var matGranite = new THREE.MeshLambertMaterial({ color: 0xa8a29e });
+    var matBronze = new THREE.MeshPhongMaterial({ color: 0xb45309, shininess: 95 });
+    addMesh(new THREE.CylinderGeometry(1.80, 2.02, 0.44, 8), matGranite, 0, 0.22, 0);
+    addMesh(new THREE.CylinderGeometry(1.38, 1.54, 1.38, 8), matWoodDark, 0, 1.12, 0);
+    addMesh(new THREE.CylinderGeometry(1.52, 1.42, 0.24, 8), matGranite, 0, 1.90, 0);
+    // Brass Commemorative Plaque on front of pedestal
+    addMesh(new THREE.BoxGeometry(0.95, 0.46, 0.08), matBrass, 0, 1.12, 1.46);
+    // Bronze Tortoise (left) & Standing Hare (right)
+    addMesh(new THREE.SphereGeometry(0.54, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58), matBronze, -0.45, 2.04, 0.2);
+    addMesh(new THREE.SphereGeometry(0.21, 10, 10), matBronze, -0.04, 2.24, 0.46);
+    addMesh(new THREE.SphereGeometry(0.37, 12, 10), matBronze, 0.52, 2.34, -0.15);
+    addMesh(new THREE.SphereGeometry(0.25, 10, 10), matBronze, 0.56, 2.78, -0.08);
+    addMesh(new THREE.CylinderGeometry(0.05, 0.07, 0.50, 8), matBronze, 0.48, 3.16, -0.12, 0, 0, 0.14);
+    addMesh(new THREE.CylinderGeometry(0.05, 0.07, 0.50, 8), matBronze, 0.64, 3.16, -0.12, 0, 0, -0.14);
+    // Actual 3D Stepped Staircase Wings + Mahogany Balustrades & Brass Railings!
+    var stairWings = [-9.2, 9.2];
+    for (var swi = 0; swi < stairWings.length; swi++) {
+      var swx = stairWings[swi];
+      for (var st = 0; st < 5; st++) {
+        addMesh(new THREE.BoxGeometry(4.2, 0.18 + st * 0.14, 0.62), (st % 2 === 0 ? matWoodWarm : matWoodLight), swx, (0.18 + st * 0.14) / 2, -6.4 - st * 0.62);
+      }
+      addMesh(new THREE.CylinderGeometry(0.16, 0.20, 1.4, 8), matWoodDark, swx - 1.95, 0.70, -6.2);
+      addMesh(new THREE.CylinderGeometry(0.16, 0.20, 1.4, 8), matWoodDark, swx + 1.95, 0.70, -6.2);
+      addMesh(new THREE.SphereGeometry(0.22, 10, 10), matBrass, swx - 1.95, 1.48, -6.2);
+      addMesh(new THREE.SphereGeometry(0.22, 10, 10), matBrass, swx + 1.95, 1.48, -6.2);
+      addMesh(new THREE.CylinderGeometry(0.07, 0.07, 3.8, 8), matBrass, swx, 1.28, -6.2, 0, 0, Math.PI / 2);
+    }
+
+    // ── ROOM 6: 樱高三年二班课室 (Classroom 3-2 — 512px Chalkboard, Podium, Desks + Hanging Schoolbags!) ──
+    var clsTex = makeCanvasTex(512, 192, function (g, w, h) {
+      g.fillStyle = "#1a4732"; g.fillRect(0, 0, w, h);
+      g.strokeStyle = "#7c4d25"; g.lineWidth = 14; g.strokeRect(7, 7, w - 14, h - 14);
+      g.fillStyle = "#ffffff"; g.font = "bold 30px sans-serif"; g.textAlign = "center";
+      g.fillText("3年2組 · 桜が丘高校", w / 2, 62);
+      g.fillStyle = "#fde047"; g.font = "bold 20px sans-serif";
+      g.fillText("日直：平沢唯 / 秋山澪", w / 2, 108);
+      g.fillStyle = "rgba(255,255,255,0.75)"; g.font = "17px sans-serif";
+      g.fillText("数学：y = sin(2x) + cos(x)   |   放課後は軽音部へ!", w / 2, 152);
     });
-    addMesh(new THREE.BoxGeometry(0.18, 1.85, 7.6), new THREE.MeshBasicMaterial({ map: clsTex }), 39.75, 1.55, -1.0);
-    // Teacher Podium with Textbook & Flower Vase
-    addMesh(new THREE.BoxGeometry(2.2, 0.95, 4.4), matWoodWarm, 36.0, 0.48, -1.0);
-    addMesh(new THREE.BoxGeometry(2.4, 0.12, 4.6), matWoodDark, 36.0, 1.0, -1.0);
-    addMesh(new THREE.CylinderGeometry(0.14, 0.10, 0.36, 10), matPorcelain, 36.0, 1.24, -2.5);
-    addMesh(new THREE.SphereGeometry(0.20, 8, 8), new THREE.MeshLambertMaterial({ color: 0xf472b6 }), 36.0, 1.50, -2.5);
-    // 6 Japanese School Desk + Chair Sets
+    addMesh(new THREE.BoxGeometry(0.18, 1.9, 7.8), new THREE.MeshBasicMaterial({ map: clsTex }), 39.75, 1.55, -1.0);
+    addMesh(new THREE.BoxGeometry(2.2, 0.96, 4.4), matWoodWarm, 36.0, 0.48, -1.0);
+    addMesh(new THREE.BoxGeometry(2.45, 0.12, 4.65), matWoodDark, 36.0, 1.02, -1.0);
+    addMesh(new THREE.CylinderGeometry(0.14, 0.10, 0.36, 10), matPorcelain, 36.0, 1.25, -2.5);
+    addMesh(new THREE.SphereGeometry(0.22, 8, 8), new THREE.MeshLambertMaterial({ color: 0xf472b6 }), 36.0, 1.52, -2.5);
+    // Open textbook on teacher podium
+    addMesh(new THREE.BoxGeometry(0.65, 0.08, 0.90), matPorcelain, 36.0, 1.12, -0.5);
     var deskCoords = [[21, -6], [26.5, -6], [21, -1], [26.5, -1], [21, 4], [26.5, 4]];
     for (var dki = 0; dki < deskCoords.length; dki++) {
       var dxp = deskCoords[dki][0], dzp = deskCoords[dki][1];
-      addMesh(new THREE.BoxGeometry(1.75, 0.10, 1.25), matWoodLight, dxp, 0.80, dzp);
-      addMesh(new THREE.BoxGeometry(0.65, 0.05, 0.48), matPorcelain, dxp + 0.1, 0.87, dzp); // Open notebook
+      addMesh(new THREE.BoxGeometry(1.78, 0.10, 1.28), matWoodLight, dxp, 0.80, dzp);
+      addMesh(new THREE.BoxGeometry(1.58, 0.18, 1.08), matWoodWarm, dxp, 0.66, dzp);
+      addMesh(new THREE.BoxGeometry(0.68, 0.05, 0.50), matPorcelain, dxp + 0.1, 0.87, dzp);
       addMesh(new THREE.CylinderGeometry(0.04, 0.04, 0.78, 6), matChrome, dxp - 0.74, 0.39, dzp - 0.48);
       addMesh(new THREE.CylinderGeometry(0.04, 0.04, 0.78, 6), matChrome, dxp + 0.74, 0.39, dzp - 0.48);
       addMesh(new THREE.CylinderGeometry(0.04, 0.04, 0.78, 6), matChrome, dxp - 0.74, 0.39, dzp + 0.48);
       addMesh(new THREE.CylinderGeometry(0.04, 0.04, 0.78, 6), matChrome, dxp + 0.74, 0.39, dzp + 0.48);
+      // Hanging Japanese navy leather schoolbag (通学鞄) on side hook!
+      addMesh(new THREE.BoxGeometry(0.24, 0.54, 0.68), (dki % 2 === 0 ? matNavyBag : matWoodDark), dxp, 0.48, dzp + 0.74);
       addChair(dxp - 1.25, dzp, Math.PI / 2, matWoodWarm);
     }
 
-    // ── ROOM 7: 樱高大讲堂舞台 (Auditorium — Pleated Velvet Curtains, PA Speakers, Mic, Spotlights) ──
-    for (var cvz = 11.2; cvz <= 26.8; cvz += 1.2) {
-      addMesh(new THREE.CylinderGeometry(0.45, 0.50, 2.7, 10), matCrimson, -39.4, 1.35, cvz);
+    // ── ROOM 7: 樱高大讲堂舞台 (Auditorium — Pleated Velvet Curtains, PA Speakers, Volumetric Spotlights, Seats) ──
+    for (var cvz = 11.2; cvz <= 26.8; cvz += 1.15) {
+      addMesh(new THREE.CylinderGeometry(0.46, 0.52, 2.75, 10), matCrimson, -39.4, 1.38, cvz);
     }
-    var spkTex = makeCanvasTex(128, 192, function (g, w, h) {
+    // Top crimson stage valance banner
+    addMesh(new THREE.BoxGeometry(0.95, 0.55, 16.4), matCrimson, -39.1, 2.68, 19.0);
+    addMesh(new THREE.BoxGeometry(1.0, 0.12, 16.4), matBrass, -39.05, 2.40, 19.0);
+    var spkTex = makeCanvasTex(160, 224, function (g, w, h) {
       g.fillStyle = "#111827"; g.fillRect(0, 0, w, h);
-      g.strokeStyle = "#475569"; g.lineWidth = 6; g.strokeRect(4, 4, w - 8, h - 8);
-      g.fillStyle = "#334155"; g.beginPath(); g.arc(64, 58, 34, 0, Math.PI * 2); g.fill();
-      g.fillStyle = "#0f172a"; g.beginPath(); g.arc(64, 58, 14, 0, Math.PI * 2); g.fill();
-      g.fillStyle = "#334155"; g.beginPath(); g.arc(64, 134, 42, 0, Math.PI * 2); g.fill();
-      g.fillStyle = "#0f172a"; g.beginPath(); g.arc(64, 134, 18, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = "#475569"; g.lineWidth = 7; g.strokeRect(5, 5, w - 10, h - 10);
+      g.fillStyle = "#334155"; g.beginPath(); g.arc(80, 68, 40, 0, Math.PI * 2); g.fill();
+      g.fillStyle = "#0f172a"; g.beginPath(); g.arc(80, 68, 16, 0, Math.PI * 2); g.fill();
+      g.fillStyle = "#334155"; g.beginPath(); g.arc(80, 156, 50, 0, Math.PI * 2); g.fill();
+      g.fillStyle = "#0f172a"; g.beginPath(); g.arc(80, 156, 22, 0, Math.PI * 2); g.fill();
     });
     var spkMat = new THREE.MeshLambertMaterial({ map: spkTex });
-    addMesh(new THREE.BoxGeometry(2.2, 2.45, 2.4), spkMat, -37.0, 1.22, 14.5);
-    addMesh(new THREE.BoxGeometry(2.2, 2.45, 2.4), spkMat, -37.0, 1.22, 23.5);
-    // Vocal Mic Stand & Glowing Stage Spotlights
+    addMesh(new THREE.BoxGeometry(2.2, 2.55, 2.4), spkMat, -37.0, 1.28, 14.5);
+    addMesh(new THREE.BoxGeometry(2.2, 2.55, 2.4), spkMat, -37.0, 1.28, 23.5);
+    // Stage Vocal Mic Stand + Floor Monitor Wedges
     addMesh(new THREE.CylinderGeometry(0.32, 0.36, 0.06, 12), matEbony, -32.2, 0.04, 19.0);
     addMesh(new THREE.CylinderGeometry(0.04, 0.04, 1.65, 8), matChrome, -32.2, 0.86, 19.0);
     addMesh(new THREE.SphereGeometry(0.14, 10, 10), matChrome, -32.2, 1.72, 19.0);
-    var spotGold = new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.24 });
-    var spotPink = new THREE.MeshBasicMaterial({ color: 0xf9a8d4, transparent: true, opacity: 0.20 });
+    addMesh(new THREE.BoxGeometry(0.85, 0.42, 1.25), matEbony, -30.5, 0.22, 16.4, 0, 0, -0.35);
+    addMesh(new THREE.BoxGeometry(0.85, 0.42, 1.25), matEbony, -30.5, 0.22, 21.6, 0, 0, -0.35);
+    // Translucent 3D Volumetric Stage Spotlight Cones + Floor Glows!
+    var spotGold = new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.24, depthWrite: false });
+    var spotPink = new THREE.MeshBasicMaterial({ color: 0xf9a8d4, transparent: true, opacity: 0.20, depthWrite: false });
+    var coneGold = new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.08, side: THREE.DoubleSide, depthWrite: false });
+    var conePink = new THREE.MeshBasicMaterial({ color: 0xf9a8d4, transparent: true, opacity: 0.07, side: THREE.DoubleSide, depthWrite: false });
     addMesh(new THREE.CircleGeometry(2.8, 20), spotGold, -32.2, 0.03, 19.0, -Math.PI / 2);
+    addMesh(new THREE.ConeGeometry(2.7, 5.2, 16, 1, true), coneGold, -32.2, 2.65, 19.0);
     addMesh(new THREE.CircleGeometry(2.2, 18), spotPink, -34.5, 0.03, 14.8, -Math.PI / 2);
+    addMesh(new THREE.ConeGeometry(2.1, 4.8, 14, 1, true), conePink, -34.5, 2.45, 14.8);
     addMesh(new THREE.CircleGeometry(2.2, 18), spotPink, -34.5, 0.03, 23.2, -Math.PI / 2);
-    // Auditorium Seating Rows (right half)
+    addMesh(new THREE.ConeGeometry(2.1, 4.8, 14, 1, true), conePink, -34.5, 2.45, 23.2);
+    // Plush Auditorium Audience Seating Rows
     for (var srz = 13.5; srz <= 24.5; srz += 3.6) {
       if (Math.abs(srz - 19.0) < 1.5) continue;
-      addMesh(new THREE.BoxGeometry(1.1, 0.65, 2.8), matCrimson, -22.5, 0.34, srz);
-      addMesh(new THREE.BoxGeometry(1.1, 0.65, 2.8), matCrimson, -19.2, 0.34, srz);
+      addMesh(new THREE.BoxGeometry(1.15, 0.72, 2.9), matCrimson, -22.5, 0.36, srz);
+      addMesh(new THREE.BoxGeometry(0.18, 0.95, 2.9), matWoodDark, -21.95, 0.50, srz);
+      addMesh(new THREE.BoxGeometry(1.15, 0.72, 2.9), matCrimson, -19.2, 0.36, srz);
+      addMesh(new THREE.BoxGeometry(0.18, 0.95, 2.9), matWoodDark, -18.65, 0.50, srz);
     }
 
-    // ── ROOM 8: 樱高大操场 (Playground — Layered Sakura Trees + Tubular Soccer Goals + Benches) ──
+    // ── ROOM 8: 樱高大操场 (Playground — Bleachers, Goals + Soccer Ball, Lush Sakura Trees) ──
     var matTrunk = new THREE.MeshLambertMaterial({ color: 0x5c3a21 });
     var matSak1 = new THREE.MeshLambertMaterial({ color: 0xf9a8d4 });
     var matSak2 = new THREE.MeshLambertMaterial({ color: 0xfbcfe8 });
@@ -2092,14 +2489,14 @@
       var s = sc || 1.0;
       var g = new THREE.Group();
       g.position.set(x, 0, z);
-      var tr = new THREE.Mesh(new THREE.CylinderGeometry(0.24 * s, 0.42 * s, 2.3 * s, 8), matTrunk);
-      tr.position.y = 1.15 * s; g.add(tr);
+      var tr = new THREE.Mesh(new THREE.CylinderGeometry(0.24 * s, 0.44 * s, 2.35 * s, 8), matTrunk);
+      tr.position.y = 1.18 * s; g.add(tr);
       var puffs = [
-        [0, 2.75, 0, 1.35, matSak1],
-        [-0.85, 2.45, 0.45, 0.95, matSak2],
-        [0.85, 2.50, -0.35, 1.00, matSak2],
-        [0.15, 2.40, 0.85, 0.92, matSak3],
-        [-0.35, 3.25, -0.35, 0.88, matSak2]
+        [0, 2.82, 0, 1.40, matSak1],
+        [-0.88, 2.48, 0.48, 0.98, matSak2],
+        [0.88, 2.52, -0.38, 1.02, matSak2],
+        [0.18, 2.42, 0.88, 0.94, matSak3],
+        [-0.36, 3.32, -0.34, 0.90, matSak2]
       ];
       for (var i = 0; i < puffs.length; i++) {
         var pf = puffs[i];
@@ -2107,69 +2504,108 @@
         sm.position.set(pf[0] * s, pf[1] * s, pf[2] * s);
         g.add(sm);
       }
-      // Scattered fallen sakura petals around tree base
-      var petal = new THREE.Mesh(new THREE.CircleGeometry(1.5 * s, 12), new THREE.MeshBasicMaterial({ color: 0xfbcfe8, transparent: true, opacity: 0.34 }));
+      var petal = new THREE.Mesh(new THREE.CircleGeometry(1.7 * s, 14), new THREE.MeshBasicMaterial({ color: 0xfbcfe8, transparent: true, opacity: 0.36, depthWrite: false }));
       petal.rotation.x = -Math.PI / 2; petal.position.y = 0.03; g.add(petal);
       scene3D.add(g);
     }
     var innerTrees = [[-11.8, 12.2], [11.8, 12.2], [-11.8, 25.8], [11.8, 25.8]];
-    for (var ti = 0; ti < innerTrees.length; ti++) addSakuraTree(innerTrees[ti][0], innerTrees[ti][1], 1.0);
-    // Outer Perimeter Sakura Trees so edge views look scenic!
+    for (var ti = 0; ti < innerTrees.length; ti++) addSakuraTree(innerTrees[ti][0], innerTrees[ti][1], 1.05);
     var outerTrees = [
       [-45, -34], [-22, -35], [0, -35], [22, -35], [45, -34],
       [-45, -10], [-45, 12], [-45, 33], [45, -10], [45, 12], [45, 33],
       [-22, 34], [0, 34], [22, 34]
     ];
-    for (var oti = 0; oti < outerTrees.length; oti++) addSakuraTree(outerTrees[oti][0], outerTrees[oti][1], 1.2);
+    for (var oti = 0; oti < outerTrees.length; oti++) addSakuraTree(outerTrees[oti][0], outerTrees[oti][1], 1.25);
 
-    // Tubular White Soccer Goals (Not solid blocks!)
+    // Tiered Wooden Spectator Bleachers along North Playground Edge (left & right of doorway)
+    var bleacherXs = [-7.2, 7.2];
+    for (var bli = 0; bli < bleacherXs.length; bli++) {
+      var blx = bleacherXs[bli];
+      addMesh(new THREE.BoxGeometry(5.6, 0.35, 0.55), matWoodLight, blx, 0.18, 11.4);
+      addMesh(new THREE.BoxGeometry(5.6, 0.65, 0.55), matWoodWarm,  blx, 0.33, 10.8);
+      addMesh(new THREE.BoxGeometry(5.6, 0.95, 0.55), matWoodDark,  blx, 0.48, 10.25);
+    }
+    // Tubular White Soccer Goals + Center Soccer Ball
     function addSoccerGoal(gx) {
       var g = new THREE.Group();
       g.position.set(gx, 0, 19.0);
       var p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 2.0, 8), matPorcelain); p1.position.set(0, 1.0, -2.1); g.add(p1);
       var p2 = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 2.0, 8), matPorcelain); p2.position.set(0, 1.0,  2.1); g.add(p2);
       var bar = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 4.3, 8), matPorcelain); bar.rotation.x = Math.PI / 2; bar.position.set(0, 2.0, 0); g.add(bar);
-      var net = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 2.0), new THREE.MeshBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.25, side: THREE.DoubleSide }));
+      var net = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 2.0), new THREE.MeshBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.28, side: THREE.DoubleSide }));
       net.rotation.y = Math.PI / 2; net.position.set(gx < 0 ? -0.45 : 0.45, 1.0, 0); g.add(net);
       scene3D.add(g);
     }
     addSoccerGoal(-10.2);
     addSoccerGoal( 10.2);
+    addMesh(new THREE.SphereGeometry(0.32, 12, 10), matPorcelain, 0.0, 0.32, 19.0);
 
-    // ── ROOM 9: 学生食堂小卖部 (Cafeteria — Striped Awning Bakery Counter + Round Café Tables) ──
-    var awningTex = makeCanvasTex(128, 64, function (g, w, h) {
-      for (var ax = 0; ax < w; ax += 16) {
-        g.fillStyle = ((ax / 16) % 2 === 0) ? "#dc2626" : "#fff7ed";
-        g.fillRect(ax, 0, 16, h);
+    // ── ROOM 9: 学生食堂小卖部 (Cafeteria — Striped Awning Bakery + Menu Board + Café Tables & Trays) ──
+    var awningTex = makeCanvasTex(192, 64, function (g, w, h) {
+      for (var ax = 0; ax < w; ax += 24) {
+        g.fillStyle = (((ax / 24) % 2) === 0) ? "#dc2626" : "#fff7ed";
+        g.fillRect(ax, 0, 24, h);
       }
     });
     addMesh(new THREE.BoxGeometry(5.2, 1.05, 1.65), matWoodWarm, 36.1, 0.52, 12.1);
     addMesh(new THREE.BoxGeometry(4.6, 0.55, 1.15), matGlass, 36.1, 1.32, 12.1);
-    // Golden Yakisoba Bread Rolls inside Display Case!
     var matBread = new THREE.MeshLambertMaterial({ color: 0xd97706 });
     var matNoodle = new THREE.MeshLambertMaterial({ color: 0x78350f });
     for (var bri = 0; bri < 4; bri++) {
       addMesh(new THREE.CylinderGeometry(0.18, 0.18, 0.55, 10), matBread, 34.6 + bri * 1.0, 1.18, 12.1, 0, 0, Math.PI / 2);
       addMesh(new THREE.CylinderGeometry(0.10, 0.10, 0.50, 8), matNoodle, 34.6 + bri * 1.0, 1.30, 12.1, 0, 0, Math.PI / 2);
     }
-    // Sloped Striped Bakery Awning
-    addMesh(new THREE.BoxGeometry(5.5, 0.14, 1.9), new THREE.MeshLambertMaterial({ map: awningTex }), 36.1, 2.25, 12.4, 0.35);
-    // Round Wooden Café Dining Tables & Stools
+    addMesh(new THREE.BoxGeometry(5.5, 0.14, 1.9), new THREE.MeshLambertMaterial({ map: awningTex }), 36.1, 2.28, 12.4, 0.35);
+    // Cafeteria Daily Menu Signboard
+    var menuTex = makeCanvasTex(256, 128, function (g, w, h) {
+      g.fillStyle = "#1c4a35"; g.fillRect(0, 0, w, h);
+      g.strokeStyle = "#d97706"; g.lineWidth = 8; g.strokeRect(4, 4, w - 8, h - 8);
+      g.fillStyle = "#fef08a"; g.font = "bold 22px sans-serif"; g.textAlign = "center";
+      g.fillText("購買部 · 本日限定", w / 2, 46);
+      g.fillStyle = "#ffffff"; g.font = "bold 18px sans-serif";
+      g.fillText("焼きそばパン ¥150  🍓牛乳 ¥110", w / 2, 90);
+    });
+    addMesh(new THREE.BoxGeometry(4.4, 1.25, 0.14), new THREE.MeshBasicMaterial({ map: menuTex }), 36.1, 1.85, 10.15);
     function addCafeTable(cx, cz) {
       addMesh(new THREE.CylinderGeometry(0.22, 0.45, 0.92, 12), matWoodDark, cx, 0.46, cz);
-      addMesh(new THREE.CylinderGeometry(1.75, 1.75, 0.14, 20), matWoodLight, cx, 0.96, cz);
+      addMesh(new THREE.CylinderGeometry(1.78, 1.78, 0.14, 20), matWoodLight, cx, 0.96, cz);
+      // Cafeteria meal tray & drink cup on table
+      addMesh(new THREE.BoxGeometry(0.85, 0.05, 0.58), new THREE.MeshLambertMaterial({ color: 0xf472b6 }), cx - 0.35, 1.06, cz - 0.25, 0, 0.2);
+      addMesh(new THREE.CylinderGeometry(0.11, 0.09, 0.22, 10), matPorcelain, cx + 0.45, 1.14, cz + 0.25);
       var sAngles = [0.4, 2.0, 3.6, 5.2];
       for (var si = 0; si < sAngles.length; si++) {
         var sx = cx + Math.cos(sAngles[si]) * 2.15;
         var sz = cz + Math.sin(sAngles[si]) * 2.15;
         addMesh(new THREE.CylinderGeometry(0.08, 0.14, 0.52, 8), matChrome, sx, 0.26, sz);
-        addMesh(new THREE.CylinderGeometry(0.36, 0.34, 0.10, 12), new THREE.MeshLambertMaterial({ color: 0xf59e0b }), sx, 0.56, sz);
+        addMesh(new THREE.CylinderGeometry(0.36, 0.34, 0.10, 12), new THREE.MeshLambertMaterial({ color: si % 2 === 0 ? 0xf59e0b : 0xfb7185 }), sx, 0.56, sz);
       }
     }
     addCafeTable(24.5, 17.5);
     addCafeTable(32.5, 22.5);
 
-    // ── D. Golden 3D Navigation Arrow, Vents & Task Beacons ──
+    // ── D. Drifting 3D Sakura Petals Particle System (48 Gentle Spring Petals!) ──
+    sakuraPetals3D = [];
+    var petalGeo = new THREE.PlaneGeometry(0.26, 0.16);
+    var petalMat1 = new THREE.MeshBasicMaterial({ color: 0xfbcfe8, side: THREE.DoubleSide, transparent: true, opacity: 0.88 });
+    var petalMat2 = new THREE.MeshBasicMaterial({ color: 0xf9a8d4, side: THREE.DoubleSide, transparent: true, opacity: 0.82 });
+    for (var spi = 0; spi < 48; spi++) {
+      var pMesh = new THREE.Mesh(petalGeo, (spi % 2 === 0) ? petalMat1 : petalMat2);
+      var px = (Math.random() - 0.5) * 86;
+      var py = 0.8 + Math.random() * 6.5;
+      var pz = (Math.random() - 0.5) * 64;
+      pMesh.position.set(px, py, pz);
+      scene3D.add(pMesh);
+      sakuraPetals3D.push({
+        mesh: pMesh,
+        vx: 0.55 + Math.random() * 0.65,
+        vy: -(0.35 + Math.random() * 0.35),
+        vz: 0.40 + Math.random() * 0.55,
+        ph: Math.random() * Math.PI * 2,
+        sp: 1.5 + Math.random() * 2.2
+      });
+    }
+
+    // ── E. Golden 3D Navigation Arrow, Vents & Task Beacons ──
     var arrowGeo = new THREE.ConeGeometry(0.40, 1.12, 8);
     arrowGeo.rotateX(Math.PI / 2);
     navArrowMesh = new THREE.Mesh(arrowGeo, new THREE.MeshBasicMaterial({ color: 0xfde047 }));
@@ -2200,41 +2636,163 @@
     }
   }
 
+  function attachRigVisualToEntry(entry, visChar) {
+    if (entry.activeVisChar === visChar) return;
+    if (entry.rig && entry.rig.visual) {
+      entry.root.remove(entry.rig.visual);
+      if (entry.rig.bodyMesh && entry.rig.bodyMesh.geometry) entry.rig.bodyMesh.geometry.dispose();
+    }
+    if (entry.tonchanMesh) {
+      entry.root.remove(entry.tonchanMesh);
+      entry.tonchanMesh = null;
+    }
+    if (entry.fallbackSpr) {
+      entry.root.remove(entry.fallbackSpr);
+      entry.fallbackSpr = null;
+    }
+    entry.rig = null;
+    entry.activeVisChar = visChar;
+
+    if (visChar === "tonchan") {
+      entry.tonchanMesh = makeTonchanSuit3D();
+      entry.root.add(entry.tonchanMesh);
+      return;
+    }
+    var rig = createPspRigInstance(visChar, 0);
+    if (rig) {
+      entry.rig = rig;
+      entry.root.add(rig.visual);
+    } else {
+      var texSet = spriteTextures[visChar] || spriteTextures.yui;
+      var spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: texSet.idle, transparent: true }));
+      spr.scale.set(2.35, 2.95, 1);
+      spr.position.set(0, 1.48, 0);
+      entry.fallbackSpr = spr;
+      entry.root.add(spr);
+    }
+  }
+
   function getOrCreatePlayerMesh(p) {
     if (playerMeshes[p.id]) return playerMeshes[p.id];
-    var texSet = spriteTextures[p.charKey] || spriteTextures.yui;
-    var mat = new THREE.SpriteMaterial({ map: texSet.idle, transparent: true });
-    var spr = new THREE.Sprite(mat);
-    spr.scale.set(2.35, 2.95, 1);
-    scene3D.add(spr);
+    var root = new THREE.Group();
+    // Default facing toward isometric camera (+X, +Z) so PSP faces look directly at the player on spawn!
+    var initYaw = Math.PI * 0.25;
+    root.rotation.y = initYaw;
+    scene3D.add(root);
 
-    var shGeo = new THREE.CircleGeometry(0.76, 16);
-    var shMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.34 });
+    var shGeo = new THREE.PlaneGeometry(1.95, 1.95);
+    var shMat = new THREE.MeshBasicMaterial({
+      map: softShadowTex,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false
+    });
     var shadow = new THREE.Mesh(shGeo, shMat);
     shadow.rotation.x = -Math.PI / 2;
     scene3D.add(shadow);
 
     var lcv = document.createElement("canvas");
-    lcv.width = 256; lcv.height = 80;
+    lcv.width = 288; lcv.height = 88;
     var lctx = lcv.getContext("2d");
     var ltex = new THREE.CanvasTexture(lcv);
-    var lspr = new THREE.Sprite(new THREE.SpriteMaterial({ map: ltex, transparent: true }));
-    lspr.scale.set(4.3, 1.35, 1);
+    var lspr = new THREE.Sprite(new THREE.SpriteMaterial({ map: ltex, transparent: true, depthTest: false }));
+    lspr.scale.set(3.55, 1.08, 1);
+    lspr.renderOrder = 20;
     scene3D.add(lspr);
 
-    var entry = { sprite: spr, shadow: shadow, lcv: lcv, lctx: lctx, ltex: ltex, lspr: lspr, lastTag: "" };
+    var entry = {
+      root: root,
+      rig: null,
+      tonchanMesh: null,
+      fallbackSpr: null,
+      activeVisChar: "",
+      shadow: shadow,
+      lcv: lcv, lctx: lctx, ltex: ltex, lspr: lspr,
+      lastTag: "",
+      yaw: initYaw,
+      walkPhase: Math.random() * 6.28,
+      idleSeed: Math.random() * 6.28,
+      lastSwing: 99,
+      lastAlive: true
+    };
+    attachRigVisualToEntry(entry, p.cosplayed ? "tonchan" : (p.disguise || p.charKey));
     playerMeshes[p.id] = entry;
     return entry;
   }
 
-  function renderFrame3D() {
+  function createDownedBodyEntry(bd) {
+    var grp = new THREE.Group();
+    grp.position.set(bd.x, 0, bd.z);
+
+    var rig = createPspRigInstance(bd.charKey, 0xffd2d2);
+    if (rig) {
+      // Lay PSP 3D character horizontally on the floor with splayed arms!
+      applyPspBodyPose(rig.cached.bodyDec.pos, rig.cached.bodyDec.skin, rig.cached.joints, rig.bodyPos, 0.55, 0.25, -0.25, 0.15, -0.15);
+      rig.bodyPosAttr.needsUpdate = true;
+      rig.visual.rotation.x = -Math.PI / 2;
+      rig.visual.position.set(0, 0.44, 0.9);
+      grp.add(rig.visual);
+    } else {
+      var bset = spriteTextures[bd.charKey] || spriteTextures.yui;
+      var bspr = new THREE.Sprite(new THREE.SpriteMaterial({ map: bset.idle, color: 0xff8888 }));
+      bspr.scale.set(2.3, 1.35, 1);
+      bspr.position.set(0, 0.55, 0);
+      grp.add(bspr);
+    }
+
+    // Soft red alert puddle / highlight ring under downed body
+    var ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.95, 1.25, 20),
+      new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(0, 0.05, 0);
+    grp.add(ring);
+
+    // Orbiting dizzy golden stars halo above head
+    var starHalo = new THREE.Group();
+    starHalo.position.set(0, 1.25, -0.35);
+    var starMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+    for (var si = 0; si < 3; si++) {
+      var sa = (si / 3) * Math.PI * 2;
+      var st = new THREE.Mesh(new THREE.OctahedronGeometry(0.14), starMat);
+      st.position.set(Math.cos(sa) * 0.65, 0, Math.sin(sa) * 0.65);
+      starHalo.add(st);
+    }
+    grp.add(starHalo);
+
+    // Floating alert badge ("💫 倒地! [报告]")
+    var bcv = document.createElement("canvas");
+    bcv.width = 256; bcv.height = 64;
+    var bg = bcv.getContext("2d");
+    bg.fillStyle = "rgba(185, 28, 28, 0.92)";
+    bg.fillRect(16, 10, 224, 42);
+    bg.strokeStyle = "#fde047"; bg.lineWidth = 3;
+    bg.strokeRect(16, 10, 224, 42);
+    bg.fillStyle = "#ffffff"; bg.font = "bold 19px sans-serif"; bg.textAlign = "center";
+    bg.fillText("💫 " + (bd.name || "部员") + " 倒地!", 128, 38);
+    var btex = new THREE.CanvasTexture(bcv);
+    var badge = new THREE.Sprite(new THREE.SpriteMaterial({ map: btex, transparent: true, depthTest: false }));
+    badge.scale.set(3.4, 0.85, 1);
+    badge.position.set(0, 2.05, 0);
+    badge.renderOrder = 22;
+    grp.add(badge);
+
+    scene3D.add(grp);
+    return { group: grp, rig: rig, starHalo: starHalo, ring: ring };
+  }
+
+  function renderFrame3D(dt) {
+    var stepDt = dt || 0.016;
     var me = state.players[state.myId];
     if (!me) return;
+    var nowMs = Date.now();
+    var nowSec = nowMs * 0.001;
 
-    // Smooth Isometric Camera Follow with Gentle Edge Clamping (Never clips or shows empty half-screen!)
+    // Smooth Isometric Camera Follow (35° elevation showcases adorable PSP 3D faces + full room clarity!)
     var focusX = Math.max(-35.5, Math.min(35.5, me.x));
     var focusZ = Math.max(-25.5, Math.min(23.5, me.z));
-    var targetX = focusX + 20.0, targetY = 24.0, targetZ = focusZ + 20.0;
+    var targetX = focusX + 20.0, targetY = 20.5, targetZ = focusZ + 20.0;
     if (camera3D.position.y === 0) {
       camera3D.position.set(targetX, targetY, targetZ);
     } else {
@@ -2242,19 +2800,42 @@
       camera3D.position.y = targetY;
       camera3D.position.z += (targetZ - camera3D.position.z) * 0.18;
     }
-    camera3D.lookAt(camera3D.position.x - 20.0, 0.5, camera3D.position.z - 20.0);
+    camera3D.lookAt(camera3D.position.x - 20.0, 0.85, camera3D.position.z - 20.0);
 
     var lightsOut = (state.sabotage.type === "lights" && me.alive && (ROLES[me.role] || ROLES.crew_member).faction !== "bad");
-    ambientLight.intensity = lightsOut ? 0.18 : 0.56;
-    if (hemiLight) hemiLight.intensity = lightsOut ? 0.12 : 0.45;
-    dirLight.intensity = lightsOut ? 0.12 : 0.72;
+    ambientLight.intensity = lightsOut ? 0.16 : 0.46;
+    if (hemiLight) hemiLight.intensity = lightsOut ? 0.10 : 0.44;
+    dirLight.intensity = lightsOut ? 0.10 : 0.62;
+    if (rimLight) rimLight.intensity = lightsOut ? 0.05 : 0.22;
 
-    var doorsLocked = state.sabotage.doorUntil > Date.now();
+    // Animate Electrical Room warning beacon
+    if (elecBeaconLight) {
+      var bPulse = 0.5 + 0.5 * Math.sin(nowSec * (state.sabotage.type === "lights" ? 12.0 : 3.0));
+      elecBeaconLight.material.color.setHex(state.sabotage.type === "lights" ? 0xef4444 : 0xf59e0b);
+      elecBeaconLight.scale.set(0.85 + bPulse * 0.35, 0.85 + bPulse * 0.35, 0.85 + bPulse * 0.35);
+    }
+
+    // Animate 48 Drifting 3D Sakura Petals
+    for (var spi = 0; spi < sakuraPetals3D.length; spi++) {
+      var sp = sakuraPetals3D[spi];
+      var pmsh = sp.mesh;
+      pmsh.position.x += (sp.vx + Math.sin(nowSec * 1.4 + sp.ph) * 0.32) * stepDt;
+      pmsh.position.y += sp.vy * stepDt;
+      pmsh.position.z += (sp.vz + Math.cos(nowSec * 1.1 + sp.ph) * 0.28) * stepDt;
+      pmsh.rotation.x = nowSec * sp.sp + sp.ph;
+      pmsh.rotation.y = nowSec * (sp.sp * 0.7) + sp.ph;
+      pmsh.rotation.z = Math.sin(nowSec * 2.0 + sp.ph) * 0.8;
+      if (pmsh.position.y < 0.12 || pmsh.position.x > 44 || pmsh.position.z > 34) {
+        pmsh.position.set((Math.random() - 0.5) * 84, 5.5 + Math.random() * 2.8, (Math.random() - 0.5) * 62);
+      }
+    }
+
+    var doorsLocked = state.sabotage.doorUntil > nowMs;
     for (var dmi = 0; dmi < lockedDoorMeshes.length; dmi++) {
       lockedDoorMeshes[dmi].visible = doorsLocked;
     }
 
-    var pulse = 0.85 + Math.sin(Date.now() * 0.007) * 0.18;
+    var pulse = 0.85 + Math.sin(nowMs * 0.007) * 0.18;
     for (var bi = 0; bi < taskBeacons.length; bi++) {
       var bc = taskBeacons[bi];
       var myT = null;
@@ -2270,7 +2851,7 @@
       if (navGoal && distSq(me.x, me.z, navGoal.x, navGoal.z) > 5.0) {
         var ang = Math.atan2(navGoal.x - me.x, navGoal.z - me.z);
         navArrowMesh.visible = true;
-        navArrowMesh.position.set(me.x + Math.sin(ang) * 2.1, 0.58 + Math.sin(Date.now() * 0.008) * 0.12, me.z + Math.cos(ang) * 2.1);
+        navArrowMesh.position.set(me.x + Math.sin(ang) * 2.1, 0.58 + Math.sin(nowMs * 0.008) * 0.12, me.z + Math.cos(ang) * 2.1);
         navArrowMesh.rotation.y = ang;
         navArrowMesh.material.color.setHex(state.sabotage.type ? 0xef4444 : 0xfde047);
       } else {
@@ -2286,66 +2867,119 @@
       var visible = (pid === state.myId) || canSeePoint(me, p.x, p.z);
       if (!p.alive && me.alive && state.phase === "playing") visible = false;
 
-      pm.sprite.visible = visible;
+      pm.root.visible = visible;
       pm.shadow.visible = visible && p.alive;
       pm.lspr.visible = visible;
       if (!visible) continue;
 
       var visChar = p.cosplayed ? "tonchan" : (p.disguise || p.charKey);
-      var tset = spriteTextures[visChar] || spriteTextures.yui;
-      var moving = Math.abs(p.vx) + Math.abs(p.vz) > 0.05;
-      var frame = Math.floor(Date.now() / 135) % 4;
-      if (visChar === "tonchan" || !moving) {
-        pm.sprite.material.map = tset.idle;
-      } else {
-        pm.sprite.material.map = (p.dir < 0 ? tset.walkL : tset.walkR)[frame] || tset.idle;
+      if (pm.activeVisChar !== visChar) {
+        attachRigVisualToEntry(pm, visChar);
+        pm.lastSwing = 99;
       }
-      pm.sprite.material.opacity = p.alive ? 1.0 : 0.45;
-      var bob = moving ? Math.abs(Math.sin(Date.now() * 0.016)) * 0.14 : 0;
-      pm.sprite.position.set(p.x, 1.45 + bob, p.z);
-      pm.shadow.position.set(p.x, 0.04, p.z);
-      pm.lspr.position.set(p.x, 3.15 + bob, p.z);
 
-      var bubbleActive = (p.bubble && p.bubbleUntil > Date.now()) ? p.bubble : "";
+      var moving = Math.abs(p.vx) + Math.abs(p.vz) > 0.05;
+      if (moving) {
+        var targetYaw = Math.atan2(p.vx, p.vz);
+        var diff = targetYaw - pm.yaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        pm.yaw += diff * Math.min(1, stepDt * 12.0);
+        pm.walkPhase += stepDt * 11.2;
+      }
+      pm.root.rotation.y = pm.yaw;
+
+      var bob = moving ? Math.abs(Math.sin(pm.walkPhase)) * 0.15 : Math.sin(nowSec * 2.6 + pm.idleSeed) * 0.035;
+      var ghostHover = p.alive ? 0 : (0.35 + Math.sin(nowSec * 3.0 + pm.idleSeed) * 0.12);
+      pm.root.position.set(p.x, Math.max(0, bob) + ghostHover, p.z);
+      pm.shadow.position.set(p.x, 0.035, p.z);
+      var shScale = moving ? (0.94 - bob * 0.35) : 1.0;
+      pm.shadow.scale.set(shScale, shScale, 1);
+      pm.lspr.position.set(p.x, 3.72 + bob + ghostHover, p.z);
+
+      // Update PSP 3D skeletal arm/leg swing & idle head nod
+      if (pm.rig) {
+        var swing = moving ? Math.sin(pm.walkPhase) * 0.44 : 0;
+        var legSwing = moving ? Math.sin(pm.walkPhase) * 0.50 : 0;
+        var breathArm = moving ? 0 : Math.sin(nowSec * 2.6 + pm.idleSeed) * 0.035;
+        if (moving || Math.abs(pm.lastSwing) > 0.005 || pm.lastSwing > 10) {
+          applyPspBodyPose(
+            pm.rig.cached.bodyDec.pos,
+            pm.rig.cached.bodyDec.skin,
+            pm.rig.cached.joints,
+            pm.rig.bodyPos,
+            PSP_ARM_DROP + breathArm,
+            swing, -swing, -legSwing, legSwing
+          );
+          pm.rig.bodyPosAttr.needsUpdate = true;
+          pm.lastSwing = swing;
+        }
+        // Subtle adorable head tilt/nod
+        pm.rig.headGroup.rotation.z = moving ? (Math.sin(pm.walkPhase) * 0.055) : (Math.sin(nowSec * 1.8 + pm.idleSeed) * 0.04);
+        pm.rig.headGroup.rotation.x = moving ? 0.04 : (Math.sin(nowSec * 2.6 + pm.idleSeed) * 0.03);
+
+        // Update ghost opacity only when alive state changes
+        if (pm.lastAlive !== p.alive) {
+          pm.lastAlive = p.alive;
+          for (var mi = 0; mi < pm.rig.mats.length; mi++) {
+            pm.rig.mats[mi].transparent = !p.alive;
+            pm.rig.mats[mi].opacity = p.alive ? 1.0 : 0.48;
+            pm.rig.mats[mi].needsUpdate = true;
+          }
+        }
+      } else if (pm.tonchanMesh) {
+        pm.tonchanMesh.rotation.z = moving ? Math.sin(pm.walkPhase) * 0.08 : 0;
+      }
+
+      var bubbleActive = (p.bubble && p.bubbleUntil > nowMs) ? p.bubble : "";
       var cMeta = null;
       for (var cmi = 0; cmi < CHAR_CATALOG.length; cmi++) {
         if (CHAR_CATALOG[cmi].key === (p.disguise || p.charKey)) { cMeta = CHAR_CATALOG[cmi]; break; }
       }
       var dispName = p.disguise
-        ? (cMeta ? (cMeta.en + " (" + cMeta.name + ")") : "神秘部员")
-        : (cMeta ? (cMeta.en + " (" + cMeta.name + ")") : p.name);
+        ? (cMeta ? (cMeta.en + " · " + cMeta.name) : "神秘部员")
+        : (cMeta ? (cMeta.en + " · " + cMeta.name) : p.name);
       var tagKey = dispName + "|" + (pid === state.myId ? "YOU" : "") + "|" + bubbleActive + "|" + p.alive;
       if (pm.lastTag !== tagKey) {
         pm.lastTag = tagKey;
         var g = pm.lctx;
-        g.clearRect(0, 0, 256, 80);
+        g.clearRect(0, 0, 288, 88);
         if (bubbleActive) {
-          g.fillStyle = "rgba(255,255,255,0.95)";
-          g.fillRect(10, 2, 236, 26);
+          g.fillStyle = "rgba(255,255,255,0.96)";
+          g.fillRect(14, 2, 260, 26);
+          g.strokeStyle = "#facc15"; g.lineWidth = 2;
+          g.strokeRect(14, 2, 260, 26);
           g.fillStyle = "#111827";
           g.font = "bold 14px sans-serif";
           g.textAlign = "center";
-          g.fillText(bubbleActive.substring(0, 14), 128, 20);
+          g.fillText(bubbleActive.substring(0, 15), 144, 20);
+        }
+        // Crisp dark frosted nameplate pill with character accent dot
+        var pillY = 34, pillH = (pid === state.myId) ? 48 : 30;
+        g.fillStyle = "rgba(15, 23, 42, 0.78)";
+        g.fillRect(28, pillY, 232, pillH);
+        g.strokeStyle = (pid === state.myId) ? "#fde047" : (cMeta ? cMeta.color : "#94a3b8");
+        g.lineWidth = 2;
+        g.strokeRect(28, pillY, 232, pillH);
+        if (cMeta) {
+          g.fillStyle = cMeta.color;
+          g.beginPath(); g.arc(44, pillY + 15, 5, 0, Math.PI * 2); g.fill();
         }
         g.font = "bold 16px sans-serif";
         g.textAlign = "center";
-        g.fillStyle = "rgba(0,0,0,0.85)";
-        g.fillText(dispName, 129, 52);
-        g.fillStyle = "#ffffff";
-        g.fillText(dispName, 128, 51);
+        g.fillStyle = p.alive ? "#ffffff" : "#94a3b8";
+        g.fillText(dispName, 148, pillY + 21);
         if (pid === state.myId) {
-          g.font = "bold 14px sans-serif";
-          g.fillStyle = "rgba(0,0,0,0.85)";
-          g.fillText("[You]", 129, 71);
+          g.font = "bold 13px sans-serif";
           g.fillStyle = "#fde047";
-          g.fillText("[You]", 128, 70);
+          g.fillText("★ [You]", 144, pillY + 41);
         }
         pm.ltex.needsUpdate = true;
       }
     }
     for (var oldId in playerMeshes) {
       if (!activeIds[oldId]) {
-        scene3D.remove(playerMeshes[oldId].sprite);
+        scene3D.remove(playerMeshes[oldId].root);
         scene3D.remove(playerMeshes[oldId].shadow);
         scene3D.remove(playerMeshes[oldId].lspr);
         delete playerMeshes[oldId];
@@ -2357,18 +2991,20 @@
       var bd = state.bodies[k];
       seenBodies[bd.id] = true;
       if (!bodyMeshes[bd.id]) {
-        var bset = spriteTextures[bd.charKey] || spriteTextures.yui;
-        var bspr = new THREE.Sprite(new THREE.SpriteMaterial({ map: bset.idle, color: 0xff8888 }));
-        bspr.scale.set(2.3, 1.35, 1);
-        scene3D.add(bspr);
-        bodyMeshes[bd.id] = bspr;
+        bodyMeshes[bd.id] = createDownedBodyEntry(bd);
       }
-      bodyMeshes[bd.id].position.set(bd.x, 0.55, bd.z);
-      bodyMeshes[bd.id].visible = canSeePoint(me, bd.x, bd.z);
+      var bEnt = bodyMeshes[bd.id];
+      bEnt.group.position.set(bd.x, 0, bd.z);
+      bEnt.group.visible = canSeePoint(me, bd.x, bd.z);
+      if (bEnt.starHalo) bEnt.starHalo.rotation.y = nowSec * 3.4;
+      if (bEnt.ring) {
+        var bp = 0.92 + Math.sin(nowSec * 5.0) * 0.12;
+        bEnt.ring.scale.set(bp, bp, 1);
+      }
     }
     for (var ob in bodyMeshes) {
       if (!seenBodies[ob]) {
-        scene3D.remove(bodyMeshes[ob]);
+        scene3D.remove(bodyMeshes[ob].group);
         delete bodyMeshes[ob];
       }
     }
@@ -2390,101 +3026,213 @@
     return navGoal;
   }
 
-  // Upgraded Legacy iOS 6-9 2D Top-Down Canvas Renderer (Crisp rooms, props, nav arrow!)
-  function renderFrame2D() {
+  // Upgraded Legacy iOS 6-9 2D Top-Down Canvas Renderer (Detailed 9-room K-ON! campus + character portraits + sakura petals!)
+  function renderFrame2D(dt) {
     if (!ctx2D || !canvas2D) return;
+    var stepDt = dt || 0.016;
     var w = canvas2D.width, h = canvas2D.height;
     var me = state.players[state.myId];
-    ctx2D.fillStyle = "#36583b";
+    // Scenic Spring Lawn background
+    ctx2D.fillStyle = "#3f6a42";
     ctx2D.fillRect(0, 0, w, h);
     if (!me) return;
-    var zoomFactor = state.settings.zoomMode === "near" ? 22 : (state.settings.zoomMode === "wide" ? 34 : 27);
+    var zoomFactor = state.settings.zoomMode === "near" ? 20 : (state.settings.zoomMode === "wide" ? 32 : 25);
     var scale = Math.min(w, h) / zoomFactor;
     var focusX = Math.max(-35.5, Math.min(35.5, me.x));
     var focusZ = Math.max(-25.5, Math.min(23.5, me.z));
     ctx2D.save();
     ctx2D.translate(w / 2 - focusX * scale, h / 2 - focusZ * scale);
 
-    // Rooms + distinct floor details
+    // Stone courtyard apron
+    ctx2D.fillStyle = "#8f877b";
+    ctx2D.fillRect(-43.5 * scale, -33.5 * scale, 87 * scale, 65 * scale);
+
+    // Rooms + rich architectural floor art
     for (var i = 0; i < ROOMS.length; i++) {
       var r = ROOMS[i];
       var rx = r.x1 * scale, rz = r.z1 * scale, rw = (r.x2 - r.x1) * scale, rh = (r.z2 - r.z1) * scale;
       ctx2D.fillStyle = "#" + ("000000" + r.floor.toString(16)).slice(-6);
       ctx2D.fillRect(rx, rz, rw, rh);
-      if (r.style === "playground") {
-        ctx2D.strokeStyle = "#bc5b45"; ctx2D.lineWidth = scale * 1.8;
-        ctx2D.strokeRect(rx + scale * 1.4, rz + scale * 1.4, rw - scale * 2.8, rh - scale * 2.8);
-        ctx2D.strokeStyle = "rgba(255,255,255,0.65)"; ctx2D.lineWidth = 1.5;
-        ctx2D.beginPath(); ctx2D.arc(r.labelX * scale, r.labelZ * scale, scale * 2.2, 0, Math.PI * 2); ctx2D.stroke();
+
+      if (r.style === "wood" || r.style === "corridor") {
+        ctx2D.strokeStyle = "rgba(92,54,24,0.22)"; ctx2D.lineWidth = 1;
+        for (var wy = r.z1 + 1.5; wy < r.z2; wy += 1.5) {
+          ctx2D.beginPath(); ctx2D.moveTo(rx, wy * scale); ctx2D.lineTo(rx + rw, wy * scale); ctx2D.stroke();
+        }
+      } else if (r.style === "checker") {
+        var ts = 2.0;
+        for (var cy = r.z1; cy < r.z2; cy += ts) {
+          for (var cx = r.x1; cx < r.x2; cx += ts) {
+            if (((Math.floor(cx / ts) + Math.floor(cy / ts)) & 1) === 0) {
+              ctx2D.fillStyle = "rgba(255,248,232,0.34)";
+              ctx2D.fillRect(cx * scale, cy * scale, ts * scale, ts * scale);
+            }
+          }
+        }
+      } else if (r.style === "tile") {
+        ctx2D.fillStyle = "rgba(250,204,21,0.35)";
+        ctx2D.fillRect(rx, rz, rw, 0.7 * scale);
+        ctx2D.strokeStyle = "rgba(30,41,59,0.45)"; ctx2D.lineWidth = 1;
+        for (var tx = r.x1; tx < r.x2; tx += 3) { ctx2D.beginPath(); ctx2D.moveTo(tx * scale, rz); ctx2D.lineTo(tx * scale, rz + rh); ctx2D.stroke(); }
+      } else if (r.style === "playground") {
+        ctx2D.strokeStyle = "#c45f47"; ctx2D.lineWidth = scale * 2.1;
+        ctx2D.strokeRect(rx + scale * 1.5, rz + scale * 1.5, rw - scale * 3.0, rh - scale * 3.0);
+        ctx2D.strokeStyle = "rgba(255,255,255,0.75)"; ctx2D.lineWidth = 1.6;
+        ctx2D.strokeRect(rx + scale * 3.0, rz + scale * 3.0, rw - scale * 6.0, rh - scale * 6.0);
+        ctx2D.beginPath(); ctx2D.moveTo(r.labelX * scale, rz + scale * 3.0); ctx2D.lineTo(r.labelX * scale, rz + rh - scale * 3.0); ctx2D.stroke();
+        ctx2D.beginPath(); ctx2D.arc(r.labelX * scale, r.labelZ * scale, scale * 2.4, 0, Math.PI * 2); ctx2D.stroke();
       } else if (r.style === "hall") {
-        ctx2D.fillStyle = "#881b28";
-        ctx2D.fillRect((r.labelX - 2.2) * scale, rz, 4.4 * scale, rh);
-        ctx2D.fillRect(rx, (r.labelZ - 1.8) * scale, rw, 3.6 * scale);
+        ctx2D.strokeStyle = "#e7decb"; ctx2D.lineWidth = 4;
+        ctx2D.strokeRect(rx + 0.8 * scale, rz + 0.8 * scale, rw - 1.6 * scale, rh - 1.6 * scale);
+        ctx2D.fillStyle = "#8c1d2b";
+        ctx2D.fillRect((r.labelX - 2.3) * scale, rz, 4.6 * scale, rh);
+        ctx2D.fillRect(rx, (r.labelZ - 1.9) * scale, rw, 3.8 * scale);
+        ctx2D.strokeStyle = "#facc15"; ctx2D.lineWidth = 1.5;
+        ctx2D.strokeRect((r.labelX - 2.0) * scale, rz, 4.0 * scale, rh);
       } else if (r.style === "stage") {
-        ctx2D.fillStyle = "#915d36";
-        ctx2D.fillRect(rx, rz, rw * 0.45, rh);
+        ctx2D.fillStyle = "#9c643b";
+        ctx2D.fillRect(rx, rz, rw * 0.44, rh);
         ctx2D.fillStyle = "#facc15";
-        ctx2D.fillRect(rx + rw * 0.45, rz, 3, rh);
+        ctx2D.fillRect(rx + rw * 0.44, rz, 4, rh);
+        ctx2D.fillStyle = "#8f2737";
+        ctx2D.fillRect(rx + rw * 0.46, (r.labelZ - 1.8) * scale, rw * 0.54, 3.6 * scale);
       }
-      ctx2D.fillStyle = "rgba(255,255,255,0.42)";
+
+      // Subtle room title watermark
+      ctx2D.fillStyle = "rgba(255,255,255,0.46)";
       ctx2D.font = "bold 12px sans-serif";
       ctx2D.textAlign = "center";
-      ctx2D.fillText(r.name, r.labelX * scale, r.labelZ * scale);
+      ctx2D.fillText(r.name, r.labelX * scale, (r.z1 + 1.5) * scale);
     }
+
     for (var pi = 0; pi < PASSAGES.length; pi++) {
       var ps = PASSAGES[pi];
-      ctx2D.fillStyle = "#8a6d4f";
+      ctx2D.fillStyle = "#8f6d4c";
       ctx2D.fillRect(ps.x1 * scale, ps.z1 * scale, (ps.x2 - ps.x1) * scale, (ps.z2 - ps.z1) * scale);
     }
-    // Walls & Props
+
+    // Walls with warm wood cap & wainscoting shadow
     for (var wi = 0; wi < WALLS.length; wi++) {
       var wl = WALLS[wi];
-      ctx2D.fillStyle = wl.renderWall ? "#dfd5c3" : "#" + ("000000" + wl.color.toString(16)).slice(-6);
+      ctx2D.fillStyle = wl.renderWall ? "#8c5c33" : "#" + ("000000" + wl.color.toString(16)).slice(-6);
       ctx2D.fillRect(wl.x1 * scale, wl.z1 * scale, (wl.x2 - wl.x1) * scale, (wl.z2 - wl.z1) * scale);
+      if (wl.renderWall) {
+        ctx2D.strokeStyle = "#f4ecdc"; ctx2D.lineWidth = 1.5;
+        ctx2D.strokeRect(wl.x1 * scale, wl.z1 * scale, (wl.x2 - wl.x1) * scale, (wl.z2 - wl.z1) * scale);
+      }
     }
-    // Decorative round icons in 2D (Tea Table cloth, Sakura canopies, Statue)
-    ctx2D.fillStyle = "#fff8eb"; ctx2D.fillRect(-3.0 * scale, -22.0 * scale, 6.0 * scale, 2.6 * scale);
-    ctx2D.fillStyle = "#b45309"; ctx2D.beginPath(); ctx2D.arc(0, 0, 1.5 * scale, 0, Math.PI * 2); ctx2D.fill();
+
+    // Bespoke 2D Campus Props (Music Room Tea Table + Cake + Piano + Drums, Statue, Sakura Trees, Bakery)
+    ctx2D.fillStyle = "#fce7f3"; ctx2D.fillRect(-4.6 * scale, -23.6 * scale, 9.2 * scale, 5.8 * scale);
+    ctx2D.fillStyle = "#fff9ef"; ctx2D.fillRect(-3.0 * scale, -22.1 * scale, 6.0 * scale, 2.8 * scale);
+    ctx2D.strokeStyle = "#f472b6"; ctx2D.lineWidth = 2; ctx2D.strokeRect(-3.0 * scale, -22.1 * scale, 6.0 * scale, 2.8 * scale);
+    ctx2D.fillStyle = "#fb7185"; ctx2D.beginPath(); ctx2D.arc(1.0 * scale, -20.7 * scale, 0.45 * scale, 0, Math.PI * 2); ctx2D.fill();
+    ctx2D.fillStyle = "#facc15"; ctx2D.beginPath(); ctx2D.arc(0, -19.7 * scale, 0.28 * scale, 0, Math.PI * 2); ctx2D.fill();
+    // Piano keys & Ritsu drum kit
+    ctx2D.fillStyle = "#18181b"; ctx2D.fillRect(4.2 * scale, -28.8 * scale, 4.4 * scale, 2.2 * scale);
+    ctx2D.fillStyle = "#f8fafc"; ctx2D.fillRect(4.4 * scale, -26.8 * scale, 4.0 * scale, 0.55 * scale);
+    ctx2D.fillStyle = "#dc2626"; ctx2D.beginPath(); ctx2D.arc(-7.0 * scale, -27.2 * scale, 1.0 * scale, 0, Math.PI * 2); ctx2D.fill();
+    ctx2D.fillStyle = "#facc15"; ctx2D.beginPath(); ctx2D.arc(-8.6 * scale, -27.5 * scale, 0.55 * scale, 0, Math.PI * 2); ctx2D.arc(-5.3 * scale, -27.4 * scale, 0.58 * scale, 0, Math.PI * 2); ctx2D.fill();
+    // Tortoise & Hare bronze statue
+    ctx2D.fillStyle = "#78716c"; ctx2D.beginPath(); ctx2D.arc(0, 0, 1.7 * scale, 0, Math.PI * 2); ctx2D.fill();
+    ctx2D.fillStyle = "#b45309"; ctx2D.beginPath(); ctx2D.arc(0, 0, 1.15 * scale, 0, Math.PI * 2); ctx2D.fill();
+    // Sakura canopies
     var t2d = [[-11.8, 12.2], [11.8, 12.2], [-11.8, 25.8], [11.8, 25.8]];
-    ctx2D.fillStyle = "rgba(249,168,212,0.85)";
     for (var t2i = 0; t2i < t2d.length; t2i++) {
-      ctx2D.beginPath(); ctx2D.arc(t2d[t2i][0] * scale, t2d[t2i][1] * scale, 1.8 * scale, 0, Math.PI * 2); ctx2D.fill();
+      ctx2D.fillStyle = "rgba(249,168,212,0.88)";
+      ctx2D.beginPath(); ctx2D.arc(t2d[t2i][0] * scale, t2d[t2i][1] * scale, 1.9 * scale, 0, Math.PI * 2); ctx2D.fill();
+      ctx2D.fillStyle = "rgba(251,207,232,0.75)";
+      ctx2D.beginPath(); ctx2D.arc((t2d[t2i][0] - 0.5) * scale, (t2d[t2i][1] - 0.4) * scale, 1.1 * scale, 0, Math.PI * 2); ctx2D.fill();
     }
+
     // Active Task Beacons
     for (var ti = 0; ti < state.myTasks.length; ti++) {
       var tk = state.myTasks[ti];
       if (!tk.done) {
         ctx2D.strokeStyle = "#facc15"; ctx2D.lineWidth = 3;
-        ctx2D.beginPath(); ctx2D.arc(tk.x * scale, tk.z * scale, 0.9 * scale, 0, Math.PI * 2); ctx2D.stroke();
+        ctx2D.beginPath(); ctx2D.arc(tk.x * scale, tk.z * scale, 0.95 * scale, 0, Math.PI * 2); ctx2D.stroke();
       }
     }
+
     // Golden Nav Arrow in 2D
     var navG = getNearestObjective(me);
     if (navG && distSq(me.x, me.z, navG.x, navG.z) > 5.0) {
       var a2 = Math.atan2(navG.z - me.z, navG.x - me.x);
-      var ax = (me.x + Math.cos(a2) * 1.9) * scale;
-      var az = (me.z + Math.sin(a2) * 1.9) * scale;
+      var ax = (me.x + Math.cos(a2) * 2.0) * scale;
+      var az = (me.z + Math.sin(a2) * 2.0) * scale;
       ctx2D.fillStyle = state.sabotage.type ? "#ef4444" : "#fde047";
-      ctx2D.beginPath(); ctx2D.arc(ax, az, 0.36 * scale, 0, Math.PI * 2); ctx2D.fill();
+      ctx2D.beginPath(); ctx2D.arc(ax, az, 0.38 * scale, 0, Math.PI * 2); ctx2D.fill();
     }
-    // Bodies & Players
+
+    // Downed Bodies (tilted portrait + red warning ring)
     for (var bi = 0; bi < state.bodies.length; bi++) {
       var bd = state.bodies[bi];
       if (!canSeePoint(me, bd.x, bd.z)) continue;
-      ctx2D.fillStyle = "#ef4444";
-      ctx2D.beginPath(); ctx2D.arc(bd.x * scale, bd.z * scale, 0.72 * scale, 0, Math.PI * 2); ctx2D.fill();
-      ctx2D.fillStyle = "#fff"; ctx2D.fillText("💫" + bd.name, bd.x * scale, (bd.z - 0.9) * scale);
+      var bx = bd.x * scale, bz = bd.z * scale;
+      ctx2D.fillStyle = "rgba(239,68,68,0.85)";
+      ctx2D.beginPath(); ctx2D.arc(bx, bz, 0.92 * scale, 0, Math.PI * 2); ctx2D.fill();
+      var bImg = spriteImages2D[bd.charKey] || spriteImages2D.yui;
+      if (bImg && bImg.complete && bImg.naturalWidth > 0) {
+        ctx2D.save();
+        ctx2D.translate(bx, bz);
+        ctx2D.rotate(-Math.PI / 2);
+        ctx2D.drawImage(bImg, -0.8 * scale, -0.9 * scale, 1.6 * scale, 1.8 * scale);
+        ctx2D.restore();
+      }
+      ctx2D.fillStyle = "#fde047"; ctx2D.font = "bold 11px sans-serif"; ctx2D.textAlign = "center";
+      ctx2D.fillText("💫 " + bd.name + " 倒地!", bx, bz - 1.15 * scale);
     }
+
+    // Players (Crisp Character Portraits inside Colored Badges!)
     for (var pid in state.players) {
       var p = state.players[pid];
       if (pid !== state.myId && !canSeePoint(me, p.x, p.z)) continue;
       if (!p.alive && me.alive && state.phase === "playing") continue;
-      ctx2D.fillStyle = pid === state.myId ? "#facc15" : "#38bdf8";
-      ctx2D.beginPath(); ctx2D.arc(p.x * scale, p.z * scale, 0.75 * scale, 0, Math.PI * 2); ctx2D.fill();
-      ctx2D.strokeStyle = "#ffffff"; ctx2D.lineWidth = 2; ctx2D.stroke();
-      ctx2D.fillStyle = "#fff";
-      ctx2D.font = "bold 11px sans-serif";
-      ctx2D.fillText(p.name, p.x * scale, (p.z - 1.0) * scale);
+      var px = p.x * scale, pz = p.z * scale;
+      var visKey = p.disguise || p.charKey;
+      var cm = null;
+      for (var ci = 0; ci < CHAR_CATALOG.length; ci++) { if (CHAR_CATALOG[ci].key === visKey) { cm = CHAR_CATALOG[ci]; break; } }
+      ctx2D.save();
+      if (!p.alive) ctx2D.globalAlpha = 0.5;
+      // Soft ground shadow
+      ctx2D.fillStyle = "rgba(15,23,42,0.35)";
+      ctx2D.beginPath(); ctx2D.ellipse(px, pz + 0.55 * scale, 0.78 * scale, 0.36 * scale, 0, 0, Math.PI * 2); ctx2D.fill();
+      // Accent ring
+      ctx2D.fillStyle = (pid === state.myId) ? "#facc15" : (cm ? cm.color : "#38bdf8");
+      ctx2D.beginPath(); ctx2D.arc(px, pz, 0.96 * scale, 0, Math.PI * 2); ctx2D.fill();
+      ctx2D.fillStyle = "#0f172a";
+      ctx2D.beginPath(); ctx2D.arc(px, pz, 0.84 * scale, 0, Math.PI * 2); ctx2D.fill();
+      var img2 = spriteImages2D[visKey] || spriteImages2D.yui;
+      if (img2 && img2.complete && img2.naturalWidth > 0) {
+        ctx2D.save();
+        ctx2D.beginPath(); ctx2D.arc(px, pz, 0.82 * scale, 0, Math.PI * 2); ctx2D.clip();
+        ctx2D.drawImage(img2, px - 0.92 * scale, pz - 1.05 * scale, 1.84 * scale, 2.05 * scale);
+        ctx2D.restore();
+      }
+      ctx2D.restore();
+      // Name pill
+      var nm = cm ? (cm.en + " · " + cm.name) : p.name;
+      ctx2D.font = "bold 10px sans-serif"; ctx2D.textAlign = "center";
+      ctx2D.fillStyle = "rgba(15,23,42,0.84)";
+      ctx2D.fillRect(px - 39, pz - 1.55 * scale, 78, 14);
+      ctx2D.fillStyle = (pid === state.myId) ? "#fde047" : "#ffffff";
+      ctx2D.fillText(nm, px, pz - 1.55 * scale + 11);
+    }
+
+    // Gentle Drifting 2D Sakura Petals
+    var tNow2 = Date.now() * 0.001;
+    ctx2D.fillStyle = "rgba(251, 207, 232, 0.82)";
+    for (var s2i = 0; s2i < sakuraPetals2D.length; s2i++) {
+      var sp2 = sakuraPetals2D[s2i];
+      sp2.x += sp2.vx * stepDt;
+      sp2.z += sp2.vz * stepDt;
+      if (sp2.x > 44 || sp2.z > 34) {
+        sp2.x = -42 + Math.random() * 60;
+        sp2.z = -32 + Math.random() * 40;
+      }
+      ctx2D.beginPath();
+      ctx2D.ellipse(sp2.x * scale, sp2.z * scale, sp2.sz * scale, sp2.sz * 0.55 * scale, Math.sin(tNow2 + sp2.ph), 0, Math.PI * 2);
+      ctx2D.fill();
     }
     ctx2D.restore();
   }
@@ -2601,8 +3349,8 @@
 
     updateHUDAndButtons();
     drawMiniMap();
-    if (use2DFallback) renderFrame2D();
-    else renderFrame3D();
+    if (use2DFallback) renderFrame2D(dt);
+    else renderFrame3D(dt);
   }
 
   // ── 10. HUD, Collapsible Panels & Action Proximity ─────────────────────────
