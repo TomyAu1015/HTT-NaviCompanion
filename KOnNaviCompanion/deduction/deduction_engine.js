@@ -262,6 +262,7 @@
     activeModal: null, // "task" | "map" | "sabotage" | "role" | "settings" | "confirm_exit" | "confirm_lobby"
     chatLogs: [],
     chatUnread: false,
+    aiEvents: [],
 
     settings: {
       voiceEnabled: savedSettings.voiceEnabled !== false,
@@ -549,7 +550,7 @@
     return null;
   }
 
-  function collidesAt(nx, nz) {
+  function collidesAt(nx, nz, ignoreDoors) {
     var rad = 0.62;
     for (var i = 0; i < WALLS.length; i++) {
       var w = WALLS[i];
@@ -557,7 +558,7 @@
         return true;
       }
     }
-    if (state.sabotage.doorUntil > Date.now()) {
+    if (!ignoreDoors && state.sabotage.doorUntil > Date.now()) {
       for (var d = 0; d < LOCKED_DOOR_BOXES.length; d++) {
         var db = LOCKED_DOOR_BOXES[d];
         if (nx + rad > db.x1 && nx - rad < db.x2 && nz + rad > db.z1 && nz - rad < db.z2) {
@@ -566,6 +567,278 @@
       }
     }
     return (nx < -39.2 || nx > 39.2 || nz < -29.2 || nz > 27.2);
+  }
+
+  function hasClearLine(ax, az, bx, bz, ignoreDoors) {
+    var dx = bx - ax, dz = bz - az;
+    var dist = Math.sqrt(dx * dx + dz * dz);
+    if (dist < 0.05) return !collidesAt(bx, bz, ignoreDoors);
+    var steps = Math.max(2, Math.ceil(dist / 0.42));
+    for (var s = 1; s <= steps; s++) {
+      var t = s / steps;
+      if (collidesAt(ax + dx * t, az + dz * t, ignoreDoors)) return false;
+    }
+    return true;
+  }
+
+  function resolveWalkablePoint(x, z, ignoreDoors) {
+    var cx = Math.max(-38.8, Math.min(38.8, x));
+    var cz = Math.max(-28.8, Math.min(26.8, z));
+    if (!collidesAt(cx, cz, ignoreDoors)) return { x: cx, z: cz };
+    var radii = [0.7, 1.3, 1.9, 2.5, 3.2, 4.0];
+    for (var ri = 0; ri < radii.length; ri++) {
+      var r = radii[ri];
+      for (var ai = 0; ai < 12; ai++) {
+        var ang = (ai / 12) * Math.PI * 2;
+        var tx = Math.max(-38.8, Math.min(38.8, cx + Math.cos(ang) * r));
+        var tz = Math.max(-28.8, Math.min(26.8, cz + Math.sin(ang) * r));
+        if (!collidesAt(tx, tz, ignoreDoors)) return { x: tx, z: tz };
+      }
+    }
+    return { x: 0.0, z: -15.5 };
+  }
+
+  // ── 5B. 9-Zone Campus Navigation Graph & A* Pathfinder ─────────────────────
+  var NAV_NODES = [
+    // 12 Doorway nodes
+    { id: "d_prep_music",  x: -15.0, z: -20.5, room: "music",      door: false },
+    { id: "d_music_cor",   x:  15.0, z: -20.5, room: "music",      door: false },
+    { id: "d_prep_elec",   x: -28.0, z: -11.0, room: "prep",       door: false },
+    { id: "d_music_hall",  x:   0.0, z: -11.0, room: "music",      door: true  },
+    { id: "d_cor_class",   x:  28.0, z: -11.0, room: "corridor",   door: false },
+    { id: "d_elec_hall",   x: -15.0, z:  -0.5, room: "hall",       door: true  },
+    { id: "d_hall_class",  x:  15.0, z:  -0.5, room: "hall",       door: true  },
+    { id: "d_elec_aud",    x: -28.0, z:   9.0, room: "elec",       door: false },
+    { id: "d_hall_play",   x:   0.0, z:   9.0, room: "hall",       door: false },
+    { id: "d_class_cafe",  x:  28.0, z:   9.0, room: "classroom",  door: false },
+    { id: "d_aud_play",    x: -15.0, z:  19.0, room: "playground", door: false },
+    { id: "d_play_cafe",   x:  15.0, z:  19.0, room: "playground", door: false },
+
+    // Room 0: prep
+    { id: "prep_c",   x: -28.0, z: -20.5, room: "prep", patrol: true },
+    { id: "prep_w",   x: -35.5, z: -20.5, room: "prep", patrol: true },
+    { id: "prep_sw",  x: -35.5, z: -15.5, room: "prep" },
+    { id: "prep_nw",  x: -36.0, z: -26.5, room: "prep" },
+
+    // Room 1: music
+    { id: "music_w",  x:  -8.0, z: -20.5, room: "music", patrol: true },
+    { id: "music_e",  x:   8.0, z: -20.5, room: "music", patrol: true },
+    { id: "music_s",  x:   0.0, z: -15.5, room: "music", patrol: true },
+    { id: "music_n",  x:   0.0, z: -24.0, room: "music", patrol: true },
+    { id: "music_nw", x: -11.5, z: -24.5, room: "music" },
+    { id: "music_ne", x:  11.5, z: -25.0, room: "music" },
+    { id: "music_se", x:  10.8, z: -16.0, room: "music" },
+    { id: "music_sw", x:  -8.0, z: -15.5, room: "music" },
+
+    // Room 2: corridor
+    { id: "cor_w",    x:  21.0, z: -20.5, room: "corridor", patrol: true },
+    { id: "cor_c",    x:  28.0, z: -20.5, room: "corridor", patrol: true },
+    { id: "cor_e",    x:  35.5, z: -20.5, room: "corridor", patrol: true },
+    { id: "cor_ne",   x:  36.2, z: -26.5, room: "corridor" },
+
+    // Room 3: elec
+    { id: "elec_n",   x: -28.0, z:  -7.2, room: "elec", patrol: true },
+    { id: "elec_s",   x: -28.0, z:   4.2, room: "elec", patrol: true },
+    { id: "elec_e",   x: -21.0, z:  -0.5, room: "elec", patrol: true },
+    { id: "elec_w",   x: -35.8, z:  -0.5, room: "elec", patrol: true },
+    { id: "elec_sw",  x: -36.2, z:   5.2, room: "elec" },
+
+    // Room 4: hall
+    { id: "hall_n",   x:   0.0, z:  -6.2, room: "hall", patrol: true },
+    { id: "hall_s",   x:   0.0, z:   5.0, room: "hall", patrol: true },
+    { id: "hall_w",   x:  -7.0, z:  -0.5, room: "hall", patrol: true },
+    { id: "hall_e",   x:   7.0, z:  -0.5, room: "hall", patrol: true },
+
+    // Room 5: classroom
+    { id: "cls_w",    x:  21.0, z:  -0.5, room: "classroom", patrol: true },
+    { id: "cls_c",    x:  28.0, z:  -0.5, room: "classroom", patrol: true },
+    { id: "cls_n",    x:  28.0, z:  -7.2, room: "classroom", patrol: true },
+    { id: "cls_s",    x:  28.0, z:   5.2, room: "classroom", patrol: true },
+    { id: "cls_se",   x:  36.0, z:   5.5, room: "classroom" },
+
+    // Room 6: auditorium
+    { id: "aud_n",    x: -28.0, z:  13.8, room: "auditorium", patrol: true },
+    { id: "aud_c",    x: -28.0, z:  19.0, room: "auditorium", patrol: true },
+    { id: "aud_e",    x: -20.5, z:  19.0, room: "auditorium", patrol: true },
+    { id: "aud_w",    x: -33.6, z:  19.0, room: "auditorium", patrol: true },
+    { id: "aud_sw",   x: -34.2, z:  23.8, room: "auditorium" },
+
+    // Room 7: playground
+    { id: "play_n",   x:   0.0, z:  13.5, room: "playground", patrol: true },
+    { id: "play_c",   x:   0.0, z:  19.0, room: "playground", patrol: true },
+    { id: "play_w",   x:  -8.5, z:  19.0, room: "playground", patrol: true },
+    { id: "play_e",   x:   8.5, z:  19.0, room: "playground", patrol: true },
+    { id: "play_s",   x:   0.0, z:  24.5, room: "playground", patrol: true },
+
+    // Room 8: cafeteria
+    { id: "cafe_w",   x:  19.0, z:  19.0, room: "cafeteria", patrol: true },
+    { id: "cafe_nw",  x:  19.5, z:  13.5, room: "cafeteria", patrol: true },
+    { id: "cafe_n",   x:  28.0, z:  13.5, room: "cafeteria", patrol: true },
+    { id: "cafe_ne",  x:  35.6, z:  15.2, room: "cafeteria" },
+    { id: "cafe_sw",  x:  19.5, z:  24.8, room: "cafeteria", patrol: true },
+    { id: "cafe_s",   x:  28.0, z:  25.6, room: "cafeteria", patrol: true },
+    { id: "cafe_se",  x:  37.2, z:  25.5, room: "cafeteria" }
+  ];
+
+  var NAV_EDGE_PAIRS = [
+    // prep
+    ["prep_c", "d_prep_music"], ["prep_c", "d_prep_elec"], ["prep_c", "prep_w"],
+    ["prep_w", "prep_sw"], ["prep_w", "prep_nw"], ["prep_c", "prep_sw"],
+    // music
+    ["d_prep_music", "music_w"], ["d_music_cor", "music_e"], ["d_music_hall", "music_s"],
+    ["music_w", "music_sw"], ["music_sw", "music_s"], ["music_s", "music_se"], ["music_se", "music_e"],
+    ["music_w", "music_nw"], ["music_nw", "music_n"], ["music_n", "music_ne"], ["music_ne", "music_e"],
+    ["music_w", "music_s"], ["music_e", "music_s"], ["music_w", "music_n"], ["music_e", "music_n"],
+    // corridor
+    ["d_music_cor", "cor_w"], ["cor_w", "cor_c"], ["cor_c", "d_cor_class"],
+    ["cor_c", "cor_e"], ["cor_e", "cor_ne"],
+    // elec
+    ["d_prep_elec", "elec_n"], ["d_elec_aud", "elec_s"], ["d_elec_hall", "elec_e"],
+    ["elec_n", "elec_e"], ["elec_e", "elec_s"], ["elec_n", "elec_w"], ["elec_w", "elec_s"],
+    ["elec_w", "elec_sw"], ["elec_s", "elec_sw"],
+    // hall
+    ["d_music_hall", "hall_n"], ["d_hall_play", "hall_s"], ["d_elec_hall", "hall_w"], ["d_hall_class", "hall_e"],
+    ["hall_n", "hall_w"], ["hall_n", "hall_e"], ["hall_s", "hall_w"], ["hall_s", "hall_e"],
+    // classroom
+    ["d_hall_class", "cls_w"], ["cls_w", "cls_c"], ["d_cor_class", "cls_n"], ["d_class_cafe", "cls_s"],
+    ["cls_n", "cls_c"], ["cls_c", "cls_s"], ["cls_w", "cls_n"], ["cls_w", "cls_s"], ["cls_s", "cls_se"],
+    // auditorium
+    ["d_elec_aud", "aud_n"], ["aud_n", "aud_c"], ["aud_c", "aud_e"], ["aud_e", "d_aud_play"],
+    ["aud_c", "aud_w"], ["aud_w", "aud_sw"], ["aud_c", "aud_sw"], ["aud_n", "aud_e"],
+    // playground
+    ["d_hall_play", "play_n"], ["d_aud_play", "play_w"], ["d_play_cafe", "play_e"],
+    ["play_n", "play_c"], ["play_w", "play_c"], ["play_e", "play_c"], ["play_s", "play_c"],
+    ["play_n", "play_w"], ["play_n", "play_e"], ["play_s", "play_w"], ["play_s", "play_e"],
+    // cafeteria
+    ["d_play_cafe", "cafe_w"], ["cafe_w", "cafe_nw"], ["cafe_nw", "cafe_n"],
+    ["d_class_cafe", "cafe_n"], ["cafe_n", "cafe_ne"], ["cafe_w", "cafe_sw"],
+    ["cafe_sw", "cafe_s"], ["cafe_s", "cafe_se"], ["cafe_ne", "cafe_se"]
+  ];
+
+  var NAV_ID_TO_IDX = {};
+  var NAV_ADJ = [];
+  var ROOM_PATROL_NODES = {};
+
+  function buildNavGraph() {
+    NAV_ID_TO_IDX = {};
+    NAV_ADJ = [];
+    ROOM_PATROL_NODES = {};
+    for (var i = 0; i < NAV_NODES.length; i++) {
+      var n = NAV_NODES[i];
+      NAV_ID_TO_IDX[n.id] = i;
+      NAV_ADJ.push([]);
+      if (n.patrol && n.room) {
+        if (!ROOM_PATROL_NODES[n.room]) ROOM_PATROL_NODES[n.room] = [];
+        ROOM_PATROL_NODES[n.room].push(i);
+      }
+    }
+    for (var e = 0; e < NAV_EDGE_PAIRS.length; e++) {
+      var ia = NAV_ID_TO_IDX[NAV_EDGE_PAIRS[e][0]];
+      var ib = NAV_ID_TO_IDX[NAV_EDGE_PAIRS[e][1]];
+      if (ia === undefined || ib === undefined) continue;
+      var na = NAV_NODES[ia], nb = NAV_NODES[ib];
+      if (!hasClearLine(na.x, na.z, nb.x, nb.z, true)) continue;
+      var w = Math.sqrt((na.x - nb.x) * (na.x - nb.x) + (na.z - nb.z) * (na.z - nb.z));
+      NAV_ADJ[ia].push({ to: ib, cost: w });
+      NAV_ADJ[ib].push({ to: ia, cost: w });
+    }
+  }
+  buildNavGraph();
+
+  function nearestNavNodeIdx(x, z, ignoreDoors) {
+    var doorsLocked = !ignoreDoors && (state.sabotage.doorUntil > Date.now());
+    var bestVis = -1, bestVisD = 1e9;
+    var bestAny = 0, bestAnyD = 1e9;
+    for (var i = 0; i < NAV_NODES.length; i++) {
+      var n = NAV_NODES[i];
+      if (doorsLocked && n.door) continue;
+      var d2 = (n.x - x) * (n.x - x) + (n.z - z) * (n.z - z);
+      if (d2 < bestAnyD) { bestAnyD = d2; bestAny = i; }
+      if (d2 < bestVisD && hasClearLine(x, z, n.x, n.z, ignoreDoors)) {
+        bestVisD = d2; bestVis = i;
+      }
+    }
+    return bestVis >= 0 ? bestVis : bestAny;
+  }
+
+  function computeNavPath(sx, sz, gx, gz) {
+    var goal = resolveWalkablePoint(gx, gz, false);
+    if (hasClearLine(sx, sz, goal.x, goal.z, false)) {
+      return [{ x: goal.x, z: goal.z }];
+    }
+    var doorsLocked = state.sabotage.doorUntil > Date.now();
+    var startIdx = nearestNavNodeIdx(sx, sz, false);
+    var endIdx = nearestNavNodeIdx(goal.x, goal.z, false);
+    var nCount = NAV_NODES.length;
+    var gScore = [], fScore = [], cameFrom = [], closed = [], open = [];
+    for (var i = 0; i < nCount; i++) {
+      gScore.push(1e9);
+      fScore.push(1e9);
+      cameFrom.push(-1);
+      closed.push(false);
+    }
+    gScore[startIdx] = 0;
+    var h0 = Math.sqrt(
+      (NAV_NODES[startIdx].x - NAV_NODES[endIdx].x) * (NAV_NODES[startIdx].x - NAV_NODES[endIdx].x) +
+      (NAV_NODES[startIdx].z - NAV_NODES[endIdx].z) * (NAV_NODES[startIdx].z - NAV_NODES[endIdx].z)
+    );
+    fScore[startIdx] = h0;
+    open.push(startIdx);
+
+    var found = false;
+    while (open.length > 0) {
+      var bestPos = 0;
+      for (var oi = 1; oi < open.length; oi++) {
+        if (fScore[open[oi]] < fScore[open[bestPos]]) bestPos = oi;
+      }
+      var cur = open[bestPos];
+      open.splice(bestPos, 1);
+      if (cur === endIdx) { found = true; break; }
+      if (closed[cur]) continue;
+      closed[cur] = true;
+
+      var edges = NAV_ADJ[cur];
+      for (var ei = 0; ei < edges.length; ei++) {
+        var nb = edges[ei].to;
+        if (closed[nb]) continue;
+        if (doorsLocked && NAV_NODES[nb].door) continue;
+        var tentG = gScore[cur] + edges[ei].cost;
+        if (tentG < gScore[nb]) {
+          cameFrom[nb] = cur;
+          gScore[nb] = tentG;
+          var hn = Math.sqrt(
+            (NAV_NODES[nb].x - NAV_NODES[endIdx].x) * (NAV_NODES[nb].x - NAV_NODES[endIdx].x) +
+            (NAV_NODES[nb].z - NAV_NODES[endIdx].z) * (NAV_NODES[nb].z - NAV_NODES[endIdx].z)
+          );
+          fScore[nb] = tentG + hn;
+          if (open.indexOf(nb) === -1) open.push(nb);
+        }
+      }
+    }
+
+    var path = [];
+    if (found) {
+      var rev = [];
+      var curN = endIdx;
+      while (curN !== -1) {
+        rev.push(curN);
+        curN = cameFrom[curN];
+      }
+      for (var ri = rev.length - 1; ri >= 0; ri--) {
+        var node = NAV_NODES[rev[ri]];
+        path.push({ x: node.x, z: node.z });
+      }
+    } else {
+      var fb = NAV_NODES[startIdx];
+      path.push({ x: fb.x, z: fb.z });
+    }
+    path.push({ x: goal.x, z: goal.z });
+
+    // Prune redundant first waypoint if second waypoint is already directly visible
+    if (path.length >= 2 && hasClearLine(sx, sz, path[1].x, path[1].z, false)) {
+      path.shift();
+    }
+    return path;
   }
 
   function segmentHitsAABB(ax, az, bx, bz, b) {
@@ -677,12 +950,15 @@
     var roles = assignRolesForCount(allIds);
     var goodCount = 0;
     var goodBotOrder = 0;
+    state.aiEvents = [];
     for (var idx = 0; idx < allIds.length; idx++) {
       var p = state.players[allIds[idx]];
       var angle = (idx / allIds.length) * Math.PI * 2 + 0.35;
-      p.x = Math.cos(angle) * 5.2;
-      p.z = -20.7 + Math.sin(angle) * 4.2;
+      var spPt = resolveWalkablePoint(Math.cos(angle) * 5.2, -20.7 + Math.sin(angle) * 4.2, true);
+      p.x = spPt.x;
+      p.z = spPt.z;
       p.tx = p.x; p.tz = p.z;
+      p.vx = 0; p.vz = 0;
       p.alive = true;
       p.role = roles[idx];
       p.disguise = "";
@@ -694,23 +970,8 @@
       if (fac === "good") goodCount++;
 
       if (p.isBot) {
-        p.botCd = 34 + Math.random() * 14;
-        p.botTaskList = makeShuffledTaskIndices(TASKS_PER_GOOD);
-        p.botTaskPtr = 0;
-        p.botAtTask = false;
-        p.botTargetTaskId = "";
-        p.botWait = 2.0 + Math.random() * 3.0;
-        if (fac === "good") {
-          // Stagger AI task cooldowns so bots never complete tasks in simultaneous bursts
-          p.botTaskCd = 38 + goodBotOrder * 18 + Math.random() * 12;
-          goodBotOrder++;
-        } else {
-          p.botTaskCd = 9999;
-        }
-        var firstTk = TASKS[p.botTaskList[0]];
-        p.botGoalX = firstTk.x;
-        p.botGoalZ = firstTk.z;
-        p.botTargetTaskId = firstTk.id;
+        initBotAI(p, fac, goodBotOrder);
+        if (fac === "good") goodBotOrder++;
       }
     }
 
@@ -824,6 +1085,7 @@
       state.completedTaskKeys[tKey] = true;
       actor.tasksDoneCount = (actor.tasksDoneCount || 0) + 1;
       state.taskDone = Math.min(state.taskTotal, state.taskDone + 1);
+      recordAiEvent("task_done", actor.name, "完成任务 " + tid + " (" + state.taskDone + "/" + state.taskTotal + ")");
       checkVictoryConditions();
       broadcastRoomSync();
       return;
@@ -840,11 +1102,13 @@
         var tfac = (ROLES[target.role] || ROLES.crew_member).faction;
         if (tfac === "good") {
           actor.alive = false;
-          state.bodies.push({ id: "b_" + Date.now(), victimId: actor.id, name: actor.name, charKey: actor.charKey, x: actor.x, z: actor.z });
+          state.bodies.push({ id: "b_" + Date.now() + "_" + Math.floor(Math.random() * 999), victimId: actor.id, name: actor.name, charKey: actor.charKey, x: actor.x, z: actor.z });
+          recordAiEvent("sheriff_misfire", actor.name, "误伤好人 " + target.name + " 引咎倒地");
           sendWs("gd_fx", { voiceChar: "mio", voiceEv: "alert", banner: "💥 警长误伤好人部员，引咎倒地！" });
         } else {
           target.alive = false;
-          state.bodies.push({ id: "b_" + Date.now(), victimId: target.id, name: target.name, charKey: target.charKey, x: target.x, z: target.z });
+          state.bodies.push({ id: "b_" + Date.now() + "_" + Math.floor(Math.random() * 999), victimId: target.id, name: target.name, charKey: target.charKey, x: target.x, z: target.z });
+          recordAiEvent("sheriff_kill", actor.name, "正义执剑淘汰 " + target.name);
         }
         checkVictoryConditions();
         broadcastRoomSync();
@@ -853,22 +1117,38 @@
 
       if (target.shield) {
         target.shield = false;
+        recordAiEvent("shield_block", target.name, "红茶护盾挡下 " + actor.name + " 的偷袭");
+        if (target.isBot && target.ai) {
+          var seenAttackerId = resolveDisguiseOwnerId(actor);
+          target.ai.suspicion[seenAttackerId] = (target.ai.suspicion[seenAttackerId] || 0) + 100;
+          target.ai.witnessedKill = {
+            killerId: seenAttackerId,
+            killerName: (state.players[seenAttackerId] ? state.players[seenAttackerId].name : actor.name),
+            victimName: target.name,
+            roomName: getRoomNameAt(target.x, target.z),
+            isSelfShield: true
+          };
+          startBotFlee(target, actor.x, actor.z);
+        }
         sendWs("gd_fx", { voiceChar: "mugi", voiceEv: "tea", banner: "🍵 红茶护盾抵挡了一次偷袭！" });
         broadcastRoomSync();
         return;
       }
 
-      actor.x = target.x; actor.z = target.z;
+      var kPt = resolveWalkablePoint(target.x, target.z, false);
+      actor.x = kPt.x; actor.z = kPt.z;
       target.alive = false;
-      var bodyObj = { id: "b_" + Date.now(), victimId: target.id, name: target.name, charKey: target.charKey, x: target.x, z: target.z };
+      var bodyObj = { id: "b_" + Date.now() + "_" + Math.floor(Math.random() * 999), victimId: target.id, name: target.name, charKey: target.charKey, x: target.x, z: target.z };
       state.bodies.push(bodyObj);
+      recordAiEvent("kill", actor.name, "在【" + getRoomNameAt(target.x, target.z) + "】偷袭淘汰 " + target.name);
+      onKillWitnessCheck(actor, target, bodyObj);
       checkVictoryConditions();
       broadcastRoomSync();
 
       if (target.role === "canadian_nodoka" && state.phase === "playing") {
         setTimeout(function () {
           if (state.phase === "playing" && actor.alive) {
-            triggerMeeting(actor.name + " (加拿大鹅被动触发!)", "发现了 " + target.name + " 倒在地上！");
+            triggerMeeting(actor.name + " (加拿大鹅被动触发!)", "发现了 " + target.name + " 倒在地上！", actor.id);
           }
         }, 1100);
       }
@@ -880,6 +1160,7 @@
       if (ct && ct.alive && !ct.cosplayed) {
         ct.cosplayed = true;
         actor.actedBad = true;
+        recordAiEvent("cosplay", actor.name, "给 " + ct.name + " 套上巨型吨酱玩偶服");
         checkVictoryConditions();
         broadcastRoomSync();
       }
@@ -887,42 +1168,55 @@
     }
 
     if (msg.sub === "sabotage" && state.phase === "playing") {
+      state.sabotage.cd = 32;
       if (msg.sabType === "doors") {
         state.sabotage.doorUntil = Date.now() + 15000;
+        recordAiEvent("sabotage", actor.name, "发动反锁大门 15s");
         sendWs("gd_fx", { voiceChar: "sawako", voiceEv: "alert", banner: "🚪 教室大门被反锁 15 秒！" });
+        onSabotageStarted("doors");
       } else if (msg.sabType === "lights" && !state.sabotage.type) {
         state.sabotage.type = "lights";
+        recordAiEvent("sabotage", actor.name, "发动全校拉闸断电");
         sendWs("gd_fx", { voiceChar: "mio", voiceEv: "alert", banner: "💡 全校拉闸断电！视野骤降，快去配电室合闸！" });
+        onSabotageStarted("lights");
       } else if (msg.sabType === "meltdown" && !state.sabotage.type) {
         state.sabotage.type = "meltdown";
         state.sabotage.timer = 45;
+        recordAiEvent("sabotage", actor.name, "发动大讲堂音响暴走");
         sendWs("gd_fx", { voiceChar: "ritsu", voiceEv: "alert", banner: "🚨 礼堂音响暴走 45 秒倒计时！快去大讲堂调音台关闭！" });
+        onSabotageStarted("meltdown");
       }
       broadcastRoomSync();
       return;
     }
 
     if (msg.sub === "fix_sabotage" && state.phase === "playing") {
+      var fixedType = state.sabotage.type || "sabotage";
       state.sabotage.type = "";
       state.sabotage.timer = 0;
-      sendWs("gd_fx", { voiceChar: "yui", voiceEv: "task", banner: "✅ 校园破坏危机已解除！" });
+      recordAiEvent("fix_sabotage", actor.name, "修复了破坏 (" + fixedType + ")");
+      sendWs("gd_fx", { voiceChar: "yui", voiceEv: "task", banner: "✅ " + actor.name + " 解除了校园破坏危机！" });
       broadcastRoomSync();
       return;
     }
 
     if (msg.sub === "report" && state.phase === "playing" && actor.alive) {
-      triggerMeeting(actor.name, msg.reason || "在音乐室敲响了紧急茶会警铃！");
+      recordAiEvent("report", actor.name, msg.reason || "紧急茶会报警");
+      triggerMeeting(actor.name, msg.reason || "在音乐室敲响了紧急茶会警铃！", actor.id);
       return;
     }
 
     if (msg.sub === "vote" && state.phase === "meeting" && state.meeting && actor.alive) {
-      state.meeting.votes[actorId] = msg.targetId || "skip";
+      var vt = msg.targetId || "skip";
+      state.meeting.votes[actorId] = vt;
+      var vtName = (vt === "skip") ? "弃票(Skip)" : (state.players[vt] ? state.players[vt].name : vt);
+      recordAiEvent("meeting_vote", actor.name, "投票给 " + vtName);
       checkMeetingVotesComplete();
       broadcastRoomSync();
     }
   }
 
-  function triggerMeeting(callerName, reasonText) {
+  function triggerMeeting(callerName, reasonText, callerId) {
     state.phase = "meeting";
     state.bodies = [];
     if (state.sabotage.type === "meltdown") {
@@ -931,21 +1225,27 @@
     }
     state.meeting = {
       caller: callerName,
+      callerId: callerId || "",
       reason: reasonText,
+      startedAt: Date.now(),
       endTs: Date.now() + 45000,
       votes: {},
+      chat: [],
       tallied: false,
       resultText: ""
     };
     var ids = Object.keys(state.players);
     for (var i = 0; i < ids.length; i++) {
       var p = state.players[ids[i]];
-      var ang = (i / ids.length) * Math.PI * 2;
-      p.x = Math.cos(ang) * 4.2;
-      p.z = -18.5 + Math.sin(ang) * 2.2;
+      var ang = (i / ids.length) * Math.PI * 2 + 0.35;
+      var mPt = resolveWalkablePoint(Math.cos(ang) * 5.2, -20.7 + Math.sin(ang) * 4.2, true);
+      p.x = mPt.x;
+      p.z = mPt.z;
       p.tx = p.x; p.tz = p.z;
+      p.vx = 0; p.vz = 0;
       p.disguise = "";
     }
+    prepareBotsForMeeting(callerId || "", reasonText);
     closeModal();
     broadcastRoomSync();
     renderMeetingOverlay();
@@ -998,6 +1298,7 @@
         return;
       }
     }
+    recordAiEvent("meeting_result", "茶会审判", state.meeting.resultText);
     broadcastRoomSync();
     setTimeout(function () {
       if (state.phase !== "meeting") return;
@@ -1007,6 +1308,7 @@
         state.phase = "playing";
         state.meeting = null;
         state.killCd = 18;
+        resetBotsAfterMeeting();
         broadcastRoomSync();
       }
     }, 3600);
@@ -1102,7 +1404,56 @@
     }
   }
 
-  // ── 7. Smart AI Club Bots Behaviour (Realistic Pacing & Quota-Safe) ────────
+  // ── 7. Goose Goose Duck Autonomous AI (9-Zone A*, Stuck Recovery & Social Deduction) ─
+  function recordAiEvent(type, actorName, detail) {
+    if (!state.aiEvents) state.aiEvents = [];
+    state.aiEvents.push({
+      t: Date.now(),
+      type: type,
+      actor: actorName || "",
+      detail: detail || ""
+    });
+    if (state.aiEvents.length > 160) state.aiEvents.shift();
+  }
+
+  function getRoomNameAt(x, z) {
+    var rm = getRoomAt(x, z);
+    return rm ? rm.name : "校舍走廊通道";
+  }
+
+  function getTaskStandPoint(tk) {
+    if (!tk) return { x: 0, z: -15.5 };
+    if (tk.id === "tea") return { x: -5.2, z: -20.6 };
+    if (tk.id === "lyrics") return { x: -34.2, z: 23.8 };
+    if (tk.id === "bread") return { x: 35.6, z: 15.2 };
+    return resolveWalkablePoint(tk.x, tk.z, false);
+  }
+
+  function findPlayerByCharKey(ck) {
+    for (var pid in state.players) {
+      if (state.players[pid].charKey === ck) return state.players[pid];
+    }
+    return null;
+  }
+
+  function resolveDisguiseOwnerId(p) {
+    if (!p) return "";
+    if (p.disguise) {
+      var owner = findPlayerByCharKey(p.disguise);
+      if (owner) return owner.id;
+    }
+    return p.id;
+  }
+
+  function getDisplayedNameFor(p) {
+    if (!p) return "神秘部员";
+    if (p.disguise) {
+      var owner = findPlayerByCharKey(p.disguise);
+      if (owner) return owner.name;
+    }
+    return p.name;
+  }
+
   function humanGoodHasPendingTasks() {
     for (var pid in state.players) {
       var p = state.players[pid];
@@ -1113,122 +1464,1233 @@
     return false;
   }
 
-  function pickNextBotGoal(bot) {
-    if (!bot.botTaskList || !bot.botTaskList.length) {
-      bot.botTaskList = makeShuffledTaskIndices(TASKS_PER_GOOD);
-      bot.botTaskPtr = 0;
-    }
-    if (bot.botTaskPtr < bot.botTaskList.length) {
-      var tk = TASKS[bot.botTaskList[bot.botTaskPtr]];
-      bot.botGoalX = tk.x + (Math.random() - 0.5) * 1.4;
-      bot.botGoalZ = tk.z + (Math.random() - 0.5) * 1.4;
-      bot.botTargetTaskId = tk.id;
+  function initBotAI(bot, fac, goodBotOrder) {
+    bot.botTaskList = makeShuffledTaskIndices(TASKS_PER_GOOD);
+    bot.botTaskPtr = 0;
+    bot.botAtTask = false;
+    bot.botTargetTaskId = "";
+    bot.botWait = 0.6 + Math.random() * 1.4;
+    if (fac === "bad") {
+      bot.botCd = 18 + Math.random() * 9;
+      bot.botTaskCd = 9999;
+    } else if (bot.role === "sheriff_mio") {
+      bot.botCd = 20 + Math.random() * 8;
+      bot.botTaskCd = 8 + goodBotOrder * 7 + Math.random() * 4;
+    } else if (fac === "good") {
+      bot.botCd = 30;
+      bot.botTaskCd = 8 + goodBotOrder * 7 + Math.random() * 4;
     } else {
-      var rndTk = TASKS[Math.floor(Math.random() * TASKS.length)];
-      bot.botGoalX = rndTk.x + (Math.random() - 0.5) * 3.0;
-      bot.botGoalZ = rndTk.z + (Math.random() - 0.5) * 3.0;
-      bot.botTargetTaskId = "";
+      bot.botCd = 24;
+      bot.botTaskCd = 9999;
+    }
+
+    var startRm = getRoomAt(bot.x, bot.z);
+    var startRoomId = startRm ? startRm.id : "music";
+    var visited = {};
+    visited[startRoomId] = true;
+
+    bot.ai = {
+      state: "patrol",
+      stateTimer: 0,
+      navPath: [],
+      navIdx: 0,
+      goalX: bot.x,
+      goalZ: bot.z,
+      targetTaskIdx: -1,
+      targetTaskId: "",
+      targetTaskName: "",
+      isFakeTask: false,
+      sabFixType: "",
+      stuckX: bot.x,
+      stuckZ: bot.z,
+      stuckTimer: 0,
+      unstuckStep: 0,
+      stuckRecoveries: 0,
+      distTraveled: 0,
+      visitedRooms: visited,
+      lastRoomId: startRoomId,
+      sightings: [],
+      suspicion: {},
+      alibiHistory: [{ roomName: getRoomNameAt(bot.x, bot.z), taskName: "集合开局", time: Date.now() }],
+      witnessedKill: null,
+      reportedBody: null,
+      detectedBad: null,
+      detectedClean: {},
+      chaseTargetId: "",
+      chaseTimer: 0,
+      repathTimer: 0,
+      ventTargetIdx: -1,
+      senseTimer: 0.3 + Math.random() * 0.4,
+      sabotageCd: 20 + Math.random() * 12,
+      ventCd: 14 + Math.random() * 10,
+      morphCd: 12 + Math.random() * 10,
+      morphTimer: 0,
+      cosplayCd: 16 + Math.random() * 8,
+      detectCd: 10 + Math.random() * 8,
+      baitCd: 12 + Math.random() * 8,
+      preferTaskNext: true,
+      tasksSimulated: 0,
+      killsDone: 0,
+      sabotagesDone: 0,
+      reportsDone: 0,
+      speechesDone: 0,
+      meetSpoke: false,
+      meetSpeakAt: 0,
+      meetVoteAt: 0,
+      meetAccusedId: ""
+    };
+
+    assignNextBotObjective(bot);
+  }
+
+  function ensureBotAI(bot) {
+    if (!bot.ai) {
+      var fac = (ROLES[bot.role] || ROLES.crew_member).faction;
+      initBotAI(bot, fac, 0);
+    }
+    return bot.ai;
+  }
+
+  function setBotPathTo(bot, gx, gz, keepStuck) {
+    var ai = ensureBotAI(bot);
+    var path = computeNavPath(bot.x, bot.z, gx, gz);
+    ai.navPath = path;
+    ai.navIdx = 0;
+    var last = path[path.length - 1];
+    ai.goalX = last.x;
+    ai.goalZ = last.z;
+    bot.botGoalX = last.x;
+    bot.botGoalZ = last.z;
+    if (!keepStuck) {
+      ai.stuckX = bot.x;
+      ai.stuckZ = bot.z;
+      ai.stuckTimer = 0;
     }
   }
 
-  function updateBotsAI(dt) {
-    if (!isHost()) return;
-    if (state.phase === "meeting" && state.meeting && !state.meeting.tallied) {
-      for (var bpid in state.players) {
-        var bp = state.players[bpid];
-        if (bp.isBot && bp.alive && !state.meeting.votes[bpid]) {
-          if (Math.random() < dt * 0.42) {
-            var cands = ["skip", "skip"];
-            for (var opid in state.players) {
-              if (state.players[opid].alive && opid !== bpid) cands.push(opid);
-            }
-            state.meeting.votes[bpid] = cands[Math.floor(Math.random() * cands.length)];
-            checkMeetingVotesComplete();
-            broadcastRoomSync();
+  function pickPatrolDestination(bot, awayX, awayZ) {
+    var ai = ensureBotAI(bot);
+    var curR = getRoomAt(bot.x, bot.z);
+    var curId = curR ? curR.id : ai.lastRoomId;
+    var bestRoom = ROOMS[Math.floor(Math.random() * ROOMS.length)];
+    var bestScore = -1e9;
+    for (var i = 0; i < ROOMS.length; i++) {
+      var r = ROOMS[i];
+      var sc = Math.random() * 26;
+      if (r.id === curId) sc -= 35;
+      if (!ai.visitedRooms[r.id]) sc += 42;
+      if (awayX !== undefined && awayZ !== undefined) {
+        var dFar = Math.sqrt((r.labelX - awayX) * (r.labelX - awayX) + (r.labelZ - awayZ) * (r.labelZ - awayZ));
+        sc += dFar * 1.1;
+      }
+      if (sc > bestScore) { bestScore = sc; bestRoom = r; }
+    }
+    var pNodes = ROOM_PATROL_NODES[bestRoom.id];
+    var pt;
+    if (pNodes && pNodes.length > 0) {
+      var pickNode = NAV_NODES[pNodes[Math.floor(Math.random() * pNodes.length)]];
+      pt = resolveWalkablePoint(pickNode.x + (Math.random() - 0.5) * 2.2, pickNode.z + (Math.random() - 0.5) * 2.2, false);
+    } else {
+      pt = resolveWalkablePoint(bestRoom.labelX, bestRoom.labelZ, false);
+    }
+    setBotPathTo(bot, pt.x, pt.z);
+    return bestRoom;
+  }
+
+  function startBotFlee(bot, fromX, fromZ) {
+    var ai = ensureBotAI(bot);
+    ai.state = "flee";
+    ai.stateTimer = 8.0;
+    ai.chaseTargetId = "";
+    pickPatrolDestination(bot, fromX, fromZ);
+  }
+
+  function startBotPostKillEscape(bot) {
+    var ai = ensureBotAI(bot);
+    if (ai.ventCd <= 0) {
+      var bestVi = -1, bestD2 = 169.0; // within 13m
+      for (var vi = 0; vi < VENTS.length; vi++) {
+        var vd2 = distSq(bot.x, bot.z, VENTS[vi].x, VENTS[vi].z);
+        if (vd2 < bestD2) { bestD2 = vd2; bestVi = vi; }
+      }
+      if (bestVi >= 0) {
+        ai.state = "vent_escape";
+        ai.ventTargetIdx = bestVi;
+        ai.stateTimer = 6.0;
+        var vPt = resolveWalkablePoint(VENTS[bestVi].x, VENTS[bestVi].z, false);
+        setBotPathTo(bot, vPt.x, vPt.z);
+        return;
+      }
+    }
+    startBotFlee(bot, bot.x, bot.z);
+  }
+
+  function assignNextBotObjective(bot) {
+    var ai = ensureBotAI(bot);
+    var fac = (ROLES[bot.role] || ROLES.crew_member).faction;
+    ai.chaseTargetId = "";
+    ai.isFakeTask = false;
+    ai.targetTaskId = "";
+    ai.targetTaskName = "";
+    ai.sabFixType = "";
+    bot.botAtTask = false;
+
+    // Good faction prioritizes active critical sabotage
+    if (fac === "good" && (state.sabotage.type === "meltdown" || state.sabotage.type === "lights")) {
+      var fixPos = state.sabotage.type === "lights" ? ELEC_FIX_POS : AMP_FIX_POS;
+      ai.state = "fix_sabotage";
+      ai.sabFixType = state.sabotage.type;
+      setBotPathTo(bot, fixPos.x, fixPos.z);
+      return;
+    }
+
+    if (fac === "good") {
+      if (bot.botTaskPtr < bot.botTaskList.length && ai.preferTaskNext) {
+        var tIdx = bot.botTaskList[bot.botTaskPtr];
+        var tk = TASKS[tIdx];
+        var sp = getTaskStandPoint(tk);
+        ai.state = "goto_task";
+        ai.targetTaskIdx = tIdx;
+        ai.targetTaskId = tk.id;
+        ai.targetTaskName = tk.name;
+        ai.preferTaskNext = (Math.random() < 0.55);
+        bot.botTargetTaskId = tk.id;
+        setBotPathTo(bot, sp.x, sp.z);
+        return;
+      }
+      ai.state = "patrol";
+      ai.preferTaskNext = true;
+      bot.botTargetTaskId = "";
+      pickPatrolDestination(bot);
+      return;
+    }
+
+    if (fac === "bad") {
+      if (Math.random() < 0.45) {
+        // Fake task in a different room to blend in
+        var curRm = getRoomAt(bot.x, bot.z);
+        var candTasks = [];
+        for (var ti = 0; ti < TASKS.length; ti++) {
+          if (!curRm || TASKS[ti].room !== curRm.name) candTasks.push(ti);
+        }
+        var fIdx = candTasks.length ? candTasks[Math.floor(Math.random() * candTasks.length)] : Math.floor(Math.random() * TASKS.length);
+        var ftk = TASKS[fIdx];
+        var fsp = getTaskStandPoint(ftk);
+        ai.state = "goto_task";
+        ai.isFakeTask = true;
+        ai.targetTaskIdx = fIdx;
+        ai.targetTaskId = ftk.id;
+        ai.targetTaskName = ftk.name;
+        setBotPathTo(bot, fsp.x, fsp.z);
+        return;
+      }
+      ai.state = "patrol";
+      pickPatrolDestination(bot);
+      return;
+    }
+
+    // Neutral: Dodo Ui
+    if (bot.role === "dodo_ui") {
+      if (ai.baitCd <= 0 && Math.random() < 0.5) {
+        // Move toward a random alive player or body to look shifty
+        var baitPt = null;
+        if (state.bodies.length > 0 && Math.random() < 0.65) {
+          baitPt = { x: state.bodies[0].x, z: state.bodies[0].z };
+        } else {
+          var others = [];
+          for (var op in state.players) {
+            if (op !== bot.id && state.players[op].alive) others.push(state.players[op]);
           }
+          if (others.length > 0) {
+            var opPick = others[Math.floor(Math.random() * others.length)];
+            baitPt = { x: opPick.x, z: opPick.z };
+          }
+        }
+        if (baitPt) {
+          ai.state = "bait";
+          ai.stateTimer = 7.0;
+          ai.baitCd = 14 + Math.random() * 8;
+          setBotPathTo(bot, baitPt.x, baitPt.z);
+          return;
+        }
+      }
+      if (Math.random() < 0.35) {
+        var dIdx = Math.floor(Math.random() * TASKS.length);
+        var dtk = TASKS[dIdx];
+        var dsp = getTaskStandPoint(dtk);
+        ai.state = "goto_task";
+        ai.isFakeTask = true;
+        ai.targetTaskIdx = dIdx;
+        ai.targetTaskId = dtk.id;
+        ai.targetTaskName = dtk.name;
+        setBotPathTo(bot, dsp.x, dsp.z);
+        return;
+      }
+      ai.state = "patrol";
+      pickPatrolDestination(bot);
+      return;
+    }
+
+    // Neutral: Pelican Cosplay
+    if (bot.role === "pelican_cosplay") {
+      if (ai.cosplayCd <= 0) {
+        var unCos = [];
+        for (var cp in state.players) {
+          var cpl = state.players[cp];
+          if (cp !== bot.id && cpl.alive && !cpl.cosplayed) unCos.push(cpl);
+        }
+        if (unCos.length > 0) {
+          var tgt = unCos[Math.floor(Math.random() * unCos.length)];
+          ai.state = "patrol";
+          setBotPathTo(bot, tgt.x, tgt.z);
+          return;
+        }
+      }
+      ai.state = "patrol";
+      pickPatrolDestination(bot);
+      return;
+    }
+
+    ai.state = "patrol";
+    pickPatrolDestination(bot);
+  }
+
+  function onKillWitnessCheck(actor, target, bodyObj) {
+    var rName = getRoomNameAt(bodyObj.x, bodyObj.z);
+    var seenKillerId = resolveDisguiseOwnerId(actor);
+    var seenKillerName = getDisplayedNameFor(actor);
+    for (var pid in state.players) {
+      var p = state.players[pid];
+      if (!p.isBot || !p.alive || pid === actor.id || pid === target.id) continue;
+      var ai = ensureBotAI(p);
+      var fac = (ROLES[p.role] || ROLES.crew_member).faction;
+      if (canSeePoint(p, bodyObj.x, bodyObj.z)) {
+        if (fac === "good") {
+          ai.suspicion[seenKillerId] = (ai.suspicion[seenKillerId] || 0) + 100;
+          ai.witnessedKill = {
+            killerId: seenKillerId,
+            killerName: seenKillerName,
+            victimName: target.name,
+            roomName: rName
+          };
+          ai.reportedBody = {
+            victimName: target.name,
+            roomName: rName,
+            suspectId: seenKillerId,
+            suspectName: seenKillerName
+          };
+          if (p.role === "sheriff_mio" && p.botCd <= 0 && Date.now() > state.matchGraceUntil + 4000) {
+            ai.state = "hunt";
+            ai.chaseTargetId = seenKillerId;
+            ai.chaseTimer = 7.0;
+          } else {
+            ai.state = "report_body";
+            setBotPathTo(p, bodyObj.x, bodyObj.z);
+          }
+          p.botWait = 0;
+          p.bubble = "呀！亲眼看到作案了！";
+          p.bubbleUntil = Date.now() + 3400;
+        } else if (p.role === "pelican_cosplay") {
+          ai.suspicion[seenKillerId] = (ai.suspicion[seenKillerId] || 0) + 80;
+          startBotFlee(p, actor.x, actor.z);
+        }
+      }
+    }
+  }
+
+  function onSabotageStarted(sabType) {
+    if (sabType === "doors") {
+      // Recompute paths for all moving bots so they detour around locked doors immediately
+      for (var dpid in state.players) {
+        var db = state.players[dpid];
+        if (!db.isBot || !db.alive || !db.ai) continue;
+        if (db.ai.navPath && db.ai.navPath.length > 0 && db.ai.state !== "do_task") {
+          setBotPathTo(db, db.ai.goalX, db.ai.goalZ);
         }
       }
       return;
     }
+    var fixPos = sabType === "lights" ? ELEC_FIX_POS : AMP_FIX_POS;
+    var goodBots = [];
+    for (var pid in state.players) {
+      var p = state.players[pid];
+      if (!p.isBot || !p.alive) continue;
+      var fac = (ROLES[p.role] || ROLES.crew_member).faction;
+      if (fac === "good") {
+        goodBots.push({ bot: p, d2: distSq(p.x, p.z, fixPos.x, fixPos.z) });
+      }
+    }
+    goodBots.sort(function (a, b) { return a.d2 - b.d2; });
+    var sendCount = Math.min(goodBots.length, sabType === "meltdown" ? 3 : 2);
+    for (var i = 0; i < sendCount; i++) {
+      var gb = goodBots[i].bot;
+      var gai = ensureBotAI(gb);
+      if (gai.state === "report_body") continue;
+      gai.state = "fix_sabotage";
+      gai.sabFixType = sabType;
+      gb.botWait = 0;
+      setBotPathTo(gb, fixPos.x, fixPos.z);
+    }
+  }
+
+  function moveBotAlongPath(bot, dt, speed, arriveDist) {
+    var ai = ensureBotAI(bot);
+    if (!ai.navPath || ai.navPath.length === 0) {
+      bot.vx = 0; bot.vz = 0;
+      return true;
+    }
+    if (ai.navIdx >= ai.navPath.length) ai.navIdx = ai.navPath.length - 1;
+
+    // Advance waypoints when reached
+    while (ai.navIdx < ai.navPath.length - 1) {
+      var wpMid = ai.navPath[ai.navIdx];
+      var mdx = wpMid.x - bot.x, mdz = wpMid.z - bot.z;
+      if (mdx * mdx + mdz * mdz < 0.95 * 0.95) {
+        ai.navIdx++;
+      } else {
+        break;
+      }
+    }
+
+    var wp = ai.navPath[ai.navIdx];
+    var isFinal = (ai.navIdx === ai.navPath.length - 1);
+    var gx = wp.x - bot.x;
+    var gz = wp.z - bot.z;
+    var dist = Math.sqrt(gx * gx + gz * gz);
+    var thresh = isFinal ? (arriveDist || 1.45) : 0.9;
+    if (dist <= thresh) {
+      if (isFinal) {
+        bot.vx = 0; bot.vz = 0;
+        return true;
+      }
+      ai.navIdx++;
+      wp = ai.navPath[ai.navIdx];
+      gx = wp.x - bot.x;
+      gz = wp.z - bot.z;
+      dist = Math.sqrt(gx * gx + gz * gz);
+      if (dist < 0.05) {
+        bot.vx = 0; bot.vz = 0;
+        return true;
+      }
+    }
+
+    var oldX = bot.x, oldZ = bot.z;
+    var ux = gx / dist, uz = gz / dist;
+    var step = Math.min(dist, speed * dt);
+    var nx = bot.x + ux * step;
+    var nz = bot.z + uz * step;
+    var moved = false;
+
+    if (!collidesAt(nx, nz, false)) {
+      bot.x = nx; bot.z = nz;
+      moved = true;
+    } else {
+      // Axis slide with full tangential speed boost
+      var slideX = Math.abs(ux) > 0.08 ? (ux > 0 ? 1 : -1) * step * 0.88 : 0;
+      var slideZ = Math.abs(uz) > 0.08 ? (uz > 0 ? 1 : -1) * step * 0.88 : 0;
+      if (slideX !== 0 && !collidesAt(bot.x + slideX, bot.z, false)) {
+        bot.x += slideX; moved = true;
+      }
+      if (slideZ !== 0 && !collidesAt(bot.x, bot.z + slideZ, false)) {
+        bot.z += slideZ; moved = true;
+      }
+      if (!moved) {
+        // Fan-angle obstacle avoidance around corners/furniture
+        var baseAng = Math.atan2(uz, ux);
+        var offsets = [0.62, -0.62, 1.18, -1.18, 1.85, -1.85];
+        for (var oi = 0; oi < offsets.length; oi++) {
+          var a = baseAng + offsets[oi];
+          var tx = bot.x + Math.cos(a) * step * 0.85;
+          var tz = bot.z + Math.sin(a) * step * 0.85;
+          if (!collidesAt(tx, tz, false)) {
+            bot.x = tx; bot.z = tz;
+            moved = true;
+            break;
+          }
+        }
+      }
+    }
+
+    var movedDx = bot.x - oldX;
+    var movedDz = bot.z - oldZ;
+    var actualDist = Math.sqrt(movedDx * movedDx + movedDz * movedDz);
+    var denom = Math.max(0.001, speed * dt);
+    if (actualDist > 0.002) {
+      bot.vx = movedDx / denom;
+      bot.vz = movedDz / denom;
+      if (Math.abs(movedDx) > 0.002) bot.dir = movedDx < 0 ? -1 : 1;
+      ai.distTraveled += actualDist;
+    } else {
+      bot.vx = 0;
+      bot.vz = 0;
+    }
+
+    var rm = getRoomAt(bot.x, bot.z);
+    if (rm) {
+      ai.lastRoomId = rm.id;
+      ai.visitedRooms[rm.id] = true;
+    }
+
+    // 1.5s Stuck Detection & Progressive Unstuck Recovery
+    var anchorDist = Math.sqrt((bot.x - ai.stuckX) * (bot.x - ai.stuckX) + (bot.z - ai.stuckZ) * (bot.z - ai.stuckZ));
+    if (anchorDist >= 0.85) {
+      ai.stuckX = bot.x;
+      ai.stuckZ = bot.z;
+      ai.stuckTimer = 0;
+      ai.unstuckStep = 0;
+    } else {
+      ai.stuckTimer += dt;
+      if (ai.stuckTimer >= 1.5) {
+        ai.stuckRecoveries++;
+        recordAiEvent("unstuck", bot.name, "脱困重算(" + ai.state + ", step=" + ai.unstuckStep + ")");
+        if (collidesAt(bot.x, bot.z, false) || ai.unstuckStep >= 2) {
+          var safePt = resolveWalkablePoint(bot.x, bot.z, false);
+          bot.x = safePt.x;
+          bot.z = safePt.z;
+          ai.state = "patrol";
+          pickPatrolDestination(bot);
+        } else if (ai.unstuckStep === 0) {
+          setBotPathTo(bot, ai.goalX, ai.goalZ);
+        } else {
+          ai.state = "patrol";
+          pickPatrolDestination(bot);
+        }
+        ai.unstuckStep++;
+        ai.stuckTimer = 0;
+        ai.stuckX = bot.x;
+        ai.stuckZ = bot.z;
+      }
+    }
+
+    return false;
+  }
+
+  function updateBotPerception(bot) {
+    var ai = ensureBotAI(bot);
+    var now = Date.now();
+    var fac = (ROLES[bot.role] || ROLES.crew_member).faction;
+
+    // Record player sightings
+    for (var pid in state.players) {
+      if (pid === bot.id) continue;
+      var other = state.players[pid];
+      if (!other.alive) continue;
+      if (!canSeePoint(bot, other.x, other.z)) continue;
+
+      var seenId = resolveDisguiseOwnerId(other);
+      var seenName = getDisplayedNameFor(other);
+      var oRm = getRoomAt(other.x, other.z);
+      var oRoomId = oRm ? oRm.id : "corridor";
+      var oRoomName = oRm ? oRm.name : "走廊";
+
+      var lastS = ai.sightings.length ? ai.sightings[ai.sightings.length - 1] : null;
+      if (!lastS || lastS.id !== seenId || lastS.roomId !== oRoomId || (now - lastS.time) > 5500) {
+        ai.sightings.push({ id: seenId, name: seenName, roomId: oRoomId, roomName: oRoomName, time: now });
+        if (ai.sightings.length > 18) ai.sightings.shift();
+      }
+
+      if (fac === "good") {
+        if (other.isBot && other.ai && other.ai.state === "do_task") {
+          ai.suspicion[seenId] = Math.max(-25, (ai.suspicion[seenId] || 0) - 3);
+        }
+        if (other.role === "dodo_ui" && other.ai && other.ai.state === "bait") {
+          ai.suspicion[seenId] = Math.min(48, (ai.suspicion[seenId] || 0) + 9);
+        }
+      }
+    }
+
+    // Check visible downed bodies
+    if (state.bodies.length > 0) {
+      for (var bi = 0; bi < state.bodies.length; bi++) {
+        var bd = state.bodies[bi];
+        if (!canSeePoint(bot, bd.x, bd.z)) continue;
+
+        if (fac === "good" && ai.state !== "report_body") {
+          var bRoom = getRoomNameAt(bd.x, bd.z);
+          var suspectId = "", suspectName = "";
+          var bestSusD2 = 81.0; // within 9m of body
+          for (var spid in state.players) {
+            if (spid === bot.id) continue;
+            var sp = state.players[spid];
+            if (!sp.alive) continue;
+            var sd2 = distSq(sp.x, sp.z, bd.x, bd.z);
+            if (sd2 < bestSusD2 && canSeePoint(bot, sp.x, sp.z)) {
+              bestSusD2 = sd2;
+              suspectId = resolveDisguiseOwnerId(sp);
+              suspectName = getDisplayedNameFor(sp);
+            }
+          }
+          if (suspectId) {
+            ai.suspicion[suspectId] = (ai.suspicion[suspectId] || 0) + 46;
+          }
+          ai.reportedBody = {
+            victimName: bd.name,
+            roomName: bRoom,
+            suspectId: suspectId,
+            suspectName: suspectName
+          };
+          ai.state = "report_body";
+          bot.botWait = 0;
+          setBotPathTo(bot, bd.x, bd.z);
+          bot.bubble = "糟糕！发现倒地部员了！";
+          bot.bubbleUntil = now + 3000;
+          break;
+        } else if (bot.role === "dodo_ui" && ai.state !== "bait") {
+          // Dodo purposefully lingers near a body to look suspicious!
+          ai.state = "bait";
+          ai.stateTimer = 5.5;
+          bot.botWait = 0;
+          setBotPathTo(bot, bd.x + (Math.random() - 0.5) * 2.5, bd.z + (Math.random() - 0.5) * 2.5);
+          bot.bubble = "诶嘿…我只是路过这里哦…";
+          bot.bubbleUntil = now + 3500;
+          break;
+        }
+      }
+    }
+  }
+
+  function countWitnessesAround(actor, target) {
+    var cnt = 0;
+    var lightsOut = (state.sabotage.type === "lights");
+    var maxW2 = lightsOut ? (5.5 * 5.5) : (13.0 * 13.0);
+    for (var pid in state.players) {
+      var p = state.players[pid];
+      if (!p.alive || pid === actor.id || pid === target.id) continue;
+      var fac = (ROLES[p.role] || ROLES.crew_member).faction;
+      if (fac === "bad") continue;
+      if (distSq(p.x, p.z, target.x, target.z) < maxW2 && canSeePoint(p, target.x, target.z)) {
+        cnt++;
+      }
+    }
+    return cnt;
+  }
+
+  function addMeetingChat(senderName, text, speakerId) {
+    if (state.meeting) {
+      if (!state.meeting.chat) state.meeting.chat = [];
+      state.meeting.chat.push({ s: senderName, t: text });
+      if (state.meeting.chat.length > 18) state.meeting.chat.shift();
+    }
+    if (speakerId && state.players[speakerId]) {
+      state.players[speakerId].bubble = text;
+      state.players[speakerId].bubbleUntil = Date.now() + 5000;
+    }
+    addChatLog(senderName, text);
+    if (state.wsConnected && speakerId && state.players[speakerId] && state.players[speakerId].isBot) {
+      sendWs("gd_chat", { name: senderName, text: text });
+    }
+    renderMeetingChatUI();
+  }
+
+  function renderMeetingChatUI() {
+    var box = document.getElementById("meet-chat");
+    if (!box || !state.meeting) return;
+    var list = state.meeting.chat || [];
+    if (!list.length) {
+      box.innerHTML = '<div class="meet-chat-line" style="color:#94a3b8">💬 等待部员依次发言推理...</div>';
+      return;
+    }
+    var h = "";
+    for (var i = 0; i < list.length; i++) {
+      h += '<div class="meet-chat-line"><b>' + list[i].s + ':</b> ' + list[i].t + '</div>';
+    }
+    box.innerHTML = h;
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function prepareBotsForMeeting(callerId, reasonText) {
+    var now = Date.now();
+    var bots = [];
+    for (var pid in state.players) {
+      var p = state.players[pid];
+      if (!p.isBot || !p.alive) continue;
+      var ai = ensureBotAI(p);
+      ai.meetSpoke = false;
+      ai.meetAccusedId = "";
+      bots.push(p);
+    }
+    // Shuffle non-caller bots for staggered speech timing
+    var order = [];
+    for (var i = 0; i < bots.length; i++) {
+      if (bots[i].id === callerId) order.unshift(bots[i]);
+      else order.push(bots[i]);
+    }
+    var startIdx = (order.length > 0 && order[0].id === callerId) ? 1 : 0;
+    for (var s = order.length - 1; s > startIdx; s--) {
+      var r = startIdx + Math.floor(Math.random() * (s - startIdx + 1));
+      var tmp = order[s]; order[s] = order[r]; order[r] = tmp;
+    }
+    for (var k = 0; k < order.length; k++) {
+      var b = order[k];
+      var bai = ensureBotAI(b);
+      var speakDelay = (k === 0 && b.id === callerId)
+        ? (1300 + Math.random() * 800)
+        : (2800 + k * 2300 + Math.random() * 900);
+      bai.meetSpeakAt = now + speakDelay;
+      bai.meetVoteAt = now + Math.max(speakDelay + 3200, 9500 + k * 1400 + Math.random() * 1400);
+    }
+    if (state.meeting) {
+      state.meeting.accusations = {};
+    }
+  }
+
+  function resetBotsAfterMeeting() {
+    for (var pid in state.players) {
+      var p = state.players[pid];
+      if (!p.isBot || !p.alive) continue;
+      var ai = ensureBotAI(p);
+      ai.witnessedKill = null;
+      ai.reportedBody = null;
+      ai.detectedBad = null;
+      ai.chaseTargetId = "";
+      ai.stuckTimer = 0;
+      ai.unstuckStep = 0;
+      ai.stuckX = p.x;
+      ai.stuckZ = p.z;
+      p.botWait = 0.5 + Math.random() * 1.2;
+      if ((ROLES[p.role] || ROLES.crew_member).faction === "bad") {
+        p.botCd = Math.max(p.botCd || 0, 16);
+      }
+      assignNextBotObjective(p);
+    }
+  }
+
+  function generateBotMeetingSpeech(bot) {
+    var ai = ensureBotAI(bot);
+    var fac = (ROLES[bot.role] || ROLES.crew_member).faction;
+    var lastAlibi = ai.alibiHistory.length ? ai.alibiHistory[ai.alibiHistory.length - 1] : null;
+    var lastSight = ai.sightings.length ? ai.sightings[ai.sightings.length - 1] : null;
+    var accusedId = "";
+    var text = "";
+
+    if (fac === "good") {
+      if (ai.witnessedKill && state.players[ai.witnessedKill.killerId] && state.players[ai.witnessedKill.killerId].alive) {
+        accusedId = ai.witnessedKill.killerId;
+        if (ai.witnessedKill.isSelfShield) {
+          text = "刚才【" + ai.witnessedKill.killerName + "】在" + ai.witnessedKill.roomName + "偷袭了我，幸好我的红茶护盾挡下了！大家快投TA！";
+        } else {
+          text = "我亲眼看到【" + ai.witnessedKill.killerName + "】在" + ai.witnessedKill.roomName + "对" + ai.witnessedKill.victimName + "动手了！大家快投TA！";
+        }
+      } else if (bot.role === "detective_yui" && ai.detectedBad && state.players[ai.detectedBad.id] && state.players[ai.detectedBad.id].alive) {
+        accusedId = ai.detectedBad.id;
+        text = "我是天然侦探！刚才灵感查验了【" + ai.detectedBad.name + "】，TA本轮干过危险举动，建议出TA！";
+      } else if (ai.reportedBody && state.meeting && state.meeting.callerId === bot.id) {
+        if (ai.reportedBody.suspectId && state.players[ai.reportedBody.suspectId] && state.players[ai.reportedBody.suspectId].alive) {
+          accusedId = ai.reportedBody.suspectId;
+          text = "我在" + ai.reportedBody.roomName + "发现倒地的" + ai.reportedBody.victimName + "，【" + ai.reportedBody.suspectName + "】当时就在附近离开，非常可疑！";
+        } else {
+          text = "我在" + ai.reportedBody.roomName + "发现了倒地的" + ai.reportedBody.victimName + "，附近没看到凶手，大家快报刚才的位置！";
+        }
+      } else {
+        // Share genuine alibi + sighting
+        var bestSusId = "", bestSusScore = 32;
+        for (var sid in ai.suspicion) {
+          if (sid !== bot.id && state.players[sid] && state.players[sid].alive && ai.suspicion[sid] > bestSusScore) {
+            bestSusScore = ai.suspicion[sid];
+            bestSusId = sid;
+          }
+        }
+        if (bestSusId) {
+          accusedId = bestSusId;
+          var susName = state.players[bestSusId].name;
+          text = (lastAlibi ? ("我刚在" + lastAlibi.roomName + "做「" + lastAlibi.taskName + "」，") : "") +
+            "我觉得【" + susName + "】刚才的举动很不对劲，大家重点怀疑TA！";
+        } else if (lastAlibi && lastSight && state.players[lastSight.id] && state.players[lastSight.id].alive) {
+          text = "我刚在" + lastAlibi.roomName + "做「" + lastAlibi.taskName + "」，路过看到" + lastSight.name + "往" + lastSight.roomName + "方向走了。";
+        } else if (lastAlibi) {
+          text = "我一直在" + lastAlibi.roomName + "做「" + lastAlibi.taskName + "」，没撞见异常，信息不够可以先弃票。";
+        } else {
+          text = "我刚才一直在校舍里巡逻做任务，这轮信息太少建议先弃票观察。";
+        }
+      }
+    } else if (fac === "bad") {
+      // Bad bot fabricates plausible location and deflects onto a non-bad player
+      var fakeTk = TASKS[Math.floor(Math.random() * TASKS.length)];
+      var frameTarget = null;
+      // Prefer someone already accused or a living good player
+      var bestAccScore = -1;
+      for (var pid in state.players) {
+        var cp = state.players[pid];
+        if (!cp.alive || pid === bot.id) continue;
+        if ((ROLES[cp.role] || ROLES.crew_member).faction === "bad") continue;
+        var aSc = (state.meeting && state.meeting.accusations && state.meeting.accusations[pid]) ? state.meeting.accusations[pid] : Math.random() * 10;
+        if (aSc > bestAccScore) { bestAccScore = aSc; frameTarget = cp; }
+      }
+      if (frameTarget && Math.random() < 0.72) {
+        accusedId = frameTarget.id;
+        text = "我一直在" + fakeTk.room + "做「" + fakeTk.name + "」，刚才看到【" + frameTarget.name + "】神色慌张从走廊跑过去，这轮投TA吧！";
+      } else {
+        text = "我刚在" + fakeTk.room + "忙着做「" + fakeTk.name + "」，完全没看到现场，感觉可以先把可疑的投出去。";
+      }
+    } else if (bot.role === "dodo_ui") {
+      // Dodo deliberately speaks evasively / suspiciously to bait votes onto itself!
+      var dodoLines = [
+        "呃…我、我刚才好像路过现场附近了，但我真的什么都没干哦！千万别投我啦…",
+        "我忘记自己刚才在哪个房间了…反正不是我干的！你们别看我呀！",
+        "唔…那个配电室和器材柜挺好玩的，我只是在旁边发呆而已，真的不是坏人哦！"
+      ];
+      text = dodoLines[Math.floor(Math.random() * dodoLines.length)];
+      // Suspicious speech increases good bots' suspicion of Dodo slightly
+      for (var gpid in state.players) {
+        var gp = state.players[gpid];
+        if (gp.isBot && gp.alive && gpid !== bot.id && (ROLES[gp.role] || ROLES.crew_member).faction === "good") {
+          var gai = ensureBotAI(gp);
+          gai.suspicion[bot.id] = (gai.suspicion[bot.id] || 0) + 18;
+        }
+      }
+    } else {
+      // Pelican Cosplay plays low-key
+      text = (lastAlibi ? ("我刚在" + lastAlibi.roomName + "转了一圈，") : "我一直在操场附近溜达，") +
+        "没看到谁动手，大家觉得没把握就先弃票吧。";
+    }
+
+    ai.meetSpoke = true;
+    ai.speechesDone++;
+    ai.meetAccusedId = accusedId;
+    if (accusedId && state.meeting) {
+      if (!state.meeting.accusations) state.meeting.accusations = {};
+      state.meeting.accusations[accusedId] = (state.meeting.accusations[accusedId] || 0) + (ai.witnessedKill ? 40 : 20);
+      // Other good bots weigh credible accusations
+      for (var opid in state.players) {
+        var op = state.players[opid];
+        if (op.isBot && op.alive && opid !== bot.id && opid !== accusedId) {
+          var oFac = (ROLES[op.role] || ROLES.crew_member).faction;
+          if (oFac === "good") {
+            var oai = ensureBotAI(op);
+            oai.suspicion[accusedId] = (oai.suspicion[accusedId] || 0) + (ai.witnessedKill ? 30 : 14);
+          }
+        }
+      }
+    }
+    recordAiEvent("meeting_chat", bot.name, text);
+    addMeetingChat(bot.name, text, bot.id);
+  }
+
+  function chooseBotMeetingVote(bot) {
+    var ai = ensureBotAI(bot);
+    var fac = (ROLES[bot.role] || ROLES.crew_member).faction;
+    var acc = (state.meeting && state.meeting.accusations) ? state.meeting.accusations : {};
+
+    if (fac === "good") {
+      var bestId = "skip", bestScore = 36;
+      for (var pid in state.players) {
+        var p = state.players[pid];
+        if (!p.alive || pid === bot.id) continue;
+        var sc = (ai.suspicion[pid] || 0) + (acc[pid] || 0) * 0.55;
+        if (ai.detectedClean[pid]) sc -= 45;
+        if (sc > bestScore) { bestScore = sc; bestId = pid; }
+      }
+      return bestId;
+    }
+
+    if (fac === "bad") {
+      // Bandwagon on highest-accused non-bad player, or own accused frame target
+      if (ai.meetAccusedId && state.players[ai.meetAccusedId] && state.players[ai.meetAccusedId].alive) {
+        return ai.meetAccusedId;
+      }
+      var bBest = "skip", bScore = -1;
+      for (var bpid in state.players) {
+        var bp = state.players[bpid];
+        if (!bp.alive || bpid === bot.id) continue;
+        if ((ROLES[bp.role] || ROLES.crew_member).faction === "bad") continue;
+        var sc2 = (acc[bpid] || 0) + Math.random() * 12;
+        if (sc2 > bScore) { bScore = sc2; bBest = bpid; }
+      }
+      return bBest;
+    }
+
+    if (bot.role === "dodo_ui") {
+      return "skip";
+    }
+
+    // Pelican: vote out suspected killer if strong signal, else skip to keep hunting
+    var pBest = "skip", pScore = 45;
+    for (var ppid in state.players) {
+      var pp = state.players[ppid];
+      if (!pp.alive || ppid === bot.id) continue;
+      var sc3 = (ai.suspicion[ppid] || 0) + (acc[ppid] || 0) * 0.4;
+      if (sc3 > pScore) { pScore = sc3; pBest = ppid; }
+    }
+    return pBest;
+  }
+
+  function updateBotsAI(dt) {
+    if (!isHost()) return;
+    var now = Date.now();
+
+    // ── Meeting Phase: Staggered Deduction Discussion & Rational Voting ──
+    if (state.phase === "meeting" && state.meeting && !state.meeting.tallied) {
+      for (var bpid in state.players) {
+        var bp = state.players[bpid];
+        if (!bp.isBot || !bp.alive) continue;
+        var bai = ensureBotAI(bp);
+        if (!bai.meetSpoke && now >= bai.meetSpeakAt) {
+          generateBotMeetingSpeech(bp);
+        }
+        if (!state.meeting.votes[bpid] && bai.meetSpoke && now >= bai.meetVoteAt) {
+          var vTarget = chooseBotMeetingVote(bp);
+          processAuthoritativeAction(bpid, { sub: "vote", targetId: vTarget });
+        }
+      }
+      return;
+    }
+
     if (state.phase !== "playing") return;
 
+    // ── Playing Phase: Autonomous Multi-Room Navigation & Role Intelligence ──
     for (var pid in state.players) {
       var bot = state.players[pid];
       if (!bot.isBot || !bot.alive) continue;
-      if (bot.botCd === undefined) bot.botCd = 36;
-      bot.botCd = Math.max(0, bot.botCd - dt);
-      if (bot.botTaskCd === undefined) bot.botTaskCd = 42 + Math.random() * 20;
-      bot.botTaskCd = Math.max(0, bot.botTaskCd - dt);
+      var ai = ensureBotAI(bot);
+      var fac = (ROLES[bot.role] || ROLES.crew_member).faction;
 
+      // Update cooldowns
+      bot.botCd = Math.max(0, (bot.botCd || 0) - dt);
+      bot.botTaskCd = Math.max(0, (bot.botTaskCd || 0) - dt);
+      ai.sabotageCd = Math.max(0, ai.sabotageCd - dt);
+      ai.ventCd = Math.max(0, ai.ventCd - dt);
+      ai.morphCd = Math.max(0, ai.morphCd - dt);
+      ai.cosplayCd = Math.max(0, ai.cosplayCd - dt);
+      ai.detectCd = Math.max(0, ai.detectCd - dt);
+      ai.baitCd = Math.max(0, ai.baitCd - dt);
+      if (ai.morphTimer > 0) {
+        ai.morphTimer = Math.max(0, ai.morphTimer - dt);
+        if (ai.morphTimer <= 0) bot.disguise = "";
+      }
+
+      // Periodic vision & memory update (~every 0.55s)
+      ai.senseTimer -= dt;
+      if (ai.senseTimer <= 0) {
+        ai.senseTimer = 0.5 + Math.random() * 0.2;
+        updateBotPerception(bot);
+      }
+
+      // Detective Yui passive proximity intuition check
+      if (bot.role === "detective_yui" && ai.detectCd <= 0 && now > state.matchGraceUntil) {
+        for (var dpid in state.players) {
+          if (dpid === bot.id) continue;
+          var dp = state.players[dpid];
+          if (!dp.alive || ai.detectedClean[dpid]) continue;
+          if (distSq(bot.x, bot.z, dp.x, dp.z) < 18.0 && canSeePoint(bot, dp.x, dp.z)) {
+            ai.detectCd = 24;
+            if (dp.actedBad) {
+              ai.suspicion[dpid] = (ai.suspicion[dpid] || 0) + 95;
+              ai.detectedBad = { id: dpid, name: dp.name };
+              bot.bubble = "咦？刚才直觉警报响了！";
+              bot.bubbleUntil = now + 3200;
+              recordAiEvent("detect", bot.name, "灵感查验 " + dp.name + " -> 可疑!");
+            } else {
+              ai.suspicion[dpid] = Math.max(-40, (ai.suspicion[dpid] || 0) - 35);
+              ai.detectedClean[dpid] = true;
+              recordAiEvent("detect", bot.name, "灵感查验 " + dp.name + " -> 清白");
+            }
+            break;
+          }
+        }
+      }
+
+      // Sheriff Mio cautious enforcement: ONLY hunt when suspicion >= 75 (witnessed kill / caught red-handed)
+      if (bot.role === "sheriff_mio" && bot.botCd <= 0 && now > state.matchGraceUntil + 4000 && ai.state !== "hunt" && ai.state !== "report_body") {
+        for (var spid in state.players) {
+          if (spid === bot.id) continue;
+          var sp = state.players[spid];
+          if (!sp.alive) continue;
+          if ((ai.suspicion[spid] || 0) >= 75 && distSq(bot.x, bot.z, sp.x, sp.z) < 144.0 && canSeePoint(bot, sp.x, sp.z)) {
+            ai.state = "hunt";
+            ai.chaseTargetId = spid;
+            ai.chaseTimer = 6.5;
+            bot.botWait = 0;
+            break;
+          }
+        }
+      }
+
+      // Bad Faction active tactical sabotage & isolated-target hunting
+      if (fac === "bad") {
+        if (ai.sabotageCd <= 0 && (state.sabotage.cd || 0) <= 0 && !state.sabotage.type && state.sabotage.doorUntil < now && now > state.matchGraceUntil + 5000) {
+          var rSab = Math.random();
+          var sabPick = rSab < 0.45 ? "lights" : (rSab < 0.75 ? "doors" : "meltdown");
+          ai.sabotagesDone++;
+          ai.sabotageCd = 34 + Math.random() * 14;
+          processAuthoritativeAction(bot.id, { sub: "sabotage", sabType: sabPick });
+        }
+
+        if (bot.botCd <= 0 && now > state.matchGraceUntil && ai.state !== "hunt" && ai.state !== "flee" && ai.state !== "vent_escape") {
+          var bestVic = null, bestVicD2 = 156.0; // within 12.5m
+          for (var vpid in state.players) {
+            var vp = state.players[vpid];
+            if (!vp.alive || vpid === bot.id) continue;
+            if ((ROLES[vp.role] || ROLES.crew_member).faction === "bad") continue;
+            var vd2 = distSq(bot.x, bot.z, vp.x, vp.z);
+            if (vd2 < bestVicD2 && canSeePoint(bot, vp.x, vp.z) && countWitnessesAround(bot, vp) === 0) {
+              bestVicD2 = vd2;
+              bestVic = vp;
+            }
+          }
+          if (bestVic) {
+            if (bot.role === "duck_morph" && ai.morphCd <= 0 && !bot.disguise) {
+              var mCands = [];
+              for (var mpid in state.players) {
+                if (mpid !== bot.id && mpid !== bestVic.id && state.players[mpid].alive) mCands.push(state.players[mpid]);
+              }
+              if (mCands.length > 0) {
+                var mPick = mCands[Math.floor(Math.random() * mCands.length)];
+                bot.disguise = mPick.charKey;
+                ai.morphTimer = 15;
+                ai.morphCd = 28;
+                recordAiEvent("morph", bot.name, "变装伪装成 " + mPick.name);
+              }
+            }
+            ai.state = "hunt";
+            ai.chaseTargetId = bestVic.id;
+            ai.chaseTimer = 7.0;
+            bot.botWait = 0;
+          }
+        }
+      }
+
+      // Pelican Cosplay opportunistic hunt & danger evasion
+      if (bot.role === "pelican_cosplay" && now > state.matchGraceUntil) {
+        // Evade known high-suspicion killers
+        var danger = null;
+        for (var dng in state.players) {
+          var dp2 = state.players[dng];
+          if (dng !== bot.id && dp2.alive && (ai.suspicion[dng] || 0) >= 40 && distSq(bot.x, bot.z, dp2.x, dp2.z) < 36.0) {
+            danger = dp2; break;
+          }
+        }
+        if (danger && ai.state !== "flee") {
+          startBotFlee(bot, danger.x, danger.z);
+          bot.botWait = 0;
+        } else if (ai.cosplayCd <= 0 && ai.state !== "cosplay_hunt" && ai.state !== "flee") {
+          var bestCp = null, bestCpD2 = 132.0;
+          for (var cpid in state.players) {
+            var cp = state.players[cpid];
+            if (cpid !== bot.id && cp.alive && !cp.cosplayed && canSeePoint(bot, cp.x, cp.z)) {
+              var cd2 = distSq(bot.x, bot.z, cp.x, cp.z);
+              if (cd2 < bestCpD2) { bestCpD2 = cd2; bestCp = cp; }
+            }
+          }
+          if (bestCp) {
+            ai.state = "cosplay_hunt";
+            ai.chaseTargetId = bestCp.id;
+            ai.chaseTimer = 6.5;
+            bot.botWait = 0;
+          }
+        }
+      }
+
+      // Brief pause / waiting timer (e.g., initial disperse, patrol look-around, task stay)
       if (bot.botWait > 0) {
         bot.botWait -= dt;
         bot.vx = 0; bot.vz = 0;
         if (bot.botWait <= 0) {
-          var bFac = (ROLES[bot.role] || ROLES.crew_member).faction;
-          if (bot.botAtTask && bot.botTargetTaskId && bFac === "good" && bot.botTaskCd <= 0) {
-            // Respect per-bot quota & never finish the match before a good human player has played
-            var capLimit = humanGoodHasPendingTasks() ? Math.max(1, state.taskTotal - 2) : state.taskTotal;
-            if ((bot.tasksDoneCount || 0) < TASKS_PER_GOOD && state.taskDone < capLimit) {
-              bot.botTaskCd = 46 + Math.random() * 26;
-              processAuthoritativeAction(bot.id, { sub: "task_done", taskId: bot.botTargetTaskId });
-              bot.botTaskPtr = (bot.botTaskPtr || 0) + 1;
+          if (ai.state === "do_task") {
+            ai.tasksSimulated++;
+            ai.alibiHistory.push({
+              roomName: getRoomNameAt(bot.x, bot.z),
+              taskName: ai.targetTaskName || "社团任务",
+              time: now
+            });
+            if (ai.alibiHistory.length > 6) ai.alibiHistory.shift();
+
+            if (!ai.isFakeTask && fac === "good" && ai.targetTaskId) {
+              var capLimit = humanGoodHasPendingTasks() ? Math.max(1, state.taskTotal - 2) : state.taskTotal;
+              if (bot.botTaskCd <= 0 && (bot.tasksDoneCount || 0) < TASKS_PER_GOOD && state.taskDone < capLimit) {
+                bot.botTaskCd = 16 + Math.random() * 10;
+                processAuthoritativeAction(bot.id, { sub: "task_done", taskId: ai.targetTaskId });
+                bot.botTaskPtr = (bot.botTaskPtr || 0) + 1;
+              } else {
+                // Still rotate task pointer or patrol next so bot NEVER freezes on same task!
+                ai.preferTaskNext = false;
+              }
             }
+            bot.botAtTask = false;
+            assignNextBotObjective(bot);
+          } else if (ai.state === "fix_sabotage") {
+            if (state.sabotage.type === ai.sabFixType && state.sabotage.type) {
+              bot.bubble = (state.sabotage.type === "lights") ? "电闸合上啦！恢复照明！" : "暴走音响关掉了！";
+              bot.bubbleUntil = now + 3200;
+              processAuthoritativeAction(bot.id, { sub: "fix_sabotage" });
+            }
+            assignNextBotObjective(bot);
+          } else {
+            assignNextBotObjective(bot);
           }
-          bot.botAtTask = false;
-          pickNextBotGoal(bot);
         }
         continue;
       }
 
-      var gx = (bot.botGoalX !== undefined ? bot.botGoalX : 0) - bot.x;
-      var gz = (bot.botGoalZ !== undefined ? bot.botGoalZ : -18) - bot.z;
-      var dist = Math.sqrt(gx * gx + gz * gz);
-      if (dist < 2.2) {
-        bot.botAtTask = !!bot.botTargetTaskId;
-        // Realistic 14~22s pause at task station matching human task duration!
-        bot.botWait = bot.botAtTask ? (14.0 + Math.random() * 8.0) : (3.0 + Math.random() * 4.0);
+      // ── State Execution ──
+      if (ai.state === "report_body") {
+        if (state.bodies.length === 0) {
+          assignNextBotObjective(bot);
+          continue;
+        }
+        var targetBody = state.bodies[0];
+        var bestBD2 = distSq(bot.x, bot.z, targetBody.x, targetBody.z);
+        for (var rbi = 1; rbi < state.bodies.length; rbi++) {
+          var rd2 = distSq(bot.x, bot.z, state.bodies[rbi].x, state.bodies[rbi].z);
+          if (rd2 < bestBD2) { bestBD2 = rd2; targetBody = state.bodies[rbi]; }
+        }
+        if (bestBD2 < 10.5) {
+          ai.reportsDone++;
+          var repRoom = getRoomNameAt(targetBody.x, targetBody.z);
+          processAuthoritativeAction(bot.id, { sub: "report", reason: "在【" + repRoom + "】发现了倒地的 " + targetBody.name + "！" });
+          return;
+        }
+        if (!ai.navPath || ai.navPath.length === 0) setBotPathTo(bot, targetBody.x, targetBody.z);
+        moveBotAlongPath(bot, dt, 4.7, 2.5);
         continue;
       }
-      var spd = 4.1;
-      var stepX = (gx / dist) * spd * dt;
-      var stepZ = (gz / dist) * spd * dt;
-      var moved = false;
-      if (!collidesAt(bot.x + stepX, bot.z)) { bot.x += stepX; bot.vx = gx / dist; moved = true; }
-      if (!collidesAt(bot.x, bot.z + stepZ)) { bot.z += stepZ; bot.vz = gz / dist; moved = true; }
-      if (!moved) {
-        bot.botAtTask = false;
-        var curR = getRoomAt(bot.x, bot.z) || ROOMS[1];
-        bot.botGoalX = curR.labelX + (Math.random() - 0.5) * 10;
-        bot.botGoalZ = curR.labelZ + (Math.random() - 0.5) * 8;
-        bot.botTargetTaskId = "";
-        bot.botWait = 1.1;
-      }
-      if (Math.abs(stepX) > 0.001) bot.dir = stepX < 0 ? -1 : 1;
 
-      if ((ROLES[bot.role] || ROLES.crew_member).faction === "bad" && bot.botCd <= 0) {
-        var victim = null, witnesses = 0;
-        for (var op in state.players) {
-          var other = state.players[op];
-          if (!other.alive || other.id === bot.id) continue;
-          var d2 = (other.x - bot.x) * (other.x - bot.x) + (other.z - bot.z) * (other.z - bot.z);
-          if (d2 < 7.5 && (ROLES[other.role] || ROLES.crew_member).faction !== "bad") victim = other;
-          else if (d2 < 81.0) witnesses++;
+      if (ai.state === "hunt") {
+        ai.chaseTimer -= dt;
+        var tgt = state.players[ai.chaseTargetId];
+        if (!tgt || !tgt.alive || ai.chaseTimer <= 0 || bot.botCd > 0) {
+          assignNextBotObjective(bot);
+          continue;
         }
-        if (victim && witnesses === 0) {
-          bot.botCd = 38;
-          processAuthoritativeAction(bot.id, { sub: "kill", targetId: victim.id });
+        var hDist2 = distSq(bot.x, bot.z, tgt.x, tgt.z);
+        if (hDist2 > 225.0) { assignNextBotObjective(bot); continue; }
+        if (fac === "bad" && countWitnessesAround(bot, tgt) >= 2) {
+          assignNextBotObjective(bot);
+          continue;
         }
-      }
-
-      if ((ROLES[bot.role] || ROLES.crew_member).faction === "good" && state.bodies.length > 0) {
-        for (var bi = 0; bi < state.bodies.length; bi++) {
-          var bd = state.bodies[bi];
-          var bd2 = (bd.x - bot.x) * (bd.x - bot.x) + (bd.z - bot.z) * (bd.z - bot.z);
-          if (bd2 < 14.0 && Math.random() < dt * 0.75) {
-            processAuthoritativeAction(bot.id, { sub: "report", reason: "发现了倒地的 " + bd.name + "！" });
-            break;
+        if (hDist2 < 7.8) {
+          if (bot.role === "sheriff_mio") {
+            bot.botCd = 24;
+            processAuthoritativeAction(bot.id, { sub: "kill", targetId: tgt.id, isSheriff: true });
+            assignNextBotObjective(bot);
+            continue;
+          } else if (fac === "bad" && countWitnessesAround(bot, tgt) === 0) {
+            bot.botCd = 26 + Math.random() * 10;
+            ai.killsDone++;
+            processAuthoritativeAction(bot.id, { sub: "kill", targetId: tgt.id, isSheriff: false });
+            if (state.phase === "playing" && bot.alive) {
+              startBotPostKillEscape(bot);
+            }
+            continue;
           }
         }
+        ai.repathTimer = (ai.repathTimer || 0) - dt;
+        if (ai.repathTimer <= 0 || !ai.navPath || ai.navPath.length === 0) {
+          ai.repathTimer = 0.45;
+          setBotPathTo(bot, tgt.x, tgt.z, true);
+        }
+        moveBotAlongPath(bot, dt, 4.7, 1.2);
+        continue;
+      }
+
+      if (ai.state === "cosplay_hunt") {
+        ai.chaseTimer -= dt;
+        var ctgt = state.players[ai.chaseTargetId];
+        if (!ctgt || !ctgt.alive || ctgt.cosplayed || ai.chaseTimer <= 0 || ai.cosplayCd > 0) {
+          assignNextBotObjective(bot);
+          continue;
+        }
+        var cDist2 = distSq(bot.x, bot.z, ctgt.x, ctgt.z);
+        if (cDist2 < 8.5) {
+          ai.cosplayCd = 20 + Math.random() * 8;
+          processAuthoritativeAction(bot.id, { sub: "cosplay", targetId: ctgt.id });
+          bot.bubble = "嘿嘿~套上吨酱玩偶服啦！";
+          bot.bubbleUntil = now + 2800;
+          startBotFlee(bot, ctgt.x, ctgt.z);
+          continue;
+        }
+        ai.repathTimer = (ai.repathTimer || 0) - dt;
+        if (ai.repathTimer <= 0 || !ai.navPath || ai.navPath.length === 0) {
+          ai.repathTimer = 0.45;
+          setBotPathTo(bot, ctgt.x, ctgt.z, true);
+        }
+        moveBotAlongPath(bot, dt, 4.6, 1.4);
+        continue;
+      }
+
+      if (ai.state === "vent_escape") {
+        ai.stateTimer -= dt;
+        if (ai.stateTimer <= 0 || ai.ventTargetIdx < 0) {
+          startBotFlee(bot, bot.x, bot.z);
+          continue;
+        }
+        var vReached = moveBotAlongPath(bot, dt, 4.8, 1.8);
+        if (vReached) {
+          var destIdx = (ai.ventTargetIdx + 1 + Math.floor(Math.random() * (VENTS.length - 1))) % VENTS.length;
+          var destV = resolveWalkablePoint(VENTS[destIdx].x, VENTS[destIdx].z, false);
+          bot.x = destV.x;
+          bot.z = destV.z;
+          ai.ventCd = 24 + Math.random() * 10;
+          recordAiEvent("vent", bot.name, "钻柜子暗道转移至 " + VENTS[destIdx].name);
+          ai.state = "patrol";
+          pickPatrolDestination(bot);
+        }
+        continue;
+      }
+
+      if (ai.state === "flee") {
+        ai.stateTimer -= dt;
+        var fArr = moveBotAlongPath(bot, dt, 4.75, 1.8);
+        if (fArr || ai.stateTimer <= 0) {
+          ai.alibiHistory.push({ roomName: getRoomNameAt(bot.x, bot.z), taskName: "路过巡查", time: now });
+          if (ai.alibiHistory.length > 6) ai.alibiHistory.shift();
+          assignNextBotObjective(bot);
+        }
+        continue;
+      }
+
+      if (ai.state === "fix_sabotage") {
+        if (!state.sabotage.type || state.sabotage.type !== ai.sabFixType) {
+          assignNextBotObjective(bot);
+          continue;
+        }
+        var fixArr = moveBotAlongPath(bot, dt, 4.7, 2.2);
+        if (fixArr) {
+          bot.botWait = 2.4 + Math.random() * 1.4;
+          bot.bubble = (state.sabotage.type === "lights") ? "正在紧急合闸..." : "正在校准音响...";
+          bot.bubbleUntil = now + 2600;
+        }
+        continue;
+      }
+
+      if (ai.state === "goto_task") {
+        var tkArr = moveBotAlongPath(bot, dt, 4.25, 1.75);
+        if (tkArr) {
+          ai.state = "do_task";
+          bot.botAtTask = true;
+          if (ai.isFakeTask) {
+            bot.botWait = 6.5 + Math.random() * 5.0;
+          } else if (bot.role === "tea_mugi") {
+            bot.botWait = 9.0 + Math.random() * 8.0; // Mugi 20% faster
+          } else {
+            bot.botWait = 10.5 + Math.random() * 11.5; // Realistic 10~22s task stay
+          }
+          recordAiEvent("task_start", bot.name, (ai.isFakeTask ? "假装做任务「" : "开始做任务「") + (ai.targetTaskName || "社团任务") + "」");
+          if (Math.random() < 0.65 && ai.targetTaskName) {
+            bot.bubble = ai.targetTaskName + "中...";
+            bot.bubbleUntil = now + 3000;
+          }
+        }
+        continue;
+      }
+
+      if (ai.state === "bait") {
+        ai.stateTimer -= dt;
+        var bArr = moveBotAlongPath(bot, dt, 4.35, 2.0);
+        if (bArr || ai.stateTimer <= 0) {
+          bot.bubble = "唔…我只是路过看看啦…";
+          bot.bubbleUntil = now + 2800;
+          bot.botWait = 1.6 + Math.random() * 1.5;
+          ai.state = "patrol";
+        }
+        continue;
+      }
+
+      // Default: "patrol"
+      var pArr = moveBotAlongPath(bot, dt, 4.2, 1.8);
+      if (pArr) {
+        ai.alibiHistory.push({ roomName: getRoomNameAt(bot.x, bot.z), taskName: "巡逻观察", time: now });
+        if (ai.alibiHistory.length > 6) ai.alibiHistory.shift();
+        bot.botWait = 1.2 + Math.random() * 1.8;
       }
     }
   }
@@ -3283,11 +4745,14 @@
         state.morphTimer = Math.max(0, state.morphTimer - dt);
         if (state.morphTimer <= 0) me.disguise = "";
       }
-      if (isHost() && state.sabotage.type === "meltdown") {
-        state.sabotage.timer -= dt;
-        if (state.sabotage.timer <= 0) {
-          state.sabotage.type = "";
-          declareWinner("bad", "💥 礼堂音响暴走引爆！", "未能在 45 秒内校准暴走音响，捣蛋鬼阵营直接获胜！");
+      if (isHost()) {
+        state.sabotage.cd = Math.max(0, (state.sabotage.cd || 0) - dt);
+        if (state.sabotage.type === "meltdown") {
+          state.sabotage.timer -= dt;
+          if (state.sabotage.timer <= 0) {
+            state.sabotage.type = "";
+            declareWinner("bad", "💥 礼堂音响暴走引爆！", "未能在 45 秒内校准暴走音响，捣蛋鬼阵营直接获胜！");
+          }
         }
       }
 
@@ -4696,7 +6161,11 @@
       document.getElementById("chat-input").value = "";
       var me = state.players[state.myId];
       if (me) { me.bubble = msg; me.bubbleUntil = Date.now() + 4500; }
-      addChatLog(state.myName, msg);
+      if (state.phase === "meeting" && state.meeting) {
+        addMeetingChat(state.myName, msg, state.myId);
+      } else {
+        addChatLog(state.myName, msg);
+      }
       sendWs("gd_chat", { name: state.myName, text: msg });
       if (state.phase === "meeting") renderMeetingOverlay();
     },
@@ -4714,7 +6183,73 @@
       document.getElementById("lobby-overlay").style.display = "flex";
       updateLobbyUI();
     },
-    onExitApp: function () { closeModal(); exitToHostApp(); }
+    onExitApp: function () { closeModal(); exitToHostApp(); },
+    getDebugSnapshot: function () {
+      var bots = [];
+      for (var pid in state.players) {
+        var p = state.players[pid];
+        if (!p.isBot) continue;
+        var ai = p.ai || {};
+        var vr = [];
+        if (ai.visitedRooms) {
+          for (var rk in ai.visitedRooms) { if (ai.visitedRooms[rk]) vr.push(rk); }
+        }
+        var pm = playerMeshes[pid];
+        var rm = getRoomAt(p.x, p.z);
+        bots.push({
+          id: p.id,
+          name: p.name,
+          charKey: p.charKey,
+          role: p.role,
+          faction: (ROLES[p.role] || ROLES.crew_member).faction,
+          alive: p.alive,
+          x: Math.round(p.x * 100) / 100,
+          z: Math.round(p.z * 100) / 100,
+          vx: Math.round((p.vx || 0) * 100) / 100,
+          vz: Math.round((p.vz || 0) * 100) / 100,
+          room: rm ? rm.id : "passage",
+          aiState: ai.state || "",
+          botWait: Math.round((p.botWait || 0) * 10) / 10,
+          distTraveled: Math.round((ai.distTraveled || 0) * 10) / 10,
+          visitedRooms: vr,
+          stuckRecoveries: ai.stuckRecoveries || 0,
+          tasksDoneCount: p.tasksDoneCount || 0,
+          tasksSimulated: ai.tasksSimulated || 0,
+          killsDone: ai.killsDone || 0,
+          sabotagesDone: ai.sabotagesDone || 0,
+          reportsDone: ai.reportsDone || 0,
+          speechesDone: ai.speechesDone || 0,
+          hasPspRig: !!(pm && pm.rig),
+          walkPhase: pm ? Math.round((pm.walkPhase || 0) * 100) / 100 : 0,
+          yaw: pm ? Math.round((pm.yaw || 0) * 100) / 100 : 0
+        });
+      }
+      return {
+        phase: state.phase,
+        use2DFallback: use2DFallback,
+        navNodeCount: NAV_NODES.length,
+        taskDone: state.taskDone,
+        taskTotal: state.taskTotal,
+        bodiesCount: state.bodies.length,
+        sabotage: {
+          type: state.sabotage.type,
+          timer: Math.round((state.sabotage.timer || 0) * 10) / 10,
+          doorsLocked: state.sabotage.doorUntil > Date.now()
+        },
+        meeting: state.meeting ? {
+          caller: state.meeting.caller,
+          reason: state.meeting.reason,
+          chatCount: (state.meeting.chat || []).length,
+          chat: (state.meeting.chat || []).slice(0),
+          votes: state.meeting.votes,
+          tallied: state.meeting.tallied,
+          resultText: state.meeting.resultText
+        } : null,
+        winner: state.winner,
+        bots: bots,
+        events: (state.aiEvents || []).slice(0)
+      };
+    }
   };
 
   function renderMeetingOverlay() {
@@ -4723,6 +6258,7 @@
     document.getElementById("meeting-overlay").style.display = "flex";
     document.getElementById("meet-sub").textContent = "🔔 发起人：" + m.caller + " — " + m.reason;
     document.getElementById("meet-result").textContent = m.resultText || "";
+    renderMeetingChatUI();
 
     var me = state.players[state.myId];
     var myVote = m.votes[state.myId];
