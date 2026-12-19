@@ -15,10 +15,13 @@ final class KOnAudioPriorityCoordinator {
         case convoyPTT = 4
         static func < (lhs: Priority, rhs: Priority) -> Bool { lhs.rawValue < rhs.rawValue }
     }
+    private let lock = NSLock()
     private(set) var activePriority: Priority = .music
     private init() {}
 
     func requestAudioFocus(_ priority: Priority) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
         if priority >= activePriority {
             activePriority = priority
             return true
@@ -27,6 +30,8 @@ final class KOnAudioPriorityCoordinator {
     }
 
     func releaseAudioFocus(_ priority: Priority) {
+        lock.lock()
+        defer { lock.unlock() }
         if activePriority == priority {
             activePriority = .music
         }
@@ -57,19 +62,28 @@ final class KOnAmapDirectClient: ObservableObject {
             : "✅ 已启用用户自填高德直连（零 VPS）"
     }
 
+    private static let queryValueAllowed: CharacterSet = {
+        var cs = CharacterSet.urlQueryAllowed
+        cs.remove(charactersIn: "&=+#")
+        return cs
+    }()
+
     func testKey(_ key: String, completion: @escaping (Bool, String) -> Void) {
         let clean = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else {
             completion(false, "请先粘贴高德 Web 服务 API Key")
             return
         }
-        let kw = "天安门".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "天安门"
-        guard let url = URL(string: "https://restapi.amap.com/v3/place/text?key=\(clean)&keywords=\(kw)&offset=1") else {
+        let encKey = clean.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed) ?? clean
+        let kw = "天安门".addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed) ?? "%E5%A4%A9%E5%AE%89%E9%97%A8"
+        guard let url = URL(string: "https://restapi.amap.com/v3/place/text?key=\(encKey)&keywords=\(kw)&offset=1") else {
             completion(false, "Key 格式无效")
             return
         }
-        URLSession.shared.dataTask(with: url) { data, _, err in
+        let req = URLRequest(url: url, timeoutInterval: 8.0)
+        URLSession.shared.dataTask(with: req) { [weak self] data, _, err in
             DispatchQueue.main.async {
+                guard let self = self else { return }
                 if let err = err {
                     completion(false, "❌ 网络异常：\(err.localizedDescription)")
                     return
@@ -94,16 +108,24 @@ final class KOnAmapDirectClient: ObservableObject {
         }.resume()
     }
 
-    /// 当用户填写了自己的高德 Web Key 时，直接请求高德官方 POI 并转换为 MKMapItem
+    /// 当用户填写了自己的高德 Web Key 时，直接请求高德官方 POI 并转换为 MKMapItem（中国大陆 Apple MapKit 使用 GCJ-02，直接保留高德坐标避免 500m 偏移）
     func searchPlaces(query: String, near center: CLLocationCoordinate2D, completion: @escaping ([MKMapItem]) -> Void) {
         let clean = userAmapWebKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty,
-              let kw = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "https://restapi.amap.com/v3/place/text?key=\(clean)&keywords=\(kw)&offset=15&extensions=base") else {
+              let encKey = clean.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed),
+              let kw = query.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed) else {
             completion([])
             return
         }
-        URLSession.shared.dataTask(with: url) { data, _, _ in
+        let locBias = CoordinateConverter.isInMainlandChina(center)
+            ? "&location=\(String(format: "%.6f,%.6f", center.longitude, center.latitude))"
+            : ""
+        guard let url = URL(string: "https://restapi.amap.com/v3/place/text?key=\(encKey)&keywords=\(kw)\(locBias)&offset=15&extensions=base") else {
+            completion([])
+            return
+        }
+        let req = URLRequest(url: url, timeoutInterval: 6.0)
+        URLSession.shared.dataTask(with: req) { data, _, _ in
             var results: [MKMapItem] = []
             if let data = data,
                let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -115,9 +137,17 @@ final class KOnAmapDirectClient: ObservableObject {
                     let parts = locStr.split(separator: ",")
                     guard parts.count == 2,
                           let lon = Double(parts[0]),
-                          let lat = Double(parts[1]) else { continue }
-                    let coord = Self.gcj02ToWgs84(lat: lat, lon: lon)
-                    let pm = MKPlacemark(coordinate: coord)
+                          let lat = Double(parts[1]),
+                          lat > 0.5, lon > 70.0 else { continue }
+                    let coord = CLLocationCoordinate2D(latitude: lat, longitude: lon)
+                    var addrDict: [String: Any] = [:]
+                    if let addr = poi["address"] as? String, !addr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        addrDict["Street"] = addr.trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                    if let city = poi["cityname"] as? String, !city.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        addrDict["City"] = city.trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                    let pm = MKPlacemark(coordinate: coord, addressDictionary: addrDict.isEmpty ? nil : addrDict)
                     let item = MKMapItem(placemark: pm)
                     item.name = name
                     results.append(item)
@@ -133,7 +163,7 @@ final class KOnAmapDirectClient: ObservableObject {
             return "✅ 缓存已处于最佳状态"
         }
         var freedBytes: Int64 = 0
-        for folder in ["MusicLRU", "com.apple.nsurlsessiond", "tmp_tts"] {
+        for folder in ["KOnAudioLRU", "MusicLRU", "com.apple.nsurlsessiond", "tmp_tts"] {
             let target = caches.appendingPathComponent(folder)
             if fm.fileExists(atPath: target.path) {
                 if let items = try? fm.subpathsOfDirectory(atPath: target.path) {
@@ -144,7 +174,11 @@ final class KOnAmapDirectClient: ObservableObject {
                         }
                     }
                 }
-                try? fm.removeItem(at: target)
+                if folder == "KOnAudioLRU" {
+                    KOnAudioDiskCache.shared.clearAll()
+                } else {
+                    try? fm.removeItem(at: target)
+                }
             }
         }
         let mb = Double(freedBytes) / 1048576.0
@@ -303,9 +337,25 @@ final class HttDeductionWebView: WKWebView {
     }
 }
 
+private final class WeakDeductionScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+    init(_ target: WKScriptMessageHandler) {
+        self.target = target
+    }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(userContentController, didReceive: message)
+    }
+}
+
 struct KOnSakuragaokaDeductionView: UIViewRepresentable {
     @ObservedObject var manager: AudioPlayerManager
     var onExit: () -> Void
+
+    private static let queryValueAllowed: CharacterSet = {
+        var cs = CharacterSet.urlQueryAllowed
+        cs.remove(charactersIn: "&=+#")
+        return cs
+    }()
 
     func makeCoordinator() -> Coordinator {
         Coordinator(manager: manager, onExit: onExit)
@@ -314,7 +364,7 @@ struct KOnSakuragaokaDeductionView: UIViewRepresentable {
     func makeUIView(context: Context) -> HttDeductionWebView {
         let cfg = WKWebViewConfiguration()
         cfg.allowsInlineMediaPlayback = true
-        cfg.userContentController.add(context.coordinator, name: "httDeduction")
+        cfg.userContentController.add(WeakDeductionScriptMessageHandler(context.coordinator), name: "httDeduction")
         cfg.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
         let wv = HttDeductionWebView(frame: UIScreen.main.bounds, configuration: cfg)
         wv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -327,11 +377,11 @@ struct KOnSakuragaokaDeductionView: UIViewRepresentable {
         }
 
         let nick = (UserDefaults.standard.string(forKey: "kon_ddz_nickname") ?? "轻音部员")
-            .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "HTT"
+            .addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed) ?? "HTT"
         let charRaw = manager.selectedCharacter == .all ? "yui" : manager.selectedCharacter.rawValue
         let savedWs = (UserDefaults.standard.string(forKey: "kon_ddz_server_url") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let wsUrl = (savedWs.hasPrefix("ws://") || savedWs.hasPrefix("wss://")) ? savedWs : "wss://azusa.online/ddz"
-        let encWs = wsUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        let encWs = wsUrl.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed) ?? ""
 
         if let htmlURL = Bundle.main.url(forResource: "sakuragaoka_deduction", withExtension: "html", subdirectory: "deduction") {
             let dirURL = htmlURL.deletingLastPathComponent()
@@ -348,6 +398,12 @@ struct KOnSakuragaokaDeductionView: UIViewRepresentable {
 
     func updateUIView(_ uiView: HttDeductionWebView, context: Context) {
         uiView.notifyResizeIfNeeded()
+    }
+
+    static func dismantleUIView(_ uiView: HttDeductionWebView, coordinator: Coordinator) {
+        uiView.stopLoading()
+        uiView.configuration.userContentController.removeScriptMessageHandler(forName: "httDeduction")
+        uiView.loadHTMLString("", baseURL: nil)
     }
 
     final class Coordinator: NSObject, WKScriptMessageHandler {

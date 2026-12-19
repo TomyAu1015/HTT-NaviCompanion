@@ -868,12 +868,39 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
         _statusBanner.value = "🌐 正在连接麻将房间 [$code]..."
         webSocket = okHttpClient.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
-                mainHandler.post { _isServerConnected.value = true; sendJoinRequestPacket() }
+                mainHandler.post {
+                    if (ws !== webSocket) return@post
+                    _isServerConnected.value = true
+                    sendJoinRequestPacket()
+                }
             }
-            override fun onMessage(ws: WebSocket, text: String) { mainHandler.post { handleReceivedPacketJson(text) } }
-            override fun onMessage(ws: WebSocket, bytes: okio.ByteString) { mainHandler.post { handleReceivedPacketJson(bytes.utf8()) } }
-            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) { mainHandler.post { _isServerConnected.value = false; _statusBanner.value = "⚠️ 服务器连接失败" } }
-            override fun onClosed(ws: WebSocket, code: Int, reason: String) { mainHandler.post { _isServerConnected.value = false } }
+            override fun onMessage(ws: WebSocket, text: String) {
+                mainHandler.post {
+                    if (ws !== webSocket) return@post
+                    handleReceivedPacketJson(text)
+                }
+            }
+            override fun onMessage(ws: WebSocket, bytes: okio.ByteString) {
+                mainHandler.post {
+                    if (ws !== webSocket) return@post
+                    handleReceivedPacketJson(bytes.utf8())
+                }
+            }
+            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                mainHandler.post {
+                    if (ws !== webSocket) return@post
+                    webSocket = null
+                    _isServerConnected.value = false
+                    _statusBanner.value = "⚠️ 麻将服务器连接已断开，请重新连接房间"
+                }
+            }
+            override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                mainHandler.post {
+                    if (ws !== webSocket) return@post
+                    webSocket = null
+                    _isServerConnected.value = false
+                }
+            }
         })
     }
 
@@ -925,6 +952,7 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
         try { clientSocket?.close() } catch (_: Exception) {}
         try { udpSocket?.close() } catch (_: Exception) {}
         try { webSocket?.close(1000, "Leave") } catch (_: Exception) {}
+        webSocket = null
         activeChannels.forEach { try { it.close() } catch (_: Exception) {} }
         activeChannels.clear()
         try { nsdRegListener?.let { nsdManager?.unregisterService(it) } } catch (_: Exception) {}

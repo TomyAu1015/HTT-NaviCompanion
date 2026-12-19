@@ -3,15 +3,22 @@ package com.tomy.httnavicompanion.audio
 import com.tomy.httnavicompanion.data.KOnDiagnostics
 import com.tomy.httnavicompanion.data.KOnMusicError
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
 import android.util.Log
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
@@ -154,8 +161,102 @@ class KOnMusicManager(private val context: Context) {
 
     private var baseVolume = 0.85f
     private var isDucked = false
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private var musicFocusRequest: AudioFocusRequest? = null
+    @Volatile private var pausedByFocusLoss = false
+
+    private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        mainHandler.post {
+            when (focusChange) {
+                AudioManager.AUDIOFOCUS_LOSS -> {
+                    pausedByFocusLoss = false
+                    if (_isPlaying.value) {
+                        runCatching { mediaPlayer?.pause() }
+                        _isPlaying.value = false
+                        _libraryStatusMessage.value = "已暂停播放（其他应用接管音频）"
+                    }
+                }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                    if (_isPlaying.value) {
+                        pausedByFocusLoss = true
+                        runCatching { mediaPlayer?.pause() }
+                        _isPlaying.value = false
+                    }
+                }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                    runCatching { mediaPlayer?.setVolume(0.16f, 0.16f) }
+                }
+                AudioManager.AUDIOFOCUS_GAIN -> {
+                    val v = if (isDucked) 0.16f else baseVolume
+                    runCatching { mediaPlayer?.setVolume(v, v) }
+                    if (pausedByFocusLoss) {
+                        pausedByFocusLoss = false
+                        runCatching {
+                            mediaPlayer?.start()
+                            _isPlaying.value = true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private val becomingNoisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && _isPlaying.value) {
+                mainHandler.post {
+                    runCatching { mediaPlayer?.pause() }
+                    _isPlaying.value = false
+                    pausedByFocusLoss = false
+                    _libraryStatusMessage.value = "🎧 耳机已断开，已自动暂停播放"
+                }
+            }
+        }
+    }
+
+    private fun requestMusicAudioFocus() {
+        pausedByFocusLoss = false
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = musicFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    .setOnAudioFocusChangeListener(audioFocusChangeListener)
+                    .build().also { musicFocusRequest = it }
+                audioManager.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.requestAudioFocus(
+                    audioFocusChangeListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN
+                )
+            }
+        }
+    }
+
+    private fun releaseMediaPlayerSafely() {
+        val old = mediaPlayer
+        mediaPlayer = null
+        if (old != null) {
+            runCatching { old.stop() }
+            runCatching { old.release() }
+        }
+    }
 
     init {
+        runCatching {
+            ContextCompat.registerReceiver(
+                context.applicationContext,
+                becomingNoisyReceiver,
+                IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        }
         loadCachedOnlineState()
         val savedCat = authPrefs.getString("music_selected_cat", null)
         if (!savedCat.isNullOrBlank()) {
@@ -518,7 +619,7 @@ class KOnMusicManager(private val context: Context) {
     fun deleteSongFile(song: KOnSongItem) {
         val path = song.localFilePath ?: return
         if (_currentTrack.value.trackNumber == song.trackNumber && _isPlaying.value) {
-            try { mediaPlayer?.stop() } catch (_: Exception) {}
+            releaseMediaPlayerSafely()
             _isPlaying.value = false
         }
         try {
@@ -585,6 +686,7 @@ class KOnMusicManager(private val context: Context) {
             _isPlaying.value = false
         } else if (mp != null && !_isPlaying.value) {
             try {
+                requestMusicAudioFocus()
                 mp.start()
                 _isPlaying.value = true
             } catch (_: Exception) {
@@ -660,9 +762,8 @@ class KOnMusicManager(private val context: Context) {
         val localPath = song.localFilePath
         if (localPath != null && File(localPath).exists()) {
             try {
-                try { mediaPlayer?.stop() } catch (_: Exception) {}
-                mediaPlayer?.release()
-                mediaPlayer = null
+                releaseMediaPlayerSafely()
+                requestMusicAudioFocus()
                 currentTempFile?.delete()
                 currentTempFile = null
                 mediaPlayer = MediaPlayer().apply {
@@ -752,9 +853,8 @@ class KOnMusicManager(private val context: Context) {
                             return@post
                         }
                         try {
-                            try { mediaPlayer?.stop() } catch (_: Exception) {}
-                            mediaPlayer?.release()
-                            mediaPlayer = null
+                            releaseMediaPlayerSafely()
+                            requestMusicAudioFocus()
                             currentTempFile?.delete()
                             currentTempFile = tempFile
 
@@ -838,9 +938,7 @@ class KOnMusicManager(private val context: Context) {
     fun removeSongCache(song: KOnSongItem) {
         if (_currentTrack.value == song) {
             playSeq++
-            try { mediaPlayer?.stop() } catch (_: Exception) {}
-            mediaPlayer?.release()
-            mediaPlayer = null
+            releaseMediaPlayerSafely()
             _isPlaying.value = false
         }
         song.localFilePath?.let { path ->
@@ -864,9 +962,8 @@ class KOnMusicManager(private val context: Context) {
     private fun playLocalAudioFile(file: File, song: KOnSongItem, mySeq: Long) {
         activeYtProxy?.stop(); activeYtProxy = null
         try {
-            try { mediaPlayer?.stop() } catch (_: Exception) {}
-            mediaPlayer?.release()
-            mediaPlayer = null
+            releaseMediaPlayerSafely()
+            requestMusicAudioFocus()
             mediaPlayer = MediaPlayer().apply {
                 FileInputStream(file).use { fis -> setDataSource(fis.fd) }
                 setAudioAttributes(
@@ -896,9 +993,8 @@ class KOnMusicManager(private val context: Context) {
 
     private fun playRemoteStreamUrl(url: String, song: KOnSongItem, mySeq: Long, headers: Map<String, String>? = null) {
         try {
-            try { mediaPlayer?.stop() } catch (_: Exception) {}
-            mediaPlayer?.release()
-            mediaPlayer = null
+            releaseMediaPlayerSafely()
+            requestMusicAudioFocus()
             currentTempFile?.delete()
             currentTempFile = null
             _libraryStatusMessage.value = "正在缓冲直连播放：${song.title}..."

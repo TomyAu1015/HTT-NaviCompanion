@@ -1285,10 +1285,40 @@ class RummikubEngine(
         _isServerConnected.value = true
         val req = Request.Builder().url(url).build()
         webSocket = httpClient.newWebSocket(req, object : WebSocketListener() {
-            override fun onOpen(ws: WebSocket, response: Response) { mainHandler.post { sendJoinRequest() } }
-            override fun onMessage(ws: WebSocket, text: String) { mainHandler.post { handleIncomingJson(text) } }
-            override fun onMessage(ws: WebSocket, bytes: ByteString) { mainHandler.post { handleIncomingJson(bytes.utf8()) } }
-            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) { mainHandler.post { _isServerConnected.value = false } }
+            override fun onOpen(ws: WebSocket, response: Response) {
+                mainHandler.post {
+                    if (ws !== webSocket) return@post
+                    _isServerConnected.value = true
+                    sendJoinRequest()
+                }
+            }
+            override fun onMessage(ws: WebSocket, text: String) {
+                mainHandler.post {
+                    if (ws !== webSocket) return@post
+                    handleIncomingJson(text)
+                }
+            }
+            override fun onMessage(ws: WebSocket, bytes: ByteString) {
+                mainHandler.post {
+                    if (ws !== webSocket) return@post
+                    handleIncomingJson(bytes.utf8())
+                }
+            }
+            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                mainHandler.post {
+                    if (ws !== webSocket) return@post
+                    webSocket = null
+                    _isServerConnected.value = false
+                    _statusBanner.value = "⚠️ 拉密服务器连接已断开，请重新连接房间"
+                }
+            }
+            override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                mainHandler.post {
+                    if (ws !== webSocket) return@post
+                    webSocket = null
+                    _isServerConnected.value = false
+                }
+            }
         })
     }
 

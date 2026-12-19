@@ -766,6 +766,13 @@ class PlaceSearchEngine: NSObject, ObservableObject, MKLocalSearchCompleterDeleg
         )
     }
     
+    deinit {
+        activeSearch?.cancel()
+        secondarySearch?.cancel()
+        completer.cancel()
+        completer.delegate = nil
+    }
+
     @objc private func handleAppDidBecomeActive() {
         DispatchQueue.main.async {
             if self.isSearching {
@@ -886,7 +893,9 @@ class PlaceSearchEngine: NSObject, ObservableObject, MKLocalSearchCompleterDeleg
         }
 
         // 小店铺全量补全：若配置了自建高德代理域名，则并行补全街边小店/琴行/工作室
-        if let enc = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+        var queryValueAllowed = CharacterSet.urlQueryAllowed
+        queryValueAllowed.remove(charactersIn: "&=+#")
+        if let enc = trimmed.addingPercentEncoding(withAllowedCharacters: queryValueAllowed),
            let url = KOnServerConfig.urlIfConfigured("/api/poi/search?keywords=\(enc)&location=\(center.longitude),\(center.latitude)") {
             let reqAmap = URLRequest(url: url, timeoutInterval: 3.5)
             URLSession.shared.dataTask(with: reqAmap) { [weak self] data, _, _ in
@@ -2050,6 +2059,12 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
     }
 
     func cancelNavigation() {
+        drivingRecalcDebounceWorkItem?.cancel()
+        drivingRecalcDebounceWorkItem = nil
+        activeDirectionsRequest?.cancel()
+        activeDirectionsRequest = nil
+        isRecalculatingRoute = false
+        stopDemoSimulation()
         stop()
         isNavigatingFocused = false
         activeRoute = nil
@@ -2057,7 +2072,27 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         transitSegmentPolylines = []
         transitBoardingStationCoord = nil
         transitAlightStationCoord = nil
+        transitPhase = .idle
+        transitCurrentStationIndex = 0
+        transitPlans = []
+        rawTransitPlans = []
+        transitStopAnnotations = []
+        transitActiveLineName = ""
+        transitPassStationsList = []
+        transitBoardingStationName = ""
+        transitAlightStationName = ""
+        transitFinalDestinationName = ""
+        showTransitPlanSheet = false
         candidateRoutes = []
+        routeHazards = []
+        upcomingCameraDistance = 0
+        upcomingCameraLimit = 0
+        isOverspeeding = false
+        snappedRouteCoordinate = nil
+        snappedRouteHeading = nil
+        distanceToNextStepMeters = 0.0
+        announcedStepThresholds.removeAll()
+        consecutiveOffRouteCount = 0
         destinationCoord = nil
         destinationName = "目的地"
         currentStepInstruction = "準備OK！出発進行～！"
@@ -3539,15 +3574,120 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         let isFoshanOrZhuhai = destClean.contains("佛山") || destClean.contains("顺德") || destClean.contains("珠海") || destClean.contains("中山") || (to.latitude >= 22.10 && to.latitude <= 23.20 && to.longitude >= 112.80 && to.longitude < 113.45)
         
         let isOriginInShenzhen = (from.latitude >= 22.44 && from.latitude <= 22.87 && from.longitude >= 113.75 && from.longitude <= 114.62)
-        // Priority 1: 用户自填高德 Web Key 直连高德真实公交/地铁综合换乘 API (100% 真实线路/站点/票价/步行段，零假数据！)
+        // Priority 2 闭包：Apple MapKit 原生真实公交/地铁查询回退（当未填高德 Key、或高德直连失败/超时/无方案时自动衔接，避免界面卡死）
+        let runAppleMapKitTransitFallback: () -> Void = { [weak self] in
+            guard let self = self, directMeters > 0 else { return }
+            let walkMins = max(2, Int((Double(directMeters) / 76.0).rounded()))
+            let bikeMins = max(1, Int((Double(directMeters) / 250.0).rounded()))
+            let walkOnlySteps: [TransitStepItem] = [
+                TransitStepItem(kind: .walk, lineName: "直接步行", directionDesc: "步行前往 \(destClean)", fromStation: "我的位置", toStation: destClean, passStations: [], durationMins: walkMins, walkMeters: directMeters, doorSideDesc: "🔥 消耗约 \(max(5, Int(Double(directMeters) * 0.045))) 卡路里", acNotice: "", exitDesc: "直达 \(destClean)", colorHex: "#22C55E", intervalDesc: "步行约 \(directMeters) 米（\(walkMins) 分钟）")
+            ]
+            let directWalkPlan = TransitPlanOption(
+                title: "\(walkMins)分鐘 · 直接步行前往",
+                badge: "近距離推薦 · 0元",
+                totalMinutes: walkMins,
+                totalStations: 0,
+                transferCount: 0,
+                walkMeters: directMeters,
+                priceYuan: "0",
+                startExitDesc: "直接步行出發",
+                warningNotice: "📡 正在查詢周邊真實公交/地鐵線路（距離僅 \(String(format: "%.1f", Double(directMeters)/1000.0)) 公里，也可一鍵切換騎行 \(bikeMins) 分）",
+                realtimeArrivalText: "直接步行 · 約 \(walkMins) 分鐘到達",
+                steps: walkOnlySteps
+            )
+            self.rawTransitPlans = [directWalkPlan]
+            self.applyTransitFiltersAndSort()
+            self.selectedTransitPlanIndex = 0
+            self.remainingRouteMinutes = walkMins
+            self.currentStepInstruction = "正在查詢前往 \(destClean) 的真實公交線路..."
+            self.distanceToNextStepMeters = Double(directMeters)
+
+            let tReq = MKDirections.Request()
+            tReq.source = MKMapItem(placemark: MKPlacemark(coordinate: from))
+            tReq.destination = MKMapItem(placemark: MKPlacemark(coordinate: to))
+            tReq.transportType = .transit
+            tReq.requestsAlternateRoutes = true
+            MKDirections(request: tReq).calculate { [weak self] resp, _ in
+                guard let self = self else { return }
+                guard let routes = resp?.routes, !routes.isEmpty else {
+                    DispatchQueue.main.async {
+                        let noBusWalk = TransitPlanOption(
+                            title: directWalkPlan.title,
+                            badge: directWalkPlan.badge,
+                            totalMinutes: directWalkPlan.totalMinutes,
+                            totalStations: directWalkPlan.totalStations,
+                            transferCount: directWalkPlan.transferCount,
+                            walkMeters: directWalkPlan.walkMeters,
+                            priceYuan: directWalkPlan.priceYuan,
+                            startExitDesc: directWalkPlan.startExitDesc,
+                            warningNotice: "💡 該短途（\(String(format: "%.1f", Double(directMeters)/1000.0)) 公里）暫無直達公交線路，建議直接步行(\(walkMins)分)或騎行(\(bikeMins)分)",
+                            realtimeArrivalText: directWalkPlan.realtimeArrivalText,
+                            steps: directWalkPlan.steps
+                        )
+                        self.rawTransitPlans = [noBusWalk]
+                        self.applyTransitFiltersAndSort()
+                    }
+                    return
+                }
+                var livePlans: [TransitPlanOption] = []
+                for (rIdx, rt) in routes.prefix(4).enumerated() {
+                    let mins = max(3, Int((rt.expectedTravelTime / 60.0).rounded()))
+                    var steps: [TransitStepItem] = []
+                    var lineNames: [String] = []
+                    var walkSum = 0
+                    for st in rt.steps {
+                        let instr = st.instructions.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let sDist = Int(st.distance)
+                        if st.transportType == .walking || instr.contains("步行") || instr.lowercased().contains("walk") {
+                            walkSum += sDist
+                            let wMin = max(1, Int((Double(sDist) / 76.0).rounded()))
+                            steps.append(TransitStepItem(kind: .walk, lineName: "步行", directionDesc: instr.isEmpty ? "步行前往" : instr, fromStation: "", toStation: "", passStations: [], durationMins: wMin, walkMeters: sDist, doorSideDesc: "", acNotice: "", exitDesc: "", colorHex: "#888888", intervalDesc: "步行约 \(sDist) 米（\(wMin) 分钟）"))
+                        } else {
+                            let label = instr.isEmpty ? (rt.name.isEmpty ? "公交/地鐵" : rt.name) : instr
+                            lineNames.append(label)
+                            let isSub = label.contains("地铁") || label.contains("地鐵") || label.contains("号线") || label.contains("號線") || label.contains("MTR") || label.contains("线")
+                            steps.append(TransitStepItem(kind: isSub ? .subway : .bus, lineName: label, directionDesc: instr, fromStation: "實時公交站", toStation: "\(destClean) 附近站", passStations: [], durationMins: max(2, mins - max(2, walkSum / 76)), walkMeters: sDist, doorSideDesc: isSub ? "地鐵列車" : "前門上車", acNotice: isSub ? "🚇 實時地鐵路線" : "🚌 實時公交路線", exitDesc: "", colorHex: isSub ? "#0098D4" : "#2563EB", intervalDesc: "實時規劃約 \(mins) 分鐘"))
+                        }
+                    }
+                    let summaryLine = lineNames.isEmpty ? (rt.name.isEmpty ? "實時公交方案" : rt.name) : lineNames.joined(separator: " → ")
+                    livePlans.append(TransitPlanOption(
+                        title: "\(mins)分鐘 · \(summaryLine)",
+                        badge: rIdx == 0 ? "實時公交推薦" : "備選線路 \(rIdx + 1)",
+                        totalMinutes: mins,
+                        totalStations: max(1, lineNames.count),
+                        transferCount: max(0, lineNames.count - 1),
+                        walkMeters: walkSum,
+                        priceYuan: "2",
+                        startExitDesc: summaryLine,
+                        warningNotice: "🚌 已獲取實時公交線路，也可切換步行(\(walkMins)分)或騎行(\(bikeMins)分)",
+                        realtimeArrivalText: "\(summaryLine) · 預計 \(mins) 分鐘",
+                        steps: steps.isEmpty ? walkOnlySteps : steps
+                    ))
+                }
+                livePlans.append(directWalkPlan)
+                DispatchQueue.main.async {
+                    self.rawTransitPlans = livePlans
+                    self.applyTransitFiltersAndSort()
+                    self.selectedTransitPlanIndex = 0
+                    if let first = livePlans.first {
+                        self.remainingRouteMinutes = first.totalMinutes
+                        self.currentStepInstruction = first.title
+                    }
+                }
+            }
+        }
+        // Priority 1: 用户自填高德 Web Key 直连高德真实公交/地铁综合换乘 API (from/to 已为大陆 MapKit GCJ-02 坐标，严禁二次纠偏！)
         if KOnAmapDirectClient.shared.hasUserKey {
-            let amapKey = KOnAmapDirectClient.shared.userAmapWebKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            let gFrom = CoordinateConverter.wgs84ToGCJ02(from)
-            let gTo = CoordinateConverter.wgs84ToGCJ02(to)
-            let regeoStr = "https://restapi.amap.com/v3/geocode/regeo?key=\(amapKey)&location=\(gFrom.longitude),\(gFrom.latitude)"
+            let amapKeyRaw = KOnAmapDirectClient.shared.userAmapWebKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            var keyAllowed = CharacterSet.urlQueryAllowed
+            keyAllowed.remove(charactersIn: "&=+#")
+            let amapKey = amapKeyRaw.addingPercentEncoding(withAllowedCharacters: keyAllowed) ?? amapKeyRaw
+            let gFrom = from
+            let gTo = to
+            let regeoStr = "https://restapi.amap.com/v3/geocode/regeo?key=\(amapKey)&location=\(String(format: "%.6f,%.6f", gFrom.longitude, gFrom.latitude))"
             if let regeoUrl = URL(string: regeoStr) {
                 self.currentStepInstruction = "正在通过高德直连查询真实公交/地铁方案..."
-                URLSession.shared.dataTask(with: regeoUrl) { [weak self] rData, _, _ in
+                URLSession.shared.dataTask(with: URLRequest(url: regeoUrl, timeoutInterval: 6.0)) { [weak self] rData, _, _ in
                     guard let self = self else { return }
                     var cityParam = "0755"
                     if let rd = rData,
@@ -3557,16 +3697,20 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
                         if let cc = ac["citycode"] as? String, !cc.isEmpty { cityParam = cc }
                         else if let cn = ac["city"] as? String, !cn.isEmpty { cityParam = cn }
                     }
-                    let encCity = cityParam.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? cityParam
-                    let trStr = "https://restapi.amap.com/v3/direction/transit/integrated?key=\(amapKey)&origin=\(gFrom.longitude),\(gFrom.latitude)&destination=\(gTo.longitude),\(gTo.latitude)&city=\(encCity)&cityd=\(encCity)&strategy=0&nightflag=0"
-                    guard let trUrl = URL(string: trStr) else { return }
-                    URLSession.shared.dataTask(with: trUrl) { [weak self] tData, _, _ in
+                    let encCity = cityParam.addingPercentEncoding(withAllowedCharacters: keyAllowed) ?? cityParam
+                    let trStr = "https://restapi.amap.com/v3/direction/transit/integrated?key=\(amapKey)&origin=\(String(format: "%.6f,%.6f", gFrom.longitude, gFrom.latitude))&destination=\(String(format: "%.6f,%.6f", gTo.longitude, gTo.latitude))&city=\(encCity)&cityd=\(encCity)&strategy=0&nightflag=0"
+                    guard let trUrl = URL(string: trStr) else {
+                        DispatchQueue.main.async { runAppleMapKitTransitFallback() }
+                        return
+                    }
+                    URLSession.shared.dataTask(with: URLRequest(url: trUrl, timeoutInterval: 8.0)) { [weak self] tData, _, _ in
                         guard let self = self,
                               let td = tData,
                               let root = try? JSONSerialization.jsonObject(with: td) as? [String: Any],
                               (root["status"] as? String) == "1",
                               let routeObj = root["route"] as? [String: Any],
                               let transits = routeObj["transits"] as? [[String: Any]], !transits.isEmpty else {
+                            DispatchQueue.main.async { runAppleMapKitTransitFallback() }
                             return
                         }
                         var realPlans: [TransitPlanOption] = []
@@ -3644,6 +3788,8 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
                                     self.calculateTransitAppleMapsRoute(from: from, to: to, destTitle: destClean, plan: first)
                                 }
                             }
+                        } else {
+                            DispatchQueue.main.async { runAppleMapKitTransitFallback() }
                         }
                     }.resume()
                 }.resume()
@@ -3652,105 +3798,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         }
         // Priority 2: 无论远近距离，均优先调用 Apple MapKit 原生真实公交/地铁查询（绝不套用硬编码深圳演示假路线！）
         if directMeters > 0 {
-            let walkMins = max(2, Int((Double(directMeters) / 76.0).rounded()))
-            let bikeMins = max(1, Int((Double(directMeters) / 250.0).rounded()))
-            let walkOnlySteps: [TransitStepItem] = [
-                TransitStepItem(kind: .walk, lineName: "直接步行", directionDesc: "步行前往 \(destClean)", fromStation: "我的位置", toStation: destClean, passStations: [], durationMins: walkMins, walkMeters: directMeters, doorSideDesc: "🔥 消耗约 \(max(5, Int(Double(directMeters) * 0.045))) 卡路里", acNotice: "", exitDesc: "直达 \(destClean)", colorHex: "#22C55E", intervalDesc: "步行约 \(directMeters) 米（\(walkMins) 分钟）")
-            ]
-            let directWalkPlan = TransitPlanOption(
-                title: "\(walkMins)分鐘 · 直接步行前往",
-                badge: "近距離推薦 · 0元",
-                totalMinutes: walkMins,
-                totalStations: 0,
-                transferCount: 0,
-                walkMeters: directMeters,
-                priceYuan: "0",
-                startExitDesc: "直接步行出發",
-                warningNotice: "📡 正在查詢周邊真實公交/地鐵線路（距離僅 \(String(format: "%.1f", Double(directMeters)/1000.0)) 公里，也可一鍵切換騎行 \(bikeMins) 分）",
-                realtimeArrivalText: "直接步行 · 約 \(walkMins) 分鐘到達",
-                steps: walkOnlySteps
-            )
-            self.rawTransitPlans = [directWalkPlan]
-            self.applyTransitFiltersAndSort()
-            self.selectedTransitPlanIndex = 0
-            self.remainingRouteMinutes = walkMins
-            self.currentStepInstruction = "正在查詢前往 \(destClean) 的真實公交線路..."
-            self.distanceToNextStepMeters = Double(directMeters)
-
-            // Fetch real transit routes via Apple MapKit (.transit) so real bus/metro line names appear instead of fake placeholders
-            let tReq = MKDirections.Request()
-            tReq.source = MKMapItem(placemark: MKPlacemark(coordinate: from))
-            tReq.destination = MKMapItem(placemark: MKPlacemark(coordinate: to))
-            tReq.transportType = .transit
-            tReq.requestsAlternateRoutes = true
-            MKDirections(request: tReq).calculate { [weak self] resp, _ in
-                guard let self = self else { return }
-                guard let routes = resp?.routes, !routes.isEmpty else {
-                    DispatchQueue.main.async {
-                        let noBusWalk = TransitPlanOption(
-                            title: directWalkPlan.title,
-                            badge: directWalkPlan.badge,
-                            totalMinutes: directWalkPlan.totalMinutes,
-                            totalStations: directWalkPlan.totalStations,
-                            transferCount: directWalkPlan.transferCount,
-                            walkMeters: directWalkPlan.walkMeters,
-                            priceYuan: directWalkPlan.priceYuan,
-                            startExitDesc: directWalkPlan.startExitDesc,
-                            warningNotice: "💡 該短途（\(String(format: "%.1f", Double(directMeters)/1000.0)) 公里）暫無直達公交線路，建議直接步行(\(walkMins)分)或騎行(\(bikeMins)分)",
-                            realtimeArrivalText: directWalkPlan.realtimeArrivalText,
-                            steps: directWalkPlan.steps
-                        )
-                        self.rawTransitPlans = [noBusWalk]
-                        self.applyTransitFiltersAndSort()
-                    }
-                    return
-                }
-                var livePlans: [TransitPlanOption] = []
-                for (rIdx, rt) in routes.prefix(4).enumerated() {
-                    let mins = max(3, Int((rt.expectedTravelTime / 60.0).rounded()))
-                    var steps: [TransitStepItem] = []
-                    var lineNames: [String] = []
-                    var walkSum = 0
-                    for st in rt.steps {
-                        let instr = st.instructions.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let sDist = Int(st.distance)
-                        if st.transportType == .walking || instr.contains("步行") || instr.lowercased().contains("walk") {
-                            walkSum += sDist
-                            let wMin = max(1, Int((Double(sDist) / 76.0).rounded()))
-                            steps.append(TransitStepItem(kind: .walk, lineName: "步行", directionDesc: instr.isEmpty ? "步行前往" : instr, fromStation: "", toStation: "", passStations: [], durationMins: wMin, walkMeters: sDist, doorSideDesc: "", acNotice: "", exitDesc: "", colorHex: "#888888", intervalDesc: "步行约 \(sDist) 米（\(wMin) 分钟）"))
-                        } else {
-                            let label = instr.isEmpty ? (rt.name.isEmpty ? "公交/地鐵" : rt.name) : instr
-                            lineNames.append(label)
-                            let isSub = label.contains("地铁") || label.contains("地鐵") || label.contains("号线") || label.contains("號線") || label.contains("MTR") || label.contains("线")
-                            steps.append(TransitStepItem(kind: isSub ? .subway : .bus, lineName: label, directionDesc: instr, fromStation: "實時公交站", toStation: "\(destClean) 附近站", passStations: [], durationMins: max(2, mins - max(2, walkSum / 76)), walkMeters: sDist, doorSideDesc: isSub ? "地鐵列車" : "前門上車", acNotice: isSub ? "🚇 實時地鐵路線" : "🚌 實時公交路線", exitDesc: "", colorHex: isSub ? "#0098D4" : "#2563EB", intervalDesc: "實時規劃約 \(mins) 分鐘"))
-                        }
-                    }
-                    let summaryLine = lineNames.isEmpty ? (rt.name.isEmpty ? "實時公交方案" : rt.name) : lineNames.joined(separator: " → ")
-                    livePlans.append(TransitPlanOption(
-                        title: "\(mins)分鐘 · \(summaryLine)",
-                        badge: rIdx == 0 ? "實時公交推薦" : "備選線路 \(rIdx + 1)",
-                        totalMinutes: mins,
-                        totalStations: max(1, lineNames.count),
-                        transferCount: max(0, lineNames.count - 1),
-                        walkMeters: walkSum,
-                        priceYuan: "2",
-                        startExitDesc: summaryLine,
-                        warningNotice: "🚌 已獲取實時公交線路，也可切換步行(\(walkMins)分)或騎行(\(bikeMins)分)",
-                        realtimeArrivalText: "\(summaryLine) · 預計 \(mins) 分鐘",
-                        steps: steps.isEmpty ? walkOnlySteps : steps
-                    ))
-                }
-                livePlans.append(directWalkPlan)
-                DispatchQueue.main.async {
-                    self.rawTransitPlans = livePlans
-                    self.applyTransitFiltersAndSort()
-                    self.selectedTransitPlanIndex = 0
-                    if let first = livePlans.first {
-                        self.remainingRouteMinutes = first.totalMinutes
-                        self.currentStepInstruction = first.title
-                    }
-                }
-            }
+            runAppleMapKitTransitFallback()
             return
         }
         let isPearlRiverDelta = isOriginInShenzhen && directMeters > 38000 && directMeters <= 185000 && (isGuangzhou || isDongguan || isHuizhou || isFoshanOrZhuhai || directMeters > 38000)
@@ -10265,7 +10313,13 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
                         self.currentStepInstruction = "\(self.transitActiveLineName) · 当前: \(currSt) ➔ 下一站: \(nextSt) (还有 \(remStops) 站)"
                         
                         // Destination station arrival warning & Alight Transition!
-                        if remStops <= 1 {
+                        let distToAlightM: Double = {
+                            if let aCoord = self.transitAlightStationCoord {
+                                return loc.distance(from: CLLocation(latitude: aCoord.latitude, longitude: aCoord.longitude))
+                            }
+                            return Double.greatestFiniteMagnitude
+                        }()
+                        if (remStops <= 1 && stepFraction >= 0.65) || distToAlightM <= 450.0 {
                             let arriveMsg = "🔔 即将到达下车站 [\(self.transitAlightStationName)]，请提前做好下车准备！"
                             if !self.announcedStepThresholds.contains("TRANSIT_ALIGHT_SOON") {
                                 self.announcedStepThresholds.insert("TRANSIT_ALIGHT_SOON")
@@ -10273,8 +10327,8 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
                             }
                         }
                         
-                        // When at alight station: Automatically trigger final pedestrian walking leg to destination!
-                        if currIdx == totalStops - 1 || remStops <= 1 {
+                        // When actually near alight station (<= 140m or >= 90% of transit leg): Automatically trigger final pedestrian walking leg!
+                        if distToAlightM <= 140.0 || (currIdx == totalStops - 1 && stepFraction >= 0.90) {
                             let alightMsg = "🔔 已到达下车站 [\(self.transitAlightStationName)]！正在为您开启出站后末段步行导航..."
                             if !self.announcedStepThresholds.contains("TRANSIT_ALIGHT_NOW") {
                                 self.announcedStepThresholds.insert("TRANSIT_ALIGHT_NOW")
@@ -10342,6 +10396,27 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         }
     }
     
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let status = manager.authorizationStatus
+        DispatchQueue.main.async {
+            switch status {
+            case .authorizedAlways, .authorizedWhenInUse:
+                self.isGPSSignalPoor = false
+                manager.startUpdatingLocation()
+                if CLLocationManager.headingAvailable() {
+                    manager.startUpdatingHeading()
+                }
+            case .denied, .restricted:
+                self.isGPSSignalPoor = true
+                if !self.hasActiveNavigation {
+                    self.currentStepInstruction = "⚠️ 未开启定位权限，请前往系统设置允许定位"
+                }
+            default:
+                break
+            }
+        }
+    }
+
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         DispatchQueue.main.async {
             if !self.isGPSSignalPoor && !self.isDemoSimulating {
@@ -10560,11 +10635,13 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             let sealedBox = try AES.GCM.SealedBox(combined: combinedChunk)
             let decryptedAudioData = try AES.GCM.open(sealedBox, using: self.symmetricKey)
             
+            KOnVoiceStitcher.shared.stop(invokeCallback: false)
             audioPlayer?.stop()
             audioPlayer = try AVAudioPlayer(data: decryptedAudioData)
             audioPlayer?.delegate = self
             audioPlayer?.prepareToPlay()
             audioPlayer?.play()
+            AudioSessionCoordinator.shared.acquireDuck(reason: "nav_voice")
             KOnMusicManager.shared.duckForVoice(duck: true)
             
             let spkFilter = characterForVoiceId(safeId)
@@ -10612,11 +10689,13 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             let box = try AES.GCM.SealedBox(combined: chunk)
             let audioData = try AES.GCM.open(box, using: self.symmetricKey)
             
+            KOnVoiceStitcher.shared.stop(invokeCallback: false)
             audioPlayer?.stop()
             audioPlayer = try AVAudioPlayer(data: audioData)
             audioPlayer?.delegate = self
             audioPlayer?.prepareToPlay()
             audioPlayer?.play()
+            AudioSessionCoordinator.shared.acquireDuck(reason: "nav_voice")
             KOnMusicManager.shared.duckForVoice(duck: true)
             
             let matchedMember = CharacterFilter.fiveIndividuals.first(where: { $0.charId == chosen.charId })
@@ -10678,10 +10757,14 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
     
     func stop() {
         voiceQueue.removeAll()
+        KOnVoiceStitcher.shared.stop(invokeCallback: false)
         audioPlayer?.stop()
+        audioPlayer = nil
+        AudioSessionCoordinator.shared.releaseDuck(reason: "nav_voice")
         DispatchQueue.main.async {
             self.isPlaying = false
             self.currentPlayingId = nil
+            KOnMusicManager.shared.duckForVoice(duck: false)
         }
     }
     
@@ -10690,11 +10773,21 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             let nextItem = voiceQueue.removeFirst()
             playVoice(id: nextItem.id, customQuote: nextItem.quote, clearQueue: false)
         } else {
+            AudioSessionCoordinator.shared.releaseDuck(reason: "nav_voice")
             DispatchQueue.main.async {
                 self.isPlaying = false
                 self.currentPlayingId = nil
                 KOnMusicManager.shared.duckForVoice(duck: false)
             }
+        }
+    }
+
+    func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        AudioSessionCoordinator.shared.releaseDuck(reason: "nav_voice")
+        DispatchQueue.main.async {
+            self.isPlaying = false
+            self.currentPlayingId = nil
+            KOnMusicManager.shared.duckForVoice(duck: false)
         }
     }
     

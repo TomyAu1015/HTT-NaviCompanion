@@ -79,22 +79,27 @@ object KOnPrefsStore {
             return
         }
         thread(isDaemon = true) {
+            var conn: HttpURLConnection? = null
             try {
+                val encKey = URLEncoder.encode(clean, "UTF-8")
                 val kw = URLEncoder.encode("天安门", "UTF-8")
-                val u = "https://restapi.amap.com/v3/place/text?key=$clean&keywords=$kw&offset=1"
-                val conn = (URL(u).openConnection() as HttpURLConnection).apply {
+                val u = "https://restapi.amap.com/v3/place/text?key=$encKey&keywords=$kw&offset=1"
+                conn = (URL(u).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 5000
                     readTimeout = 5000
                 }
-                val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
-                conn.disconnect()
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+                val body = BufferedReader(InputStreamReader(stream)).use { it.readText() }
                 val obj = JSONObject(body)
-                val ok = obj.optString("status") == "1"
+                val ok = code == 200 && obj.optString("status") == "1"
                 val msg = if (ok) "✅ 高德直连 Key 验证通过！已切换 100% 手机直连高德，不经过任何服务器。"
-                else "❌ Key 验证失败: ${obj.optString("info", "INVALID_USER_KEY")}"
+                else "❌ Key 验证失败: ${obj.optString("info", "HTTP_$code")}"
                 Handler(Looper.getMainLooper()).post { onResult(ok, msg) }
             } catch (e: Exception) {
                 Handler(Looper.getMainLooper()).post { onResult(false, "❌ 网络异常: ${e.message}") }
+            } finally {
+                conn?.disconnect()
             }
         }
     }
@@ -149,17 +154,21 @@ object KOnTilePrefetcher {
                 var ok = 0
                 for ((z, x, y) in tileKeys) {
                     runCatching {
-                        val u = "https://webrd01.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=8&x=$x&y=$y&z=$z"
-                        val conn = (URL(u).openConnection() as HttpURLConnection).apply {
-                            connectTimeout = 2500
-                            readTimeout = 2500
-                            setRequestProperty("User-Agent", "HTT-NaviCompanion-Android/3.0")
+                        var conn: HttpURLConnection? = null
+                        try {
+                            val u = "https://webrd01.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=8&x=$x&y=$y&z=$z"
+                            conn = (URL(u).openConnection() as HttpURLConnection).apply {
+                                connectTimeout = 2500
+                                readTimeout = 2500
+                                setRequestProperty("User-Agent", "HTT-NaviCompanion-Android/3.0")
+                            }
+                            if (conn.responseCode == 200) {
+                                conn.inputStream.use { it.readBytes() }
+                                ok += 1
+                            }
+                        } finally {
+                            conn?.disconnect()
                         }
-                        if (conn.responseCode == 200) {
-                            conn.inputStream.use { it.readBytes() }
-                            ok += 1
-                        }
-                        conn.disconnect()
                     }
                 }
                 Handler(Looper.getMainLooper()).post { prefetchedCount = ok }
@@ -239,20 +248,26 @@ object KOnRomKeepAliveHelper {
 // ============================================================================
 object KOnAndroidMusicCache {
     fun getCacheStatsMB(context: Context): Pair<Double, Double> {
-        val musicDir = File(context.cacheDir, "MusicLRU")
+        val lruDir = File(context.cacheDir, "KOnAudioLRU")
+        val legacyMusicDir = File(context.cacheDir, "MusicLRU")
         val voiceCacheDir = File(context.cacheDir, "voice_tmp")
-        val mBytes = dirSize(musicDir)
-        val vBytes = dirSize(voiceCacheDir) + dirSize(File(context.cacheDir, "osmdroid"))
+        val tempVoiceBytes = context.cacheDir.listFiles { _, name -> name.startsWith("htt_voice_") }?.sumOf { it.length() } ?: 0L
+        val mBytes = dirSize(lruDir) + dirSize(legacyMusicDir)
+        val vBytes = dirSize(voiceCacheDir) + tempVoiceBytes + dirSize(File(context.cacheDir, "osmdroid"))
         return (mBytes / 1048576.0) to (vBytes / 1048576.0)
     }
 
     fun cleanupUnusedCaches(context: Context): String {
         var freed = 0L
-        listOf(File(context.cacheDir, "MusicLRU"), File(context.cacheDir, "voice_tmp")).forEach { dir ->
+        listOf(File(context.cacheDir, "KOnAudioLRU"), File(context.cacheDir, "MusicLRU"), File(context.cacheDir, "voice_tmp")).forEach { dir ->
             if (dir.exists()) {
                 freed += dirSize(dir)
                 dir.deleteRecursively()
             }
+        }
+        context.cacheDir.listFiles { _, name -> name.startsWith("htt_voice_") }?.forEach { f ->
+            freed += f.length()
+            runCatching { f.delete() }
         }
         KOnBitmapPool.clear()
         return "✅ 已清理缓存 ${String.format(Locale.US, "%.1f", freed / 1048576.0)} MB（已保留核心语音包）"

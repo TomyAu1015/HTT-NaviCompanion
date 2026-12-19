@@ -156,50 +156,56 @@ object MapAndRouteEngine {
 
         // 1.2 User-Entered Amap Web Service Key Direct Client (100% 手机直连高德官方，完全不经过 VPS)
         val gcjUser = CoordinateConverter.wgs84ToGCJ02(userLoc)
-        val userAmapKey = KOnPrefsStore.amapWebKey
-        if (userAmapKey.isNotBlank()) try {
-            val encoded = URLEncoder.encode(trimmed, "UTF-8")
-            val directUrl = "https://restapi.amap.com/v3/place/text?key=$userAmapKey&keywords=$encoded&offset=15&extensions=base"
-            val conn = (URL(directUrl).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 3500
-                readTimeout = 3500
-                setRequestProperty("User-Agent", "HTT-NaviCompanion-Android/3.0")
-            }
-            if (conn.responseCode == 200) {
-                val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
-                val root = JSONObject(body)
-                if (root.optString("status") == "1") {
-                    val pois = root.optJSONArray("pois")
-                    if (pois != null) {
-                        for (i in 0 until pois.length()) {
-                            val poi = pois.getJSONObject(i)
-                            val name = poi.optString("name", "").trim()
-                            val parts = poi.optString("location", "").split(",")
-                            val gcjLon = parts.getOrNull(0)?.toDoubleOrNull()
-                            val gcjLat = parts.getOrNull(1)?.toDoubleOrNull()
-                            val addr = poi.optString("address", "").trim()
-                            val city = poi.optString("cityname", "").trim()
-                            val adname = poi.optString("adname", "").trim()
-                            val fullAddr = listOf(city, adname, addr).filter { it.isNotBlank() }.joinToString(" · ")
-                            if (name.isNotBlank() && gcjLat != null && gcjLon != null && gcjLat > 1.0 && gcjLon > 70.0) {
-                                val wgs = CoordinateConverter.gcj02ToWGS84(LatLng(gcjLat, gcjLon))
-                                addUnique(
-                                    PlaceSearchItem(
-                                        name = name,
-                                        address = fullAddr.ifBlank { "高德直连官方POI" },
-                                        distanceKm = 0.0,
-                                        coordinate = wgs,
-                                        category = "高德直连"
+        val userAmapKey = KOnPrefsStore.amapWebKey.trim()
+        if (userAmapKey.isNotBlank()) {
+            var conn: HttpURLConnection? = null
+            try {
+                val encKey = URLEncoder.encode(userAmapKey, "UTF-8")
+                val encoded = URLEncoder.encode(trimmed, "UTF-8")
+                val locBias = if (CoordinateConverter.isInMainlandChina(userLoc.latitude, userLoc.longitude)) "&location=${gcjUser.longitude},${gcjUser.latitude}" else ""
+                val directUrl = "https://restapi.amap.com/v3/place/text?key=$encKey&keywords=$encoded$locBias&offset=15&extensions=base"
+                conn = (URL(directUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 3500
+                    readTimeout = 3500
+                    setRequestProperty("User-Agent", "HTT-NaviCompanion-Android/3.0")
+                }
+                if (conn.responseCode == 200) {
+                    val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                    val root = JSONObject(body)
+                    if (root.optString("status") == "1") {
+                        val pois = root.optJSONArray("pois")
+                        if (pois != null) {
+                            for (i in 0 until pois.length()) {
+                                val poi = pois.getJSONObject(i)
+                                val name = poi.optString("name", "").trim()
+                                val parts = poi.optString("location", "").split(",")
+                                val gcjLon = parts.getOrNull(0)?.toDoubleOrNull()
+                                val gcjLat = parts.getOrNull(1)?.toDoubleOrNull()
+                                val addr = poi.optString("address", "").trim()
+                                val city = poi.optString("cityname", "").trim()
+                                val adname = poi.optString("adname", "").trim()
+                                val fullAddr = listOf(city, adname, addr).filter { it.isNotBlank() }.joinToString(" · ")
+                                if (name.isNotBlank() && gcjLat != null && gcjLon != null && gcjLat > 1.0 && gcjLon > 70.0) {
+                                    val wgs = CoordinateConverter.gcj02ToWGS84(LatLng(gcjLat, gcjLon))
+                                    addUnique(
+                                        PlaceSearchItem(
+                                            name = name,
+                                            address = fullAddr.ifBlank { "高德直连官方POI" },
+                                            distanceKm = 0.0,
+                                            coordinate = wgs,
+                                            category = "高德直连"
+                                        )
                                     )
-                                )
+                                }
                             }
                         }
                     }
                 }
+            } catch (e: Exception) {
+                Log.w(TAG, "User Amap direct poi fallback: ${e.message}")
+            } finally {
+                conn?.disconnect()
             }
-            conn.disconnect()
-        } catch (e: Exception) {
-            Log.w(TAG, "User Amap direct poi fallback: ${e.message}")
         }
 
         // 1.5 Optional Self-Hosted Amap v5 Proxy (仅当用户未填自带 Key 且配置了代理时启用)
@@ -569,17 +575,19 @@ object MapAndRouteEngine {
         }
 
         val routes = ArrayList<ComputedRoute>()
-        val userAmapKey = KOnPrefsStore.amapWebKey
+        val userAmapKey = KOnPrefsStore.amapWebKey.trim()
         // 0. User-Entered Amap Web Service Key Direct Route (100% 手机直连高德，零 VPS)
         if (isChina && userAmapKey.isNotBlank()) {
+            var conn: HttpURLConnection? = null
             try {
+                val encKey = URLEncoder.encode(userAmapKey, "UTF-8")
                 val gcjStart = CoordinateConverter.wgs84ToGCJ02(startWgs)
                 val gcjDest = CoordinateConverter.wgs84ToGCJ02(destWgs)
                 val directUrl = when (travelMode) {
                     NavigationTravelMode.WALKING ->
-                        "https://restapi.amap.com/v3/direction/walking?key=$userAmapKey&origin=${gcjStart.longitude},${gcjStart.latitude}&destination=${gcjDest.longitude},${gcjDest.latitude}"
+                        "https://restapi.amap.com/v3/direction/walking?key=$encKey&origin=${gcjStart.longitude},${gcjStart.latitude}&destination=${gcjDest.longitude},${gcjDest.latitude}"
                     NavigationTravelMode.EBIKE ->
-                        "https://restapi.amap.com/v4/direction/bicycling?key=$userAmapKey&origin=${gcjStart.longitude},${gcjStart.latitude}&destination=${gcjDest.longitude},${gcjDest.latitude}"
+                        "https://restapi.amap.com/v4/direction/bicycling?key=$encKey&origin=${gcjStart.longitude},${gcjStart.latitude}&destination=${gcjDest.longitude},${gcjDest.latitude}"
                     else -> {
                         val st = when {
                             avoidHighways && avoidTolls -> "7"
@@ -587,10 +595,10 @@ object MapAndRouteEngine {
                             avoidTolls -> "1"
                             else -> "10"
                         }
-                        "https://restapi.amap.com/v3/direction/driving?key=$userAmapKey&origin=${gcjStart.longitude},${gcjStart.latitude}&destination=${gcjDest.longitude},${gcjDest.latitude}&strategy=$st&extensions=all"
+                        "https://restapi.amap.com/v3/direction/driving?key=$encKey&origin=${gcjStart.longitude},${gcjStart.latitude}&destination=${gcjDest.longitude},${gcjDest.latitude}&strategy=$st&extensions=all"
                     }
                 }
-                val conn = (URL(directUrl).openConnection() as HttpURLConnection).apply {
+                conn = (URL(directUrl).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 4500
                     readTimeout = 4500
                     setRequestProperty("User-Agent", "HTT-NaviCompanion-Android/3.0")
@@ -640,9 +648,10 @@ object MapAndRouteEngine {
                         }
                     }
                 }
-                conn.disconnect()
             } catch (e: Exception) {
                 Log.w(TAG, "User Amap direct route fallback: ${e.message}")
+            } finally {
+                conn?.disconnect()
             }
         }
         if (routes.isEmpty() && travelMode == NavigationTravelMode.DRIVING && isChina && ServerConfig.isConfigured) {
@@ -860,27 +869,33 @@ object MapAndRouteEngine {
         firstLegUseBike: Boolean = false
     ): List<ComputedRoute> {
         // Priority 0: 用户自填高德 Web Key 直连高德真实公交/地铁综合换乘 API（真实线路名、上下车站、精确步行+地铁折线）
-        val userAmapKey = KOnPrefsStore.amapWebKey
+        val userAmapKey = KOnPrefsStore.amapWebKey.trim()
         if (isChina && userAmapKey.isNotBlank()) {
+            var conn: HttpURLConnection? = null
             try {
+                val encKey = URLEncoder.encode(userAmapKey, "UTF-8")
                 val g1 = CoordinateConverter.wgs84ToGCJ02(startWgs)
                 val g2 = CoordinateConverter.wgs84ToGCJ02(destWgs)
                 var cityCode = "0755"
                 runCatching {
-                    val rcConn = (URL("https://restapi.amap.com/v3/geocode/regeo?key=$userAmapKey&location=${g1.longitude},${g1.latitude}").openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 3500; readTimeout = 3500
+                    var rcConn: HttpURLConnection? = null
+                    try {
+                        rcConn = (URL("https://restapi.amap.com/v3/geocode/regeo?key=$encKey&location=${g1.longitude},${g1.latitude}").openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 3500; readTimeout = 3500
+                        }
+                        if (rcConn.responseCode == 200) {
+                            val rObj = JSONObject(BufferedReader(InputStreamReader(rcConn.inputStream)).use { it.readText() })
+                            val ac = rObj.optJSONObject("regeocode")?.optJSONObject("addressComponent")
+                            val cc = ac?.optString("citycode", "")?.trim() ?: ""
+                            if (cc.isNotEmpty()) cityCode = cc
+                        }
+                    } finally {
+                        rcConn?.disconnect()
                     }
-                    if (rcConn.responseCode == 200) {
-                        val rObj = JSONObject(BufferedReader(InputStreamReader(rcConn.inputStream)).use { it.readText() })
-                        val ac = rObj.optJSONObject("regeocode")?.optJSONObject("addressComponent")
-                        val cc = ac?.optString("citycode", "")?.trim() ?: ""
-                        if (cc.isNotEmpty()) cityCode = cc
-                    }
-                    rcConn.disconnect()
                 }
                 val encCity = URLEncoder.encode(cityCode, "UTF-8")
-                val trUrl = "https://restapi.amap.com/v3/direction/transit/integrated?key=$userAmapKey&origin=${g1.longitude},${g1.latitude}&destination=${g2.longitude},${g2.latitude}&city=$encCity&cityd=$encCity&strategy=0"
-                val conn = (URL(trUrl).openConnection() as HttpURLConnection).apply {
+                val trUrl = "https://restapi.amap.com/v3/direction/transit/integrated?key=$encKey&origin=${g1.longitude},${g1.latitude}&destination=${g2.longitude},${g2.latitude}&city=$encCity&cityd=$encCity&strategy=0"
+                conn = (URL(trUrl).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 5000; readTimeout = 5000
                 }
                 if (conn.responseCode == 200) {
@@ -965,14 +980,14 @@ object MapAndRouteEngine {
                             }
                         }
                         if (amapRoutes.isNotEmpty()) {
-                            conn.disconnect()
                             return amapRoutes
                         }
                     }
                 }
-                conn.disconnect()
             } catch (e: Exception) {
                 Log.w(TAG, "Amap direct transit fallback: ${e.message}")
+            } finally {
+                conn?.disconnect()
             }
         }
 
@@ -1034,9 +1049,11 @@ object MapAndRouteEngine {
             }
         }
 
-        // Short-distance or fallback transit: walk directly if < 900m, else split into walk + transit + walk
-        val basePts = fetchRoadPolyline(startWgs, destWgs, "routed-foot", "foot")
+        // Short-distance or fallback transit: walk directly if < 950m, else split into walk + transit + walk
+        val rawBasePts = fetchRoadPolyline(startWgs, destWgs, "routed-foot", "foot")
             ?: buildRealisticRoadWaypoints(startWgs, destWgs, 1.0)
+        // Guard against 2-3 point straight road polylines causing coerceIn(1, size - 3) IllegalArgumentException crash!
+        val basePts = if (rawBasePts.size >= 4) rawBasePts else buildRealisticRoadWaypoints(startWgs, destWgs, 1.0)
         val totalDist = polylineMeters(basePts).coerceAtLeast(100.0)
         if (totalDist < 950.0) {
             val dur = (totalDist / 1.28).coerceAtLeast(60.0)
@@ -1056,18 +1073,24 @@ object MapAndRouteEngine {
         val w1Dist = polylineMeters(w1Pts)
         val trDist = polylineMeters(trPts)
         val w2Dist = polylineMeters(w2Pts)
-        val dur = (w1Dist / 1.28) + (trDist / 7.5) + (w2Dist / 1.28) + 240.0
+        val firstLegSpeed = if (firstLegUseBike) 4.16 else 1.28
+        val dur = (w1Dist / firstLegSpeed) + (trDist / 7.5) + (w2Dist / 1.28) + 240.0
+        val allPts = ArrayList<LatLng>(w1Pts.size + trPts.size + w2Pts.size)
+        allPts.addAll(w1Pts)
+        allPts.addAll(trPts.drop(1))
+        allPts.addAll(w2Pts.drop(1))
+        val firstLegVerb = if (firstLegUseBike) "骑行" else "步行"
         val steps = listOf(
-            RouteStepInfo("步行 ${w1Dist.toInt()}米 至附近公交/地铁站", w1Dist, basePts[bIdx]),
+            RouteStepInfo("${firstLegVerb} ${w1Dist.toInt()}米 至附近公交/地铁站", w1Dist, basePts[bIdx]),
             RouteStepInfo("乘坐公交/地铁 (${String.format("%.1f", trDist / 1000.0)}公里) 往目的地方向", trDist, basePts[aIdx]),
             RouteStepInfo("下车步行 ${w2Dist.toInt()}米 到达终点", w2Dist, destWgs)
         )
         val segs = listOf(
-            RouteSegment(w1Pts, "WALK"),
+            RouteSegment(w1Pts, if (firstLegUseBike) "BIKE" else "WALK"),
             RouteSegment(trPts, "TRANSIT"),
             RouteSegment(w2Pts, "WALK")
         )
-        return listOf(ComputedRoute(if (isChina) "公交/地铁推荐" else "Transit Route", basePts, steps, totalDist, dur, segs))
+        return listOf(ComputedRoute(if (isChina) "公交/地铁推荐" else "Transit Route", allPts, steps, w1Dist + trDist + w2Dist, dur, segs))
     }
 
     fun detectRoadSpeedLimit(roadText: String, modeName: String = "DRIVING"): Int {

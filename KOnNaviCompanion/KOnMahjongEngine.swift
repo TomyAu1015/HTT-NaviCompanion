@@ -1122,11 +1122,12 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
         let task = URLSession.shared.webSocketTask(with: url)
         self.webSocketTask = task
         task.resume()
-        receiveNextWebSocketMessage()
+        receiveNextWebSocketMessage(for: task)
         startWebSocketPingTimer()
         statusBanner = "🌐 正在连接麻将房间 [\(code)]..."
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            self?.sendJoinRequestToRoom()
+            guard let self = self, self.isOnlineConnected, self.webSocketTask === task else { return }
+            self.sendJoinRequestToRoom()
         }
     }
 
@@ -1134,7 +1135,18 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
         wsPingTimer?.invalidate()
         let t = Timer(timeInterval: 15.0, repeats: true) { [weak self] _ in
             guard let self = self, self.isOnlineConnected, let ws = self.webSocketTask else { return }
-            ws.sendPing { _ in }
+            ws.sendPing { [weak self] err in
+                if err != nil {
+                    DispatchQueue.main.async {
+                        guard let self = self, self.webSocketTask === ws else { return }
+                        self.wsPingTimer?.invalidate()
+                        self.wsPingTimer = nil
+                        self.webSocketTask = nil
+                        self.isOnlineConnected = false
+                        self.statusBanner = "⚠️ 麻将服务器连接已断开，请重新连接房间"
+                    }
+                }
+            }
         }
         RunLoop.main.add(t, forMode: .common)
         wsPingTimer = t
@@ -1145,19 +1157,36 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
         sendPacketToPeers(pkt)
     }
 
-    private func receiveNextWebSocketMessage() {
-        webSocketTask?.receive { [weak self] res in
+    private func receiveNextWebSocketMessage(for task: URLSessionWebSocketTask) {
+        task.receive { [weak self] res in
             guard let self = self else { return }
             switch res {
             case .success(let msg):
                 if case .data(let data) = msg, let pkt = try? JSONDecoder().decode(MahjongNetPacket.self, from: data) {
-                    DispatchQueue.main.async { self.handleIncomingPacket(pkt) }
+                    DispatchQueue.main.async {
+                        guard self.webSocketTask === task else { return }
+                        self.handleIncomingPacket(pkt)
+                    }
                 } else if case .string(let str) = msg, let data = str.data(using: .utf8), let pkt = try? JSONDecoder().decode(MahjongNetPacket.self, from: data) {
-                    DispatchQueue.main.async { self.handleIncomingPacket(pkt) }
+                    DispatchQueue.main.async {
+                        guard self.webSocketTask === task else { return }
+                        self.handleIncomingPacket(pkt)
+                    }
                 }
-                self.receiveNextWebSocketMessage()
+                if self.webSocketTask === task {
+                    self.receiveNextWebSocketMessage(for: task)
+                }
             case .failure:
-                DispatchQueue.main.async { self.isOnlineConnected = false }
+                DispatchQueue.main.async {
+                    guard self.webSocketTask === task else { return }
+                    self.wsPingTimer?.invalidate()
+                    self.wsPingTimer = nil
+                    self.webSocketTask = nil
+                    if self.isOnlineConnected {
+                        self.isOnlineConnected = false
+                        self.statusBanner = "⚠️ 麻将服务器连接已断开，请重新连接房间"
+                    }
+                }
             }
         }
     }

@@ -222,12 +222,13 @@ class MainActivity : ComponentActivity() {
         Thread {
             if (hasReceivedRealLocation) return@Thread
             // Source 1: Baidu Cloud IP Geo (returns exact lat/lng for domestic counties e.g. 尤溪县)
+            var conn1: HttpURLConnection? = null
             try {
-                val conn = (URL("https://qifu-api.baidubce.com/ip/local/geo/v1/district").openConnection() as HttpURLConnection).apply {
+                conn1 = (URL("https://qifu-api.baidubce.com/ip/local/geo/v1/district").openConnection() as HttpURLConnection).apply {
                     connectTimeout = 3500; readTimeout = 3500
                     setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36")
                 }
-                val root = JSONObject(conn.inputStream.bufferedReader().readText())
+                val root = JSONObject(conn1.inputStream.bufferedReader().use { it.readText() })
                 val data = root.optJSONObject("data")
                 val la = data?.optString("lat")?.toDoubleOrNull() ?: Double.NaN
                 val lo = data?.optString("lng")?.toDoubleOrNull() ?: Double.NaN
@@ -237,23 +238,28 @@ class MainActivity : ComponentActivity() {
                     }
                     return@Thread
                 }
-            } catch (_: Throwable) {}
+            } catch (_: Throwable) {
+            } finally {
+                conn1?.disconnect()
+            }
 
             // Source 2: PConline IP -> City name -> Amap POI geocode
+            var conn2: HttpURLConnection? = null
+            var geoConn2: HttpURLConnection? = null
             try {
-                val conn = (URL("https://whois.pconline.com.cn/ipJson.jsp?json=true").openConnection() as HttpURLConnection).apply {
+                conn2 = (URL("https://whois.pconline.com.cn/ipJson.jsp?json=true").openConnection() as HttpURLConnection).apply {
                     connectTimeout = 3500; readTimeout = 3500
                     setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36")
                 }
-                val raw = conn.inputStream.readBytes().toString(java.nio.charset.Charset.forName("GBK"))
+                val raw = conn2.inputStream.use { it.readBytes() }.toString(java.nio.charset.Charset.forName("GBK"))
                 val obj = JSONObject(raw)
                 val city = obj.optString("city", "").ifBlank { obj.optString("pro", "") }.trim()
                 if (city.isNotBlank() && !hasReceivedRealLocation && com.tomy.httnavicompanion.data.ServerConfig.isConfigured) {
                     val enc = java.net.URLEncoder.encode(city, "UTF-8")
-                    val geoConn = (URL(com.tomy.httnavicompanion.data.ServerConfig.httpUrl("/api/poi/search?keywords=$enc")).openConnection() as HttpURLConnection).apply {
+                    geoConn2 = (URL(com.tomy.httnavicompanion.data.ServerConfig.httpUrl("/api/poi/search?keywords=$enc")).openConnection() as HttpURLConnection).apply {
                         connectTimeout = 3500; readTimeout = 3500
                     }
-                    val gObj = JSONObject(geoConn.inputStream.bufferedReader().readText())
+                    val gObj = JSONObject(geoConn2.inputStream.bufferedReader().use { it.readText() })
                     val pois = gObj.optJSONArray("pois")
                     val locStr = pois?.optJSONObject(0)?.optString("location", "") ?: ""
                     val parts = locStr.split(",")
@@ -269,22 +275,28 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-            } catch (_: Throwable) {}
+            } catch (_: Throwable) {
+            } finally {
+                geoConn2?.disconnect()
+                conn2?.disconnect()
+            }
 
             // Source 3: ip.useragentinfo.com
+            var conn3: HttpURLConnection? = null
+            var geoConn3: HttpURLConnection? = null
             try {
-                val conn = (URL("https://ip.useragentinfo.com/json").openConnection() as HttpURLConnection).apply {
+                conn3 = (URL("https://ip.useragentinfo.com/json").openConnection() as HttpURLConnection).apply {
                     connectTimeout = 3500; readTimeout = 3500
                     setRequestProperty("User-Agent", "Mozilla/5.0")
                 }
-                val obj = JSONObject(conn.inputStream.bufferedReader().readText())
+                val obj = JSONObject(conn3.inputStream.bufferedReader().use { it.readText() })
                 val city = obj.optString("city", "").ifBlank { obj.optString("province", "") }.trim()
                 if (city.isNotBlank() && !hasReceivedRealLocation && com.tomy.httnavicompanion.data.ServerConfig.isConfigured) {
                     val enc = java.net.URLEncoder.encode(city, "UTF-8")
-                    val geoConn = (URL(com.tomy.httnavicompanion.data.ServerConfig.httpUrl("/api/poi/search?keywords=$enc")).openConnection() as HttpURLConnection).apply {
+                    geoConn3 = (URL(com.tomy.httnavicompanion.data.ServerConfig.httpUrl("/api/poi/search?keywords=$enc")).openConnection() as HttpURLConnection).apply {
                         connectTimeout = 3500; readTimeout = 3500
                     }
-                    val gObj = JSONObject(geoConn.inputStream.bufferedReader().readText())
+                    val gObj = JSONObject(geoConn3.inputStream.bufferedReader().use { it.readText() })
                     val locStr = gObj.optJSONArray("pois")?.optJSONObject(0)?.optString("location", "") ?: ""
                     val parts = locStr.split(",")
                     if (parts.size == 2) {
@@ -298,7 +310,11 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-            } catch (_: Throwable) {}
+            } catch (_: Throwable) {
+            } finally {
+                geoConn3?.disconnect()
+                conn3?.disconnect()
+            }
         }.start()
     }
 
@@ -307,8 +323,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
         if (com.tomy.httnavicompanion.data.KOnPrefsStore.volumeBlindControlEnabled) {
-            if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) {
-                if (!volDownPttActive && com.tomy.httnavicompanion.ui.cockpit.KOnConvoyManager.isConnected) {
+            if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN && com.tomy.httnavicompanion.ui.cockpit.KOnConvoyManager.isConnected) {
+                if (!volDownPttActive) {
                     volDownPttActive = true
                     com.tomy.httnavicompanion.ui.cockpit.KOnConvoyManager.startPtt(this, HTTNaviApp.instance.audioPlayerManager)
                 }

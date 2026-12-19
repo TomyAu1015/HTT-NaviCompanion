@@ -324,9 +324,12 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
               let type = AVAudioSession.InterruptionType(rawValue: typeValue) else { return }
         
         if type == .began {
-            self.wasPlayingBeforeInterruption = self.isPlaying
-            if self.isPlaying {
-                DispatchQueue.main.async {
+            AudioSessionCoordinator.shared.invalidateCachedCategory()
+            DispatchQueue.main.async {
+                self.wasPlayingBeforeInterruption = self.isPlaying
+                if self.isPlaying {
+                    self.audioPlayer?.pause()
+                    self.streamPlayer?.pause()
                     self.isPlaying = false
                     self.playbackTimer?.invalidate()
                     self.libraryStatusMessage = "已暂停播放"
@@ -334,11 +337,12 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 }
             }
         } else if type == .ended {
+            AudioSessionCoordinator.shared.invalidateCachedCategory()
             let optVal = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             let options = AVAudioSession.InterruptionOptions(rawValue: optVal)
-            if self.wasPlayingBeforeInterruption && (options.contains(.shouldResume) || options.isEmpty) {
-                self.wasPlayingBeforeInterruption = false
-                DispatchQueue.main.async {
+            DispatchQueue.main.async {
+                if self.wasPlayingBeforeInterruption && (options.contains(.shouldResume) || options.isEmpty) {
+                    self.wasPlayingBeforeInterruption = false
                     try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
                     try? AVAudioSession.sharedInstance().setActive(true)
                     var resumed = false
@@ -355,6 +359,8 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         self.libraryStatusMessage = "正在播放: \(self.currentSong?.title ?? "")"
                         self.updateNowPlayingInfo()
                     }
+                } else {
+                    self.wasPlayingBeforeInterruption = false
                 }
             }
         }
@@ -3591,6 +3597,13 @@ struct KOnNeteaseWebLoginView: UIViewRepresentable {
         return wv
     }
     func updateUIView(_ uiView: WKWebView, context: Context) {}
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        coordinator.done = true
+        coordinator.timer?.invalidate()
+        coordinator.timer = nil
+        uiView.stopLoading()
+        uiView.navigationDelegate = nil
+    }
 
     class Coordinator: NSObject, WKNavigationDelegate {
         let onLoggedIn: (String) -> Void
@@ -3655,6 +3668,13 @@ struct KOnYTAuthWebView: UIViewRepresentable {
         if syncTrigger {
             context.coordinator.extractCookies(from: uiView, force: true)
         }
+    }
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        coordinator.done = true
+        coordinator.timer?.invalidate()
+        coordinator.timer = nil
+        uiView.stopLoading()
+        uiView.navigationDelegate = nil
     }
 
     class Coordinator: NSObject, WKNavigationDelegate {
@@ -3990,7 +4010,8 @@ struct KOnKugouWebView: UIViewRepresentable {
         return wv
     }
     func updateUIView(_ uiView: WKWebView, context: Context) {
-        if syncTrigger {
+        if syncTrigger && !context.coordinator.synced {
+            context.coordinator.synced = true
             uiView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
                 let kg = cookies.filter { $0.domain.contains("kugou.com") }
                 let header = kg.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
@@ -3998,9 +4019,15 @@ struct KOnKugouWebView: UIViewRepresentable {
             }
         }
     }
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        coordinator.synced = true
+        uiView.stopLoading()
+        uiView.navigationDelegate = nil
+    }
     class Coordinator: NSObject, WKNavigationDelegate {
         let onSynced: (String) -> Void
         var clickedLogin = false
+        var synced = false
         init(onSynced: @escaping (String) -> Void) { self.onSynced = onSynced }
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             guard !clickedLogin else { return }

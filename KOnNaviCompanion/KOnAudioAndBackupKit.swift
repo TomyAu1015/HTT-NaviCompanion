@@ -21,7 +21,10 @@ final class AudioSessionCoordinator {
     private init() {}
 
     func ensurePlaybackSession() {
-        applyCategory(duckOthers: !activeDuckReasons.isEmpty)
+        lock.lock()
+        let shouldDuck = !activeDuckReasons.isEmpty
+        lock.unlock()
+        applyCategory(duckOthers: shouldDuck)
     }
 
     func acquireDuck(reason: String) {
@@ -52,15 +55,23 @@ final class AudioSessionCoordinator {
             lock.unlock()
             return
         }
-        lastConfiguredDuck = duckOthers
         lock.unlock()
         let session = AVAudioSession.sharedInstance()
         // Never include .allowBluetooth here (causes HFP mono drop on earbuds); keep .allowBluetoothA2DP only
         let opts: AVAudioSession.CategoryOptions = duckOthers
             ? [.mixWithOthers, .duckOthers, .allowBluetoothA2DP]
             : [.mixWithOthers, .allowBluetoothA2DP]
-        try? session.setCategory(.playback, mode: .default, options: opts)
-        try? session.setActive(true)
+        do {
+            try session.setCategory(.playback, mode: .default, options: opts)
+            try session.setActive(true)
+            lock.lock()
+            lastConfiguredDuck = duckOthers
+            lock.unlock()
+        } catch {
+            lock.lock()
+            lastConfiguredDuck = nil
+            lock.unlock()
+        }
     }
 }
 

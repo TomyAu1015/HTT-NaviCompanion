@@ -686,6 +686,8 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
         activeDownloadTargetFileName = spec.fileName
         statusMessage = "正在下载 \(spec.displayName)..."
 
+        downloadSession?.invalidateAndCancel()
+        downloadSession = nil
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 60
         config.timeoutIntervalForResource = 3600
@@ -699,6 +701,8 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
     func cancelDownload() {
         activeDownloadTask?.cancel()
         activeDownloadTask = nil
+        downloadSession?.invalidateAndCancel()
+        downloadSession = nil
         downloadingModelId = nil
         downloadProgress = 0.0
         statusMessage = "已取消模型下载"
@@ -747,6 +751,11 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         guard let targetName = activeDownloadTargetFileName else { return }
+        if let http = downloadTask.response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            downloadingModelId = nil
+            statusMessage = "下载失败：服务器返回 HTTP \(http.statusCode)"
+            return
+        }
         let dest = modelsDirectoryURL.appendingPathComponent(targetName)
         do {
             if FileManager.default.fileExists(atPath: dest.path) {
@@ -764,6 +773,11 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if session === downloadSession {
+            session.finishTasksAndInvalidate()
+            downloadSession = nil
+            activeDownloadTask = nil
+        }
         if let err = error as NSError?, err.code != NSURLErrorCancelled {
             downloadingModelId = nil
             statusMessage = "下载失败：\(err.localizedDescription)（也可通过本地导入 .gguf）"

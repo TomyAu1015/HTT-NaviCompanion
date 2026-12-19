@@ -1314,6 +1314,7 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
         webSocket = okHttpClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
                 mainHandler.post {
+                    if (ws !== webSocket) return@post
                     _isServerConnected.value = true
                     _statusBanner.value = "✅ 已连接服务器 ($url)，房间号：${_roomCode.value}"
                     sendJoinRequestPacket()
@@ -1321,22 +1322,34 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
             }
 
             override fun onMessage(ws: WebSocket, text: String) {
-                mainHandler.post { handleReceivedPacketJson(text) }
+                mainHandler.post {
+                    if (ws !== webSocket) return@post
+                    handleReceivedPacketJson(text)
+                }
             }
 
             override fun onMessage(ws: WebSocket, bytes: okio.ByteString) {
-                mainHandler.post { handleReceivedPacketJson(bytes.utf8()) }
+                mainHandler.post {
+                    if (ws !== webSocket) return@post
+                    handleReceivedPacketJson(bytes.utf8())
+                }
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
                 mainHandler.post {
+                    if (ws !== webSocket) return@post
+                    webSocket = null
                     _isServerConnected.value = false
                     _statusBanner.value = "⚠️ 在线服务器暂未响应，建议在面对面模式创建房间并在iOS端填 ws://${_localIpAddress.value}:$wsPort"
                 }
             }
 
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
-                mainHandler.post { _isServerConnected.value = false }
+                mainHandler.post {
+                    if (ws !== webSocket) return@post
+                    webSocket = null
+                    _isServerConnected.value = false
+                }
             }
         })
     }
@@ -1415,6 +1428,7 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
         try { gattServer?.close() } catch (_: Exception) {}
         try { bleClientGatt?.close() } catch (_: Exception) {}
         try { webSocket?.close(1000, "Leave") } catch (_: Exception) {}
+        webSocket = null
         try { if (multicastLock?.isHeld == true) multicastLock?.release() } catch (_: Exception) {}
         activeChannels.forEach { try { it.close() } catch (_: Exception) {} }
         activeChannels.clear()

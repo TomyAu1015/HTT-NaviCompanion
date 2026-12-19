@@ -383,18 +383,19 @@ final class KOnLanSyncServer: ObservableObject {
             }
             let payload: [String: Any]
             if authorized {
-                let mm = KOnMusicManager.shared
-                let nePls = mm.neteaseUserPlaylists.map { ["id": $0.id, "name": $0.name] }
-                let kgPls = mm.kugouUserPlaylists.map { ["id": $0.id, "name": $0.name] }
-                payload = [
-                    "ok": true,
-                    "ne_cookie": mm.neteaseCookie,
-                    "ne_nick": mm.neteaseNickname,
-                    "ne_uid": mm.neteaseUserId,
-                    "ne_playlists": nePls,
-                    "kg_cookie": mm.kugouCookie,
-                    "kg_playlists": kgPls
-                ]
+                var snapshot: [String: Any] = ["ok": true]
+                DispatchQueue.main.sync {
+                    let mm = KOnMusicManager.shared
+                    let nePls = mm.neteaseUserPlaylists.map { ["id": $0.id, "name": $0.name] }
+                    let kgPls = mm.kugouUserPlaylists.map { ["id": $0.id, "name": $0.name] }
+                    snapshot["ne_cookie"] = mm.neteaseCookie
+                    snapshot["ne_nick"] = mm.neteaseNickname
+                    snapshot["ne_uid"] = mm.neteaseUserId
+                    snapshot["ne_playlists"] = nePls
+                    snapshot["kg_cookie"] = mm.kugouCookie
+                    snapshot["kg_playlists"] = kgPls
+                }
+                payload = snapshot
                 KOnDiagnostics.shared.log("LANSync", "Synced session snapshot to legacy client")
             } else {
                 payload = ["ok": false, "error": "PIN 不匹配"]
@@ -415,12 +416,13 @@ final class KOnLanSyncServer: ObservableObject {
         if getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr {
             for ptr in sequence(first: firstAddr, next: { $0.pointee.ifa_next }) {
                 let iface = ptr.pointee
-                let addrFamily = iface.ifa_addr.pointee.sa_family
+                guard let ifaAddr = iface.ifa_addr else { continue }
+                let addrFamily = ifaAddr.pointee.sa_family
                 if addrFamily == UInt8(AF_INET) {
                     let name = String(cString: iface.ifa_name)
                     if name == "en0" || name == "bridge100" {
                         var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-                        getnameinfo(iface.ifa_addr, socklen_t(iface.ifa_addr.pointee.sa_len),
+                        getnameinfo(ifaAddr, socklen_t(ifaAddr.pointee.sa_len),
                                     &hostname, socklen_t(hostname.count), nil, socklen_t(0), NI_NUMERICHOST)
                         address = String(cString: hostname)
                         if name == "en0" { break }

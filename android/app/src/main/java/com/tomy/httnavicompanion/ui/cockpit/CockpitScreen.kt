@@ -1,6 +1,7 @@
 package com.tomy.httnavicompanion.ui.cockpit
 
 import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import com.tomy.httnavicompanion.ui.map.OsmMapView
@@ -121,6 +122,14 @@ fun CockpitScreen(
     var showTrainScheduleDialog by remember { mutableStateOf(false) }
     var showFlightScheduleDialog by remember { mutableStateOf(false) }
     var showLivePortalDialog by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = isPureDrivingMode || isMapEnlarged) {
+        if (isPureDrivingMode) {
+            manager.setPureDrivingMode(false, manual = true)
+        } else if (isMapEnlarged) {
+            manager.setMapEnlarged(false)
+        }
+    }
 
     Box(
         modifier = Modifier

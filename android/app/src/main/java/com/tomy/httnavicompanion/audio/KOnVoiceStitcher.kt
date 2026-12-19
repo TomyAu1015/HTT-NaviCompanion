@@ -58,7 +58,9 @@ enum class NavVoiceLanguage(val code: String) {
 }
 
 object KOnVoiceStitcher {
-    private var activePlayer: MediaPlayer? = null
+    @Volatile private var activePlayer: MediaPlayer? = null
+    private val playerLock = Any()
+    private val playbackGen = java.util.concurrent.atomic.AtomicInteger(0)
     val isPlaying: Boolean get() = activePlayer != null
     private const val PACK_VERSION = "v2_1250_seedvc_final"
     private val extractLock = Any()
@@ -83,10 +85,12 @@ object KOnVoiceStitcher {
             runCatching {
                 destDir.mkdirs()
                 val canonicalRoot = destDir.canonicalPath
+                val canonicalPrefix = if (canonicalRoot.endsWith(File.separator)) canonicalRoot else canonicalRoot + File.separator
                 for (code in targetLangs) {
                     val versionFile = File(destDir, ".pack_version_$code")
                     val probe = File(destDir, "$code/yui/turn_left.mp3")
-                    if (versionFile.exists() && versionFile.readText().trim() == PACK_VERSION && probe.exists() && probe.length() > 1000) {
+                    val existingVer = if (versionFile.exists()) runCatching { versionFile.readText().trim() }.getOrDefault("") else ""
+                    if ((existingVer == PACK_VERSION || existingVer.startsWith("custom_")) && probe.exists() && probe.length() > 1000) {
                         continue
                     }
                     val assetName = if (code == "zh") "HTT_Cloned_VoicePack_ZH.zip" else "HTT_Cloned_VoicePack_YUE.zip"
@@ -100,7 +104,7 @@ object KOnVoiceStitcher {
                                     val name = entry.name
                                     if (!entry.isDirectory && !name.contains("__MACOSX") && name.lowercase().endsWith(".mp3")) {
                                         val outFile = File(destDir, name)
-                                        if (outFile.canonicalPath.startsWith(canonicalRoot)) {
+                                        if (outFile.canonicalPath.startsWith(canonicalPrefix)) {
                                             outFile.parentFile?.mkdirs()
                                             FileOutputStream(outFile).use { fos ->
                                                 while (true) {
@@ -151,6 +155,7 @@ object KOnVoiceStitcher {
         synchronized(extractLock) {
             val destDir = File(context.filesDir, "ClonedVoices").apply { mkdirs() }
             val canonicalRoot = destDir.canonicalPath
+            val canonicalPrefix = if (canonicalRoot.endsWith(File.separator)) canonicalRoot else canonicalRoot + File.separator
             var count = 0
             var manifestInfo = ""
             return try {
@@ -173,7 +178,7 @@ object KOnVoiceStitcher {
                                     val parts = name.split("/").filter { it.isNotBlank() }
                                     val rel = if (parts.size >= 3) parts.takeLast(3).joinToString("/") else parts.joinToString("/")
                                     val outFile = File(destDir, rel)
-                                    if (outFile.canonicalPath.startsWith(canonicalRoot)) {
+                                    if (outFile.canonicalPath.startsWith(canonicalPrefix)) {
                                         outFile.parentFile?.mkdirs()
                                         FileOutputStream(outFile).use { fos ->
                                             while (true) {
@@ -191,7 +196,13 @@ object KOnVoiceStitcher {
                     }
                 }
                 if (count > 0) {
-                    File(destDir, ".pack_version").writeText("custom_${System.currentTimeMillis()}")
+                    val stamp = "custom_${System.currentTimeMillis()}"
+                    File(destDir, ".pack_version").writeText(stamp)
+                    for (code in listOf("zh", "yue")) {
+                        if (File(destDir, code).exists()) {
+                            File(destDir, ".pack_version_$code").writeText(stamp)
+                        }
+                    }
                     KOnDiagnostics.log("VoicePack", "Imported $count custom voice clips ($manifestInfo)")
                     val detail = if (manifestInfo.isNotBlank()) "（$manifestInfo）" else ""
                     count to "✅ 成功导入 $count 条离线语音$detail"
@@ -295,17 +306,20 @@ object KOnVoiceStitcher {
         }
         if (files.size != keys.size || files.isEmpty()) return false
         stop()
+        val myGen = playbackGen.incrementAndGet()
         AudioFocusCoordinator.acquireDuck("cloned_voice_stitch")
-        playNext(files, 0, onFinished)
+        playNext(files, 0, myGen, onFinished)
         return true
     }
 
-    private fun playNext(files: List<File>, idx: Int, onFinished: (() -> Unit)?) {
+    private fun playNext(files: List<File>, idx: Int, myGen: Int, onFinished: (() -> Unit)?) {
+        if (myGen != playbackGen.get()) return
         if (idx >= files.size) {
             stop()
             onFinished?.invoke()
             return
         }
+        var createdMp: MediaPlayer? = null
         runCatching {
             val mp = MediaPlayer().apply {
                 setAudioAttributes(
@@ -315,34 +329,61 @@ object KOnVoiceStitcher {
                         .build()
                 )
             }
-            activePlayer = mp
+            createdMp = mp
+            synchronized(playerLock) {
+                if (myGen != playbackGen.get()) {
+                    runCatching { mp.release() }
+                    return
+                }
+                activePlayer = mp
+            }
             mp.setDataSource(files[idx].absolutePath)
-            mp.setOnCompletionListener {
-                runCatching { it.release() }
-                if (activePlayer === it) activePlayer = null
-                playNext(files, idx + 1, onFinished)
+            mp.setOnCompletionListener { player ->
+                runCatching { player.release() }
+                synchronized(playerLock) {
+                    if (activePlayer === player) activePlayer = null
+                }
+                if (myGen == playbackGen.get()) {
+                    playNext(files, idx + 1, myGen, onFinished)
+                }
             }
             mp.setOnErrorListener { player, _, _ ->
                 runCatching { player.release() }
-                if (activePlayer === player) activePlayer = null
-                stop()
-                onFinished?.invoke()
+                synchronized(playerLock) {
+                    if (activePlayer === player) activePlayer = null
+                }
+                if (myGen == playbackGen.get()) {
+                    stop()
+                    onFinished?.invoke()
+                }
                 true
             }
             mp.prepare()
+            if (myGen != playbackGen.get()) {
+                runCatching { mp.release() }
+                return
+            }
             mp.start()
         }.onFailure {
-            stop()
-            onFinished?.invoke()
+            createdMp?.let { mp -> runCatching { mp.release() } }
+            if (myGen == playbackGen.get()) {
+                stop()
+                onFinished?.invoke()
+            }
         }
     }
 
     fun stop() {
-        runCatching {
-            activePlayer?.stop()
-            activePlayer?.release()
+        playbackGen.incrementAndGet()
+        val prev = synchronized(playerLock) {
+            val p = activePlayer
+            activePlayer = null
+            p
         }
-        activePlayer = null
+        if (prev != null) {
+            runCatching { prev.stop() }
+            runCatching { prev.release() }
+        }
         AudioFocusCoordinator.releaseDuck("cloned_voice_stitch")
     }
 }

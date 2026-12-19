@@ -2714,6 +2714,10 @@ fun KOnSakuragaokaDeductionAndroidView(
             }
         },
         onRelease = { wv ->
+            runCatching { wv.removeJavascriptInterface("HttDeductionBridge") }
+            runCatching { wv.stopLoading() }
+            runCatching { wv.onPause() }
+            runCatching { wv.loadUrl("about:blank") }
             runCatching { wv.destroy() }
         }
     )

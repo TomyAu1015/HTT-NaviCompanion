@@ -751,6 +751,11 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                                                     }
                                                 )
                                             }
+                                        },
+                                        onRelease = { wv ->
+                                            runCatching { wv.stopLoading() }
+                                            runCatching { wv.loadUrl("about:blank") }
+                                            runCatching { wv.destroy() }
                                         }
                                     )
                                 }

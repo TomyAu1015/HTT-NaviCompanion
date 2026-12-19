@@ -54,19 +54,35 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
     }
 
     static func setOrientation(_ mask: UIInterfaceOrientationMask, preferred: UIInterfaceOrientation) {
-        orientationLock = mask
-        DispatchQueue.main.async {
+        let apply = {
+            orientationLock = mask
             if #available(iOS 16.0, *) {
+                let targetMask: UIInterfaceOrientationMask = {
+                    if mask == .all {
+                        switch preferred {
+                        case .portrait: return .portrait
+                        case .landscapeLeft: return .landscapeLeft
+                        case .landscapeRight: return .landscapeRight
+                        default: return mask
+                        }
+                    }
+                    return mask
+                }()
                 for scene in UIApplication.shared.connectedScenes {
                     if let windowScene = scene as? UIWindowScene {
-                        windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
                         windowScene.windows.forEach { $0.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
+                        windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: targetMask)) { _ in }
                     }
                 }
             } else {
                 UIDevice.current.setValue(preferred.rawValue, forKey: "orientation")
                 UIViewController.attemptRotationToDeviceOrientation()
             }
+        }
+        if Thread.isMainThread {
+            apply()
+        } else {
+            DispatchQueue.main.async(execute: apply)
         }
     }
     func application(_ application: UIApplication,

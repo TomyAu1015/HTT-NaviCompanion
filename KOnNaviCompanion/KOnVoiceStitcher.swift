@@ -68,6 +68,7 @@ final class KOnVoiceStitcher {
     static let shared = KOnVoiceStitcher()
     private var queuePlayer: AVQueuePlayer? = nil
     var isPlaying: Bool { queuePlayer != nil }
+    private var failObserver: NSObjectProtocol? = nil
     private var endObserver: NSObjectProtocol? = nil
     private var onPlaybackFinished: (() -> Void)? = nil
     private let extractLock = NSLock()
@@ -104,10 +105,12 @@ final class KOnVoiceStitcher {
         for target in targetLangs {
             let versionFile = destDir.appendingPathComponent(".pack_version_\(target.rawValue)")
             let probe = destDir.appendingPathComponent("\(target.rawValue)/yui/turn_left.mp3")
-            if let cur = try? String(contentsOf: versionFile, encoding: .utf8),
-               cur.trimmingCharacters(in: .whitespacesAndNewlines) == packVersion,
-               FileManager.default.fileExists(atPath: probe.path) {
-                continue
+            if let cur = try? String(contentsOf: versionFile, encoding: .utf8) {
+                let trimmedVer = cur.trimmingCharacters(in: .whitespacesAndNewlines)
+                if (trimmedVer == packVersion || trimmedVer.hasPrefix("custom_")),
+                   FileManager.default.fileExists(atPath: probe.path) {
+                    continue
+                }
             }
             let resName = (target == .mandarin) ? "HTT_Cloned_VoicePack_ZH" : "HTT_Cloned_VoicePack_YUE"
             if let bundleZip = Bundle.main.url(forResource: resName, withExtension: "zip") {
@@ -150,8 +153,15 @@ final class KOnVoiceStitcher {
         guard let destDir = clonedVoicesDirURL else { return 0 }
         let count = extractVoicePackZip(fromZip: zipURL, to: destDir)
         if count > 0 {
+            let stamp = "custom_\(Date().timeIntervalSince1970)"
             let versionFile = destDir.appendingPathComponent(".pack_version")
-            try? "custom_\(Date().timeIntervalSince1970)".write(to: versionFile, atomically: true, encoding: .utf8)
+            try? stamp.write(to: versionFile, atomically: true, encoding: .utf8)
+            for code in ["zh", "yue"] {
+                let langDir = destDir.appendingPathComponent(code, isDirectory: true)
+                if FileManager.default.fileExists(atPath: langDir.path) {
+                    try? stamp.write(to: destDir.appendingPathComponent(".pack_version_\(code)"), atomically: true, encoding: .utf8)
+                }
+            }
         }
         return count
     }
@@ -285,7 +295,7 @@ final class KOnVoiceStitcher {
         guard urls.count == keys.count, !urls.isEmpty else { return false }
 
         DispatchQueue.main.async {
-            self.stop()
+            self.stop(invokeCallback: false)
             self.onPlaybackFinished = onFinished
             AudioSessionCoordinator.shared.acquireDuck(reason: "cloned_voice_stitch")
             KOnMusicManager.shared.duckForVoice(duck: true)
@@ -298,7 +308,14 @@ final class KOnVoiceStitcher {
                     object: lastItem,
                     queue: .main
                 ) { [weak self] _ in
-                    self?.stop()
+                    self?.stop(invokeCallback: true)
+                }
+                self.failObserver = NotificationCenter.default.addObserver(
+                    forName: .AVPlayerItemFailedToPlayToEndTime,
+                    object: lastItem,
+                    queue: .main
+                ) { [weak self] _ in
+                    self?.stop(invokeCallback: true)
                 }
             }
             qp.play()
@@ -306,11 +323,15 @@ final class KOnVoiceStitcher {
         return true
     }
 
-    func stop() {
+    func stop(invokeCallback: Bool = true) {
         let work = {
             if let obs = self.endObserver {
                 NotificationCenter.default.removeObserver(obs)
                 self.endObserver = nil
+            }
+            if let fObs = self.failObserver {
+                NotificationCenter.default.removeObserver(fObs)
+                self.failObserver = nil
             }
             self.queuePlayer?.pause()
             self.queuePlayer?.removeAllItems()
@@ -319,7 +340,9 @@ final class KOnVoiceStitcher {
             KOnMusicManager.shared.duckForVoice(duck: false)
             let cb = self.onPlaybackFinished
             self.onPlaybackFinished = nil
-            cb?()
+            if invokeCallback {
+                cb?()
+            }
         }
         if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
     }
@@ -335,8 +358,9 @@ final class KOnVoiceStitcher {
         func writeEntry(entryName: String, method: UInt16, compSize: Int, uncompSize: Int, dataStart: Int) {
             let dataEnd = dataStart + compSize
             guard dataStart >= 0, compSize >= 0, dataEnd <= total else { return }
-            let lower = entryName.lowercased()
-            if entryName.hasSuffix("/") || entryName.contains("__MACOSX") || entryName.contains("..") { return }
+            let normalizedName = entryName.replacingOccurrences(of: "\\", with: "/")
+            let lower = normalizedName.lowercased()
+            if normalizedName.hasSuffix("/") || normalizedName.hasPrefix("/") || normalizedName.contains("__MACOSX") || normalizedName.contains("..") { return }
             let isManifest = lower.hasSuffix("manifest.json")
             let isAudio = lower.hasSuffix(".mp3") || lower.hasSuffix(".wav") || lower.hasSuffix(".m4a") || lower.hasSuffix(".ogg")
             guard (isAudio || isManifest), uncompSize > 0, uncompSize < 20_000_000 else { return }
@@ -358,9 +382,12 @@ final class KOnVoiceStitcher {
                 }
             }
             if let raw = outData {
-                let parts = entryName.components(separatedBy: "/")
-                let rel = parts.count >= 3 ? parts.suffix(3).joined(separator: "/") : entryName
-                let outFile = destDir.appendingPathComponent(rel)
+                let parts = normalizedName.components(separatedBy: "/").filter { !$0.isEmpty && $0 != "." && $0 != ".." }
+                guard !parts.isEmpty else { return }
+                let rel = parts.count >= 3 ? parts.suffix(3).joined(separator: "/") : parts.joined(separator: "/")
+                let outFile = destDir.appendingPathComponent(rel).standardizedFileURL
+                let rootPrefix = destDir.standardizedFileURL.path + "/"
+                guard outFile.path.hasPrefix(rootPrefix) else { return }
                 try? FileManager.default.createDirectory(at: outFile.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try? raw.write(to: outFile)
                 extracted += 1

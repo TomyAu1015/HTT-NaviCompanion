@@ -1328,12 +1328,28 @@ final class RummikubEngine: NSObject, ObservableObject {
         let task = URLSession.shared.webSocketTask(with: url)
         self.webSocketTask = task
         task.resume()
-        receiveNextWs()
-        wsPingTimer = Timer.scheduledTimer(withTimeInterval: 15.0, repeats: true) { [weak self] _ in
-            self?.webSocketTask?.sendPing { _ in }
+        receiveNextWs(for: task)
+        wsPingTimer?.invalidate()
+        let pingT = Timer(timeInterval: 15.0, repeats: true) { [weak self] _ in
+            guard let self = self, self.isOnlineConnected, let ws = self.webSocketTask else { return }
+            ws.sendPing { [weak self] err in
+                if err != nil {
+                    DispatchQueue.main.async {
+                        guard let self = self, self.webSocketTask === ws else { return }
+                        self.wsPingTimer?.invalidate()
+                        self.wsPingTimer = nil
+                        self.webSocketTask = nil
+                        self.isOnlineConnected = false
+                        self.statusBanner = "⚠️ 拉密服务器连接已断开，请重新连接房间"
+                    }
+                }
+            }
         }
+        RunLoop.main.add(pingT, forMode: .common)
+        wsPingTimer = pingT
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            self?.sendJoinRequest()
+            guard let self = self, self.isOnlineConnected, self.webSocketTask === task else { return }
+            self.sendJoinRequest()
         }
     }
 
@@ -1371,19 +1387,33 @@ final class RummikubEngine: NSObject, ObservableObject {
         connectedPeerNames = []; orderedRoomPeers = []
     }
 
-    private func receiveNextWs() {
-        webSocketTask?.receive { [weak self] res in
+    private func receiveNextWs(for task: URLSessionWebSocketTask) {
+        task.receive { [weak self] res in
             guard let self = self else { return }
             if case .success(let msg) = res {
                 var dOpt: Data? = nil
                 if case .data(let d) = msg { dOpt = d }
                 else if case .string(let s) = msg { dOpt = s.data(using: .utf8) }
                 if let d = dOpt, let pkt = try? JSONDecoder().decode(RmkNetPacket.self, from: d) {
-                    DispatchQueue.main.async { self.handlePacket(pkt) }
+                    DispatchQueue.main.async {
+                        guard self.webSocketTask === task else { return }
+                        self.handlePacket(pkt)
+                    }
                 }
-                self.receiveNextWs()
+                if self.webSocketTask === task {
+                    self.receiveNextWs(for: task)
+                }
             } else {
-                DispatchQueue.main.async { self.isOnlineConnected = false }
+                DispatchQueue.main.async {
+                    guard self.webSocketTask === task else { return }
+                    self.wsPingTimer?.invalidate()
+                    self.wsPingTimer = nil
+                    self.webSocketTask = nil
+                    if self.isOnlineConnected {
+                        self.isOnlineConnected = false
+                        self.statusBanner = "⚠️ 拉密服务器连接已断开，请重新连接房间"
+                    }
+                }
             }
         }
     }

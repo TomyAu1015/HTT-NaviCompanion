@@ -472,8 +472,8 @@ class CarPlayMapViewController: UIViewController, MKMapViewDelegate {
         let remCount = count - remStart
         if mgr.travelMode == .driving && remCount > 8 {
             let slowNow = mgr.isCongested || (mgr.hasActiveNavigation && mgr.currentSpeedKmh > 3 && mgr.speedLimitKmh > 0 && mgr.currentSpeedKmh < mgr.speedLimitKmh * 0.45)
-            let cut1 = remStart + max(2, Int(Double(remCount) * 0.45))
-            let cut2 = remStart + max(cut1 - remStart + 2, Int(Double(remCount) * 0.72))
+            let cut1 = min(count - 3, remStart + max(2, Int(Double(remCount) * 0.45)))
+            let cut2 = min(count - 2, max(cut1 + 1, remStart + Int(Double(remCount) * 0.72)))
 
             var c1 = Array(coords[remStart...cut1])
             let p1 = MKPolyline(coordinates: &c1, count: c1.count)
@@ -561,6 +561,8 @@ class CarPlayMapViewController: UIViewController, MKMapViewDelegate {
             if v == nil {
                 v = MKAnnotationView(annotation: annotation, reuseIdentifier: id)
                 v?.canShowCallout = false
+            } else {
+                v?.annotation = annotation
             }
             v?.image = AudioPlayerManager.shared.getRM500NavigationArrowFrame(mapCameraHeading: mapView.camera.heading)
                 ?? CarPlayMapViewController.createNavigationArrowImage()
@@ -702,10 +704,18 @@ class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate, CPM
     func templateApplicationScene(_ templateApplicationScene: CPTemplateApplicationScene,
                                   didDisconnect interfaceController: CPInterfaceController,
                                   from window: CPWindow) {
+        self.mapTemplate?.mapDelegate = nil
         window.rootViewController = nil
         self.interfaceController = nil
         self.carWindow = nil
         self.mapViewController = nil
+        self.mapTemplate = nil
+    }
+
+    func templateApplicationScene(_ templateApplicationScene: CPTemplateApplicationScene,
+                                  didDisconnectInterfaceController interfaceController: CPInterfaceController) {
+        self.mapTemplate?.mapDelegate = nil
+        self.interfaceController = nil
         self.mapTemplate = nil
     }
 
@@ -715,9 +725,10 @@ class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate, CPM
         mapTemplate.automaticallyHidesNavigationBar = false
 
         let charBtn = CPBarButton(title: "切换角色") { [weak self] _ in
-            guard let self = self else { return }
+            guard let self = self, let ic = self.interfaceController else { return }
+            if ic.topTemplate is CPListTemplate { return }
             let list = self.buildCharacterAndActionListTemplate()
-            self.interfaceController?.pushTemplate(list, animated: true, completion: nil)
+            ic.pushTemplate(list, animated: true, completion: nil)
         }
 
         let panBtn = CPBarButton(title: "拖动地图") { [weak mapTemplate] _ in

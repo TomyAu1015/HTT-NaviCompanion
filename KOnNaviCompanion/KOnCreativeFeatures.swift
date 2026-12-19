@@ -22,10 +22,10 @@ final class KOnCreativeSpeechHelper {
             KOnLocalLLMManager.shared.speakPartyLine(text)
             return
         }
+        AudioSessionCoordinator.shared.invalidateCachedCategory()
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .default, options: [.duckOthers])
-            try session.overrideOutputAudioPort(.speaker)
+            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers, .duckOthers, .allowBluetoothA2DP])
             try session.setActive(true)
         } catch {}
         let u = AVSpeechUtterance(string: text)
@@ -69,15 +69,17 @@ final class KOnPartyLiveBoardServer: ObservableObject {
             var ptr: UnsafeMutablePointer<ifaddrs>? = first
             while let cur = ptr {
                 let flags = Int32(cur.pointee.ifa_flags)
-                let addr = cur.pointee.ifa_addr.pointee
-                if (flags & (IFF_UP | IFF_RUNNING | IFF_LOOPBACK)) == (IFF_UP | IFF_RUNNING),
-                   addr.sa_family == UInt8(AF_INET) {
-                    var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-                    if getnameinfo(cur.pointee.ifa_addr, socklen_t(addr.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
-                        let ip = String(cString: host)
-                        if ip.hasPrefix("192.168.") || ip.hasPrefix("10.") || ip.hasPrefix("172.") {
-                            address = ip
-                            break
+                if let ifaAddr = cur.pointee.ifa_addr {
+                    let addr = ifaAddr.pointee
+                    if (flags & (IFF_UP | IFF_RUNNING | IFF_LOOPBACK)) == (IFF_UP | IFF_RUNNING),
+                       addr.sa_family == UInt8(AF_INET) {
+                        var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                        if getnameinfo(ifaAddr, socklen_t(addr.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
+                            let ip = String(cString: host)
+                            if ip.hasPrefix("192.168.") || ip.hasPrefix("10.") || ip.hasPrefix("172.") {
+                                address = ip
+                                break
+                            }
                         }
                     }
                 }
@@ -1451,21 +1453,26 @@ final class KOnConvoyManager: NSObject, ObservableObject, URLSessionWebSocketDel
                                 }
                             }
                         } else if t == "convoy_pos" || t == "convoy_shout" || t == "joinRequest" {
-                            let existing = self.members[sid]
-                            let fallbackCoord = AudioPlayerManager.shared.userCoordinate
-                            let finalLat = displayCoord?.latitude ?? existing?.lat ?? fallbackCoord.latitude
-                            let finalLon = displayCoord?.longitude ?? existing?.lon ?? fallbackCoord.longitude
-                            let m = KOnConvoyMember(
-                                id: sid,
-                                name: o["name"] as? String ?? existing?.name ?? "队友",
-                                character: o["char"] as? String ?? existing?.character ?? "YUI",
-                                lat: finalLat,
-                                lon: finalLon,
-                                speed: o["speed"] as? Int ?? existing?.speed ?? 0,
-                                msg: o["msg"] as? String ?? "",
-                                lastUpdated: Date()
-                            )
+                            let nameVal = o["name"] as? String
+                            let charVal = o["char"] as? String
+                            let speedVal = o["speed"] as? Int
+                            let msgVal = o["msg"] as? String ?? ""
                             DispatchQueue.main.async {
+                                guard ws === self.wsTask else { return }
+                                let existing = self.members[sid]
+                                let fallbackCoord = AudioPlayerManager.shared.userCoordinate
+                                let finalLat = displayCoord?.latitude ?? existing?.lat ?? fallbackCoord.latitude
+                                let finalLon = displayCoord?.longitude ?? existing?.lon ?? fallbackCoord.longitude
+                                let m = KOnConvoyMember(
+                                    id: sid,
+                                    name: nameVal ?? existing?.name ?? "队友",
+                                    character: charVal ?? existing?.character ?? "YUI",
+                                    lat: finalLat,
+                                    lon: finalLon,
+                                    speed: speedVal ?? existing?.speed ?? 0,
+                                    msg: msgVal,
+                                    lastUpdated: Date()
+                                )
                                 self.members[sid] = m
                                 if t == "joinRequest" {
                                     self.sendPayload("convoy_pos")

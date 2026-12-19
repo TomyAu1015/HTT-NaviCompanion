@@ -403,6 +403,9 @@ class AudioPlayerManager(
     private var mediaPlayer: MediaPlayer? = null
     private var activeAudioFocusRequest: AudioFocusRequest? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val routeRequestSeq = java.util.concurrent.atomic.AtomicInteger(0)
+    private val audioPlaySeq = java.util.concurrent.atomic.AtomicInteger(0)
+    private val voiceQueueLock = Any()
 
     // App & Language State
     private val _language = MutableStateFlow(AppLanguage.ZH_HANS)
@@ -1453,6 +1456,7 @@ class AudioPlayerManager(
 
         val start = _userCoordinate.value
         val mode = _travelMode.value
+        val myRouteSeq = routeRequestSeq.incrementAndGet()
 
         Thread {
             try {
@@ -1466,6 +1470,7 @@ class AudioPlayerManager(
                     transitFirstLegUseBike = _transitFirstLegUseBike.value
                 )
                 mainHandler.post {
+                    if (myRouteSeq != routeRequestSeq.get()) return@post
                     isRecalculatingRoute = false
                     val adjustedRoutes = if (mode == NavigationTravelMode.EBIKE) {
                         applyCyclingVehicleSpeed(routes, _cyclingVehicleType.value)
@@ -1497,7 +1502,11 @@ class AudioPlayerManager(
                     }
                 }
             } catch (_: Throwable) {
-                mainHandler.post { isRecalculatingRoute = false }
+                mainHandler.post {
+                    if (myRouteSeq == routeRequestSeq.get()) {
+                        isRecalculatingRoute = false
+                    }
+                }
             }
         }.start()
     }
@@ -1515,6 +1524,7 @@ class AudioPlayerManager(
         lastRerouteMillis = 0L
         announcedStepThresholds.clear()
         val ptsCopy = r.points.toList()
+        val myRouteSeq = routeRequestSeq.get()
         routeMaxSpeedPoints = emptyList()
         Thread {
             val midPt = ptsCopy.getOrNull(ptsCopy.size / 2) ?: ptsCopy.firstOrNull()
@@ -1530,6 +1540,7 @@ class AudioPlayerManager(
             }
             val maxSpeeds = MapAndRouteEngine.fetchMaxSpeedAlongRoute(ptsCopy)
             mainHandler.post {
+                if (myRouteSeq != routeRequestSeq.get() || !_hasActiveNavigation.value) return@post
                 if (maxSpeeds.isNotEmpty()) {
                     routeMaxSpeedPoints = maxSpeeds
                     refreshRoadSpeedLimit(_userCoordinate.value, _currentStepInstruction.value)
@@ -1728,13 +1739,23 @@ class AudioPlayerManager(
     }
 
     fun stopNavigation() {
+        routeRequestSeq.incrementAndGet()
+        isRecalculatingRoute = false
+        offRouteStrikeCount = 0
+        announcedStepThresholds.clear()
+        stopAudio()
         _hasActiveNavigation.value = false
         _isRoutePreviewing.value = false
         _activeRoutePoints.value = emptyList()
         routeTrafficSignals = emptyList()
+        routeMaxSpeedPoints = emptyList()
         _routeTrafficSignalPoints.value = emptyList()
         _transitSegments.value = emptyList()
+        _transitPlanOptions.value = emptyList()
         _candidateRoutes.value = emptyList()
+        _currentRoadLanes.value = emptyList()
+        _upcomingRoadFacility.value = ""
+        _distanceToNextStepMeters.value = 0
         _destinationCoord.value = null
         _destinationName.value = "目的地"
         _currentStepInstruction.value = "準備OK！出発進行～！"
@@ -2249,8 +2270,10 @@ class AudioPlayerManager(
 
     private fun enqueueVoiceCombo(items: List<Pair<Int, String>>) {
         if (items.isEmpty()) return
-        voiceQueue.clear()
-        for (i in 1 until items.size) voiceQueue.add(items[i])
+        synchronized(voiceQueueLock) {
+            voiceQueue.clear()
+            for (i in 1 until items.size) voiceQueue.add(items[i])
+        }
         playVoice(items[0].first, items[0].second, clearQueue = false)
     }
 
@@ -2276,10 +2299,12 @@ class AudioPlayerManager(
         val safeId = if (id < 157) (157 + (id % 144)) else id
         val quoteText = customQuote ?: "放课后茶会原版导航语音播报中♪"
         if (clearQueue) {
-            voiceQueue.clear()
+            synchronized(voiceQueueLock) { voiceQueue.clear() }
         } else if (try { mediaPlayer?.isPlaying == true } catch (_: Exception) { false }) {
-            if (voiceQueue.size < 2) {
-                voiceQueue.add(Pair(safeId, quoteText))
+            synchronized(voiceQueueLock) {
+                if (voiceQueue.size < 2) {
+                    voiceQueue.add(Pair(safeId, quoteText))
+                }
             }
             return
         }
@@ -2360,7 +2385,7 @@ class AudioPlayerManager(
 
     fun playMascotVoice(character: CharacterFilter? = null) {
         if (!isAppInForeground && !_hasActiveNavigation.value && !_isCruiseModeActive.value) return
-        voiceQueue.clear()
+        synchronized(voiceQueueLock) { voiceQueue.clear() }
         val target = character ?: if (_selectedCharacter.value == CharacterFilter.ALL) _activeAllMemberChar.value else _selectedCharacter.value
 
         // 自动识别当前语音包语种：切换粤语/国语时，自动播放对应角色的 VoicePack v2 互动语音！
@@ -2414,21 +2439,33 @@ class AudioPlayerManager(
     }
 
     fun stopAudio() {
-        voiceQueue.clear()
-        try { mediaPlayer?.stop() } catch (_: Exception) {}
-        try { mediaPlayer?.release() } catch (_: Exception) {}
-        mediaPlayer = null
-        _isPlaying.value = false
-        _currentPlayingId.value = null
-        abandonAudioFocus()
-        HTTNaviApp.instance.musicManager.duckForVoice(false)
+        audioPlaySeq.incrementAndGet()
+        synchronized(voiceQueueLock) { voiceQueue.clear() }
+        KOnVoiceStitcher.stop()
+        val stopWork = Runnable {
+            try { mediaPlayer?.stop() } catch (_: Exception) {}
+            try { mediaPlayer?.release() } catch (_: Exception) {}
+            mediaPlayer = null
+            _isPlaying.value = false
+            _currentPlayingId.value = null
+            abandonAudioFocus()
+            AudioFocusCoordinator.releaseDuck("nav_voice")
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            stopWork.run()
+        } else {
+            mainHandler.post(stopWork)
+        }
     }
 
     private fun playAudioData(audioBytes: ByteArray) {
+        val mySeq = audioPlaySeq.incrementAndGet()
+        KOnVoiceStitcher.stop()
         mainHandler.post {
+            if (mySeq != audioPlaySeq.get()) return@post
             try {
                 requestAudioFocus()
-                HTTNaviApp.instance.musicManager.duckForVoice(true)
+                AudioFocusCoordinator.acquireDuck("nav_voice")
 
                 context.cacheDir.listFiles { _, name -> name.startsWith("htt_voice_") }?.forEach { if (System.currentTimeMillis() - it.lastModified() > 30000L) it.delete() }
                 val tempFile = File.createTempFile("htt_voice_", ".mp3", context.cacheDir)
@@ -2448,14 +2485,16 @@ class AudioPlayerManager(
                         try { tempFile.delete() } catch (_: Exception) {}
                         try { player.release() } catch (_: Exception) {}
                         if (mediaPlayer === player) mediaPlayer = null
-                        if (voiceQueue.isNotEmpty()) {
-                            val next = voiceQueue.removeAt(0)
+                        val next = synchronized(voiceQueueLock) {
+                            if (voiceQueue.isNotEmpty()) voiceQueue.removeAt(0) else null
+                        }
+                        if (next != null && mySeq == audioPlaySeq.get()) {
                             playVoice(next.first, next.second, clearQueue = false)
                         } else {
                             _isPlaying.value = false
                             _currentPlayingId.value = null
                             abandonAudioFocus()
-                            HTTNaviApp.instance.musicManager.duckForVoice(false)
+                            AudioFocusCoordinator.releaseDuck("nav_voice")
                         }
                     }
                     setOnErrorListener { player, _, _ ->
@@ -2464,7 +2503,7 @@ class AudioPlayerManager(
                         if (mediaPlayer === player) mediaPlayer = null
                         _isPlaying.value = false
                         abandonAudioFocus()
-                        HTTNaviApp.instance.musicManager.duckForVoice(false)
+                        AudioFocusCoordinator.releaseDuck("nav_voice")
                         true
                     }
                     prepare()
@@ -2475,7 +2514,7 @@ class AudioPlayerManager(
                 Log.e(TAG, "Error playing voice audio", e)
                 _isPlaying.value = false
                 abandonAudioFocus()
-                HTTNaviApp.instance.musicManager.duckForVoice(false)
+                AudioFocusCoordinator.releaseDuck("nav_voice")
             }
         }
     }

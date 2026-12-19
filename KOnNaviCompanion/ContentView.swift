@@ -13235,10 +13235,22 @@ final class KOnNumberBombController: NSObject, ObservableObject, AVSpeechSynthes
     private var recognitionTask: SFSpeechRecognitionTask?
     private var settleWorkItem: DispatchWorkItem?
     private var lastProcessedUtterance: String = ""
+    private var consecutiveErrorCount: Int = 0
 
     override init() {
         super.init()
         synthesizer.delegate = self
+    }
+
+    deinit {
+        settleWorkItem?.cancel()
+        if audioEngine.isRunning {
+            audioEngine.stop()
+        }
+        audioEngine.inputNode.removeTap(onBus: 0)
+        recognitionRequest?.endAudio()
+        recognitionTask?.cancel()
+        if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
     }
 
     func setRange(low: Int, high: Int) {
@@ -13268,10 +13280,13 @@ final class KOnNumberBombController: NSObject, ObservableObject, AVSpeechSynthes
 
     func stopAll() {
         isHandsFreeActive = false
+        consecutiveErrorCount = 0
         settleWorkItem?.cancel()
         stopListeningInternal()
         if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
         isSpeaking = false
+        AudioSessionCoordinator.shared.invalidateCachedCategory()
+        AudioPlayerManager.shared.configureAudioSession()
         statusLine = "已暂停语音主持，随时可点击继续"
     }
 
@@ -13379,8 +13394,8 @@ final class KOnNumberBombController: NSObject, ObservableObject, AVSpeechSynthes
         settleWorkItem?.cancel()
         if audioEngine.isRunning {
             audioEngine.stop()
-            audioEngine.inputNode.removeTap(onBus: 0)
         }
+        audioEngine.inputNode.removeTap(onBus: 0)
         recognitionRequest?.endAudio()
         recognitionTask?.cancel()
         recognitionRequest = nil
@@ -13400,6 +13415,12 @@ final class KOnNumberBombController: NSObject, ObservableObject, AVSpeechSynthes
 
         let inputNode = audioEngine.inputNode
         let format = inputNode.outputFormat(forBus: 0)
+        guard format.sampleRate > 0 && format.channelCount > 0 else {
+            stopListeningInternal()
+            isHandsFreeActive = false
+            statusLine = "⚠️ 麦克风输入通道不可用，请检查权限后重试"
+            return
+        }
         inputNode.removeTap(onBus: 0)
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
             req.append(buffer)
@@ -13408,8 +13429,9 @@ final class KOnNumberBombController: NSObject, ObservableObject, AVSpeechSynthes
         do {
             try audioEngine.start()
             isListening = true
+            consecutiveErrorCount = 0
         } catch {
-            isListening = false
+            stopListeningInternal()
             return
         }
 
@@ -13417,6 +13439,7 @@ final class KOnNumberBombController: NSObject, ObservableObject, AVSpeechSynthes
             DispatchQueue.main.async {
                 guard let self = self, self.isHandsFreeActive else { return }
                 if let res = result {
+                    self.consecutiveErrorCount = 0
                     let txt = res.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !txt.isEmpty {
                         self.lastHeardText = txt
@@ -13430,9 +13453,15 @@ final class KOnNumberBombController: NSObject, ObservableObject, AVSpeechSynthes
                 }
                 if error != nil && self.isHandsFreeActive {
                     self.stopListeningInternal()
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                        if self.isHandsFreeActive {
-                            self.startListeningInternal()
+                    self.consecutiveErrorCount += 1
+                    if self.consecutiveErrorCount >= 5 {
+                        self.isHandsFreeActive = false
+                        self.statusLine = "⚠️ 语音识别连续异常，已自动暂停，可点击重新开启"
+                        return
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                        if self?.isHandsFreeActive == true {
+                            self?.startListeningInternal()
                         }
                     }
                 }

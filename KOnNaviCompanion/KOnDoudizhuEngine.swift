@@ -920,13 +920,14 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         let task = URLSession.shared.webSocketTask(with: url)
         self.webSocketTask = task
         task.resume()
-        receiveNextWebSocketMessage()
+        receiveNextWebSocketMessage(for: task)
         startWebSocketPingTimer()
         statusBanner = "🌐 正在连接在线服务器 (\(trimmed))，房间号：\(roomCode)..."
         
         // Send joinRequest so all peers in the same roomCode see us immediately
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            self?.sendJoinRequestToRoom()
+            guard let self = self, self.isOnlineConnected, self.webSocketTask === task else { return }
+            self.sendJoinRequestToRoom()
         }
     }
     
@@ -934,7 +935,18 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         wsPingTimer?.invalidate()
         let t = Timer(timeInterval: 15.0, repeats: true) { [weak self] _ in
             guard let self = self, self.isOnlineConnected, let ws = self.webSocketTask else { return }
-            ws.sendPing { _ in }
+            ws.sendPing { [weak self] err in
+                if err != nil {
+                    DispatchQueue.main.async {
+                        guard let self = self, self.webSocketTask === ws else { return }
+                        self.wsPingTimer?.invalidate()
+                        self.wsPingTimer = nil
+                        self.webSocketTask = nil
+                        self.isOnlineConnected = false
+                        self.statusBanner = "⚠️ 在线服务器连接已断开，请重新连接房间"
+                    }
+                }
+            }
         }
         RunLoop.main.add(t, forMode: .common)
         wsPingTimer = t
@@ -952,26 +964,35 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         statusBanner = "✅ 已连接在线服务器，房间号：\(roomCode)（等待同房好友或直接开始）"
     }
     
-    private func receiveNextWebSocketMessage() {
-        webSocketTask?.receive { [weak self] result in
+    private func receiveNextWebSocketMessage(for task: URLSessionWebSocketTask) {
+        task.receive { [weak self] result in
             guard let self = self else { return }
             switch result {
             case .success(let msg):
                 if case .data(let data) = msg, let pkt = try? JSONDecoder().decode(DoudizhuNetPacket.self, from: data) {
                     DispatchQueue.main.async {
+                        guard self.webSocketTask === task else { return }
                         self.handleIncomingPacket(pkt)
                     }
                 } else if case .string(let str) = msg, let data = str.data(using: .utf8),
                           let pkt = try? JSONDecoder().decode(DoudizhuNetPacket.self, from: data) {
                     DispatchQueue.main.async {
+                        guard self.webSocketTask === task else { return }
                         self.handleIncomingPacket(pkt)
                     }
                 }
-                self.receiveNextWebSocketMessage()
+                if self.webSocketTask === task {
+                    self.receiveNextWebSocketMessage(for: task)
+                }
             case .failure:
                 DispatchQueue.main.async {
+                    guard self.webSocketTask === task else { return }
+                    self.wsPingTimer?.invalidate()
+                    self.wsPingTimer = nil
+                    self.webSocketTask = nil
                     if self.isOnlineConnected {
                         self.isOnlineConnected = false
+                        self.statusBanner = "⚠️ 在线服务器连接已断开，请重新连接房间"
                     }
                 }
             }
