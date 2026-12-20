@@ -2695,12 +2695,23 @@ fun KOnSakuragaokaDeductionAndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { ctx ->
             android.webkit.WebView(ctx).apply {
+                // Explicitly set MATCH_PARENT so Compose AndroidViewHolder measures this WebView
+                // with MeasureSpec.EXACTLY instead of AT_MOST (WRAP_CONTENT). Without MATCH_PARENT,
+                // Chromium AwLayoutSizer enables force_zero_layout_height, collapsing CSS vh units
+                // to 0px and squashing centered modal cards into ~26px slits in landscape.
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
                 setBackgroundColor(android.graphics.Color.rgb(21, 26, 36))
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
                     useWideViewPort = true
-                    loadWithOverviewMode = true
+                    loadWithOverviewMode = false
+                    textZoom = 100
+                    setSupportZoom(false)
+                    builtInZoomControls = false
                     allowFileAccess = true
                     @Suppress("DEPRECATION")
                     allowFileAccessFromFileURLs = true
@@ -2710,7 +2721,57 @@ fun KOnSakuragaokaDeductionAndroidView(
                 }
                 addJavascriptInterface(HttDeductionJsBridge(manager, onExitGame), "HttDeductionBridge")
                 webChromeClient = android.webkit.WebChromeClient()
+                webViewClient = object : android.webkit.WebViewClient() {
+                    override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                        super.onPageFinished(view, url)
+                        if (view != null && view.isAttachedToWindow) {
+                            runCatching {
+                                view.evaluateJavascript(
+                                    "window.__httForceResize && window.__httForceResize();",
+                                    null
+                                )
+                            }
+                        }
+                    }
+                }
+                addOnLayoutChangeListener { v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                    val newW = right - left
+                    val newH = bottom - top
+                    val oldW = oldRight - oldLeft
+                    val oldH = oldBottom - oldTop
+                    if (newW > 0 && newH > 0 && (newW != oldW || newH != oldH)) {
+                        val wv = v as? android.webkit.WebView ?: return@addOnLayoutChangeListener
+                        if (wv.isAttachedToWindow) {
+                            runCatching {
+                                wv.evaluateJavascript(
+                                    "window.__httForceResize && window.__httForceResize();",
+                                    null
+                                )
+                            }
+                            wv.postDelayed({
+                                if (wv.isAttachedToWindow) {
+                                    runCatching {
+                                        wv.evaluateJavascript(
+                                            "window.__httForceResize && window.__httForceResize();",
+                                            null
+                                        )
+                                    }
+                                }
+                            }, 180L)
+                        }
+                    }
+                }
                 loadUrl("file:///android_asset/deduction/sakuragaoka_deduction.html?plat=android&nick=$nick&charKey=$charKey&ws=$wsUrl")
+            }
+        },
+        update = { wv ->
+            val lp = wv.layoutParams
+            if (lp == null || lp.width != ViewGroup.LayoutParams.MATCH_PARENT || lp.height != ViewGroup.LayoutParams.MATCH_PARENT) {
+                wv.layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                wv.requestLayout()
             }
         },
         onRelease = { wv ->

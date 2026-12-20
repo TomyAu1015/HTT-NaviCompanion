@@ -100,7 +100,7 @@
   .hud-top-center {
     position: fixed; top: 8px; left: 50%;
     -webkit-transform: translateX(-50%); transform: translateX(-50%);
-    z-index: 11; text-align: center; pointer-events: none; max-width: 44vw;
+    z-index: 11; text-align: center; pointer-events: none; max-width: 44%; max-width: 44vw;
   }
   #hud-role-pill {
     font-size: 11.5px; font-weight: 900;
@@ -108,7 +108,7 @@
     border: 1.5px solid rgba(250, 204, 21, 0.55);
     padding: 5px 12px; border-radius: 14px;
     display: inline-block; cursor: pointer; pointer-events: auto;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 44vw;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
     box-shadow: 0 3px 12px rgba(0, 0, 0, 0.45);
   }
   #sab-alarm {
@@ -219,7 +219,7 @@
     border: 1px solid rgba(250, 204, 21, 0.45);
     border-radius: 12px; padding: 4px 11px;
     font-size: 10.5px; font-weight: 800; color: #fef08a;
-    max-width: 48vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    max-width: 48%; max-width: 48vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     text-align: center; pointer-events: none;
     box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
   }
@@ -281,17 +281,25 @@
   /* ── Overlays & Landscape-Friendly Lobby ── */
   .overlay-mask {
     position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    width: 100%; height: 100%;
     background: rgba(9, 13, 22, 0.86); z-index: 40;
     display: -webkit-flex; display: flex;
     -webkit-align-items: center; align-items: center;
     -webkit-justify-content: center; justify-content: center;
-    padding: 8px 12px;
+    padding: 10px 14px;
+    padding-left: max(14px, env(safe-area-inset-left));
+    padding-right: max(14px, env(safe-area-inset-right));
   }
   .panel-card {
-    width: 100%; max-width: 760px; max-height: 94vh; overflow-y: auto;
+    position: relative; display: block;
+    width: 100%; max-width: 760px;
+    max-height: 92%;
+    min-height: 220px;
+    overflow-y: auto;
     -webkit-overflow-scrolling: touch;
+    -webkit-flex-shrink: 0; flex-shrink: 0;
     background: #1b2234; border: 2px solid #facc15; border-radius: 16px;
-    padding: 11px 14px; box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65);
+    padding: 12px 15px; box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65);
   }
   .lobby-head {
     display: -webkit-flex; display: flex;
@@ -432,7 +440,7 @@
     z-index: 65; background: rgba(15, 23, 42, 0.96);
     border: 1.5px solid #facc15; color: #fef08a;
     padding: 6px 14px; border-radius: 12px; font-size: 12px; font-weight: 800;
-    white-space: nowrap; max-width: 86vw; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; max-width: 86%; max-width: 86vw; overflow: hidden; text-overflow: ellipsis;
   }
 
   /* Compact Landscape Mobile (e.g. iPhone 844x390 / 667x375) */
@@ -449,10 +457,13 @@
     .act-btn { width: 56px; height: 56px; font-size: 9.5px; margin-left: 6px; margin-top: 5px; }
     .chat-drawer { bottom: 112px; }
     #chat-preview-pill { left: 126px; bottom: 34px; }
-    .panel-card { padding: 9px 12px; }
+    .panel-card { padding: 10px 13px; max-height: 94%; }
     .lobby-title { font-size: 13.5px; }
     .rules-compact { font-size: 10px; padding: 6px 8px; margin-bottom: 6px; }
     .start-cta-btn { padding: 8px 12px; font-size: 13px; }
+  }
+  @media (max-height: 250px) {
+    .panel-card { min-height: 0; }
   }
   @media (max-width: 600px) {
     .lobby-grid { -webkit-flex-direction: column; flex-direction: column; }

@@ -2734,8 +2734,22 @@
     return { w: Math.max(100, Math.round(w)), h: Math.max(100, Math.round(h)) };
   }
 
+  function syncModalLayout(dims) {
+    var d = dims || getViewportDims();
+    var vh = (d && d.h > 60) ? d.h : (window.innerHeight || 390);
+    var padY = vh <= 450 ? 16 : 24;
+    var maxH = Math.max(120, Math.min(vh - padY, Math.round(vh * 0.92)));
+    var minH = vh >= 280 ? Math.min(220, maxH) : 0;
+    var cards = document.querySelectorAll(".panel-card");
+    for (var i = 0; i < cards.length; i++) {
+      cards[i].style.maxHeight = maxH + "px";
+      cards[i].style.minHeight = minH > 0 ? (minH + "px") : "";
+    }
+  }
+
   function syncViewportSize(force) {
     var dims = getViewportDims();
+    syncModalLayout(dims);
     var dpr = Math.min(window.devicePixelRatio || 1, 2);
     var frustum = getTargetFrustum();
     if (!force && dims.w === lastViewW && dims.h === lastViewH && dpr === lastDpr && frustum === lastFrustum) {
@@ -5023,7 +5037,10 @@
     document.getElementById("modal-title").textContent = title;
     var cb = document.getElementById("modal-close-btn");
     if (cb) cb.textContent = closeLabel || "关闭 ✕";
+    syncModalLayout();
     document.getElementById("modal-overlay").style.display = "flex";
+    var card = document.getElementById("modal-card");
+    if (card) card.scrollTop = 0;
     return document.getElementById("modal-body");
   }
 
@@ -6023,11 +6040,11 @@
       }
     }
     box.innerHTML =
-      '<div style="text-align:center;padding:6px">' +
-      '<div style="font-size:19px;font-weight:900;color:' + r.color + ';margin-bottom:6px">' + r.badge + '</div>' +
-      '<p style="font-size:12.5px;line-height:1.5;color:#e2e8f0;margin:4px 0">' + r.desc + '</p>' +
-      (teammates.length ? '<p style="color:#fca5a5;font-size:11.5px;margin-top:5px">同伙名单：' + teammates.join("、") + '</p>' : '') +
-      '<button class="big-gold-btn" style="margin-top:10px;padding:8px 20px" onclick="HTT_GD.onCloseModal()">🎸 明白，开始行动！</button></div>';
+      '<div class="task-stage-box" style="padding:14px 12px">' +
+      '<div style="font-size:20px;font-weight:900;color:' + r.color + ';margin-bottom:8px">' + r.badge + '</div>' +
+      '<p style="font-size:13px;line-height:1.6;color:#e2e8f0;margin:6px 0">' + r.desc + '</p>' +
+      (teammates.length ? '<p style="color:#fca5a5;font-size:12px;margin-top:6px">同伙名单：' + teammates.join("、") + '</p>' : '') +
+      '<button class="big-gold-btn" style="margin-top:12px;padding:9px 22px;font-size:13px" onclick="HTT_GD.onCloseModal()">🎸 明白，开始行动！</button></div>';
   }
 
   // ── 13. Public UI Action Handlers (HTT_GD) ─────────────────────────────────
@@ -6255,6 +6272,7 @@
   function renderMeetingOverlay() {
     var m = state.meeting;
     if (!m) return;
+    syncModalLayout();
     document.getElementById("meeting-overlay").style.display = "flex";
     document.getElementById("meet-sub").textContent = "🔔 发起人：" + m.caller + " — " + m.reason;
     document.getElementById("meet-result").textContent = m.resultText || "";
@@ -6290,6 +6308,7 @@
 
   function renderEndOverlay() {
     if (!state.winner) return;
+    syncModalLayout();
     document.getElementById("end-overlay").style.display = "flex";
     document.getElementById("end-title").textContent = state.winner.title;
     document.getElementById("end-detail").textContent = state.winner.detail;
@@ -6304,6 +6323,7 @@
 
   function updateLobbyUI() {
     ensureMyPlayer();
+    syncModalLayout();
     var cGrid = document.getElementById("char-picker");
     var selCharObj = CHAR_CATALOG[0];
     if (cGrid) {
