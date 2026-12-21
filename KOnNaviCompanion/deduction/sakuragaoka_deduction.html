@@ -4,769 +4,839 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
 <link rel="icon" href="data:," />
-<title>放课后茶会伴侣 - 樱高推理 (HTT Deduction)</title>
+<title>鹅鸭杀 · 轻音宅邸 (Goose Goose Duck × K-ON!)</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
   html, body {
     margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
-    background: #1b2434;
-    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: #0b0d14;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
     color: #f8fafc;
   }
-  #stage-wrap {
-    position: fixed; top: 0; left: 0; right: 0; bottom: 0;
-    width: 100%; height: 100%; overflow: hidden; z-index: 1;
-  }
-  #stage-wrap canvas {
-    display: block; width: 100% !important; height: 100% !important;
-  }
-  /* ── Atmospheric Vision Vignette / Fog-of-War Mask (Zero inset/vh!) ── */
-  #vision-vignette {
-    position: fixed; top: 0; left: 0; right: 0; bottom: 0;
-    width: 100%; height: 100%; z-index: 4; pointer-events: none;
-    background: radial-gradient(circle at 50% 50%, rgba(10,15,28,0) 44%, rgba(10,15,28,0.22) 78%, rgba(6,10,20,0.48) 100%);
-    -webkit-transition: opacity 0.35s ease; transition: opacity 0.35s ease;
-  }
-  #vision-vignette.lights-out {
-    background: radial-gradient(circle at 50% 50%, rgba(4,7,15,0) 15%, rgba(4,7,15,0.68) 34%, rgba(2,5,12,0.95) 60%, rgba(2,5,12,0.98) 100%);
-  }
-  #vision-vignette.in-vent {
-    background: radial-gradient(circle at 50% 50%, rgba(8,14,26,0.08) 28%, rgba(15,23,42,0.72) 66%, rgba(2,6,23,0.92) 100%);
+  #game-canvas {
+    position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+    display: block; z-index: 1; touch-action: none;
   }
 
-  /* ── Goose Goose Duck Interactive Vent / Tunnel Travel Bar ── */
-  #vent-nav-bar {
-    display: none; position: fixed; bottom: 38px; left: 50%;
-    -webkit-transform: translateX(-50%); transform: translateX(-50%);
-    z-index: 22; max-width: 78%;
-    background: rgba(15, 23, 42, 0.94);
-    border: 2px solid #f97316; border-radius: 14px;
-    padding: 6px 10px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
-    text-align: center;
-  }
-  .vent-bar-head {
-    font-size: 11px; font-weight: 900; color: #fdba74; margin-bottom: 5px;
-  }
-  .vent-bar-btns {
-    display: -webkit-flex; display: flex; -webkit-flex-wrap: wrap; flex-wrap: wrap;
-    -webkit-justify-content: center; justify-content: center;
-  }
-  .vent-hop-btn {
-    background: linear-gradient(180deg, #1e293b, #0f172a);
-    color: #fef08a; border: 1.5px solid #f97316;
-    border-radius: 9px; padding: 5px 10px; margin: 2px 4px;
-    font-size: 11px; font-weight: 800; cursor: pointer;
-    -webkit-appearance: none; appearance: none;
-  }
-  .vent-hop-btn.exit-btn {
-    background: #16a34a; color: #ffffff; border-color: #86efac;
-  }
-  .vent-hop-btn:active { -webkit-transform: scale(0.95); transform: scale(0.95); }
-
-  /* ── Top-Left HUD (Compact & Collapsible) ── */
-  .hud-top-left {
-    position: fixed; top: 8px;
-    left: 10px; left: max(10px, env(safe-area-inset-left));
-    z-index: 12; width: 204px; pointer-events: none;
-  }
-  .hud-tl-bar {
-    display: -webkit-flex; display: flex;
-    -webkit-align-items: center; align-items: center;
-    margin-bottom: 5px; pointer-events: auto;
-  }
-  .pill-dark {
-    background: rgba(15, 23, 42, 0.84);
-    border: 1px solid rgba(250, 204, 21, 0.42);
-    border-radius: 12px; padding: 4px 9px;
-    font-size: 11px; font-weight: 800;
-    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.4);
-    white-space: nowrap;
-  }
-  #hud-room {
-    color: #4ade80; overflow: hidden; text-overflow: ellipsis; max-width: 132px;
-    margin-right: 5px;
-  }
-  .mini-hud-btn {
-    height: 24px; min-width: 26px; padding: 0 7px; margin: 0 4px 0 0;
-    border-radius: 10px; border: 1px solid rgba(250, 204, 21, 0.45);
-    background: rgba(15, 23, 42, 0.88); color: #fef08a;
-    font-size: 11px; font-weight: 800; line-height: 22px; text-align: center;
-    cursor: pointer; -webkit-appearance: none; appearance: none;
-    position: relative;
-  }
-  .mini-hud-btn.active { background: rgba(250, 204, 21, 0.25); border-color: #facc15; }
-  .chat-dot {
-    display: none; position: absolute; top: -2px; right: -2px;
-    width: 8px; height: 8px; border-radius: 50%; background: #ef4444;
-    border: 1px solid #0f172a;
-  }
-  .task-box {
-    background: rgba(15, 23, 42, 0.78);
-    border: 1px solid rgba(148, 163, 184, 0.32);
-    border-radius: 11px; padding: 6px 8px; pointer-events: auto;
-  }
-  .task-head {
-    display: -webkit-flex; display: flex;
-    -webkit-align-items: center; align-items: center;
-    -webkit-justify-content: space-between; justify-content: space-between;
-    margin-bottom: 4px;
-  }
-  #hud-task-pct { font-size: 11px; font-weight: 900; color: #fde047; }
-  .task-collapse-btn {
-    background: transparent; border: none; color: #cbd5e1;
-    font-size: 11px; font-weight: 800; padding: 0 4px; margin: 0;
-    cursor: pointer; -webkit-appearance: none; appearance: none;
-  }
-  .task-bar-track {
-    position: relative; width: 100%; height: 11px;
-    background: #1e293b; border-radius: 6px; overflow: hidden;
-    border: 1px solid rgba(255, 255, 255, 0.28);
-  }
-  #task-bar-fill {
-    width: 0%; height: 100%;
-    background: linear-gradient(90deg, #22c55e, #4ade80, #fde047);
-    border-radius: 5px;
-    -webkit-transition: width 0.35s ease; transition: width 0.35s ease;
-  }
-  .task-bar-ticks {
-    position: absolute; top: 0; left: 0; right: 0; bottom: 0;
-    pointer-events: none;
-    background-image: linear-gradient(90deg, transparent 24.5%, rgba(15,23,42,0.5) 24.5%, rgba(15,23,42,0.5) 25.5%, transparent 25.5%, transparent 49.5%, rgba(15,23,42,0.5) 49.5%, rgba(15,23,42,0.5) 50.5%, transparent 50.5%, transparent 74.5%, rgba(15,23,42,0.5) 74.5%, rgba(15,23,42,0.5) 75.5%, transparent 75.5%);
-  }
-  #hud-task-list { font-size: 10.5px; line-height: 1.42; margin-top: 5px; }
-  .task-box.collapsed #hud-task-list { display: none; }
-  .t-done { color: #4ade80; text-decoration: line-through; opacity: 0.78; }
-  .t-todo { color: #fef08a; }
-
-  /* ── Top-Center HUD (Slim & Unobtrusive) ── */
-  .hud-top-center {
-    position: fixed; top: 8px; left: 50%;
-    -webkit-transform: translateX(-50%); transform: translateX(-50%);
-    z-index: 11; text-align: center; pointer-events: none; max-width: 44%; max-width: 44vw;
-  }
-  #hud-role-pill {
-    font-size: 11.5px; font-weight: 900;
-    background: rgba(15, 23, 42, 0.86);
-    border: 1.5px solid rgba(250, 204, 21, 0.55);
-    padding: 5px 12px; border-radius: 14px;
-    display: inline-block; cursor: pointer; pointer-events: auto;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
-    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.45);
-  }
-  #sab-alarm {
-    display: none; margin-top: 4px;
-    background: rgba(220, 38, 38, 0.94); color: #fff;
-    font-size: 11px; font-weight: 900; padding: 4px 10px;
-    border-radius: 9px; border: 1px solid #fecaca;
-    -webkit-animation: pulseRed 0.9s infinite alternate;
-    animation: pulseRed 0.9s infinite alternate;
-  }
-  @-webkit-keyframes pulseRed { from { opacity: 0.8; } to { opacity: 1; } }
-  @keyframes pulseRed { from { opacity: 0.8; } to { opacity: 1; } }
-
-  /* ── Top-Right HUD (Radar + Perfectly Centered SVG Settings & Exit) ── */
-  .hud-top-right {
-    position: fixed; top: 8px;
-    right: 10px; right: max(10px, env(safe-area-inset-right));
-    z-index: 12;
-    display: -webkit-flex; display: flex;
-    -webkit-align-items: flex-start; align-items: flex-start;
-  }
-  #hud-alive {
-    margin-right: 7px; margin-top: 2px;
-    color: #e2e8f0;
-  }
-  .radar-wrap {
-    width: 72px; height: 72px; border-radius: 50%;
-    background: rgba(15, 23, 42, 0.88);
-    border: 2px solid rgba(250, 204, 21, 0.62);
-    overflow: hidden;
-    display: -webkit-flex; display: flex;
-    -webkit-align-items: center; align-items: center;
-    -webkit-justify-content: center; justify-content: center;
-    cursor: pointer; margin-right: 7px;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
-  }
-  .tr-btn-col {
-    display: -webkit-flex; display: flex;
-    -webkit-flex-direction: column; flex-direction: column;
-    -webkit-align-items: center; align-items: center;
-  }
-  .icon-btn {
-    width: 34px; height: 34px; padding: 0; margin: 0;
-    border-radius: 50%;
-    border: 1.5px solid rgba(255, 255, 255, 0.36);
-    background: rgba(15, 23, 42, 0.88);
-    color: #f8fafc;
-    display: -webkit-flex; display: flex;
-    -webkit-align-items: center; align-items: center;
-    -webkit-justify-content: center; justify-content: center;
-    line-height: 1; text-align: center; cursor: pointer;
-    -webkit-appearance: none; appearance: none;
-    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
-  }
-  .icon-btn svg { display: block; width: 17px; height: 17px; pointer-events: none; }
-  .icon-btn-settings { margin-bottom: 6px; border-color: rgba(250, 204, 21, 0.52); color: #fef08a; }
-  .icon-btn-exit { background: #b91c1c; border-color: rgba(254, 202, 202, 0.65); color: #ffffff; }
-  .icon-btn:active { -webkit-transform: scale(0.93); transform: scale(0.93); }
-
-  /* ── Collapsible Chat Drawer & Floating Preview ── */
-  #chat-preview-pill {
-    display: none; position: fixed;
-    left: 140px; bottom: 44px; z-index: 12;
-    max-width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    background: rgba(15, 23, 42, 0.80); border: 1px solid rgba(148, 163, 184, 0.35);
-    border-radius: 10px; padding: 4px 9px; font-size: 10.5px; color: #e2e8f0;
-    cursor: pointer;
-  }
-  .chat-drawer {
-    display: none; position: fixed;
-    left: 10px; left: max(10px, env(safe-area-inset-left));
-    bottom: 132px; z-index: 18; width: 244px;
-    background: rgba(15, 23, 42, 0.92);
-    border: 1.5px solid rgba(250, 204, 21, 0.45);
-    border-radius: 12px; padding: 7px 8px;
-    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
-  }
-  .chat-drawer.open { display: block; }
-  .chat-drawer-head {
-    display: -webkit-flex; display: flex;
-    -webkit-justify-content: space-between; justify-content: space-between;
-    -webkit-align-items: center; align-items: center;
-    margin-bottom: 4px; font-size: 11px; font-weight: 800; color: #fde047;
-  }
-  #chat-feed {
-    background: rgba(2, 6, 23, 0.62); border-radius: 8px;
-    padding: 5px 7px; font-size: 10.5px; line-height: 1.4;
-    max-height: 68px; overflow-y: auto; margin-bottom: 5px;
-  }
-  .chat-bar { display: -webkit-flex; display: flex; }
-  #chat-input {
-    -webkit-flex: 1; flex: 1; min-width: 0;
-    background: rgba(15, 23, 42, 0.9); border: 1px solid rgba(255, 255, 255, 0.25);
-    border-radius: 7px; color: #fff; padding: 4px 7px; font-size: 11px;
-    margin-right: 4px; user-select: text; -webkit-user-select: text;
-  }
-  .chat-send {
-    background: #facc15; color: #111827; border: none; border-radius: 7px;
-    font-size: 11px; font-weight: 900; padding: 4px 9px; cursor: pointer;
-    -webkit-appearance: none; appearance: none;
-  }
-
-  /* ── Bottom Guide Tip ── */
-  #hud-guide-tip {
-    position: fixed; bottom: 8px; left: 50%;
-    -webkit-transform: translateX(-50%); transform: translateX(-50%);
-    z-index: 12; background: rgba(15, 23, 42, 0.80);
-    border: 1px solid rgba(250, 204, 21, 0.45);
-    border-radius: 12px; padding: 4px 11px;
-    font-size: 10.5px; font-weight: 800; color: #fef08a;
-    max-width: 48%; max-width: 48vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    text-align: center; pointer-events: none;
-    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
-  }
-
-  /* ── Bottom-Left Virtual Joystick ── */
-  #joy-zone {
-    position: fixed;
-    left: 18px; left: max(18px, env(safe-area-inset-left));
-    bottom: 14px; width: 112px; height: 112px; border-radius: 50%;
-    background: radial-gradient(circle, rgba(255,255,255,0.16), rgba(15,23,42,0.52));
-    border: 2px solid rgba(255, 255, 255, 0.34);
-    z-index: 15;
-    display: -webkit-flex; display: flex;
-    -webkit-align-items: center; align-items: center;
-    -webkit-justify-content: center; justify-content: center;
-    touch-action: none;
-  }
-  #joy-knob {
-    width: 44px; height: 44px; border-radius: 50%;
-    background: rgba(255, 255, 255, 0.82);
-    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
-    pointer-events: none;
-  }
-
-  /* ── Bottom-Right Action Cluster ── */
-  .actions-cluster {
-    position: fixed;
-    right: 12px; right: max(12px, env(safe-area-inset-right));
-    bottom: 12px; z-index: 15;
-    display: -webkit-flex; display: flex;
-    -webkit-flex-wrap: wrap; flex-wrap: wrap;
-    -webkit-justify-content: flex-end; justify-content: flex-end;
-    -webkit-align-items: flex-end; align-items: flex-end;
-    width: 212px;
-  }
-  .act-btn {
-    width: 62px; height: 62px; border-radius: 50%;
-    margin-left: 8px; margin-top: 7px;
-    border: 2px solid rgba(255, 255, 255, 0.48);
-    background: rgba(30, 41, 59, 0.82); color: #fff;
-    font-size: 10.5px; font-weight: 900; text-align: center;
-    white-space: pre-line; line-height: 1.18;
-    display: -webkit-flex; display: flex;
-    -webkit-align-items: center; align-items: center;
-    -webkit-justify-content: center; justify-content: center;
-    cursor: pointer;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
-  }
-  .act-btn.active {
-    background: radial-gradient(circle, rgba(250,204,21,0.94), rgba(217,119,6,0.94));
-    color: #111827; border-color: #fef08a;
-    box-shadow: 0 0 14px rgba(250, 204, 21, 0.55);
-  }
-  .act-btn.disabled { opacity: 0.42; pointer-events: none; }
-  #btn-report.active { background: radial-gradient(circle, #f87171, #dc2626); color: #fff; border-color: #fecaca; }
-  #btn-skill.active { background: radial-gradient(circle, #fb7185, #be123c); color: #fff; border-color: #fda4af; }
-  #btn-sab.active { background: radial-gradient(circle, #c084fc, #7e22ce); color: #fff; }
-
-  /* ── Overlays & Landscape-Friendly Lobby ── */
+  /* ── Shared GGD Purple & Slate Modals (ZERO vh units — Android WebView safe!) ── */
   .overlay-mask {
-    position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0;
     width: 100%; height: 100%;
-    background: rgba(9, 13, 22, 0.86); z-index: 40;
-    display: -webkit-flex; display: flex;
-    -webkit-align-items: center; align-items: center;
-    -webkit-justify-content: center; justify-content: center;
-    padding: 10px 14px;
-    padding-left: max(14px, env(safe-area-inset-left));
-    padding-right: max(14px, env(safe-area-inset-right));
+    background: rgba(8, 7, 16, 0.78); z-index: 60;
+    align-items: center; justify-content: center;
+    padding: 8px 12px;
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
   }
+  .overlay-mask.show { display: flex; }
   .panel-card {
-    position: relative; display: block;
-    width: 100%; max-width: 760px;
-    max-height: 92%;
-    min-height: 220px;
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
-    -webkit-flex-shrink: 0; flex-shrink: 0;
-    background: #1b2234; border: 2px solid #facc15; border-radius: 16px;
-    padding: 12px 15px; box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65);
+    position: relative; width: 100%; max-width: 600px; max-height: 92%;
+    background: #463a75; border: 3px solid #161026; border-radius: 16px;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.72), inset 0 2px 0 rgba(255,255,255,0.2);
+    overflow: hidden; display: flex; flex-direction: column;
   }
-  .lobby-head {
-    display: -webkit-flex; display: flex;
-    -webkit-justify-content: space-between; justify-content: space-between;
-    -webkit-align-items: center; align-items: center;
-    margin-bottom: 6px; padding-bottom: 6px;
-    border-bottom: 1px solid rgba(148, 163, 184, 0.25);
+  .panel-header {
+    background: #5b4d96; padding: 7px 14px;
+    display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 2px solid #221a3a; flex-shrink: 0;
   }
-  .lobby-title { font-size: 15px; font-weight: 900; color: #facc15; }
-  .lobby-grid {
-    display: -webkit-flex; display: flex;
-    -webkit-align-items: stretch; align-items: stretch;
+  .panel-title { font-size: 15px; font-weight: 900; color: #ffffff; text-shadow: 0 2px 0 rgba(0,0,0,0.45); }
+  .ggd-close-x {
+    width: 32px; height: 32px; border-radius: 9px;
+    background: linear-gradient(180deg, #ef4444, #b91c1c);
+    border: 2.5px solid #1c1010; color: #ffffff;
+    font-size: 16px; font-weight: 900; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 2px 0 rgba(0,0,0,0.45);
   }
-  .lobby-col-left { -webkit-flex: 1.3; flex: 1.3; min-width: 0; margin-right: 10px; }
-  .lobby-col-right {
-    -webkit-flex: 0.95; flex: 0.95; min-width: 220px;
-    display: -webkit-flex; display: flex;
-    -webkit-flex-direction: column; flex-direction: column;
-    -webkit-justify-content: space-between; justify-content: space-between;
+  .panel-body { padding: 10px 14px; overflow-y: auto; flex: 1; min-height: 0; }
+  .ggd-btn {
+    border: 2.5px solid #161026; border-radius: 11px;
+    padding: 7px 15px; font-size: 13px; font-weight: 900; cursor: pointer;
+    color: #fff; background: #6d5cae;
+    box-shadow: 0 3px 0 rgba(0,0,0,0.45), inset 0 2px 0 rgba(255,255,255,0.22);
   }
-  .lobby-row {
-    display: -webkit-flex; display: flex;
-    -webkit-flex-wrap: wrap; flex-wrap: wrap;
-    margin-bottom: 6px; -webkit-align-items: center; align-items: center;
+  .ggd-btn:active { transform: translateY(1px); }
+  .ggd-btn.green { background: linear-gradient(180deg, #4ade80, #16a34a); color: #052e16; }
+  .ggd-btn.gold  { background: linear-gradient(180deg, #fde047, #eab308); color: #1c1917; }
+  .ggd-btn.red   { background: linear-gradient(180deg, #f87171, #dc2626); color: #fff; }
+  .ggd-btn.slate { background: #334155; color: #f8fafc; }
+
+  /* ── Adaptive Floating Joystick (Comfortably Tucked Inward — Never Jammed Left!) ── */
+  #joy-touch-pad {
+    position: fixed; left: 0; bottom: 0; width: 42%; height: 56%;
+    z-index: 18; touch-action: none;
   }
-  .lobby-row > * { margin-right: 6px; margin-bottom: 4px; }
-  .lobby-inp {
-    background: #0f172a; border: 1px solid #475569; border-radius: 8px;
-    color: #fff; padding: 5px 8px; font-size: 12px;
+  #joy-base {
+    position: fixed;
+    left: max(54px, calc(env(safe-area-inset-left) + 34px));
+    bottom: max(26px, calc(env(safe-area-inset-bottom) + 18px));
+    width: 98px; height: 98px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(255,255,255,0.14) 0%, rgba(28,32,44,0.52) 72%, rgba(12,14,20,0.68) 100%);
+    border: 2.5px solid rgba(255,255,255,0.34);
+    box-shadow: 0 4px 16px rgba(0,0,0,0.42);
+    z-index: 19; pointer-events: none;
+    display: flex; align-items: center; justify-content: center;
+    transition: left 0.14s ease-out, bottom 0.14s ease-out, opacity 0.15s;
+  }
+  #joy-base.dragging { transition: none; border-color: rgba(250,204,21,0.75); }
+  .joy-arrows {
+    position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+    pointer-events: none; opacity: 0.42;
+  }
+  .joy-arrows span {
+    position: absolute; font-size: 11px; color: #e2e8f0; font-weight: 900;
+  }
+  .joy-arrows .a-u { top: 6px; left: 50%; transform: translateX(-50%); }
+  .joy-arrows .a-d { bottom: 6px; left: 50%; transform: translateX(-50%); }
+  .joy-arrows .a-l { left: 8px; top: 50%; transform: translateY(-50%); }
+  .joy-arrows .a-r { right: 8px; top: 50%; transform: translateY(-50%); }
+  #joy-knob {
+    width: 42px; height: 42px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 32%, rgba(255,255,255,0.92), rgba(148,163,184,0.82));
+    border: 2px solid rgba(15,23,42,0.55);
+    box-shadow: 0 3px 10px rgba(0,0,0,0.48);
+    pointer-events: none;
+  }
+
+  /* ── 1. PRE-GAME WAITING LOBBY HUD (1:1 Video 05:49-07:31) ── */
+  #lobby-hud {
+    position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    z-index: 22; pointer-events: none;
+  }
+  #lobby-hud.hidden { display: none; }
+  .lobby-top-bar {
+    position: absolute; top: 8px;
+    left: max(14px, env(safe-area-inset-left));
+    right: max(14px, env(safe-area-inset-right));
+    display: flex; align-items: flex-start; justify-content: space-between;
+    pointer-events: none;
+  }
+  .lobby-icon-btn {
+    pointer-events: auto;
+    width: 40px; height: 40px; border-radius: 11px;
+    background: rgba(20, 14, 34, 0.82); border: 2px solid rgba(255,255,255,0.28);
+    color: #fff; font-size: 19px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.45);
+  }
+  .lobby-center-box {
+    pointer-events: auto;
+    display: flex; flex-direction: column; align-items: center;
+  }
+  .lobby-code-strip {
+    display: flex; align-items: center; gap: 8px;
+    background: rgba(18, 12, 32, 0.86);
+    border: 2px solid rgba(167, 139, 250, 0.45);
+    border-radius: 12px; padding: 4px 12px;
+    font-size: 13px; font-weight: 900;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.5);
+  }
+  .lobby-code-val { font-family: monospace; color: #fde047; letter-spacing: 1px; font-size: 14px; }
+  .lobby-eye-btn {
+    background: transparent; border: none; color: #cbd5e1; font-size: 14px; cursor: pointer; padding: 0 2px;
+  }
+  .lobby-mode-pill {
+    margin-top: 4px;
+    background: #8b7ec8; border: 2px solid #161026; border-radius: 9px;
+    padding: 2px 14px; font-size: 11.5px; font-weight: 900; color: #fff; cursor: pointer;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.45);
+  }
+  .lobby-right-stack {
+    position: absolute;
+    right: max(14px, env(safe-area-inset-right));
+    top: 50%; transform: translateY(-48%);
+    display: flex; flex-direction: column; gap: 10px; pointer-events: none;
+  }
+  .lobby-side-btn {
+    pointer-events: auto; position: relative;
+    width: 42px; height: 42px; border-radius: 50%;
+    background: rgba(24, 18, 42, 0.88); border: 2.5px solid #e2e8f0;
+    color: #fff; font-size: 18px; font-weight: 900; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+  }
+  .lobby-badge-dot {
+    position: absolute; top: -4px; right: -4px; min-width: 17px; height: 17px;
+    border-radius: 9px; background: #ef4444; color: #fff; font-size: 10px; font-weight: 900;
+    display: flex; align-items: center; justify-content: center; padding: 0 3px;
+    border: 1.5px solid #120c1e;
+  }
+  .lobby-bottom-bar {
+    position: absolute; bottom: max(16px, env(safe-area-inset-bottom));
+    left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 10px; pointer-events: none;
+  }
+  #btn-lobby-ready {
+    pointer-events: auto;
+    min-width: 168px; height: 44px; border-radius: 12px;
+    background: linear-gradient(180deg, #c4b5fd, #8b7ec8);
+    border: 3px solid #161026; color: #1e1b4b;
+    font-size: 17px; font-weight: 900; cursor: pointer;
+    box-shadow: 0 4px 0 #161026, 0 8px 20px rgba(0,0,0,0.5);
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+  }
+  #btn-lobby-ready.is-ready {
+    background: linear-gradient(180deg, #4ade80, #22c55e);
+    color: #ffffff; text-shadow: 0 2px 0 rgba(0,0,0,0.35);
+  }
+  .lobby-wardrobe-btn {
+    pointer-events: auto;
+    width: 44px; height: 44px; border-radius: 50%;
+    background: linear-gradient(180deg, #fde047, #eab308);
+    border: 3px solid #161026; font-size: 20px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 4px 0 #161026;
+  }
+  .lobby-net-pill {
+    pointer-events: auto;
+    background: rgba(15, 23, 42, 0.88); border: 2px solid #38bdf8;
+    border-radius: 10px; padding: 5px 10px; font-size: 11px; font-weight: 900;
+    color: #bae6fd; cursor: pointer; white-space: nowrap;
+  }
+
+  /* ── 2. IN-GAME HUD (1:1 Video 07:42-08:25) ── */
+  #game-hud {
+    display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    z-index: 22; pointer-events: none;
+  }
+  #game-hud.show { display: block; }
+  .hud-tl {
+    position: absolute; top: 8px;
+    left: max(12px, env(safe-area-inset-left));
+    width: 214px; pointer-events: none;
+  }
+  .role-header-bar {
+    display: flex; align-items: center; gap: 6px; pointer-events: auto;
+  }
+  .role-emblem {
+    width: 38px; height: 38px; border-radius: 50%;
+    background: #1e293b; border: 2.5px solid #cbd5e1;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 19px; flex-shrink: 0;
+    box-shadow: 0 3px 10px rgba(0,0,0,0.55);
+  }
+  .role-name-strip {
+    flex: 1; height: 28px; padding: 0 10px;
+    background: linear-gradient(90deg, rgba(20,24,34,0.92), rgba(20,24,34,0.65));
+    border: 2px solid rgba(255,255,255,0.28); border-radius: 9px;
+    display: flex; align-items: center; font-size: 13px; font-weight: 900;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .hud-info-i {
+    width: 30px; height: 30px; border-radius: 50%;
+    background: #ffffff; border: 2.5px solid #161026; color: #161026;
+    font-size: 16px; font-weight: 900; font-family: Georgia, serif; cursor: pointer;
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    box-shadow: 0 3px 8px rgba(0,0,0,0.45);
+  }
+  .duties-box {
+    margin-top: 5px; pointer-events: auto;
+    background: rgba(12, 14, 22, 0.78);
+    border: 1.5px solid rgba(255,255,255,0.22); border-radius: 9px;
+    overflow: hidden;
+  }
+  .duties-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 4px 9px; background: rgba(255,255,255,0.08);
+    font-size: 11.5px; font-weight: 900; color: #f8fafc; cursor: pointer;
+  }
+  .duties-prog-track { height: 5px; background: #1e293b; width: 100%; }
+  #duties-prog-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #22c55e, #86efac); transition: width 0.3s; }
+  #duties-list { padding: 5px 9px; font-size: 11px; line-height: 1.48; }
+  .duties-box.collapsed #duties-list { display: none; }
+  .duty-item { color: #fef9c3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .duty-item.done { color: #4ade80; text-decoration: line-through; opacity: 0.75; }
+  .duty-item.fake { color: #cbd5e1; }
+
+  #sab-banner {
+    display: none; position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+    background: rgba(220, 38, 38, 0.94); border: 2px solid #fecaca;
+    border-radius: 11px; padding: 5px 14px; font-size: 12px; font-weight: 900;
+    color: #fff; white-space: nowrap; box-shadow: 0 4px 16px rgba(220,38,38,0.6);
+    animation: sabPulse 0.7s infinite alternate;
+  }
+  @keyframes sabPulse { from { opacity: 0.82; } to { opacity: 1; } }
+
+  /* Top-Right Minimap + Room Name + White Gear + Chat Icon */
+  .hud-tr {
+    position: absolute; top: 8px;
+    right: max(12px, env(safe-area-inset-right));
+    display: flex; flex-direction: column; align-items: center; pointer-events: none;
+  }
+  .minimap-shell {
+    position: relative; width: 76px; height: 76px; pointer-events: auto; cursor: pointer;
+  }
+  #minimap-canvas {
+    width: 76px; height: 76px; border-radius: 50%;
+    border: 3px solid #d4b483; background: #1c1714;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.65); display: block;
+  }
+  .tr-gear-btn {
+    position: absolute; top: -4px; right: -6px;
+    width: 30px; height: 30px; border-radius: 50%;
+    background: #1e293b; border: 2px solid #fff; color: #fff;
+    font-size: 15px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 3px 8px rgba(0,0,0,0.55);
+  }
+  .tr-chat-btn {
+    position: absolute; bottom: 0; left: -14px;
+    width: 28px; height: 28px; border-radius: 8px;
+    background: rgba(15, 23, 42, 0.9); border: 2px solid #cbd5e1; color: #fff;
+    font-size: 13px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #hud-room-name {
+    margin-top: 3px; font-size: 11.5px; font-weight: 900; color: #fef08a;
+    text-shadow: 0 2px 3px #000, 0 0 6px #000;
+  }
+
+  /* Bottom-Right GGD Arc Action Buttons */
+  .hud-br-arc {
+    position: absolute;
+    right: max(16px, env(safe-area-inset-right));
+    bottom: max(14px, env(safe-area-inset-bottom));
+    width: 196px; height: 158px; pointer-events: none;
+  }
+  .arc-btn {
+    position: absolute; pointer-events: auto;
+    width: 64px; height: 64px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #475569, #1e293b);
+    border: 3px solid #0f172a; box-shadow: 0 4px 12px rgba(0,0,0,0.6), inset 0 2px 0 rgba(255,255,255,0.28);
+    color: #fff; font-size: 11px; font-weight: 900;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    cursor: pointer; transition: transform 0.08s, opacity 0.15s;
+  }
+  .arc-btn:active { transform: scale(0.93); }
+  .arc-btn .ab-ico { font-size: 22px; line-height: 1; }
+  .arc-btn .ab-lbl { font-size: 10px; margin-top: 2px; text-shadow: 0 1px 2px #000; }
+  .arc-btn.disabled { opacity: 0.36; pointer-events: none; }
+  .arc-btn.lit-use    { background: radial-gradient(circle at 35% 30%, #fde047, #ca8a04); color: #1c1917; border-color: #fef08a; }
+  .arc-btn.lit-report { background: radial-gradient(circle at 35% 30%, #fb923c, #dc2626); border-color: #fed7aa; }
+  .arc-btn.lit-kill   { background: radial-gradient(circle at 35% 30%, #f87171, #991b1b); border-color: #fecaca; }
+  .arc-btn.lit-skill  { background: radial-gradient(circle at 35% 30%, #60a5fa, #1d4ed8); border-color: #bfdbfe; }
+  .arc-btn.lit-sab    { background: radial-gradient(circle at 35% 30%, #c084fc, #6b21a8); border-color: #e9d5ff; }
+  .arc-cd {
+    position: absolute; top: 0; left: 0; right: 0; bottom: 0; border-radius: 50%;
+    background: rgba(0,0,0,0.65); color: #fef08a; font-size: 18px; font-weight: 900;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #btn-act-use    { right: 0; bottom: 0; width: 68px; height: 68px; }
+  #btn-act-report { right: 82px; bottom: 4px; }
+  #btn-act-skill  { right: 4px; bottom: 80px; }
+  #btn-act-sab    { right: 78px; bottom: 78px; width: 58px; height: 58px; }
+  #btn-act-ghost-eye  { right: 6px; bottom: 76px; background: radial-gradient(circle, #38bdf8, #1d4ed8); border-color: #fff; }
+  #btn-act-ghost-next { right: 6px; bottom: 4px; background: radial-gradient(circle, #3b82f6, #1e3a8a); border-color: #fff; }
+
+  /* ── 3. FULL-SCREEN ROLE REVEAL SPLASH (Video 07:34) ── */
+  #role-splash {
+    display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    z-index: 80; background: radial-gradient(circle at 50% 45%, #1e293b 0%, #05070c 78%);
+    flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 20px;
+  }
+  #role-splash.show { display: flex; }
+  #rs-mode { font-size: 14px; color: #cbd5e1; font-weight: 800; letter-spacing: 1px; }
+  #rs-title { font-size: 40px; font-weight: 900; margin: 4px 0 8px; text-shadow: 0 4px 18px rgba(0,0,0,0.85); }
+  #rs-desc { font-size: 15px; color: #f1f5f9; max-width: 520px; line-height: 1.45; margin-bottom: 14px; }
+  #rs-sprite { width: 84px; height: 84px; image-rendering: auto; filter: drop-shadow(0 8px 14px rgba(0,0,0,0.75)); }
+
+  /* ── 4. RED INK-SPLATTER KILL CUTSCENE (Video 08:26-08:32) ── */
+  #kill-splash {
+    display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    z-index: 85; background: rgba(0,0,0,0.55);
+    align-items: center; justify-content: center; pointer-events: none;
+  }
+  #kill-splash.show { display: flex; }
+  .kill-splat-box {
+    position: relative; width: 420px; max-width: 88%; height: 220px;
+    background: radial-gradient(ellipse at center, #ffffff 12%, #ef4444 48%, #991b1b 78%, transparent 100%);
+    border-radius: 48% 52% 46% 54% / 54% 46% 54% 46%;
+    display: flex; align-items: center; justify-content: space-around; padding: 0 48px;
+    box-shadow: 0 0 60px rgba(220,38,38,0.85);
+    animation: splatPop 0.28s cubic-bezier(0.2, 1.3, 0.4, 1);
+  }
+  @keyframes splatPop { from { transform: scale(0.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+  .ks-actor { display: flex; flex-direction: column; align-items: center; }
+  .ks-actor img { width: 76px; height: 76px; }
+  .ks-actor span { font-size: 12px; font-weight: 900; color: #fff; text-shadow: 0 2px 4px #000; margin-top: 2px; }
+
+  /* ── 5. FULL-SCREEN REPORT BANNER (Video 03:08 & 09:08) ── */
+  #report-banner {
+    display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    z-index: 82; background: rgba(0,0,0,0.52);
+    align-items: center; justify-content: center; pointer-events: none;
+  }
+  #report-banner.show { display: flex; }
+  .rb-strip {
+    width: 100%; height: 126px;
+    background: linear-gradient(180deg, rgba(127,29,29,0.25), rgba(185,28,28,0.96) 24%, rgba(153,27,27,0.98) 76%, rgba(127,29,29,0.25));
+    border-top: 3px solid #fca5a5; border-bottom: 3px solid #fca5a5;
+    display: flex; align-items: center; justify-content: center; gap: 22px;
+    box-shadow: 0 0 40px rgba(220,38,38,0.75);
+  }
+  .rb-strip img { width: 88px; height: 88px; filter: drop-shadow(0 4px 10px rgba(0,0,0,0.7)); }
+  .rb-text { font-size: 32px; font-weight: 900; color: #fff; text-shadow: 0 3px 8px rgba(0,0,0,0.8); }
+
+  /* ── 6. 1:1 GGD TWO-COLUMN MEETING & TYPING CHAT SCREEN (Video 03:11-04:12 & 09:11-10:36) ── */
+  #meeting-screen {
+    display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    z-index: 70; background: rgba(14, 10, 9, 0.94);
+    flex-direction: column;
+    padding: 8px 12px 8px 12px;
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+  }
+  #meeting-screen.show { display: flex; }
+  .meet-top {
+    display: flex; align-items: center; justify-content: center; gap: 12px;
+    flex-shrink: 0; margin-bottom: 6px; padding-right: 44px;
+  }
+  .meet-phase-wrap { display: flex; flex-direction: column; align-items: center; flex: 1; max-width: 460px; }
+  #meet-phase-title { font-size: 16px; font-weight: 900; color: #fff; margin-bottom: 4px; letter-spacing: 1px; }
+  .meet-bar-track {
+    width: 100%; height: 14px; border-radius: 7px; background: #1c1917;
+    border: 2px solid #44403c; overflow: hidden; display: flex;
+  }
+  #meet-bar-fill { height: 100%; width: 100%; background: #22c55e; transition: width 0.25s linear, background-color 0.3s; }
+  #btn-meet-skip {
+    background: linear-gradient(180deg, #94a3b8, #475569);
+    border: 2.5px solid #0f172a; border-radius: 10px;
+    padding: 6px 16px; color: #fff; font-size: 13px; font-weight: 900; cursor: pointer;
+  }
+  #btn-meet-skip.voted { background: #22c55e; }
+  #btn-meet-skip:disabled { opacity: 0.45; }
+
+  .meet-body {
+    flex: 1; min-height: 0; display: flex; gap: 10px; align-items: stretch;
+  }
+  /* Left 3-Column Player Voting Grid */
+  .meet-left {
+    flex: 1.45; min-width: 0; overflow-y: auto;
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-auto-rows: minmax(66px, auto); gap: 7px; align-content: start;
+    padding-right: 4px;
+  }
+  .m-card {
+    position: relative; background: #201a18;
+    border: 2px solid #443a35; border-radius: 9px;
+    padding: 5px 6px; display: flex; flex-direction: column; justify-content: space-between;
+    cursor: pointer; overflow: hidden;
+  }
+  .m-card.selected { border-color: #facc15; background: #2e2518; }
+  .m-card.dead { opacity: 0.56; cursor: default; }
+  .m-card-top { display: flex; align-items: center; gap: 6px; }
+  .m-card-ava { width: 34px; height: 34px; border-radius: 7px; object-fit: contain; background: rgba(255,255,255,0.06); flex-shrink: 0; }
+  .m-card-name { font-size: 11px; font-weight: 900; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .m-card-sub { font-size: 9.5px; color: #94a3b8; }
+  .m-card-x {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    font-size: 46px; font-weight: 900; color: #dc2626; pointer-events: none;
+    text-shadow: 0 0 6px #000; line-height: 1;
+  }
+  .m-card-x.new-dead { color: #ef4444; text-shadow: 0 0 0 #000, 0 0 10px #facc15; }
+  .m-voted-check {
+    position: absolute; top: 4px; right: 5px;
+    width: 20px; height: 20px; border-radius: 50%;
+    background: #22c55e; color: #fff; font-size: 12px; font-weight: 900;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .m-confirm-bar {
+    position: absolute; right: 4px; bottom: 4px; display: flex; gap: 4px; z-index: 4;
+  }
+  .m-vote-ok, .m-vote-no, .m-sniper-btn {
+    width: 26px; height: 24px; border-radius: 6px; border: 1.5px solid #111;
+    color: #fff; font-size: 12px; font-weight: 900; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .m-vote-ok { background: #16a34a; }
+  .m-vote-no { background: #dc2626; }
+  .m-sniper-btn { background: #7f1d1d; border-color: #fca5a5; }
+  .m-voters-row { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 3px; min-height: 16px; }
+  .m-voter-mini { width: 16px; height: 16px; border-radius: 50%; border: 1px solid #facc15; object-fit: cover; }
+
+  /* Right Real-Time Typing Chat Panel */
+  .meet-right {
+    flex: 1; min-width: 220px; max-width: 310px;
+    background: #261f1c; border: 2.5px solid #6b5a50; border-radius: 11px;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  #meet-chat-stream {
+    flex: 1; min-height: 0; overflow-y: auto; padding: 7px 8px;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .mc-sys {
+    text-align: center; font-size: 10px; color: #a8a29e;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .mc-sys::before, .mc-sys::after { content: ""; flex: 1; height: 1px; background: rgba(168,162,158,0.3); }
+  .mc-row { display: flex; align-items: flex-start; gap: 6px; }
+  .mc-ava { width: 28px; height: 28px; border-radius: 6px; flex-shrink: 0; background: #1c1917; object-fit: contain; }
+  .mc-bubble-col { min-width: 0; flex: 1; }
+  .mc-name { font-size: 10px; font-weight: 900; color: #d6d3d1; margin-bottom: 2px; }
+  .mc-bubble {
+    display: inline-block; max-width: 100%; background: #f8fafc; color: #111827;
+    border-radius: 8px; padding: 4px 8px; font-size: 11.5px; font-weight: 700;
+    line-height: 1.35; word-break: break-word;
+  }
+  .mc-input-row {
+    display: flex; align-items: center; gap: 5px;
+    padding: 6px 7px; background: #1b1614; border-top: 1.5px solid #443a35;
+    flex-shrink: 0;
+  }
+  .ggd-text-input {
+    flex: 1; min-width: 0; height: 32px; border-radius: 8px;
+    border: 1.5px solid #57534e; background: #ffffff; color: #111827;
+    padding: 0 9px; font-size: 12px; font-weight: 700;
     user-select: text; -webkit-user-select: text;
   }
-  .char-chip {
-    background: #334155; color: #e2e8f0; border: 1px solid #64748b;
-    border-radius: 8px; padding: 4px 7px; font-size: 11px; font-weight: 800;
-    cursor: pointer; -webkit-appearance: none; appearance: none;
-    display: -webkit-inline-flex; display: inline-flex;
-    -webkit-align-items: center; align-items: center;
-  }
-  .char-chip img {
-    width: 18px; height: 18px; border-radius: 50%; margin-right: 4px;
-    border: 1px solid rgba(255,255,255,0.45); object-fit: cover;
-  }
-  .char-chip.sel { background: #facc15; color: #111827; border-color: #fef08a; }
-  .mode-tabs {
-    display: -webkit-flex; display: flex; margin-bottom: 6px;
-  }
-  .mode-tab {
-    -webkit-flex: 1; flex: 1; padding: 5px 8px; margin-right: 6px;
-    border-radius: 9px; border: 1px solid #475569;
-    background: #0f172a; color: #cbd5e1;
-    font-size: 11px; font-weight: 800; cursor: pointer;
-    -webkit-appearance: none; appearance: none;
-  }
-  .mode-tab:last-child { margin-right: 0; }
-  .mode-tab.active-online { background: #0284c7; color: #fff; border-color: #7dd3fc; }
-  .mode-tab.active-lan { background: #ea580c; color: #fff; border-color: #fdba74; }
-  .lan-box {
-    background: rgba(124, 45, 18, 0.28); border: 1px solid rgba(251, 146, 60, 0.55);
-    border-radius: 9px; padding: 6px 8px; margin-bottom: 6px; font-size: 10.5px;
-  }
-  .lan-room-pill {
-    display: -webkit-flex; display: flex; -webkit-justify-content: space-between; justify-content: space-between;
-    -webkit-align-items: center; align-items: center;
-    background: #0f172a; border: 1px solid #fb923c; border-radius: 7px;
-    padding: 4px 7px; margin-top: 4px; font-size: 10.5px; color: #ffedd5;
-  }
-  .htt-brand-img {
-    width: 26px; height: 26px; border-radius: 6px; margin-right: 7px; vertical-align: middle;
-  }
-  .tea-banner-img {
-    height: 30px; width: auto; margin-left: 8px; border-radius: 6px;
-  }
-  .meet-ava {
-    width: 20px; height: 20px; border-radius: 50%; vertical-align: middle;
-    margin-right: 5px; border: 1px solid rgba(250,204,21,0.55); object-fit: cover;
-  }
-  .big-gold-btn {
-    background: #facc15; color: #111827; border: none; border-radius: 10px;
-    padding: 7px 13px; font-size: 12px; font-weight: 900; cursor: pointer;
-    -webkit-appearance: none; appearance: none;
-  }
-  .big-gold-btn:active { -webkit-transform: scale(0.97); transform: scale(0.97); }
-  .start-cta-btn {
-    width: 100%; background: linear-gradient(90deg, #22c55e, #16a34a);
-    color: #ffffff; border: 1.5px solid #86efac; border-radius: 12px;
-    padding: 10px 16px; font-size: 14px; font-weight: 900; cursor: pointer;
-    box-shadow: 0 5px 16px rgba(34, 197, 94, 0.35);
-    -webkit-appearance: none; appearance: none;
-  }
-  .rules-compact {
-    font-size: 10.5px; color: #cbd5e1; line-height: 1.45;
-    background: #0f172a; border: 1px solid rgba(148, 163, 184, 0.28);
-    padding: 7px 9px; border-radius: 10px; margin-bottom: 8px;
+  .mc-send-btn {
+    height: 32px; padding: 0 11px; border-radius: 8px;
+    background: #f97316; border: 2px solid #1c1917; color: #fff;
+    font-size: 12px; font-weight: 900; cursor: pointer; flex-shrink: 0;
   }
 
-  /* ── Task Mini-Game & Settings Shared Components ── */
-  .task-step-bar {
-    display: -webkit-flex; display: flex;
-    -webkit-justify-content: space-between; justify-content: space-between;
-    -webkit-align-items: center; align-items: center;
-    background: #0f172a; border-radius: 9px; padding: 5px 10px;
-    margin-bottom: 8px; font-size: 11px; font-weight: 800; color: #fde047;
+  /* Far-Right Meeting Icon Strip */
+  .meet-icon-strip {
+    width: 38px; flex-shrink: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+    padding: 2px 0;
   }
-  .task-prog-bg {
-    width: 100%; height: 14px; background: #0f172a; border-radius: 7px;
-    overflow: hidden; border: 1px solid #475569; margin: 6px 0 8px;
-  }
-  .task-prog-fill {
-    height: 100%; width: 0%; background: linear-gradient(90deg, #f59e0b, #4ade80);
-    -webkit-transition: width 0.12s linear; transition: width 0.12s linear;
-  }
-  .task-stage-box {
-    background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.3);
-    border-radius: 12px; padding: 10px; text-align: center;
-  }
-  .task-btn-row {
-    display: -webkit-flex; display: flex; -webkit-flex-wrap: wrap; flex-wrap: wrap;
-    -webkit-justify-content: center; justify-content: center; margin-top: 8px;
-  }
-  .task-btn-row > button { margin: 4px; }
-  .setting-row {
-    display: -webkit-flex; display: flex;
-    -webkit-justify-content: space-between; justify-content: space-between;
-    -webkit-align-items: center; align-items: center;
-    background: #0f172a; border: 1px solid #334155; border-radius: 10px;
-    padding: 7px 10px; margin-bottom: 7px; font-size: 12px;
-  }
-  .setting-seg { display: -webkit-flex; display: flex; }
-  .setting-seg button { margin-left: 5px; }
-
-  /* ── Meeting & Voting ── */
-  .vote-grid {
-    display: -webkit-flex; display: flex; -webkit-flex-wrap: wrap; flex-wrap: wrap;
-    margin: 6px -4px;
-  }
-  .vote-card {
-    width: 48%; margin: 4px 1%;
-    background: #0f172a; border: 1px solid #475569; border-radius: 9px;
-    padding: 6px 9px;
-    display: -webkit-flex; display: flex;
-    -webkit-justify-content: space-between; justify-content: space-between;
-    -webkit-align-items: center; align-items: center; font-size: 11.5px;
-  }
-  .vote-card.dead { opacity: 0.45; }
-  .vote-btn {
-    background: #ef4444; color: #fff; border: none; border-radius: 7px;
-    padding: 4px 9px; font-size: 11px; font-weight: 800; cursor: pointer;
-    -webkit-appearance: none; appearance: none;
-  }
-  .meet-chat-box {
-    background: rgba(2, 6, 23, 0.76);
-    border: 1px solid rgba(148, 163, 184, 0.34);
-    border-radius: 9px;
-    padding: 5px 8px;
-    margin: 5px 0;
-    max-height: 76px;
-    overflow-y: auto;
-    font-size: 10.5px;
-    line-height: 1.42;
-    color: #e2e8f0;
-  }
-  .meet-chat-line { margin-bottom: 2px; }
-  .meet-chat-line b { color: #fde047; }
-  .qp-bar {
-    display: -webkit-flex; display: flex; overflow-x: auto;
-    padding-bottom: 4px; margin-top: 6px;
-  }
-  .qp-chip {
-    background: #334155; color: #fef08a; border: 1px solid #64748b;
-    border-radius: 8px; padding: 4px 8px; font-size: 10.5px;
-    white-space: nowrap; cursor: pointer; margin-right: 6px;
-    -webkit-appearance: none; appearance: none;
-  }
-  #gd-toast {
-    display: none; position: fixed; top: 48px; left: 50%;
-    -webkit-transform: translateX(-50%); transform: translateX(-50%);
-    z-index: 65; background: rgba(15, 23, 42, 0.96);
-    border: 1.5px solid #facc15; color: #fef08a;
-    padding: 6px 14px; border-radius: 12px; font-size: 12px; font-weight: 800;
-    white-space: nowrap; max-width: 86%; max-width: 86vw; overflow: hidden; text-overflow: ellipsis;
+  .meet-side-ico {
+    width: 34px; height: 34px; border-radius: 50%;
+    background: rgba(38, 31, 28, 0.92); border: 2px solid #e2e8f0;
+    color: #fff; font-size: 16px; font-weight: 900; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
   }
 
-  /* Compact Landscape Mobile (e.g. iPhone 844x390 / 667x375) */
-  @media (max-height: 450px) {
-    .hud-top-left { width: 186px; top: 6px; }
-    .hud-top-right { top: 6px; }
-    .hud-top-center { top: 6px; }
-    .radar-wrap { width: 62px; height: 62px; }
-    .icon-btn { width: 32px; height: 32px; }
-    .icon-btn svg { width: 15px; height: 15px; }
-    #joy-zone { width: 96px; height: 96px; bottom: 10px; }
+  /* ── 7. EJECTION SPOTLIGHT SCREEN (Video 04:09 & 10:34) ── */
+  #eject-screen {
+    display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    z-index: 84;
+    background: radial-gradient(ellipse 68% 58% at 50% 42%, #1d2c4a 0%, #060913 78%);
+    flex-direction: column; align-items: center; justify-content: center; text-align: center;
+  }
+  #eject-screen.show { display: flex; }
+  #eject-text { font-size: 20px; font-weight: 900; color: #f8fafc; letter-spacing: 1px; text-shadow: 0 2px 10px #000; }
+
+  /* ── 8. VICTORY SCREEN + EGG HATCH REWARD (Video 05:41, 14:07, 14:14-14:23) ── */
+  #victory-screen {
+    display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    z-index: 86; flex-direction: column; align-items: center; justify-content: space-between;
+    padding: 16px 18px 20px; text-align: center;
+  }
+  #victory-screen.show { display: flex; }
+  #victory-screen.win-goose   { background: radial-gradient(circle at 50% 48%, #15803d 0%, #052e16 55%, #020804 100%); }
+  #victory-screen.win-duck    { background: radial-gradient(circle at 50% 48%, #991b1b 0%, #450a0a 55%, #090202 100%); }
+  #victory-screen.win-neutral { background: radial-gradient(circle at 50% 48%, #a16207 0%, #422006 55%, #0a0501 100%); }
+  .vic-roster {
+    display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; max-width: 760px;
+  }
+  .vic-chip {
+    display: flex; flex-direction: column; align-items: center;
+    background: rgba(0,0,0,0.36); border-radius: 9px; padding: 4px 8px;
+  }
+  .vic-chip img { width: 36px; height: 36px; }
+  .vic-chip .vn { font-size: 10px; font-weight: 900; color: #fff; }
+  .vic-chip .vr { font-size: 9.5px; font-weight: 800; }
+  #vic-title { font-size: 42px; font-weight: 900; color: #fff; text-shadow: 0 4px 18px rgba(0,0,0,0.8); }
+  #vic-winners { display: flex; gap: 14px; justify-content: center; align-items: flex-end; }
+  #vic-winners img { width: 72px; height: 72px; filter: drop-shadow(0 8px 14px rgba(0,0,0,0.75)); }
+
+  /* Egg Hatch Card */
+  #egg-modal-body {
+    display: flex; align-items: center; gap: 18px; padding: 12px 10px;
+  }
+  .egg-visual {
+    width: 96px; height: 112px; flex-shrink: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+  }
+  .egg-shell {
+    width: 66px; height: 82px; border-radius: 50% 50% 46% 46% / 60% 60% 40% 40%;
+    background: radial-gradient(circle at 35% 30%, #ffffff, #cbd5e1 62%, #64748b 100%);
+    border: 3px solid #1e1b4b; box-shadow: 0 0 24px rgba(250,204,21,0.55);
+    display: flex; align-items: center; justify-content: center; font-size: 28px;
+    animation: eggWobble 0.6s infinite alternate;
+  }
+  @keyframes eggWobble { from { transform: rotate(-6deg); } to { transform: rotate(6deg); } }
+  .silver-coin {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 18px; height: 18px; border-radius: 50%;
+    background: linear-gradient(135deg, #f8fafc, #94a3b8);
+    border: 2px solid #1e293b; color: #1e293b;
+    font-size: 11px; font-weight: 900; vertical-align: middle; margin-right: 3px;
+  }
+
+  /* ── 4-Tab Purple Encyclopedia Styles (Video 01:56-04:45) ── */
+  .enc-tabs {
+    display: flex; gap: 6px; padding: 8px 14px 0; background: #3b2f63; flex-shrink: 0;
+  }
+  .enc-tab {
+    flex: 1; padding: 7px 6px; border-radius: 10px 10px 0 0;
+    border: 2.5px solid #161026; border-bottom: none;
+    background: #6d5cae; color: #e2e8f0; font-size: 13px; font-weight: 900; cursor: pointer;
+  }
+  .enc-tab.active { background: #facc15; color: #1c1917; }
+  .role-icon-grid {
+    display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px;
+  }
+  .role-tile {
+    display: flex; flex-direction: column; align-items: center; cursor: pointer;
+    background: rgba(15, 10, 32, 0.45); border: 2px solid transparent; border-radius: 10px; padding: 5px 3px;
+  }
+  .role-tile:hover, .role-tile.active { border-color: #fde047; background: rgba(250,204,21,0.16); }
+  .role-circle {
+    width: 40px; height: 40px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center; font-size: 20px;
+    border: 2.5px solid #161026; margin-bottom: 3px;
+  }
+  .role-tile span { font-size: 10px; font-weight: 900; text-align: center; line-height: 1.15; }
+  .role-detail-box {
+    margin-top: 8px; padding: 9px 11px; border-radius: 11px;
+    background: #2e2450; border: 2px solid #8b7ec8; font-size: 12px; line-height: 1.45;
+  }
+
+  /* ── Toast & Floating Lobby Chat Window ── */
+  #ggd-toast {
+    display: none; position: fixed; top: 56px; left: 50%; transform: translateX(-50%);
+    z-index: 95; background: rgba(22, 16, 38, 0.94); border: 2px solid #facc15;
+    border-radius: 12px; padding: 6px 15px; font-size: 12.5px; font-weight: 900; color: #fef08a;
+    max-width: 86%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.65);
+  }
+  #float-chat-panel {
+    display: none; position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: 390px; max-width: 90%; height: 270px; max-height: 78%;
+    z-index: 62; background: #2b221e; border: 3px solid #786358; border-radius: 13px;
+    flex-direction: column; overflow: hidden; box-shadow: 0 14px 38px rgba(0,0,0,0.75);
+  }
+  #float-chat-panel.show { display: flex; }
+
+  /* ── Compact Landscape Phone Adjustments (844x390 / 667x375) ── */
+  @media (max-height: 430px) {
+    .hud-tl { width: 196px; top: 6px; }
+    .role-emblem { width: 34px; height: 34px; font-size: 17px; }
+    .minimap-shell, #minimap-canvas { width: 68px; height: 68px; }
+    #joy-base { width: 92px; height: 92px; }
     #joy-knob { width: 38px; height: 38px; }
-    .actions-cluster { width: 192px; bottom: 8px; }
-    .act-btn { width: 56px; height: 56px; font-size: 9.5px; margin-left: 6px; margin-top: 5px; }
-    .chat-drawer { bottom: 112px; }
-    #chat-preview-pill { left: 126px; bottom: 34px; }
-    .panel-card { padding: 8px 12px; max-height: 95%; }
-    .lobby-head { margin-bottom: 4px; padding-bottom: 4px; }
-    .lobby-title { font-size: 13px; }
-    .mode-tabs { margin-bottom: 4px; }
-    .mode-tab { padding: 4px 6px; font-size: 10.5px; }
-    .lobby-row { margin-bottom: 3px; }
-    .lobby-row > * { margin-bottom: 2px; }
-    .lan-box { padding: 4px 7px; margin-bottom: 4px; font-size: 10px; }
-    .char-chip { padding: 2px 6px; font-size: 10px; }
-    .char-chip img { width: 15px; height: 15px; }
-    .rules-compact { font-size: 10px; padding: 6px 8px; margin-bottom: 6px; line-height: 1.38; }
-    .start-cta-btn { padding: 8px 12px; font-size: 13px; }
-  }
-  @media (max-height: 250px) {
-    .panel-card { min-height: 0; }
-  }
-  @media (max-width: 600px) {
-    .lobby-grid { -webkit-flex-direction: column; flex-direction: column; }
-    .lobby-col-left { margin-right: 0; margin-bottom: 8px; }
-    .vote-card { width: 98%; }
+    .arc-btn { width: 58px; height: 58px; }
+    #btn-act-use { width: 62px; height: 62px; }
+    .hud-br-arc { width: 178px; height: 142px; }
+    #btn-act-report { right: 74px; }
+    #btn-act-skill  { bottom: 72px; }
+    #btn-act-sab    { right: 72px; bottom: 70px; width: 52px; height: 52px; }
+    .role-icon-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 5px; }
+    .role-circle { width: 34px; height: 34px; font-size: 17px; }
+    .m-card { padding: 4px 5px; }
+    .m-card-ava { width: 28px; height: 28px; }
+    .meet-left { grid-auto-rows: minmax(56px, auto); gap: 5px; }
+    #rs-title, #vic-title { font-size: 32px; }
   }
 </style>
 </head>
 <body>
 
-<div id="stage-wrap"></div>
-<div id="vision-vignette"></div>
-<div id="gd-toast"></div>
-<div id="vent-nav-bar"></div>
+<canvas id="game-canvas"></canvas>
+<div id="ggd-toast"></div>
 
-<!-- Top-Left HUD (Compact + Collapsible Task & Chat Toggles) -->
-<div class="hud-top-left">
-  <div class="hud-tl-bar">
-    <div id="hud-room" class="pill-dark">房间 #104</div>
-    <button id="btn-toggle-chat" class="mini-hud-btn" onclick="HTT_GD.onToggleChat()" title="展开/收起聊天">💬<span id="chat-unread-dot" class="chat-dot"></span></button>
+<!-- Adaptive Floating Joystick (Always active in Lobby & Playing!) -->
+<div id="joy-touch-pad"></div>
+<div id="joy-base">
+  <div class="joy-arrows">
+    <span class="a-u">▲</span><span class="a-d">▼</span><span class="a-l">◀</span><span class="a-r">▶</span>
   </div>
-  <div id="hud-task-box" class="task-box">
-    <div class="task-head">
-      <div id="hud-task-pct">社团任务: 0/20 (0%)</div>
-      <button id="btn-toggle-tasks" class="task-collapse-btn" onclick="HTT_GD.onToggleTasks()" title="展开/折叠任务列表">▾</button>
-    </div>
-    <div class="task-bar-track">
-      <div id="task-bar-fill"></div>
-      <div class="task-bar-ticks"></div>
-    </div>
-    <div id="hud-task-list"></div>
-  </div>
+  <div id="joy-knob"></div>
 </div>
 
-<!-- Top-Center HUD (Slim Role & Room Pill) -->
-<div class="hud-top-center">
-  <div id="hud-role-pill" onclick="HTT_GD.onShowRole()" title="点击查看身份与玩法说明">📍轻音部演奏室 · 🎸 轻音部员</div>
-  <div id="sab-alarm"></div>
-</div>
-<div id="hud-guide-tip">🎯 推动左下角摇杆移动，跟随金色箭头前往任务点！</div>
-
-<!-- Top-Right HUD (Alive + Radar + Centered SVG Settings & Exit) -->
-<div class="hud-top-right">
-  <div id="hud-alive" class="pill-dark">幸存 6/6</div>
-  <div class="radar-wrap" onclick="HTT_GD.onMap()" title="点击展开全校地图">
-    <canvas id="radar-canvas" width="70" height="70"></canvas>
+<!-- 1. PRE-GAME WAITING LOBBY HUD (1:1 Video 05:49-07:31) -->
+<div id="lobby-hud">
+  <div class="lobby-top-bar">
+    <button class="lobby-icon-btn" onclick="HTT_GD.onConfirmExit()" title="离开房间">🚪</button>
+    <div class="lobby-center-box">
+      <div class="lobby-code-strip">
+        <span id="lobby-code-txt" class="lobby-code-val">104826</span>
+        <button class="lobby-eye-btn" onclick="HTT_GD.onToggleHideCode()" title="隐藏/显示房间代码">👁️</button>
+        <span id="lobby-room-title" style="color:#f8fafc">放课后茶会宅邸</span>
+        <span id="lobby-count-txt" style="color:#86efac">8/16</span>
+      </div>
+      <div style="display:flex;gap:6px;align-items:center;margin-top:4px">
+        <button class="lobby-mode-pill" onclick="HTT_GD.onOpenRoomSettings()">经典版 · 鹅鸭杀宅邸 ⚙️</button>
+        <button id="lobby-net-badge" class="lobby-net-pill" onclick="HTT_GD.onOpenMultiplayerModal()">🌐 在线 / 局域网联机</button>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;pointer-events:auto">
+      <button class="lobby-icon-btn" onclick="HTT_GD.onOpenRoomSettings()" title="对局职业与人数规则">📋</button>
+      <button class="lobby-icon-btn" onclick="HTT_GD.onOpenSettings()" title="声音与控制设置">⚙️</button>
+    </div>
   </div>
-  <div class="tr-btn-col">
-    <button id="btn-settings" class="icon-btn icon-btn-settings" onclick="HTT_GD.onOpenSettings()" title="游戏设置" aria-label="游戏设置">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-        <circle cx="12" cy="12" r="3.2"></circle>
-        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-      </svg>
+
+  <div class="lobby-right-stack">
+    <button class="lobby-side-btn" onclick="HTT_GD.onOpenMultiplayerModal()" title="玩家列表与联机">
+      👥<span id="lobby-players-badge" class="lobby-badge-dot">8</span>
     </button>
-    <button id="btn-exit" class="icon-btn icon-btn-exit" onclick="HTT_GD.onConfirmExit()" title="退出游戏" aria-label="退出游戏">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
-        <line x1="6" y1="6" x2="18" y2="18"></line>
-        <line x1="18" y1="6" x2="6" y2="18"></line>
-      </svg>
+    <button class="lobby-side-btn" onclick="HTT_GD.onToggleFloatChat()" title="大厅聊天">💬</button>
+    <button class="lobby-side-btn" onclick="HTT_GD.onOpenEncyclopedia(1)" title="职业/破坏/机制图鉴" style="font-family:Georgia,serif">i</button>
+  </div>
+
+  <div class="lobby-bottom-bar">
+    <button id="btn-lobby-ready" onclick="HTT_GD.onToggleReadyOrStart()">准备？</button>
+    <button class="lobby-wardrobe-btn" onclick="HTT_GD.onOpenWardrobe()" title="轻音角色与颜色换装">👗</button>
+  </div>
+</div>
+
+<!-- 2. IN-GAME MALLARD MANOR HUD (1:1 Video 07:42-08:25) -->
+<div id="game-hud">
+  <div class="hud-tl">
+    <div class="role-header-bar">
+      <div id="hud-role-emblem" class="role-emblem">🦢</div>
+      <div id="hud-role-name" class="role-name-strip">鹅</div>
+      <button class="hud-info-i" onclick="HTT_GD.onOpenEncyclopedia(1)" title="查看职业与规则">i</button>
+    </div>
+    <div id="duties-box" class="duties-box">
+      <div class="duties-head" onclick="HTT_GD.onToggleDuties()">
+        <span id="duties-title">职责</span>
+        <span id="duties-arrow">▾</span>
+      </div>
+      <div class="duties-prog-track"><div id="duties-prog-fill"></div></div>
+      <div id="duties-list"></div>
+    </div>
+  </div>
+
+  <div id="sab-banner"></div>
+
+  <div class="hud-tr">
+    <div class="minimap-shell" onclick="HTT_GD.onOpenFullMap()" title="点击展开宅邸大地图">
+      <canvas id="minimap-canvas" width="152" height="152"></canvas>
+      <button class="tr-gear-btn" onclick="event.stopPropagation();HTT_GD.onOpenSettings()" title="设置">⚙️</button>
+      <button class="tr-chat-btn" onclick="event.stopPropagation();HTT_GD.onToggleFloatChat()" title="聊天">💬</button>
+    </div>
+    <div id="hud-room-name">桌球室</div>
+  </div>
+
+  <div class="hud-br-arc">
+    <button id="btn-act-sab" class="arc-btn disabled" style="display:none" onclick="HTT_GD.onOpenSabotageMenu()">
+      <span class="ab-ico">💥</span><span class="ab-lbl">破坏</span>
+    </button>
+    <button id="btn-act-skill" class="arc-btn disabled" style="display:none" onclick="HTT_GD.onSkill()">
+      <span id="ab-skill-ico" class="ab-ico">🔪</span><span id="ab-skill-lbl" class="ab-lbl">击杀</span>
+      <div id="ab-skill-cd" class="arc-cd" style="display:none"></div>
+    </button>
+    <button id="btn-act-report" class="arc-btn disabled" onclick="HTT_GD.onReport()">
+      <span class="ab-ico">📢</span><span class="ab-lbl">报告</span>
+    </button>
+    <button id="btn-act-use" class="arc-btn disabled" onclick="HTT_GD.onUse()">
+      <span id="ab-use-ico" class="ab-ico">🖐️</span><span id="ab-use-lbl" class="ab-lbl">使用</span>
+    </button>
+    <button id="btn-act-ghost-eye" class="arc-btn" style="display:none" onclick="HTT_GD.onToggleSpectate()">
+      <span class="ab-ico">👁️</span><span class="ab-lbl">观战</span>
+    </button>
+    <button id="btn-act-ghost-next" class="arc-btn" style="display:none" onclick="HTT_GD.onCycleSpectate()">
+      <span class="ab-ico">➡️</span><span class="ab-lbl">切换</span>
     </button>
   </div>
 </div>
 
-<!-- Collapsible Chat Drawer & Preview -->
-<div id="chat-preview-pill" onclick="HTT_GD.onToggleChat()">💬 系统: 欢迎来到樱丘女子高校！</div>
-<div id="chat-drawer" class="chat-drawer">
-  <div class="chat-drawer-head">
-    <span>💬 樱高推理聊天</span>
-    <button class="task-collapse-btn" onclick="HTT_GD.onToggleChat()">收起 ✕</button>
+<!-- 3. FLOATING CHAT WINDOW (Lobby & In-Game) -->
+<div id="float-chat-panel">
+  <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 10px;background:#3a2d28;border-bottom:2px solid #1a1412">
+    <span style="font-size:13px;font-weight:900;color:#fef08a">💬 房间实时聊天</span>
+    <button class="ggd-close-x" style="width:26px;height:26px;font-size:13px" onclick="HTT_GD.onToggleFloatChat()">✕</button>
   </div>
-  <div id="chat-feed"><div><b>系统:</b> 欢迎来到樱丘女子高校！</div></div>
-  <div class="chat-bar">
-    <input id="chat-input" type="text" placeholder="发言 / 推理线索..." onkeydown="if(event.keyCode===13)HTT_GD.onSendChat()" />
-    <button class="chat-send" onclick="HTT_GD.onSendChat()">发送</button>
+  <div id="float-chat-stream" style="flex:1;min-height:0;overflow-y:auto;padding:7px 9px;display:flex;flex-direction:column;gap:6px"></div>
+  <div class="mc-input-row">
+    <input id="float-chat-input" class="ggd-text-input" type="text" placeholder="发送信息" onkeydown="if(event.key==='Enter')HTT_GD.onSendChat('float')" />
+    <button class="mc-send-btn" onclick="HTT_GD.onSendChat('float')">发送</button>
   </div>
 </div>
 
-<!-- Bottom-Left Joystick -->
-<div id="joy-zone"><div id="joy-knob"></div></div>
-
-<!-- Bottom-Right Action Buttons -->
-<div class="actions-cluster">
-  <div id="btn-sab" class="act-btn disabled" style="display:none" onclick="HTT_GD.onSabotageMenu()">破坏
-(SABOTAGE)</div>
-  <div id="btn-report" class="act-btn disabled" onclick="HTT_GD.onReport()">报告
-(REPORT)</div>
-  <div id="btn-use" class="act-btn disabled" onclick="HTT_GD.onUse()">互动 / 任务
-(USE)</div>
-  <div id="btn-skill" class="act-btn disabled" style="display:none" onclick="HTT_GD.onSkill()">技能
-(SKILL)</div>
-  <div id="btn-map" class="act-btn active" style="background:rgba(30,58,138,0.88);color:#fff;border-color:#93c5fd" onclick="HTT_GD.onMap()">地图
-(MAP)</div>
-  <div id="btn-meet" class="act-btn disabled" onclick="HTT_GD.onMeeting()">开会 / 警铃
-(MEETING)</div>
+<!-- 4. FULL-SCREEN ROLE REVEAL SPLASH -->
+<div id="role-splash">
+  <div id="rs-mode">游戏模式：经典版</div>
+  <div id="rs-title">警长</div>
+  <div id="rs-desc">你能够杀死任何玩家，但错杀鹅的后果是致命的。</div>
+  <img id="rs-sprite" alt="character" />
 </div>
 
-<!-- 1. Landscape-Compact Lobby Overlay (Online + Face-to-Face LAN, Zero scroll needed!) -->
-<div id="lobby-overlay" class="overlay-mask">
-  <div class="panel-card">
-    <div class="lobby-head">
-      <div style="display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center">
-        <img id="lobby-htt-badge" class="htt-brand-img" alt="HTT" style="display:none" />
-        <div>
-          <div class="lobby-title">🕵️ 樱高推理 · 鹅鸭杀升级版 (暗道/反锁/动态AI/跨端联机)</div>
-          <div id="lobby-status" style="font-size:10.5px;color:#4ade80;margin-top:2px"></div>
-        </div>
-      </div>
-      <div style="display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center">
-        <img id="lobby-tea-banner" class="tea-banner-img" alt="Tea Party" style="display:none;margin-right:8px" />
-        <button class="char-chip" style="background:#991b1b;color:#fff;border-color:#fca5a5" onclick="HTT_GD.onExitApp()">退出返回</button>
+<!-- 5. RED INK-SPLATTER KILL CUTSCENE -->
+<div id="kill-splash">
+  <div class="kill-splat-box">
+    <div class="ks-actor"><img id="ks-killer-img" alt="killer" /><span id="ks-killer-name"></span></div>
+    <div style="font-size:38px">⚔️</div>
+    <div class="ks-actor"><img id="ks-victim-img" alt="victim" /><span id="ks-victim-name"></span></div>
+  </div>
+</div>
+
+<!-- 6. RED REPORT / MEETING ALERT BANNER -->
+<div id="report-banner">
+  <div class="rb-strip">
+    <img id="rb-ava" alt="reporter" />
+    <div id="rb-text" class="rb-text">发现鸟类尸体</div>
+  </div>
+</div>
+
+<!-- 7. 1:1 GGD TWO-COLUMN MEETING & TYPING CHAT SCREEN -->
+<div id="meeting-screen">
+  <div class="meet-top">
+    <div class="meet-phase-wrap">
+      <div id="meet-phase-title">开幕词</div>
+      <div class="meet-bar-track"><div id="meet-bar-fill"></div></div>
+    </div>
+    <button id="btn-meet-skip" onclick="HTT_GD.onVote('skip')">跳过</button>
+  </div>
+  <div class="meet-body">
+    <div id="meet-grid" class="meet-left"></div>
+    <div class="meet-right">
+      <div id="meet-chat-stream"></div>
+      <div class="mc-input-row">
+        <input id="meet-chat-input" class="ggd-text-input" type="text" placeholder="发送信息" onkeydown="if(event.key==='Enter')HTT_GD.onSendChat('meet')" />
+        <button class="mc-send-btn" onclick="HTT_GD.onSendChat('meet')">发送</button>
       </div>
     </div>
-    <div class="lobby-grid">
-      <div class="lobby-col-left">
-        <div class="mode-tabs">
-          <button id="tab-mode-online" class="mode-tab active-online" onclick="HTT_GD.onSetNetMode('online')">🌐 在线跨端房 (新加坡节点)</button>
-          <button id="tab-mode-lan" class="mode-tab" onclick="HTT_GD.onSetNetMode('local')">📡 面对面开房联机 (局域网/热点)</button>
-        </div>
-        <div class="lobby-row">
-          <label style="font-size:11px">昵称:</label>
-          <input id="inp-nick" class="lobby-inp" style="width:92px" />
-          <label style="font-size:11px">房号:</label>
-          <input id="inp-room" class="lobby-inp" style="width:58px" />
-          <select id="sel-bots" class="lobby-inp" style="font-size:11px">
-            <option value="6" selected>高智商AI补齐 6人</option>
-            <option value="8">高智商AI补齐 8人</option>
-            <option value="0">纯真人联机</option>
-          </select>
-        </div>
-        <div id="online-net-row" class="lobby-row">
-          <input id="inp-ws" class="lobby-inp" style="-webkit-flex:1;flex:1;min-width:140px" value="wss://azusa.online/ddz" />
-          <button class="big-gold-btn" style="background:#38bdf8;color:#0f172a;padding:5px 10px" onclick="HTT_GD.onConnectLobby()">📡 连在线房</button>
-        </div>
-        <div id="lan-net-box" class="lan-box" style="display:none">
-          <div class="lobby-row" style="margin-bottom:4px">
-            <button id="btn-lan-host" class="big-gold-btn" style="background:#ea580c;color:#fff;padding:5px 9px;font-size:11px" onclick="HTT_GD.onToggleLanHost()">🏠 创建面对面房间(房主)</button>
-            <button id="btn-lan-scan" class="char-chip" style="background:#1e3a8a;color:#bfdbfe;border-color:#60a5fa" onclick="HTT_GD.onScanLanRooms()">🔍 扫描附近房间</button>
-          </div>
-          <div class="lobby-row" style="margin-bottom:2px">
-            <input id="inp-lan-ws" class="lobby-inp" style="-webkit-flex:1;flex:1;min-width:130px;font-size:11px" placeholder="房主局域网IP或ws://192.168.x.x:47810" />
-            <button class="big-gold-btn" style="background:#fb923c;color:#111827;padding:5px 9px;font-size:11px" onclick="HTT_GD.onJoinLanDirect()">⚡ 局域网直连</button>
-          </div>
-          <div id="lan-host-info" style="color:#fed7aa;line-height:1.35"></div>
-          <div id="lan-rooms-list"></div>
-        </div>
-        <div style="font-size:11px;color:#cbd5e1;margin-bottom:4px">选择出战樱高角色（PSP 3D + RM-500HTT 徽章）：</div>
-        <div id="char-picker" class="lobby-row"></div>
-        <div id="char-bio-box" style="font-size:10.5px;color:#fef08a;background:rgba(15,23,42,0.92);border:1px solid rgba(250,204,21,0.42);padding:5px 8px;border-radius:9px;line-height:1.4"></div>
-      </div>
-      <div class="lobby-col-right">
-        <div class="rules-compact">
-          <b>🎯 鹅鸭杀拓扑 × 樱高校舍升级玩法：</b><br/>
-          • <b>3 组互联暗道网 + 视野瓶颈</b>：坏人钻器材柜可跨房穿梭、区域反锁门封路、拉闸断电与双点音响暴走。<br/>
-          • <b>拟真人动态 AI</b>：每局随机人格（影帝/暗道刺客/抱团/侦探蹲点），会做假任务、双狼配合与会议反咬。<br/>
-          • <b>阵营</b>：好人（部员/警长·澪/会长·和/侦探·唯/护盾·紬）· 坏人（佐和子/变形怪盗）· 中立（呆呆鸟·小忧/玩偶换装师）。
-        </div>
-        <button class="start-cta-btn" onclick="HTT_GD.onStartMatch()">🎸 立即发车开局！</button>
-      </div>
+    <div class="meet-icon-strip">
+      <button class="meet-side-ico" onclick="HTT_GD.onOpenSettings()" title="设置">⚙️</button>
+      <button class="meet-side-ico" onclick="HTT_GD.onOpenFullMap()" title="查看宅邸地图">🗺️</button>
+      <button class="meet-side-ico" onclick="HTT_GD.onQuickChatHint()" title="快捷线索发言">💬</button>
+      <button class="meet-side-ico" onclick="HTT_GD.onOpenEncyclopedia(1)" title="职业图鉴" style="font-family:Georgia,serif">i</button>
     </div>
   </div>
 </div>
 
-<!-- 2. Interactive Task / Map / Sabotage / Role / Settings / Exit-Confirm Modal -->
-<div id="modal-overlay" class="overlay-mask" style="display:none">
-  <div id="modal-card" class="panel-card" style="max-width:520px">
-    <div style="display:-webkit-flex;display:flex;-webkit-justify-content:space-between;justify-content:space-between;-webkit-align-items:center;align-items:center;margin-bottom:8px">
-      <div id="modal-title" style="font-size:15px;font-weight:900;color:#facc15">社团任务</div>
-      <button id="modal-close-btn" class="char-chip" onclick="HTT_GD.onCloseModal()">关闭 ✕</button>
-    </div>
-    <div id="modal-body"></div>
+<!-- 8. EJECTION SPOTLIGHT SCREEN -->
+<div id="eject-screen">
+  <div id="eject-text">大家暂时……安全。[跳过]</div>
+</div>
+
+<!-- 9. VICTORY SCREEN -->
+<div id="victory-screen" class="win-goose">
+  <div id="vic-roster" class="vic-roster"></div>
+  <div>
+    <div id="vic-title">鹅 胜利</div>
+    <div id="vic-sub" style="font-size:13px;color:#e2e8f0;margin-top:4px"></div>
+  </div>
+  <div id="vic-winners"></div>
+  <div style="display:flex;gap:12px">
+    <button class="ggd-btn green" onclick="HTT_GD.onOpenEggReward()">继续结算 🥚</button>
   </div>
 </div>
 
-<!-- 3. Emergency Tea-Time Meeting & Voting Overlay -->
-<div id="meeting-overlay" class="overlay-mask" style="display:none">
-  <div class="panel-card" style="max-width:660px">
-    <div style="display:-webkit-flex;display:flex;-webkit-justify-content:space-between;justify-content:space-between;-webkit-align-items:center;align-items:center">
-      <div style="display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center">
-        <img id="meet-tea-icon" class="htt-brand-img" alt="Tea" style="display:none" />
-        <div style="font-size:15px;font-weight:900;color:#facc15">🍵 放课后紧急茶会 · 推理投票审判</div>
-        <img id="meet-tea-party" class="tea-banner-img" alt="HTT Tea Party" style="display:none" />
-      </div>
-      <div id="meet-timer" style="font-size:12px;font-weight:900;color:#f87171">剩余投票时间: 45s</div>
+<!-- 10. UNIVERSAL PURPLE GGD MODAL (Encyclopedia / Map / Mini-Game / Wardrobe / Settings / Multiplayer / Egg / Exit) -->
+<div id="modal-overlay" class="overlay-mask">
+  <div id="modal-card" class="panel-card">
+    <div class="panel-header">
+      <div id="modal-title" class="panel-title">鹅鸭杀</div>
+      <button id="modal-close-x" class="ggd-close-x" onclick="HTT_GD.onCloseModal()">✕</button>
     </div>
-    <div id="meet-sub" style="font-size:11.5px;color:#fde047;margin:4px 0"></div>
-    <div id="meet-result" style="font-size:13px;font-weight:900;color:#4ade80;margin:4px 0"></div>
-    <div id="meet-chat" class="meet-chat-box"><div class="meet-chat-line" style="color:#94a3b8">💬 等待部员依次发言推理...</div></div>
-    <div id="meet-seats" class="vote-grid"></div>
-    <div style="display:-webkit-flex;display:flex;-webkit-justify-content:space-between;justify-content:space-between;-webkit-align-items:center;align-items:center;margin-top:5px">
-      <button id="btn-skip-vote" class="char-chip" onclick="HTT_GD.onVote('skip')">🕊️ 弃票跳过 (Skip)</button>
-      <span style="font-size:10.5px;color:#94a3b8">⚠️ 小心呆呆鸟小忧骗票！平票或弃票无人出局</span>
-    </div>
-    <div id="quick-phrases" class="qp-bar"></div>
-  </div>
-</div>
-
-<!-- 4. Match Victory Overlay -->
-<div id="end-overlay" class="overlay-mask" style="display:none">
-  <div class="panel-card" style="max-width:500px;text-align:center">
-    <div id="end-title" style="font-size:20px;font-weight:900;color:#facc15;margin-bottom:6px"></div>
-    <div id="end-detail" style="font-size:12.5px;color:#e2e8f0;margin-bottom:10px"></div>
-    <div id="end-roles" style="background:#0f172a;border-radius:10px;padding:8px 10px;font-size:11.5px;text-align:left;margin-bottom:12px"></div>
-    <div style="display:-webkit-flex;display:flex;-webkit-justify-content:center;justify-content:center">
-      <button class="big-gold-btn" style="margin-right:10px" onclick="HTT_GD.onBackToLobby()">🔄 返回房间再来一局</button>
-      <button class="char-chip" onclick="HTT_GD.onExitApp()">退出小游戏</button>
-    </div>
+    <div id="modal-tabs-slot"></div>
+    <div id="modal-body" class="panel-body"></div>
   </div>
 </div>
 
 <script src="three.min.js"></script>
-<script src="chibi_sprites.js"></script>
 <script src="psp_models.js"></script>
-<script src="kon_art_pack.js"></script>
+<script src="psp_baker.js"></script>
+<script src="ggd_manor_map.js"></script>
+<script src="ggd_roles_and_games.js"></script>
 <script src="deduction_engine.js"></script>
 </body>
 </html>
