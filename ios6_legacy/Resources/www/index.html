@@ -3148,7 +3148,7 @@ window.openIos6Deduction = function() {
   var fr = document.getElementById('ios6GdFrame');
   var nick = encodeURIComponent((document.getElementById('crNick') && document.getElementById('crNick').value) || 'iOS6怀旧');
   var ws = encodeURIComponent((document.getElementById('crWsUrl') && document.getElementById('crWsUrl').value) || 'wss://azusa.online/ddz');
-  if (typeof callNative === 'function') callNative('orientation', 'landscape');
+  if (typeof callNative === 'function') callNative('orientation?mode=landscape');
   mask.style.display = 'block';
   fr.src = 'deduction/sakuragaoka_deduction.html?plat=ios6&mode=2d&nick=' + nick + '&ws=' + ws;
 };
@@ -3157,7 +3157,7 @@ window.closeIos6Deduction = function() {
   var fr = document.getElementById('ios6GdFrame');
   fr.src = 'about:blank';
   mask.style.display = 'none';
-  if (typeof callNative === 'function') callNative('orientation', 'portrait');
+  if (typeof callNative === 'function') callNative('orientation?mode=portrait');
 };
 </script>
 <script src="legacy_suite.js"></script>
