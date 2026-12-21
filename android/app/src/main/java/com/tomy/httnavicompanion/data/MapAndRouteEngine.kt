@@ -425,9 +425,10 @@ object MapAndRouteEngine {
 
             try { latch.await(4500L, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) {}
 
-            if (amapResults.isNotEmpty()) {
+            val amapSnapshot = synchronized(lock) { amapResults.toList() }
+            if (amapSnapshot.isNotEmpty()) {
                 val userCity = cityInfo?.cityName.orEmpty()
-                return amapResults.sortedWith(
+                return amapSnapshot.sortedWith(
                     compareBy<Pair<Int, PlaceSearchItem>>(
                         { (_, item) ->
                             // 优先保留当前城市结果与精确命中，同时严格尊重高德官方相关性排序
@@ -868,6 +869,7 @@ object MapAndRouteEngine {
                             avoidHighways || routeStrategy == RouteStrategyPreference.AVOID_HIGHWAY -> "3"
                             avoidTolls -> "1"
                             routeStrategy == RouteStrategyPreference.HIGHWAY_FIRST -> "19"
+                            routeStrategy == RouteStrategyPreference.SHORTEST -> "2"
                             else -> "10" // 高德官方默认：综合最优 + 多方案（含躲避拥堵）
                         }
                         "https://restapi.amap.com/v3/direction/driving?key=$encKey&origin=$origParam&destination=$destParam&strategy=$st&extensions=all"

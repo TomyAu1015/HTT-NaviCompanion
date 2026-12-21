@@ -20,6 +20,49 @@
   #stage-wrap canvas {
     display: block; width: 100% !important; height: 100% !important;
   }
+  /* ── Atmospheric Vision Vignette / Fog-of-War Mask (Zero inset/vh!) ── */
+  #vision-vignette {
+    position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    width: 100%; height: 100%; z-index: 4; pointer-events: none;
+    background: radial-gradient(circle at 50% 50%, rgba(10,15,28,0) 44%, rgba(10,15,28,0.22) 78%, rgba(6,10,20,0.48) 100%);
+    -webkit-transition: opacity 0.35s ease; transition: opacity 0.35s ease;
+  }
+  #vision-vignette.lights-out {
+    background: radial-gradient(circle at 50% 50%, rgba(4,7,15,0) 15%, rgba(4,7,15,0.68) 34%, rgba(2,5,12,0.95) 60%, rgba(2,5,12,0.98) 100%);
+  }
+  #vision-vignette.in-vent {
+    background: radial-gradient(circle at 50% 50%, rgba(8,14,26,0.08) 28%, rgba(15,23,42,0.72) 66%, rgba(2,6,23,0.92) 100%);
+  }
+
+  /* ── Goose Goose Duck Interactive Vent / Tunnel Travel Bar ── */
+  #vent-nav-bar {
+    display: none; position: fixed; bottom: 38px; left: 50%;
+    -webkit-transform: translateX(-50%); transform: translateX(-50%);
+    z-index: 22; max-width: 78%;
+    background: rgba(15, 23, 42, 0.94);
+    border: 2px solid #f97316; border-radius: 14px;
+    padding: 6px 10px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
+    text-align: center;
+  }
+  .vent-bar-head {
+    font-size: 11px; font-weight: 900; color: #fdba74; margin-bottom: 5px;
+  }
+  .vent-bar-btns {
+    display: -webkit-flex; display: flex; -webkit-flex-wrap: wrap; flex-wrap: wrap;
+    -webkit-justify-content: center; justify-content: center;
+  }
+  .vent-hop-btn {
+    background: linear-gradient(180deg, #1e293b, #0f172a);
+    color: #fef08a; border: 1.5px solid #f97316;
+    border-radius: 9px; padding: 5px 10px; margin: 2px 4px;
+    font-size: 11px; font-weight: 800; cursor: pointer;
+    -webkit-appearance: none; appearance: none;
+  }
+  .vent-hop-btn.exit-btn {
+    background: #16a34a; color: #ffffff; border-color: #86efac;
+  }
+  .vent-hop-btn:active { -webkit-transform: scale(0.95); transform: scale(0.95); }
 
   /* ── Top-Left HUD (Compact & Collapsible) ── */
   .hud-top-left {
@@ -333,10 +376,49 @@
   }
   .char-chip {
     background: #334155; color: #e2e8f0; border: 1px solid #64748b;
-    border-radius: 8px; padding: 5px 8px; font-size: 11px; font-weight: 800;
+    border-radius: 8px; padding: 4px 7px; font-size: 11px; font-weight: 800;
     cursor: pointer; -webkit-appearance: none; appearance: none;
+    display: -webkit-inline-flex; display: inline-flex;
+    -webkit-align-items: center; align-items: center;
+  }
+  .char-chip img {
+    width: 18px; height: 18px; border-radius: 50%; margin-right: 4px;
+    border: 1px solid rgba(255,255,255,0.45); object-fit: cover;
   }
   .char-chip.sel { background: #facc15; color: #111827; border-color: #fef08a; }
+  .mode-tabs {
+    display: -webkit-flex; display: flex; margin-bottom: 6px;
+  }
+  .mode-tab {
+    -webkit-flex: 1; flex: 1; padding: 5px 8px; margin-right: 6px;
+    border-radius: 9px; border: 1px solid #475569;
+    background: #0f172a; color: #cbd5e1;
+    font-size: 11px; font-weight: 800; cursor: pointer;
+    -webkit-appearance: none; appearance: none;
+  }
+  .mode-tab:last-child { margin-right: 0; }
+  .mode-tab.active-online { background: #0284c7; color: #fff; border-color: #7dd3fc; }
+  .mode-tab.active-lan { background: #ea580c; color: #fff; border-color: #fdba74; }
+  .lan-box {
+    background: rgba(124, 45, 18, 0.28); border: 1px solid rgba(251, 146, 60, 0.55);
+    border-radius: 9px; padding: 6px 8px; margin-bottom: 6px; font-size: 10.5px;
+  }
+  .lan-room-pill {
+    display: -webkit-flex; display: flex; -webkit-justify-content: space-between; justify-content: space-between;
+    -webkit-align-items: center; align-items: center;
+    background: #0f172a; border: 1px solid #fb923c; border-radius: 7px;
+    padding: 4px 7px; margin-top: 4px; font-size: 10.5px; color: #ffedd5;
+  }
+  .htt-brand-img {
+    width: 26px; height: 26px; border-radius: 6px; margin-right: 7px; vertical-align: middle;
+  }
+  .tea-banner-img {
+    height: 30px; width: auto; margin-left: 8px; border-radius: 6px;
+  }
+  .meet-ava {
+    width: 20px; height: 20px; border-radius: 50%; vertical-align: middle;
+    margin-right: 5px; border: 1px solid rgba(250,204,21,0.55); object-fit: cover;
+  }
   .big-gold-btn {
     background: #facc15; color: #111827; border: none; border-radius: 10px;
     padding: 7px 13px; font-size: 12px; font-weight: 900; cursor: pointer;
@@ -457,9 +539,17 @@
     .act-btn { width: 56px; height: 56px; font-size: 9.5px; margin-left: 6px; margin-top: 5px; }
     .chat-drawer { bottom: 112px; }
     #chat-preview-pill { left: 126px; bottom: 34px; }
-    .panel-card { padding: 10px 13px; max-height: 94%; }
-    .lobby-title { font-size: 13.5px; }
-    .rules-compact { font-size: 10px; padding: 6px 8px; margin-bottom: 6px; }
+    .panel-card { padding: 8px 12px; max-height: 95%; }
+    .lobby-head { margin-bottom: 4px; padding-bottom: 4px; }
+    .lobby-title { font-size: 13px; }
+    .mode-tabs { margin-bottom: 4px; }
+    .mode-tab { padding: 4px 6px; font-size: 10.5px; }
+    .lobby-row { margin-bottom: 3px; }
+    .lobby-row > * { margin-bottom: 2px; }
+    .lan-box { padding: 4px 7px; margin-bottom: 4px; font-size: 10px; }
+    .char-chip { padding: 2px 6px; font-size: 10px; }
+    .char-chip img { width: 15px; height: 15px; }
+    .rules-compact { font-size: 10px; padding: 6px 8px; margin-bottom: 6px; line-height: 1.38; }
     .start-cta-btn { padding: 8px 12px; font-size: 13px; }
   }
   @media (max-height: 250px) {
@@ -475,7 +565,9 @@
 <body>
 
 <div id="stage-wrap"></div>
+<div id="vision-vignette"></div>
 <div id="gd-toast"></div>
+<div id="vent-nav-bar"></div>
 
 <!-- Top-Left HUD (Compact + Collapsible Task & Chat Toggles) -->
 <div class="hud-top-left">
@@ -558,43 +650,65 @@
 (MEETING)</div>
 </div>
 
-<!-- 1. Landscape-Compact Lobby Overlay (Zero scroll needed to Start!) -->
+<!-- 1. Landscape-Compact Lobby Overlay (Online + Face-to-Face LAN, Zero scroll needed!) -->
 <div id="lobby-overlay" class="overlay-mask">
   <div class="panel-card">
     <div class="lobby-head">
-      <div>
-        <div class="lobby-title">🕵️ 樱高推理 · 樱丘女子高校鹅鸭杀 (4~10人跨端)</div>
-        <div id="lobby-status" style="font-size:10.5px;color:#4ade80;margin-top:2px"></div>
+      <div style="display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center">
+        <img id="lobby-htt-badge" class="htt-brand-img" alt="HTT" style="display:none" />
+        <div>
+          <div class="lobby-title">🕵️ 樱高推理 · 鹅鸭杀升级版 (暗道/反锁/动态AI/跨端联机)</div>
+          <div id="lobby-status" style="font-size:10.5px;color:#4ade80;margin-top:2px"></div>
+        </div>
       </div>
-      <button class="char-chip" style="background:#991b1b;color:#fff;border-color:#fca5a5" onclick="HTT_GD.onExitApp()">退出返回</button>
+      <div style="display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center">
+        <img id="lobby-tea-banner" class="tea-banner-img" alt="Tea Party" style="display:none;margin-right:8px" />
+        <button class="char-chip" style="background:#991b1b;color:#fff;border-color:#fca5a5" onclick="HTT_GD.onExitApp()">退出返回</button>
+      </div>
     </div>
     <div class="lobby-grid">
       <div class="lobby-col-left">
+        <div class="mode-tabs">
+          <button id="tab-mode-online" class="mode-tab active-online" onclick="HTT_GD.onSetNetMode('online')">🌐 在线跨端房 (新加坡节点)</button>
+          <button id="tab-mode-lan" class="mode-tab" onclick="HTT_GD.onSetNetMode('local')">📡 面对面开房联机 (局域网/热点)</button>
+        </div>
         <div class="lobby-row">
           <label style="font-size:11px">昵称:</label>
-          <input id="inp-nick" class="lobby-inp" style="width:98px" />
+          <input id="inp-nick" class="lobby-inp" style="width:92px" />
           <label style="font-size:11px">房号:</label>
-          <input id="inp-room" class="lobby-inp" style="width:62px" />
+          <input id="inp-room" class="lobby-inp" style="width:58px" />
           <select id="sel-bots" class="lobby-inp" style="font-size:11px">
-            <option value="6" selected>AI补齐 6人局</option>
-            <option value="8">AI补齐 8人大局</option>
+            <option value="6" selected>高智商AI补齐 6人</option>
+            <option value="8">高智商AI补齐 8人</option>
             <option value="0">纯真人联机</option>
           </select>
         </div>
-        <div class="lobby-row">
-          <input id="inp-ws" class="lobby-inp" style="-webkit-flex:1;flex:1;min-width:145px" value="wss://azusa.online/ddz" />
-          <button class="big-gold-btn" style="background:#38bdf8;color:#0f172a;padding:5px 10px" onclick="HTT_GD.onConnectLobby()">📡 连联机房</button>
+        <div id="online-net-row" class="lobby-row">
+          <input id="inp-ws" class="lobby-inp" style="-webkit-flex:1;flex:1;min-width:140px" value="wss://azusa.online/ddz" />
+          <button class="big-gold-btn" style="background:#38bdf8;color:#0f172a;padding:5px 10px" onclick="HTT_GD.onConnectLobby()">📡 连在线房</button>
         </div>
-        <div style="font-size:11px;color:#cbd5e1;margin-bottom:4px">选择出战樱高角色：</div>
+        <div id="lan-net-box" class="lan-box" style="display:none">
+          <div class="lobby-row" style="margin-bottom:4px">
+            <button id="btn-lan-host" class="big-gold-btn" style="background:#ea580c;color:#fff;padding:5px 9px;font-size:11px" onclick="HTT_GD.onToggleLanHost()">🏠 创建面对面房间(房主)</button>
+            <button id="btn-lan-scan" class="char-chip" style="background:#1e3a8a;color:#bfdbfe;border-color:#60a5fa" onclick="HTT_GD.onScanLanRooms()">🔍 扫描附近房间</button>
+          </div>
+          <div class="lobby-row" style="margin-bottom:2px">
+            <input id="inp-lan-ws" class="lobby-inp" style="-webkit-flex:1;flex:1;min-width:130px;font-size:11px" placeholder="房主局域网IP或ws://192.168.x.x:47810" />
+            <button class="big-gold-btn" style="background:#fb923c;color:#111827;padding:5px 9px;font-size:11px" onclick="HTT_GD.onJoinLanDirect()">⚡ 局域网直连</button>
+          </div>
+          <div id="lan-host-info" style="color:#fed7aa;line-height:1.35"></div>
+          <div id="lan-rooms-list"></div>
+        </div>
+        <div style="font-size:11px;color:#cbd5e1;margin-bottom:4px">选择出战樱高角色（PSP 3D + RM-500HTT 徽章）：</div>
         <div id="char-picker" class="lobby-row"></div>
         <div id="char-bio-box" style="font-size:10.5px;color:#fef08a;background:rgba(15,23,42,0.92);border:1px solid rgba(250,204,21,0.42);padding:5px 8px;border-radius:9px;line-height:1.4"></div>
       </div>
       <div class="lobby-col-right">
         <div class="rules-compact">
-          <b>🎯 9 大樱高校舍 · 核心玩法：</b><br/>
-          • <b>好人</b>（部员 / 警长·澪 / 会长·和 / 侦探·唯 / 护盾·紬）：完成 10~30 秒多步骤社团任务攒满进度，或茶会投出所有坏人！<br/>
-          • <b>坏人</b>（佐和子 / 变形怪盗）：偷袭、钻器材柜暗道、拉闸断电 / 锁门 / 音响暴走。<br/>
-          • <b>中立</b>（呆呆鸟·小忧[被投出局独赢] / 玩偶换装师[套满吨酱服独赢]）。
+          <b>🎯 鹅鸭杀拓扑 × 樱高校舍升级玩法：</b><br/>
+          • <b>3 组互联暗道网 + 视野瓶颈</b>：坏人钻器材柜可跨房穿梭、区域反锁门封路、拉闸断电与双点音响暴走。<br/>
+          • <b>拟真人动态 AI</b>：每局随机人格（影帝/暗道刺客/抱团/侦探蹲点），会做假任务、双狼配合与会议反咬。<br/>
+          • <b>阵营</b>：好人（部员/警长·澪/会长·和/侦探·唯/护盾·紬）· 坏人（佐和子/变形怪盗）· 中立（呆呆鸟·小忧/玩偶换装师）。
         </div>
         <button class="start-cta-btn" onclick="HTT_GD.onStartMatch()">🎸 立即发车开局！</button>
       </div>
@@ -617,7 +731,11 @@
 <div id="meeting-overlay" class="overlay-mask" style="display:none">
   <div class="panel-card" style="max-width:660px">
     <div style="display:-webkit-flex;display:flex;-webkit-justify-content:space-between;justify-content:space-between;-webkit-align-items:center;align-items:center">
-      <div style="font-size:15px;font-weight:900;color:#facc15">🍵 放课后紧急茶会 · 推理投票审判</div>
+      <div style="display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center">
+        <img id="meet-tea-icon" class="htt-brand-img" alt="Tea" style="display:none" />
+        <div style="font-size:15px;font-weight:900;color:#facc15">🍵 放课后紧急茶会 · 推理投票审判</div>
+        <img id="meet-tea-party" class="tea-banner-img" alt="HTT Tea Party" style="display:none" />
+      </div>
       <div id="meet-timer" style="font-size:12px;font-weight:900;color:#f87171">剩余投票时间: 45s</div>
     </div>
     <div id="meet-sub" style="font-size:11.5px;color:#fde047;margin:4px 0"></div>
@@ -648,6 +766,7 @@
 <script src="three.min.js"></script>
 <script src="chibi_sprites.js"></script>
 <script src="psp_models.js"></script>
+<script src="kon_art_pack.js"></script>
 <script src="deduction_engine.js"></script>
 </body>
 </html>

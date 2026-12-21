@@ -1411,7 +1411,8 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             ("\(etaText) · \(modeText)" as NSString).draw(in: CGRect(x: 20, y: 106, width: 200, height: 18), withAttributes: metaAttrs)
         }
         guard let pngData = img.pngData() else { return nil }
-        let fileUrl = FileManager.default.temporaryDirectory.appendingPathComponent("htt_gaode_bg_nav.png")
+        let uniqueName = "htt_gaode_bg_nav_\(UUID().uuidString.prefix(8)).png"
+        let fileUrl = FileManager.default.temporaryDirectory.appendingPathComponent(uniqueName)
         do {
             try pngData.write(to: fileUrl, options: .atomic)
             return try UNNotificationAttachment(identifier: "htt_gaode_bg_nav_img", url: fileUrl, options: nil)
@@ -7506,7 +7507,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
     }
 
     func updateSnappedRouteCoordinate(for rawCoord: CLLocationCoordinate2D, course: CLLocationDirection = -1.0) {
-        let targetPoly: MKPolyline? = activeRoute?.polyline ?? customTransitPolyline
+        let targetPoly: MKPolyline? = activeRoute?.polyline ?? activeAmapRoute?.polyline ?? customTransitPolyline
         guard let poly = targetPoly, isNavigatingFocused || hasActiveNavigation else {
             snappedRouteCoordinate = nil
             snappedRouteHeading = nil
@@ -9875,6 +9876,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         showTransitPlanSheet = false
         announcedStepThresholds.removeAll()
         isRecalculatingRoute = false
+        consecutiveOffRouteCount = 0
         cancelBackgroundNavNotification()
         // Stay on enlarged navigation map page (never shrink to cockpit automatically!)
         let base = activeBaseId()
@@ -10552,7 +10554,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         isDemoSimulating = false
         demoSimTimer?.invalidate()
         demoSimTimer = nil
-        if activeRoute == nil && destinationCoord == nil {
+        if activeRoute == nil && activeAmapRoute == nil && destinationCoord == nil {
             currentStepInstruction = ""
             distanceToNextStepMeters = 0
             currentSpeedKmh = 0
