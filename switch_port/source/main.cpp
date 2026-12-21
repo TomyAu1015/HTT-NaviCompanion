@@ -296,7 +296,7 @@ static SDL_Color rmkTileColor(const std::string& c) {
 }
 
 // ============================================================================
-// UTF-8 Sanitizer & Name Cleaners (Zero '☒' Missing Glyph Boxes & No '#365')
+// UTF-8 Sanitizer & Name Cleaners (Zero Missing Glyph Boxes & No '#365')
 // ============================================================================
 static std::string sanitizeForSwitchFont(const std::string& s) {
     std::string out;
@@ -317,14 +317,14 @@ static std::string sanitizeForSwitchFont(const std::string& s) {
             // Filter out unsupported Miscellaneous Symbols, Dingbats, Variation Selectors & Replacement Chars
             // Keep arrows/triangles (U+25A0..U+25FF) and standard CJK/punctuation
             bool skip = false;
-            if (cp >= 0x2300 && cp <= 0x23FF) skip = true; // ⏳, ⏱, etc.
-            if (cp >= 0x2600 && cp <= 0x27BF && cp != 0x2605 && cp != 0x2660 && cp != 0x2663 && cp != 0x2665 && cp != 0x2666) skip = true; // ⚠️, ✅, ✨, etc.
+            if (cp >= 0x2300 && cp <= 0x23FF) skip = true; // Misc technical symbols
+            if (cp >= 0x2600 && cp <= 0x27BF && cp != 0x2605 && cp != 0x2660 && cp != 0x2663 && cp != 0x2665 && cp != 0x2666) skip = true; // Dingbats/symbols
             if (cp >= 0xFE00 && cp <= 0xFE0F) skip = true; // Variation selectors
             if (cp == 0xFFFD) skip = true;
             if (!skip) out.append(s, i, 3);
             i += 3;
         } else if ((c & 0xF8) == 0xF0 && i + 3 < s.size()) {
-            // Skip all 4-byte supplementary plane emojis (👑, 🎮, 🀄, 🃏, 🤖, 📱, 🎉, 🏆, 🐎, etc.)
+            // Skip all 4-byte supplementary plane emojis
             i += 4;
         } else {
             i += 1;
@@ -959,8 +959,8 @@ static void startNewDoudizhuRound() {
             deck.push_back({std::string(suits[s]) + "_" + std::to_string(r), r, suits[s], false});
         }
     }
-    deck.push_back({"joker_16", 16, "🃏", false});
-    deck.push_back({"joker_17", 17, "🃏", false});
+    deck.push_back({"joker_16", 16, "\xF0\x9F\x83\x8F", false});
+    deck.push_back({"joker_17", 17, "\xF0\x9F\x83\x8F", false});
 
     std::mt19937 rng((unsigned int)time(nullptr) ^ SDL_GetTicks());
     std::shuffle(deck.begin(), deck.end(), rng);
@@ -2712,7 +2712,7 @@ static void renderLobbyScreen() {
         drawText(gFontMed, "拉密数字牌 (2-4人)", 1062, 68, COL_WHITE, true);
     }
 
-    // Status Banner (with real Game Icon + Crown Icon, zero '☒' boxes!)
+    // Status Banner (with real Game Icon + Crown Icon, zero missing-glyph boxes!)
     drawRoundedRectFill(36, 108, 1208, 38, 10, COL_PANEL);
     drawRoundedRectOutline(36, 108, 1208, 38, 10, COL_GOLD, 1);
     const char* bannerIc = (gSelectedGame == 0) ? "romfs:/cards/icon_poker.png" : ((gSelectedGame == 1) ? "romfs:/cards/icon_mahjong.png" : "romfs:/cards/icon_rummikub.png");
@@ -2835,7 +2835,7 @@ static void renderLobbyScreen() {
         drawText(gFontSmall, "金币: " + std::to_string(sc), sx + 84, sy + 82, COL_GOLD);
     }
 
-    // 4. Bottom Start Button (gLobbyFocus == 7 — ZERO '☒' boxes, dynamically measured icon + text so it NEVER overlaps!)
+    // 4. Bottom Start Button (gLobbyFocus == 7 -- ZERO missing-glyph boxes, dynamically measured icon + text so it NEVER overlaps!)
     bool canStart = !wsConn || gIsRoomAuthority;
     bool focStart = (gLobbyFocus == 7);
     SDL_Color btnBg = canStart ? (focStart ? COL_CRIMSON_HI : COL_CRIMSON_DIM) : SDL_Color{85, 92, 90, 230};
@@ -3030,7 +3030,7 @@ static void renderMahjongTable() {
     int leftIdx = (gMjMySeat + 3) % 4;
     int rightIdx = (gMjMySeat + 1) % 4;
 
-    // 1. Top Status Banner (with 3D Hongzhong Mahjong icon + zero '☒' boxes!)
+    // 1. Top Status Banner (with 3D Hongzhong Mahjong icon + zero missing-glyph boxes!)
     drawRoundedRectFill(20, 54, 1240, 34, 10, COL_PANEL);
     drawRoundedRectOutline(20, 54, 1240, 34, 10, COL_GOLD, 1);
     drawImage("romfs:/cards/icon_mahjong.png", 30, 57, 28, 28);
@@ -3043,7 +3043,7 @@ static void renderMahjongTable() {
         drawMahjongBack(292 + i * 26, 102, 24, 34);
     }
 
-    // Top-Right Wall Stack Pill (Matches iOS '余 75 张 第1局 ⏱ 15s')
+    // Top-Right Wall Stack Pill (Matches iOS '余 75 张 第1局 15s')
     int elapsedSec = (SDL_GetTicks() - gMjTurnStartTick) / 1000;
     int remSec = (gMjTurnLimit > 0) ? std::max(1, gMjTurnLimit - (elapsedSec % gMjTurnLimit)) : 20;
     drawRoundedRectFill(836, 96, 380, 44, 12, COL_PANEL);
@@ -3416,7 +3416,7 @@ static void renderRummikubTable() {
         }
     }
 
-    // 4. RIGHT VERTICAL CONTROL COLUMN (x=1142..1268: Clean Non-Overlapping Exit Button, Middle `789`/`777`, Bottom Dynamic `+` ⇄ `↺` + `✓`)
+    // 4. RIGHT VERTICAL CONTROL COLUMN (x=1142..1268: Clean Non-Overlapping Exit Button, Middle 789/777, Bottom Dynamic Draw/Reset/OK)
     drawRoundedRectFill(1146, 8, 120, 38, 19, {28, 58, 108, 240});
     drawRoundedRectOutline(1146, 8, 120, 38, 19, {140, 190, 255, 175}, 1);
     drawDoubleChevronLeft(1165, 27, 6, COL_WHITE);
@@ -3852,7 +3852,7 @@ int main(int argc, char* argv[]) {
             }
         }
         // Touch Top Bar Leave / Exit
-        if (tapped && gScreen != MODE_LOBBY && pointInRect(tx, ty, 16, 9, 142, 32)) {
+        if (tapped && gScreen != MODE_LOBBY && gScreen != MODE_GD_DEDUCTION && pointInRect(tx, ty, 16, 9, 142, 32)) {
             kDown |= HidNpadButton_Minus;
             tapped = false;
         }
@@ -3874,7 +3874,7 @@ int main(int argc, char* argv[]) {
                 else if (gSelectedGame == 2 && pointInRect(tx, ty, 918, 421, 94, 28)) { gRmkRoomPlayerCount = 2; rebuildLobbySeats(); if (gIsRoomAuthority) broadcastRoomRoster(); }
                 else if (gSelectedGame == 2 && pointInRect(tx, ty, 1020, 421, 94, 28)) { gRmkRoomPlayerCount = 3; rebuildLobbySeats(); if (gIsRoomAuthority) broadcastRoomRoster(); }
                 else if (gSelectedGame == 2 && pointInRect(tx, ty, 1122, 421, 94, 28)) { gRmkRoomPlayerCount = 4; rebuildLobbySeats(); if (gIsRoomAuthority) broadcastRoomRoster(); }
-                else if (pointInRect(tx, ty, 574, 158, 156, 28)) kDown |= HidNpadButton_ZL;
+                else if (pointInRect(tx, ty, 574, 158, 156, 28)) { openSwitchNicknameKeyboard(); rebuildLobbySeats(); }
                 else if (pointInRect(tx, ty, 740, 158, 198, 28)) { openSwitchQqBindFlow(); rebuildLobbySeats(); }
                 else if (pointInRect(tx, ty, 54, 338, 360, 56)) { gLobbyFocus = 5; kDown |= HidNpadButton_Y; }
                 else if (pointInRect(tx, ty, 432, 338, 386, 56)) { gLobbyFocus = 6; kDown |= HidNpadButton_X; }
@@ -4047,7 +4047,8 @@ int main(int argc, char* argv[]) {
         if (gScreen == MODE_GD_DEDUCTION) {
             bool exitGd = false;
             HidAnalogStickState stickL = padGetStickPos(&pad, 0);
-            HttDeductionNX::updateAndHandleInput(kDown, kHeld, stickL, exitGd);
+            HidAnalogStickState stickR = padGetStickPos(&pad, 1);
+            HttDeductionNX::updateAndHandleInput(kDown, kHeld, stickL, stickR, touchState, exitGd);
             if (exitGd) {
                 gScreen = MODE_LOBBY;
                 gStatusBanner = "已从樱高推理返回棋牌室大厅";
@@ -4060,10 +4061,13 @@ int main(int argc, char* argv[]) {
                 gStatusBanner = "已从 Switch 10大拓展工坊返回棋牌室大厅";
             }
         } else if (gScreen == MODE_LOBBY) {
+            bool enteredGd = false;
             if ((kDown & HidNpadButton_ZL) || (tapped && pointInRect(tx, ty, 176, 9, 224, 32))) {
                 gScreen = MODE_GD_DEDUCTION;
                 RmkSoundFX::playClick();
+                enteredGd = true;
             }
+            if (!enteredGd) {
             if (kDown & HidNpadButton_Minus) {
                 gScreen = MODE_HTT_SUITE;
                 RmkSoundFX::playClick();
@@ -4074,10 +4078,6 @@ int main(int argc, char* argv[]) {
             if (!gIsOnlineRoom || !gWs.isConnected()) {
                 if (kDown & HidNpadButton_L) { gSelectedGame = (gSelectedGame + 2) % 3; rebuildLobbySeats(); }
                 if (kDown & HidNpadButton_R) { gSelectedGame = (gSelectedGame + 1) % 3; rebuildLobbySeats(); }
-            }
-            if (kDown & HidNpadButton_ZL) {
-                openSwitchNicknameKeyboard();
-                rebuildLobbySeats();
             }
             if (kDown & HidNpadButton_ZR) {
                 openSwitchQqBindFlow();
@@ -4130,7 +4130,9 @@ int main(int argc, char* argv[]) {
                                            "\",\"senderPeerName\":\"" + MiniJson::esc(gMyPeerName) +
                                            "\",\"senderCharId\":" + std::to_string(gMyCharId) + "}";
                     gWs.sendText(leavePkt);
-                    gWs.disconnect();
+                    HttDeductionNX::disconnectGdNetwork();
+    HttGdRender::destroyResources();
+    gWs.disconnect();
                     gIsOnlineRoom = false;
                     gRoomPeers.clear();
                     rebuildLobbySeats();
@@ -4140,11 +4142,11 @@ int main(int argc, char* argv[]) {
                         openSwitchRoomCodeKeyboard();
                     }
                     if (gQqToken.empty()) {
-                        gStatusBanner = "🔒 远程联机需先按 [ZR] 绑定登录 QQ 账号，未登录仅可面对面/AI！";
+                        gStatusBanner = "[锁定] 远程联机需先按 [ZR] 绑定登录 QQ 账号，未登录仅可面对面/AI！";
                         openSwitchQqBindFlow();
                     }
                     if (gQqToken.empty()) {
-                        gStatusBanner = "🔒 请先完成 QQ 账号绑定后再使用远程联机！";
+                        gStatusBanner = "[锁定] 请先完成 QQ 账号绑定后再使用远程联机！";
                     } else if (gRoomCode.empty()) {
                         gStatusBanner = "[注意] 请先按 [Y] 填写房间号后再连接！";
                     } else {
@@ -4165,13 +4167,15 @@ int main(int argc, char* argv[]) {
                                                "\",\"senderPeerName\":\"" + MiniJson::esc(gMyPeerName) +
                                                "\",\"senderCharId\":" + std::to_string(gMyCharId) + "}";
                         gWs.sendText(leavePkt);
-                        gWs.disconnect();
+                        HttDeductionNX::disconnectGdNetwork();
+    HttGdRender::destroyResources();
+    gWs.disconnect();
                         gIsOnlineRoom = false;
                         gRoomPeers.clear();
                         rebuildLobbySeats();
                         gStatusBanner = "已退出在线房间，恢复单人+轻音AI模式";
                     } else if (gQqToken.empty()) {
-                        gStatusBanner = "🔒 远程联机需先按 [ZR] 绑定登录 QQ 账号，未登录仅可面对面/AI！";
+                        gStatusBanner = "[锁定] 远程联机需先按 [ZR] 绑定登录 QQ 账号，未登录仅可面对面/AI！";
                         openSwitchQqBindFlow();
                     } else {
                         if (gRoomCode.empty()) openSwitchRoomCodeKeyboard();
@@ -4189,6 +4193,7 @@ int main(int argc, char* argv[]) {
                     else if (gSelectedGame == 1) startNewMahjongRound();
                     else startNewRmkRound();
                 }
+            }
             }
         } else if (gScreen == MODE_DDZ_TABLE) {
             auto& myHand = gDdzSeats[gDdzMySeat].hand;
@@ -4569,6 +4574,8 @@ int main(int argc, char* argv[]) {
         SDL_RenderPresent(gRenderer);
     }
 
+    HttDeductionNX::disconnectGdNetwork();
+    HttGdRender::destroyResources();
     gWs.disconnect();
     for (auto& kv : gTexCache) if (kv.second) SDL_DestroyTexture(kv.second);
     if (gFontSmall) TTF_CloseFont(gFontSmall);
