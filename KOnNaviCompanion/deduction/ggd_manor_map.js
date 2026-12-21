@@ -25,7 +25,7 @@
     { id: "attic",       name: "阁楼",     x: 260,  y: 920,  w: 420, h: 480, mapColor: "#5a7c3a", floor: "attic_planks" },
     { id: "lower_hall",  name: "走廊",     x: 680,  y: 1050, w: 1000, h: 190, mapColor: "#8c694a", floor: "lower_runner" },
     { id: "guest",       name: "客房",     x: 680,  y: 1240, w: 400, h: 250, mapColor: "#5278a8", floor: "guest_wood" },
-    { id: "tea_room",    name: "TEA ROOM", x: 1680, y: 1180, w: 500, h: 310, mapColor: "#9a4b73", floor: "tea_crimson" }
+    { id: "tea_room",    name: "茶室",     x: 1680, y: 1180, w: 500, h: 310, mapColor: "#9a4b73", floor: "tea_crimson" }
   ];
 
   // Visual-only stairwell balcony below lower_hall (not walkable, looks down to chandelier!)
@@ -169,74 +169,76 @@
   // ── Emergency Meeting Bell Location ──
   var BELL_POS = { x: 1210, y: 1135, room: "lower_hall", name: "大厅摇铃" };
 
-  // ── Sabotage Repair Stations ──
+  // ── Sabotage Repair Stations (with verified open-floor standX/standY for AI!) ──
   var SABOTAGE_POINTS = {
-    lights: { x: 1640, y: 185, room: "study", name: "书房配电箱" },
-    fireA:  { x: 1030, y: 440, room: "bar",   name: "酒吧灭火栓" },
-    fireB:  { x: 1930, y: 1245, room: "tea_room", name: "茶室灭火栓" }
+    lights: { x: 1640, y: 185, standX: 1645, standY: 222, room: "study",    name: "书房配电箱" },
+    fireA:  { x: 1030, y: 440, standX: 1068, standY: 448, room: "bar",      name: "酒吧灭火栓" },
+    fireB:  { x: 1930, y: 1245, standX: 1925, standY: 1228, room: "tea_room", name: "茶室灭火栓" }
   };
 
-  // ── Interactive Task Stations (8 Authentic GGD Mini-Games) ──
+  // ── Interactive Task Stations (8 Authentic GGD Mini-Games + collision-free stand points) ──
   var TASK_SPOTS = [
-    { id: "t_billiards", game: "polish_billiards", title: "抛光台球",     room: "billiards",   x: 1230, y: 845 },
-    { id: "t_shrub",     game: "trim_shrub",       title: "修剪灌木",     room: "lower_hall",  x: 1085, y: 1095 },
-    { id: "t_candles",   game: "light_candles",    title: "点燃蜡烛",     room: "guest",       x: 995,  y: 1325 },
-    { id: "t_planets",   game: "align_planets",    title: "对齐行星",     room: "observatory", x: 635,  y: 335 },
-    { id: "t_fossil",    game: "clean_fossil",     title: "擦拭恐龙化石", room: "gallery",     x: 330,  y: 720 },
-    { id: "t_fountain",  game: "unclog_fountain",  title: "疏通喷泉",     room: "courtyard",   x: 1370, y: 545 },
-    { id: "t_tea",       game: "serve_tea",        title: "摆盘下午茶",   room: "tea_room",    x: 1935, y: 1335 },
-    { id: "t_papers",    game: "sort_papers",      title: "整理书房文件", room: "study",       x: 1755, y: 380 }
+    { id: "t_billiards", game: "polish_billiards", title: "抛光台球",     room: "billiards",   x: 1230, y: 845,  standX: 1230, standY: 928 },
+    { id: "t_shrub",     game: "trim_shrub",       title: "修剪灌木",     room: "lower_hall",  x: 1085, y: 1095, standX: 1085, standY: 1146 },
+    { id: "t_candles",   game: "light_candles",    title: "点燃蜡烛",     room: "guest",       x: 995,  y: 1325, standX: 955,  standY: 1345 },
+    { id: "t_planets",   game: "align_planets",    title: "对齐行星",     room: "observatory", x: 635,  y: 335,  standX: 635,  standY: 424 },
+    { id: "t_fossil",    game: "clean_fossil",     title: "擦拭恐龙化石", room: "gallery",     x: 330,  y: 720,  standX: 358,  standY: 720 },
+    { id: "t_fountain",  game: "unclog_fountain",  title: "疏通喷泉",     room: "courtyard",   x: 1370, y: 545,  standX: 1370, standY: 632 },
+    { id: "t_tea",       game: "serve_tea",        title: "摆盘下午茶",   room: "tea_room",    x: 1935, y: 1335, standX: 1834, standY: 1335 },
+    { id: "t_papers",    game: "sort_papers",      title: "整理书房文件", room: "study",       x: 1755, y: 380,  standX: 1755, standY: 452 }
   ];
 
   // ── Furniture & Prop Colliders + Y-Sort Draw Descriptors ──
-  // Every prop has a conservative footprint `col` so feet never clip while heads overlap naturally!
+  // Every prop has an exact footprint `col` matching its visual extent + accurate `ySort` bottom edge!
   var PROPS = [
     // Observatory: Brass telescope dome + Golden Planetary Orrery
-    { id: "p_telescope", kind: "telescope", x: 295,  y: 340, ySort: 390, col: { x: 215, y: 270, w: 150, h: 130 } },
-    { id: "p_orrery",    kind: "orrery",    x: 635,  y: 335, ySort: 370, col: { x: 575, y: 290, w: 120, h: 90 } },
+    { id: "p_telescope", kind: "telescope", x: 295,  y: 340, ySort: 396, col: { x: 215, y: 270, w: 152, h: 128 } },
+    { id: "p_orrery",    kind: "orrery",    x: 635,  y: 335, ySort: 390, col: { x: 578, y: 280, w: 114, h: 112 } },
 
-    // Study: Messy coil desk + coat rack
-    { id: "p_study_desk", kind: "study_desk", x: 1755, y: 380, ySort: 415, col: { x: 1685, y: 345, w: 140, h: 72 } },
+    // Study: Messy coil desk
+    { id: "p_study_desk", kind: "study_desk", x: 1755, y: 380, ySort: 420, col: { x: 1679, y: 341, w: 152, h: 80 } },
 
     // Stage: Giant Broken Through-Mirror
-    { id: "p_mirror",     kind: "mirror",     x: 2130, y: 370, ySort: 405, col: { x: 2095, y: 345, w: 72, h: 62 } },
+    { id: "p_mirror",     kind: "mirror",     x: 2130, y: 370, ySort: 422, col: { x: 2092, y: 338, w: 76, h: 84 } },
 
     // Gallery: Huge T-Rex Skeleton + 2 Glass Display Pedestals
-    { id: "p_trex",       kind: "trex",       x: 245,  y: 710, ySort: 810, col: { x: 165, y: 585, w: 145, h: 245 } },
-    { id: "p_case1",      kind: "glass_case", x: 480,  y: 745, ySort: 785, col: { x: 445, y: 720, w: 70, h: 68 } },
-    { id: "p_case2",      kind: "glass_case", x: 675,  y: 745, ySort: 785, col: { x: 640, y: 720, w: 70, h: 68 } },
+    { id: "p_trex",       kind: "trex",       x: 245,  y: 710, ySort: 826, col: { x: 165, y: 585, w: 148, h: 244 } },
+    { id: "p_case1",      kind: "glass_case", x: 480,  y: 745, ySort: 789, col: { x: 442, y: 722, w: 76, h: 68 } },
+    { id: "p_case2",      kind: "glass_case", x: 675,  y: 745, ySort: 789, col: { x: 637, y: 722, w: 76, h: 68 } },
 
-    // Bar: Curved Mahogany Bar Counter
-    { id: "p_bar",        kind: "bar_counter", x: 965, y: 515, ySort: 585, col: { x: 900, y: 455, w: 105, h: 130 } },
+    // Bar: Curved Mahogany Bar Counter + Red Stools
+    { id: "p_bar",        kind: "bar_counter", x: 965, y: 515, ySort: 586, col: { x: 900, y: 452, w: 132, h: 134 } },
 
     // Courtyard: Glowing Blue Stone Fountain
-    { id: "p_fountain",   kind: "fountain",   x: 1370, y: 545, ySort: 585, col: { x: 1318, y: 495, w: 104, h: 96 } },
+    { id: "p_fountain",   kind: "fountain",   x: 1370, y: 545, ySort: 599, col: { x: 1315, y: 490, w: 110, h: 110 } },
 
-    // Billiard Room: Grand Black Piano + Iconic Green Billiard Table + Fireplace
-    { id: "p_piano",      kind: "piano",      x: 925,  y: 935, ySort: 985, col: { x: 860,  y: 880, w: 125, h: 108 } },
-    { id: "p_billiards",  kind: "billiards",  x: 1230, y: 845, ySort: 888, col: { x: 1135, y: 800, w: 190, h: 92 } },
-    { id: "p_fireplace",  kind: "fireplace",  x: 1515, y: 940, ySort: 985, col: { x: 1490, y: 885, w: 58,  h: 110 } },
+    // Billiard Room: Grand Black Piano (+ Red Stool) + Iconic Green Billiard Table + Fireplace
+    { id: "p_piano",      kind: "piano",      x: 925,  y: 935, ySort: 988, col: { x: 856,  y: 880, w: 150, h: 110 } },
+    { id: "p_billiards",  kind: "billiards",  x: 1230, y: 845, ySort: 896, col: { x: 1128, y: 794, w: 204, h: 102 } },
+    { id: "p_fireplace",  kind: "fireplace",  x: 1515, y: 940, ySort: 995, col: { x: 1485, y: 884, w: 62,  h: 112 } },
 
-    // Master Bedroom & Bathroom: Large Bed + Bathtub + Toilet/Sink
-    { id: "p_master_bed", kind: "bed_master", x: 1655, y: 955, ySort: 1015, col: { x: 1585, y: 905, w: 135, h: 115 } },
-    { id: "p_bathtub",    kind: "bathtub",    x: 2055, y: 955, ySort: 995, col: { x: 1995, y: 925, w: 125, h: 68 } },
-    { id: "p_sink",       kind: "bath_sink",  x: 2035, y: 630, ySort: 660, col: { x: 1985, y: 585, w: 100, h: 68 } },
+    // Master Bedroom & Bathroom: Large Bed + Bathtub + Sink
+    { id: "p_master_bed", kind: "bed_master", x: 1655, y: 955, ySort: 1020, col: { x: 1579, y: 892, w: 152, h: 128 } },
+    { id: "p_bathtub",    kind: "bathtub",    x: 2055, y: 955, ySort: 990,  col: { x: 1990, y: 920, w: 130, h: 70 } },
+    { id: "p_sink",       kind: "bath_sink",  x: 2035, y: 630, ySort: 658,  col: { x: 2006, y: 602, w: 58,  h: 56 } },
 
     // Attic: Cluttered Trunk + Crates + Barrel
-    { id: "p_crates",     kind: "attic_crates", x: 465, y: 1180, ySort: 1225, col: { x: 415, y: 1140, w: 98, h: 85 } },
+    { id: "p_crates",     kind: "attic_crates", x: 465, y: 1180, ySort: 1226, col: { x: 416, y: 1136, w: 98, h: 90 } },
 
     // Lower Hall: Buffet Console with Rose Topiary + Emergency Bell Table + Suit of Armor
-    { id: "p_buffet",     kind: "buffet_bush",  x: 1085, y: 1092, ySort: 1112, col: { x: 1030, y: 1068, w: 112, h: 42 } },
-    { id: "p_bell",       kind: "meeting_bell", x: 1210, y: 1135, ySort: 1158, col: { x: 1185, y: 1115, w: 50,  h: 42 } },
-    { id: "p_knight1",    kind: "knight_armor", x: 1630, y: 1100, ySort: 1122, col: { x: 1608, y: 1074, w: 44,  h: 46 } },
-    { id: "p_knight2",    kind: "knight_armor", x: 790,  y: 170,  ySort: 194,  col: { x: 768,  y: 146,  w: 44,  h: 46 } },
+    { id: "p_buffet",     kind: "buffet_bush",  x: 1085, y: 1092, ySort: 1114, col: { x: 1026, y: 1066, w: 118, h: 48 } },
+    { id: "p_bell",       kind: "meeting_bell", x: 1210, y: 1135, ySort: 1160, col: { x: 1184, y: 1110, w: 52,  h: 50 } },
+    { id: "p_knight1",    kind: "knight_armor", x: 1630, y: 1100, ySort: 1124, col: { x: 1608, y: 1072, w: 44,  h: 50 } },
+    { id: "p_knight2",    kind: "knight_armor", x: 790,  y: 170,  ySort: 194,  col: { x: 768,  y: 144,  w: 44,  h: 50 } },
 
     // Guest Room: Bed + 3-Branch Golden Candelabra Stand
-    { id: "p_guest_bed",  kind: "bed_guest",   x: 775,  y: 1365, ySort: 1425, col: { x: 705,  y: 1310, w: 140, h: 115 } },
-    { id: "p_candelabra", kind: "candelabra",  x: 1015, y: 1325, ySort: 1348, col: { x: 992,  y: 1304, w: 46,  h: 42 } },
+    { id: "p_guest_bed",  kind: "bed_guest",   x: 775,  y: 1365, ySort: 1430, col: { x: 700,  y: 1302, w: 150, h: 128 } },
+    { id: "p_candelabra", kind: "candelabra",  x: 1015, y: 1325, ySort: 1348, col: { x: 990,  y: 1304, w: 50,  h: 44 } },
 
-    // Tea Room: Mahogany Afternoon Tea Table + Green Sofas
-    { id: "p_tea_table",  kind: "tea_table",   x: 1935, y: 1335, ySort: 1378, col: { x: 1855, y: 1295, w: 160, h: 82 } }
+    // Tea Room: Separate North Sofa + Mahogany Tea Table + South Sofa (accurate collision & Y-sorting!)
+    { id: "p_tea_sofa_n", kind: "tea_sofa",    x: 1935, y: 1280, ySort: 1295, col: { x: 1877, y: 1265, w: 116, h: 30 } },
+    { id: "p_tea_table",  kind: "tea_table",   x: 1935, y: 1335, ySort: 1378, col: { x: 1852, y: 1298, w: 166, h: 80 } },
+    { id: "p_tea_sofa_s", kind: "tea_sofa",    x: 1935, y: 1392, ySort: 1406, col: { x: 1877, y: 1378, w: 116, h: 28 } }
   ];
 
   // ── Pre-Game Waiting Lobby Room Geometry (GGD Floating Purple Lodge 1:1) ──
@@ -246,18 +248,55 @@
     { x: 100, y: 630, w: 900, h: 20 },
     { x: 100, y: 90,  w: 20,  h: 560 },
     { x: 980, y: 90,  w: 20,  h: 560 },
+    // Back-wall wainscoting & room-code monitor foot barrier (keeps heads clear of top HUD capsule!)
+    { x: 120, y: 110, w: 860, h: 82, colliderOnly: true },
     // Wardrobe / Locker Room partition on bottom-left (walk in from east opening!)
     { x: 120, y: 390, w: 230, h: 18 },
     { x: 350, y: 390, w: 18,  h: 70 },
-    { x: 350, y: 560, w: 18,  h: 70 }
+    { x: 350, y: 560, w: 18,  h: 70 },
+    // Locker bank inside Wardrobe Room (prevents stepping onto lockers)
+    { x: 120, y: 408, w: 224, h: 52, colliderOnly: true }
   ];
   var LOBBY_PROPS = [
-    { id: "lp_owl",    kind: "lobby_statue", x: 215, y: 245, ySort: 315, col: { x: 145, y: 175, w: 130, h: 135 } },
-    { id: "lp_desk",   kind: "lobby_desk",   x: 565, y: 365, ySort: 405, col: { x: 485, y: 325, w: 160, h: 80 } },
-    { id: "lp_table2", kind: "lobby_table",  x: 590, y: 545, ySort: 580, col: { x: 525, y: 515, w: 130, h: 66 } },
-    { id: "lp_piano",  kind: "lobby_organ",  x: 865, y: 325, ySort: 375, col: { x: 810, y: 270, w: 115, h: 105 } }
+    { id: "lp_owl",    kind: "lobby_statue", x: 215, y: 265, ySort: 324, col: { x: 142, y: 206, w: 148, h: 120 } },
+    { id: "lp_desk",   kind: "lobby_desk",   x: 565, y: 365, ySort: 412, col: { x: 478, y: 318, w: 174, h: 94 } },
+    { id: "lp_table2", kind: "lobby_table",  x: 590, y: 548, ySort: 584, col: { x: 518, y: 508, w: 144, h: 78 } },
+    { id: "lp_piano",  kind: "lobby_organ",  x: 865, y: 330, ySort: 382, col: { x: 804, y: 274, w: 124, h: 112 } }
   ];
-  var LOBBY_WARDROBE_ZONE = { x: 135, y: 420, w: 205, h: 195 };
+  var LOBBY_WARDROBE_ZONE = { x: 135, y: 468, w: 205, h: 150 };
+
+  // Strictly verified open-floor spawn & patrol coordinates (0 overlap with desks/walls/top HUD!)
+  var LOBBY_SPAWNS = [
+    [432, 442], [420, 560], [708, 442], [728, 560], [392, 488],
+    [762, 488], [848, 468], [852, 566], [492, 476], [656, 476],
+    [336, 372], [798, 412]
+  ];
+  var LOBBY_WAYPOINTS = [
+    /* 0  */ { x: 398, y: 350 },
+    /* 1  */ { x: 432, y: 445 },
+    /* 2  */ { x: 565, y: 458 },
+    /* 3  */ { x: 716, y: 445 },
+    /* 4  */ { x: 746, y: 350 },
+    /* 5  */ { x: 422, y: 554 },
+    /* 6  */ { x: 736, y: 554 },
+    /* 7  */ { x: 852, y: 470 },
+    /* 8  */ { x: 856, y: 564 },
+    /* 9  */ { x: 332, y: 345 },
+    /* 10 */ { x: 420, y: 274 },
+    /* 11 */ { x: 720, y: 274 }
+  ];
+  var LOBBY_NAV_EDGES = [
+    [9, 0], [0, 10], [0, 1], [1, 2], [2, 3], [3, 4], [4, 11],
+    [1, 5], [3, 6], [3, 7], [7, 8], [6, 8]
+  ];
+  var LOBBY_NAV_ADJ = [];
+  for (var li = 0; li < LOBBY_WAYPOINTS.length; li++) LOBBY_NAV_ADJ.push([]);
+  for (var le = 0; le < LOBBY_NAV_EDGES.length; le++) {
+    var la = LOBBY_NAV_EDGES[le][0], lb = LOBBY_NAV_EDGES[le][1];
+    var lcost = Math.hypot(LOBBY_WAYPOINTS[la].x - LOBBY_WAYPOINTS[lb].x, LOBBY_WAYPOINTS[la].y - LOBBY_WAYPOINTS[lb].y);
+    LOBBY_NAV_ADJ[la].push({ to: lb, cost: lcost });
+    LOBBY_NAV_ADJ[lb].push({ to: la, cost: lcost });
+  }
 
   // ── Clean Collision-Free Waypoint Graph for Mallard Manor AI (0-stuck guarantee!) ──
   var NAV_NODES = [
@@ -284,7 +323,7 @@
     /* 20 */ { id: "cy_e",     x: 1495, y: 625,  room: "courtyard" },
     /* 21 */ { id: "bil_nw",   x: 1025, y: 760,  room: "billiards" },
     /* 22 */ { id: "bil_ne",   x: 1380, y: 755,  room: "billiards" },
-    /* 23 */ { id: "bil_sw",   x: 1015, y: 975,  room: "billiards" },
+    /* 23 */ { id: "bil_sw",   x: 1040, y: 975,  room: "billiards" },
     /* 24 */ { id: "bil_se",   x: 1410, y: 965,  room: "billiards" },
     /* 25 */ { id: "bil_e",    x: 1455, y: 760,  room: "billiards" },
     /* 26 */ { id: "mas_n",    x: 1755, y: 635,  room: "master" },
@@ -303,9 +342,9 @@
     /* 39 */ { id: "gue_n",    x: 885,  y: 1300, room: "guest" },
     /* 40 */ { id: "gue_e",    x: 945,  y: 1380, room: "guest" },
     /* 41 */ { id: "tea_w",    x: 1755, y: 1300, room: "tea_room" },
-    /* 42 */ { id: "tea_n",    x: 1925, y: 1245, room: "tea_room" },
+    /* 42 */ { id: "tea_n",    x: 1925, y: 1228, room: "tea_room" },
     /* 43 */ { id: "tea_e",    x: 2095, y: 1345, room: "tea_room" },
-    /* 44 */ { id: "tea_s",    x: 1925, y: 1435, room: "tea_room" },
+    /* 44 */ { id: "tea_s",    x: 1925, y: 1446, room: "tea_room" },
     /* 45 */ { id: "obs_n",    x: 615,  y: 220,  room: "observatory" },
     /* 46 */ { id: "stu_w",    x: 1635, y: 455,  room: "study" },
     /* 47 */ { id: "stu_e",    x: 1895, y: 455,  room: "study" },
@@ -313,10 +352,10 @@
     /* 49 */ { id: "cy_ne",    x: 1485, y: 465,  room: "courtyard" },
     /* 50 */ { id: "att_w",    x: 345,  y: 1190, room: "attic" },
     /* 51 */ { id: "lh_mid",   x: 1140, y: 1190, room: "lower_hall" },
-    /* 52 */ { id: "tea_nw",   x: 1755, y: 1235, room: "tea_room" },
-    /* 53 */ { id: "tea_sw",   x: 1785, y: 1425, room: "tea_room" },
-    /* 54 */ { id: "tea_ne",   x: 2085, y: 1245, room: "tea_room" },
-    /* 55 */ { id: "tea_se",   x: 2085, y: 1425, room: "tea_room" },
+    /* 52 */ { id: "tea_nw",   x: 1755, y: 1228, room: "tea_room" },
+    /* 53 */ { id: "tea_sw",   x: 1785, y: 1444, room: "tea_room" },
+    /* 54 */ { id: "tea_ne",   x: 2085, y: 1228, room: "tea_room" },
+    /* 55 */ { id: "tea_se",   x: 2085, y: 1444, room: "tea_room" },
     /* 56 */ { id: "lh_tean",  x: 1925, y: 1120, room: "lower_hall" },
     /* 57 */ { id: "obs_se",   x: 755,  y: 440,  room: "observatory" },
     /* 58 */ { id: "cy_sw",    x: 1255, y: 638,  room: "courtyard" }
@@ -424,6 +463,59 @@
       if (d < bestD) { bestD = d; best = rr; }
     }
     return best;
+  }
+
+  function isPointBlocked(x, y, r, isLobby, nowMs, doorStates) {
+    var cols = getActiveColliders(isLobby, nowMs, doorStates);
+    for (var i = 0; i < cols.length; i++) {
+      var c = cols[i];
+      var cx = Math.max(c.x, Math.min(x, c.x + c.w));
+      var cy = Math.max(c.y, Math.min(y, c.y + c.h));
+      var dx = x - cx, dy = y - cy;
+      if (dx * dx + dy * dy < r * r) return true;
+    }
+    return false;
+  }
+
+  function findLobbyPath(sx, sy, targetIdx) {
+    var start = 0, bestD = 1e12;
+    for (var i = 0; i < LOBBY_WAYPOINTS.length; i++) {
+      var d = Math.hypot(sx - LOBBY_WAYPOINTS[i].x, sy - LOBBY_WAYPOINTS[i].y);
+      if (d < bestD) { bestD = d; start = i; }
+    }
+    var goal = (targetIdx >= 0 && targetIdx < LOBBY_WAYPOINTS.length) ? targetIdx : Math.floor(Math.random() * LOBBY_WAYPOINTS.length);
+    if (start === goal) return [{ x: LOBBY_WAYPOINTS[goal].x, y: LOBBY_WAYPOINTS[goal].y }];
+    var open = [start], came = {}, g = {}, f = {}, closed = {};
+    g[start] = 0;
+    f[start] = Math.hypot(LOBBY_WAYPOINTS[start].x - LOBBY_WAYPOINTS[goal].x, LOBBY_WAYPOINTS[start].y - LOBBY_WAYPOINTS[goal].y);
+    while (open.length > 0) {
+      var bi = 0;
+      for (var k = 1; k < open.length; k++) if ((f[open[k]] || 1e9) < (f[open[bi]] || 1e9)) bi = k;
+      var cur = open.splice(bi, 1)[0];
+      if (cur === goal) {
+        var path = [];
+        var u = cur;
+        while (u !== undefined) {
+          path.unshift({ x: LOBBY_WAYPOINTS[u].x, y: LOBBY_WAYPOINTS[u].y });
+          u = came[u];
+        }
+        if (path.length > 1) path.shift();
+        return path;
+      }
+      closed[cur] = true;
+      var edges = LOBBY_NAV_ADJ[cur];
+      for (var e = 0; e < edges.length; e++) {
+        var nb = edges[e].to;
+        if (closed[nb]) continue;
+        var tg = g[cur] + edges[e].cost;
+        if (g[nb] === undefined || tg < g[nb]) {
+          came[nb] = cur; g[nb] = tg;
+          f[nb] = tg + Math.hypot(LOBBY_WAYPOINTS[nb].x - LOBBY_WAYPOINTS[goal].x, LOBBY_WAYPOINTS[nb].y - LOBBY_WAYPOINTS[goal].y);
+          if (open.indexOf(nb) === -1) open.push(nb);
+        }
+      }
+    }
+    return [{ x: LOBBY_WAYPOINTS[goal].x, y: LOBBY_WAYPOINTS[goal].y }];
   }
 
   // ── A* Pathfinding on Manor Waypoints ──
@@ -596,6 +688,19 @@
   function drawWoodPlanks(ctx, x, y, w, h, base, line, spacing) {
     ctx.fillStyle = base;
     ctx.fillRect(x, y, w, h);
+    // Subtle hand-painted plank tonal warmth variation
+    var row = 0;
+    for (var py0 = y; py0 < y + h; py0 += spacing) {
+      var rh = Math.min(spacing, y + h - py0);
+      if (row % 3 === 0) {
+        ctx.fillStyle = "rgba(255,236,204,0.035)";
+        ctx.fillRect(x, py0, w, rh);
+      } else if (row % 3 === 2) {
+        ctx.fillStyle = "rgba(0,0,0,0.045)";
+        ctx.fillRect(x, py0, w, rh);
+      }
+      row++;
+    }
     ctx.strokeStyle = line;
     ctx.lineWidth = 1.5;
     for (var py = y + spacing; py < y + h; py += spacing) {
@@ -609,12 +714,31 @@
   }
 
   function drawCarpet(ctx, x, y, w, h, mainColor, borderColor) {
+    // Subtle drop shadow under carpet
+    ctx.fillStyle = "rgba(0,0,0,0.22)";
+    ctx.fillRect(x + 3, y + 3, w, h);
+    // Golden woven fringe tassels on left & right carpet edges (classic Victorian GGD detail!)
+    ctx.strokeStyle = "#d9c28a";
+    ctx.lineWidth = 1.6;
+    for (var fy = y + 5; fy < y + h - 4; fy += 7) {
+      ctx.beginPath(); ctx.moveTo(x - 6, fy); ctx.lineTo(x, fy); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x + w, fy); ctx.lineTo(x + w + 6, fy); ctx.stroke();
+    }
     ctx.fillStyle = mainColor;
+    ctx.fillRect(x, y, w, h);
+    // Soft center vignette sheen
+    var cg = ctx.createRadialGradient(x + w * 0.5, y + h * 0.5, Math.min(w, h) * 0.1, x + w * 0.5, y + h * 0.5, Math.max(w, h) * 0.65);
+    cg.addColorStop(0, "rgba(255,220,175,0.09)");
+    cg.addColorStop(1, "rgba(0,0,0,0.14)");
+    ctx.fillStyle = cg;
     ctx.fillRect(x, y, w, h);
     ctx.strokeStyle = borderColor;
     ctx.lineWidth = 5;
     ctx.strokeRect(x + 7, y + 7, w - 14, h - 14);
-    ctx.strokeStyle = "rgba(0,0,0,0.28)";
+    ctx.strokeStyle = "rgba(250,224,140,0.32)";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(x + 14, y + 14, Math.max(2, w - 28), Math.max(2, h - 28));
+    ctx.strokeStyle = "rgba(0,0,0,0.34)";
     ctx.lineWidth = 2;
     ctx.strokeRect(x, y, w, h);
   }
@@ -994,10 +1118,10 @@
       ctx.strokeStyle = "#111"; ctx.lineWidth = 1.8; ctx.strokeRect(p.x + 36, p.y - 44, 16, 48);
       ctx.fillStyle = "#111";
       for (var ky = -40; ky <= -4; ky += 8) ctx.fillRect(p.x + 36, p.y + ky, 9, 4);
-      // Red stool beside keys
+      // Red stool beside keys (tightly aligned with piano collider)
       ctx.fillStyle = "#8f1d2c";
-      ctx.fillRect(p.x + 62, p.y - 32, 24, 30);
-      ctx.strokeStyle = "#150a0a"; ctx.lineWidth = 2.5; ctx.strokeRect(p.x + 62, p.y - 32, 24, 30);
+      ctx.fillRect(p.x + 58, p.y - 32, 22, 30);
+      ctx.strokeStyle = "#150a0a"; ctx.lineWidth = 2.5; ctx.strokeRect(p.x + 58, p.y - 32, 22, 30);
     } else if (k === "trex") {
       // Massive T-Rex Dinosaur Skeleton Fossil in Gallery (video 10:47 & 11:28!)
       ctx.strokeStyle = "#1a1410"; ctx.lineWidth = 3;
@@ -1227,15 +1351,22 @@
       ctx.beginPath(); ctx.arc(p.x - 14, p.y - 24, flick, 0, Math.PI * 2); ctx.fill();
       ctx.beginPath(); ctx.arc(p.x, p.y - 30, flick, 0, Math.PI * 2); ctx.fill();
       ctx.beginPath(); ctx.arc(p.x + 14, p.y - 24, flick, 0, Math.PI * 2); ctx.fill();
-    } else if (k === "tea_table") {
-      // Tea Room Mahogany Table + Tiered Cake Stand + Green Sofas (video 01:00!)
-      ctx.fillStyle = "#4d5d2b"; // North sofa
-      ctx.beginPath(); ctx.roundRect(p.x - 56, p.y - 68, 112, 28, 8); ctx.fill();
+    } else if (k === "tea_sofa") {
+      // Tea Room Green Velvet Sofa (independently Y-sorted & solid!)
+      ctx.fillStyle = "rgba(0,0,0,0.28)";
+      ctx.beginPath(); ctx.roundRect(p.x - 58, p.y - 11, 116, 28, 8); ctx.fill();
+      ctx.fillStyle = "#4d5d2b";
+      ctx.beginPath(); ctx.roundRect(p.x - 56, p.y - 14, 112, 26, 8); ctx.fill();
       ctx.strokeStyle = "#151a0c"; ctx.lineWidth = 3; ctx.stroke();
-      ctx.fillStyle = "#4d5d2b"; // South sofa
-      ctx.beginPath(); ctx.roundRect(p.x - 56, p.y + 42, 112, 26, 8); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = "#5c321c"; // Table
-      ctx.beginPath(); ctx.roundRect(p.x - 82, p.y - 36, 164, 76, 10); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#627637";
+      ctx.beginPath(); ctx.roundRect(p.x - 48, p.y - 9, 96, 15, 5); ctx.fill();
+    } else if (k === "tea_table") {
+      // Tea Room Mahogany Table + Tiered Cake Stand (video 01:00!)
+      ctx.fillStyle = "rgba(0,0,0,0.32)";
+      ctx.beginPath(); ctx.roundRect(p.x - 84, p.y - 30, 168, 78, 10); ctx.fill();
+      ctx.fillStyle = "#5c321c";
+      ctx.beginPath(); ctx.roundRect(p.x - 82, p.y - 36, 164, 76, 10); ctx.fill();
+      ctx.strokeStyle = "#151a0c"; ctx.lineWidth = 3; ctx.stroke();
       // White tablecloth runner
       ctx.fillStyle = "#f1e8d6";
       ctx.fillRect(p.x - 66, p.y - 20, 132, 44);
@@ -1249,6 +1380,8 @@
       ctx.beginPath(); ctx.arc(p.x + 42, p.y + 4, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     } else if (k === "lobby_statue") {
       // Giant Hooded Owl / K-ON Lantern Statue in Pre-Game Lobby (video 05:49!)
+      ctx.fillStyle = "rgba(0,0,0,0.34)";
+      ctx.beginPath(); ctx.ellipse(p.x, p.y + 8, 68, 52, 0, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = "#595066";
       ctx.beginPath(); ctx.ellipse(p.x, p.y, 64, 52, 0, 0, Math.PI * 2); ctx.fill();
       ctx.strokeStyle = "#14101a"; ctx.lineWidth = 4; ctx.stroke();
@@ -1261,22 +1394,35 @@
       ctx.fillStyle = "#fbbf24";
       ctx.fillRect(p.x, p.y, 24, 28); ctx.strokeRect(p.x, p.y, 24, 28);
     } else if (k === "lobby_desk") {
+      // Floor shadow + wooden front apron so desk sits firmly on the ground
+      ctx.fillStyle = "rgba(0,0,0,0.34)";
+      ctx.fillRect(p.x - 84, p.y - 34, 168, 84);
+      ctx.fillStyle = "#4d2f22";
+      ctx.fillRect(p.x - 78, p.y + 30, 156, 16);
+      ctx.strokeStyle = "#181018"; ctx.lineWidth = 3; ctx.strokeRect(p.x - 78, p.y + 30, 156, 16);
       ctx.fillStyle = "#6e4736";
-      ctx.fillRect(p.x - 80, p.y - 38, 160, 78);
-      ctx.strokeStyle = "#181018"; ctx.lineWidth = 3.5; ctx.strokeRect(p.x - 80, p.y - 38, 160, 78);
+      ctx.fillRect(p.x - 80, p.y - 38, 160, 74);
+      ctx.strokeStyle = "#181018"; ctx.lineWidth = 3.5; ctx.strokeRect(p.x - 80, p.y - 38, 160, 74);
       // Retro computer terminal on desk
       ctx.fillStyle = "#334155";
       ctx.fillRect(p.x - 24, p.y - 26, 48, 34); ctx.strokeRect(p.x - 24, p.y - 26, 48, 34);
       ctx.fillStyle = "#38bdf8";
       ctx.fillRect(p.x - 18, p.y - 20, 36, 20);
     } else if (k === "lobby_table") {
+      ctx.fillStyle = "rgba(0,0,0,0.32)";
+      ctx.fillRect(p.x - 68, p.y - 26, 136, 68);
+      ctx.fillStyle = "#463752";
+      ctx.fillRect(p.x - 62, p.y + 24, 124, 14);
+      ctx.strokeStyle = "#18101e"; ctx.lineWidth = 2.5; ctx.strokeRect(p.x - 62, p.y + 24, 124, 14);
       ctx.fillStyle = "#5d4c68";
-      ctx.fillRect(p.x - 64, p.y - 30, 128, 62);
-      ctx.strokeStyle = "#18101e"; ctx.lineWidth = 3; ctx.strokeRect(p.x - 64, p.y - 30, 128, 62);
+      ctx.fillRect(p.x - 64, p.y - 30, 128, 58);
+      ctx.strokeStyle = "#18101e"; ctx.lineWidth = 3; ctx.strokeRect(p.x - 64, p.y - 30, 128, 58);
       ctx.fillStyle = "#e2e8f0";
       ctx.fillRect(p.x - 36, p.y - 16, 28, 22);
       ctx.fillRect(p.x + 12, p.y - 10, 24, 20);
     } else if (k === "lobby_organ") {
+      ctx.fillStyle = "rgba(0,0,0,0.34)";
+      ctx.fillRect(p.x - 58, p.y - 44, 116, 104);
       ctx.fillStyle = "#5c3921";
       ctx.fillRect(p.x - 54, p.y - 48, 108, 96);
       ctx.strokeStyle = "#181018"; ctx.lineWidth = 3.5; ctx.strokeRect(p.x - 54, p.y - 48, 108, 96);
@@ -1292,7 +1438,7 @@
     ctx.save();
     for (var i = 0; i < walls.length; i++) {
       var w = walls[i];
-      if (w.transparent) continue;
+      if (w.transparent || w.colliderOnly) continue;
       ctx.fillStyle = isLobby ? "#1a1026" : "#151110";
       ctx.fillRect(w.x, w.y, w.w, w.h);
       ctx.strokeStyle = isLobby ? "#3b2358" : "#3a2e26";
@@ -1435,7 +1581,7 @@
       offY = h * 0.5 - opts.me.y * sc;
     }
 
-    // Draw rooms colored like official Mallard Manor map!
+    // 1. Draw rooms colored like official Mallard Manor map!
     for (var i = 0; i < ROOMS.length; i++) {
       var r = ROOMS[i];
       var rx = r.x * sc + offX, ry = r.y * sc + offY, rw = r.w * sc, rh = r.h * sc;
@@ -1444,15 +1590,6 @@
       ctx.strokeStyle = "#1c1410";
       ctx.lineWidth = isFull ? 2.5 : 1.5;
       ctx.strokeRect(rx, ry, rw, rh);
-      if (isFull) {
-        ctx.fillStyle = "#fff8eb";
-        ctx.font = "900 " + Math.max(10, Math.round(13 * (w / 620))) + "px sans-serif";
-        ctx.textAlign = "center";
-        ctx.shadowColor = "rgba(0,0,0,0.85)";
-        ctx.shadowBlur = 4;
-        ctx.fillText(r.name, rx + rw * 0.5, ry + rh * 0.5 + 4);
-        ctx.shadowBlur = 0;
-      }
     }
     // Observatory dome semicircle & Gallery fossil curve on map
     ctx.fillStyle = "#9c6d3e";
@@ -1460,20 +1597,22 @@
     ctx.fillStyle = "#7c7b72";
     ctx.beginPath(); ctx.arc(200 * sc + offX, 720 * sc + offY, 100 * sc, Math.PI * 0.5, Math.PI * 1.5); ctx.fill();
 
-    // Task yellow markers on map
+    // 2. Task yellow markers on map (drawn BEFORE room name labels so labels are NEVER occluded!)
+    var markerPts = [];
     if (opts.tasks) {
       for (var t = 0; t < opts.tasks.length; t++) {
         var tk = opts.tasks[t];
         if (tk.done) continue;
         var tx = tk.x * sc + offX, ty = tk.y * sc + offY;
+        markerPts.push({ x: tx, y: ty });
         ctx.fillStyle = "#facc15";
         ctx.strokeStyle = "#1a120a";
         ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(tx, ty, isFull ? 7 : 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.beginPath(); ctx.arc(tx, ty, isFull ? 6.5 : 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       }
     }
 
-    // Active Sabotage pulsing red icon
+    // 3. Active Sabotage pulsing red icon
     if (opts.sabPoints && opts.sabPoints.length) {
       var pulse = 0.65 + Math.sin(Date.now() * 0.01) * 0.35;
       for (var s = 0; s < opts.sabPoints.length; s++) {
@@ -1486,20 +1625,51 @@
       }
     }
 
-    // Engineer Sabotage Origin Radar Estimate
+    // 4. Engineer Sabotage Origin Radar Estimate
     if (opts.engineerPing && opts.engineerPing.until > Date.now()) {
       var epx = opts.engineerPing.x * sc + offX, epy = opts.engineerPing.y * sc + offY;
       ctx.strokeStyle = "#f97316"; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.arc(epx, epy, isFull ? 28 : 14, 0, Math.PI * 2); ctx.stroke();
     }
 
-    // Player self marker (bright green dot with white ring)
+    // 5. Player self marker (bright green dot with white ring)
     if (opts.me) {
       var mx = opts.me.x * sc + offX, my = opts.me.y * sc + offY;
+      markerPts.push({ x: mx, y: my });
       ctx.fillStyle = "#22c55e";
       ctx.strokeStyle = "#ffffff";
       ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.arc(mx, my, isFull ? 7.5 : 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(mx, my, isFull ? 7 : 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+
+    // 6. All 13 Room Name Labels drawn ON TOP with crisp dark outline & smart anti-dot nudge!
+    if (isFull) {
+      var fontSize = Math.max(10, Math.round(13 * (w / 620)));
+      ctx.font = "900 " + fontSize + "px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.lineJoin = "round";
+      for (var li2 = 0; li2 < ROOMS.length; li2++) {
+        var lr = ROOMS[li2];
+        var lrx = lr.x * sc + offX, lry = lr.y * sc + offY, lrw = lr.w * sc, lrh = lr.h * sc;
+        var lx = lrx + lrw * 0.5;
+        var ly = lry + lrh * 0.5;
+        // If any task/player dot sits close to center, nudge label cleanly upward (or downward if dot is above)
+        for (var mp = 0; mp < markerPts.length; mp++) {
+          var mdx = Math.abs(markerPts[mp].x - lx);
+          var mdy = markerPts[mp].y - ly;
+          if (mdx < 26 && Math.abs(mdy) < 16) {
+            ly += (mdy >= 0 ? -15 : 15);
+            ly = Math.max(lry + fontSize * 0.8, Math.min(lry + lrh - fontSize * 0.8, ly));
+            break;
+          }
+        }
+        ctx.strokeStyle = "rgba(15, 10, 8, 0.94)";
+        ctx.lineWidth = 4;
+        ctx.strokeText(lr.name, lx, ly);
+        ctx.fillStyle = "#fff8eb";
+        ctx.fillText(lr.name, lx, ly);
+      }
     }
     ctx.restore();
   }
@@ -1521,10 +1691,14 @@
     LOBBY_WALLS: LOBBY_WALLS,
     LOBBY_PROPS: LOBBY_PROPS,
     LOBBY_WARDROBE_ZONE: LOBBY_WARDROBE_ZONE,
+    LOBBY_SPAWNS: LOBBY_SPAWNS,
+    LOBBY_WAYPOINTS: LOBBY_WAYPOINTS,
     NAV_NODES: NAV_NODES,
     NAV_EDGES: NAV_EDGES,
     resolveCircleCollision: resolveCircleCollision,
+    isPointBlocked: isPointBlocked,
     getRoomAt: getRoomAt,
+    findLobbyPath: findLobbyPath,
     findPath: findPath,
     hasLineOfSight: hasLineOfSight,
     computeVisibilityPolygon: computeVisibilityPolygon,

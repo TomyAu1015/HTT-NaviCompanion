@@ -120,18 +120,19 @@
     }
 
     var scene = new THREE.Scene();
-    var hemi = new THREE.HemisphereLight(0xfff9f0, 0x5c6b82, 1.05);
+    // Soft balanced anime lighting (eliminates face overexposure against dark manor floors)
+    var hemi = new THREE.HemisphereLight(0xfff5e8, 0x5c667a, 0.64);
     scene.add(hemi);
-    var keyLight = new THREE.DirectionalLight(0xffffff, 0.72);
-    keyLight.position.set(32, 65, 85);
+    var keyLight = new THREE.DirectionalLight(0xfff8ee, 0.36);
+    keyLight.position.set(28, 56, 74);
     scene.add(keyLight);
-    var fillLight = new THREE.DirectionalLight(0xfef3c7, 0.35);
-    fillLight.position.set(-40, 28, 50);
+    var fillLight = new THREE.DirectionalLight(0xfde6c4, 0.14);
+    fillLight.position.set(-36, 22, 44);
     scene.add(fillLight);
 
     var camBody = new THREE.PerspectiveCamera(26, 1, 1, 500);
-    camBody.position.set(0, 40, 126);
-    camBody.lookAt(0, 26.5, 0);
+    camBody.position.set(0, 38, 128);
+    camBody.lookAt(0, 26.2, 0);
 
     var camPortrait = new THREE.PerspectiveCamera(26, 1, 1, 500);
     camPortrait.position.set(0, 40, 62);
@@ -203,10 +204,10 @@
       var texFace = makeTex(imgs[0]);
       var texHair = makeTex(imgs[1]);
       var texBody = makeTex(imgs[2]);
-      var emissive = new THREE.Color(0x201a16);
-      var matFace = new THREE.MeshLambertMaterial({ map: texFace, color: 0xffffff, emissive: emissive, side: THREE.DoubleSide });
-      var matHair = new THREE.MeshLambertMaterial({ map: texHair, color: 0xffffff, emissive: emissive, side: THREE.DoubleSide });
-      var matBody = new THREE.MeshLambertMaterial({ map: texBody, color: 0xffffff, emissive: emissive, side: THREE.DoubleSide });
+      var emissive = new THREE.Color(0x0a0807);
+      var matFace = new THREE.MeshLambertMaterial({ map: texFace, color: 0xfbf2ea, emissive: emissive, side: THREE.DoubleSide });
+      var matHair = new THREE.MeshLambertMaterial({ map: texHair, color: 0xfaf5ef, emissive: emissive, side: THREE.DoubleSide });
+      var matBody = new THREE.MeshLambertMaterial({ map: texBody, color: 0xfaf5ef, emissive: emissive, side: THREE.DoubleSide });
 
       var root = new THREE.Group();
       var headGroup = new THREE.Group();

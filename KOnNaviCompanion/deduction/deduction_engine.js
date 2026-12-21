@@ -30,7 +30,7 @@
 
   var params = parseQuery();
   var initWs = params.ws || lsGet("htt_gd_ws", "wss://azusa.online/ddz");
-  var initLan = (params.mode === "local") || (initWs.indexOf("ws://") === 0 && initWs.indexOf("azusa.online") === -1);
+  var initLan = (params.mode === "local" || params.mode === "lan") || (initWs.indexOf("ws://") === 0 && initWs.indexOf("azusa.online") === -1);
 
   // ── WebAudio Synthesized GGD SFX ──
   var audioCtx = null;
@@ -165,6 +165,12 @@
     spectateTargetId: null,
     emergencyLeft: 1,
 
+    // Match / Meeting Generation Counters (prevents stale cross-match timers!)
+    matchGen: 0,
+    meetingGen: 0,
+    lastAiReplyText: "",
+    lastAiReplyAt: 0,
+
     // Meeting State
     meeting: null,
     chatLog: [],
@@ -231,8 +237,8 @@
       alive: true,
       diedThisRound: false,
       role: "goose",
-      x: 420 + Math.random() * 280,
-      y: 250 + Math.random() * 210,
+      x: 422,
+      y: 442,
       vx: 0, vy: 0,
       dir: 1,
       animPhase: Math.random() * 6,
@@ -271,10 +277,12 @@
   }
 
   function ensureLobbyPlayers() {
+    var lobbySpots = MAP.LOBBY_SPAWNS || [[422, 442], [412, 272], [716, 272], [724, 446], [442, 548], [734, 548], [344, 312], [744, 362]];
     if (!state.players[state.myId]) {
       state.players[state.myId] = makePlayer(state.myId, state.myName, state.myChar, state.mySwatch, false);
-      state.players[state.myId].x = 460;
-      state.players[state.myId].y = 430;
+      var mySafe = MAP.resolveCircleCollision(lobbySpots[0][0], lobbySpots[0][1], 18, true, 0, null, false);
+      state.players[state.myId].x = mySafe.x;
+      state.players[state.myId].y = mySafe.y;
     }
     var me = state.players[state.myId];
     me.name = state.myName;
@@ -295,10 +303,6 @@
     var usedChars = {};
     for (var k2 in state.players) usedChars[state.players[k2].charKey] = true;
     var botIdx = 1;
-    var lobbySpots = [
-      [425, 250], [695, 255], [725, 445], [415, 485], [705, 535],
-      [765, 235], [560, 230], [770, 495], [435, 565], [735, 355], [395, 340]
-    ];
     while (existingBots.length < desiredBots) {
       var bid = "bot_" + botIdx++;
       if (state.players[bid]) continue;
@@ -309,9 +313,10 @@
       usedChars[pickChar.key] = true;
       var sw = DATA.SWATCH_COLORS[(existingBots.length + 2) % DATA.SWATCH_COLORS.length].hex;
       var bp = makePlayer(bid, pickChar.name, pickChar.key, sw, true);
-      var sp = lobbySpots[existingBots.length % lobbySpots.length];
+      var sp = lobbySpots[(existingBots.length + 1) % lobbySpots.length];
       var safeSp = MAP.resolveCircleCollision(sp[0], sp[1], 18, true, 0, null, false);
       bp.x = safeSp.x; bp.y = safeSp.y;
+      bp.ai.waitUntil = Date.now() + 1400 + Math.random() * 2400;
       state.players[bid] = bp;
       existingBots.push(bid);
     }
@@ -432,15 +437,25 @@
       state.netMode = "local"; state.lanUrl = state.lanHostUrl;
       showToast("🏠 面对面房已开启：" + state.lanHostUrl);
       connectWs(false);
+    } else if (!state.lanHostActive && info.error) {
+      showToast("⚠️ " + info.error, 3500);
     }
     updateLobbyHud();
+    if (currentModalKind === "multiplayer") renderMultiplayerModal();
   };
   window.__httLanRoomsUpdated = function (rooms) {
     if (typeof rooms === "string") { try { rooms = JSON.parse(rooms); } catch (e) { rooms = []; } }
     state.lanRooms = Array.isArray(rooms) ? rooms : [];
     if (currentModalKind === "multiplayer") renderMultiplayerModal();
   };
-  window.__httForceResize = function () { resizeCanvas(); };
+  window.__httForceResize = function (w, h) {
+    resizeCanvas(w, h);
+    resetJoyVisual();
+  };
+  window.addEventListener("beforeunload", function () {
+    disconnectWs(true);
+    stopNativeLan();
+  });
 
   function handleWsMsg(obj) {
     if (obj.kind === "convoy_pong") return;
@@ -521,8 +536,11 @@
     return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
 
-  // Smart AI responds naturally to whatever the human types in Meeting or Lobby!
+  // Smart AI responds naturally to whatever the human types in Meeting or Lobby (with anti-spam dedup!)
   function triggerAiChatReplies(userText) {
+    var now = Date.now();
+    if (now - state.lastAiReplyAt < 1100) return;
+    state.lastAiReplyAt = now;
     var bots = [];
     for (var k in state.players) {
       var p = state.players[k];
@@ -537,19 +555,27 @@
       if (txt.indexOf(b.name) >= 0 || (shortN && txt.indexOf(shortN) >= 0)) { mentionedBot = b; break; }
     }
     var responder = mentionedBot || bots[Math.floor(Math.random() * bots.length)];
-    var delay = 750 + Math.floor(Math.random() * 900);
+    var delay = 750 + Math.floor(Math.random() * 850);
+    var genSnap = state.matchGen;
+    var meetSnap = state.meetingGen;
+    var phaseSnap = state.phase;
     setTimeout(function () {
-      if (state.phase === "lobby") {
+      if (state.matchGen !== genSnap) return;
+      if (phaseSnap === "lobby" && state.phase === "lobby") {
         var lobbyReplies = [
           "好呀！准备好了我们就直接开局吧♪",
           "这次我要在宅邸的桌球室先做任务！",
           "哈哈收到！大家快点绿色准备按钮吧~",
-          "我选好轻音角色啦，随时发车！"
+          "我选好轻音角色啦，随时发车！",
+          "顺便去左下角换装间换个配色也很可爱哦♪"
         ];
-        pushChat(responder.name, lobbyReplies[Math.floor(Math.random() * lobbyReplies.length)], false, responder.charKey);
+        var pickL = lobbyReplies.filter(function (s) { return s !== state.lastAiReplyText; });
+        var repL = pickL[Math.floor(Math.random() * pickL.length)] || lobbyReplies[0];
+        state.lastAiReplyText = repL;
+        pushChat(responder.name, repL, false, responder.charKey);
         return;
       }
-      if (!state.meeting || !responder.alive) return;
+      if (state.phase !== "meeting" || state.meetingGen !== meetSnap || !state.meeting || !responder.alive) return;
       var rObj = DATA.ROLES[responder.role];
       var reply = "";
       var roomNow = responder.lastSeenRoom || "桌球室";
@@ -575,18 +601,33 @@
         var generic = [
           "有道理！我刚才在" + roomNow + "也觉得气氛怪怪的。",
           "嗯嗯我记下了，大家投票前再看下宅邸地图核对路线！",
-          "先听听大家报位置吧，我在" + roomNow + "没看到异常。"
+          "先听听大家报位置吧，我在" + roomNow + "没看到异常。",
+          "了解！下一轮我们两两抱团走，别给鸭子落单机会。"
         ];
-        reply = generic[Math.floor(Math.random() * generic.length)];
+        var pickG = generic.filter(function (s) { return s !== state.lastAiReplyText; });
+        reply = pickG[Math.floor(Math.random() * pickG.length)] || generic[0];
       }
+      if (reply === state.lastAiReplyText) reply = "收到，" + responder.name + " 正在" + roomNow + "这边核对线索。";
+      state.lastAiReplyText = reply;
       pushChat(responder.name, reply, false, responder.charKey);
     }, delay);
   }
 
   // ── Match Start & Role Assignment (Full 23-Role Authentic Distribution) ──
   function startMatch() {
+    state.matchGen++;
+    state.meetingGen++;
+    var myMatchGen = state.matchGen;
     closeModal();
+    resetJoyVisual();
+    state.keys = {};
     document.getElementById("float-chat-panel").classList.remove("show");
+    document.getElementById("meeting-screen").classList.remove("show");
+    document.getElementById("eject-screen").classList.remove("show");
+    document.getElementById("victory-screen").classList.remove("show");
+    document.getElementById("report-banner").classList.remove("show");
+    document.getElementById("kill-splash").classList.remove("show");
+    state.meeting = null;
     state.myReady = false;
     state.bodies = [];
     state.doorStates = {};
@@ -599,6 +640,7 @@
     state.sabCd = 14;
     state.birdwatchOn = false;
     state.astralActive = false;
+    state.astralEndMs = 0;
     state.spectateMode = false;
     state.spectateTargetId = null;
     state.emergencyLeft = 1;
@@ -689,14 +731,16 @@
     pushChat("系统", "新游戏开始！鹅鸭杀宅邸上层全员已就位。", true);
 
     setTimeout(function () {
-      if (state.phase !== "reveal") return;
+      if (state.phase !== "reveal" || state.matchGen !== myMatchGen) return;
       document.getElementById("role-splash").classList.remove("show");
       state.phase = "playing";
       document.getElementById("game-hud").classList.add("show");
+      syncJoystickVisibility();
       state.camera.x = me.x;
       state.camera.y = me.y;
       updateInGameHud();
     }, 2800);
+    syncJoystickVisibility();
   }
 
   // ── Kill, Swallowing, Corpse & Cutscene Handling ──
@@ -725,6 +769,9 @@
     if (killer.role === "sheriff" && vr.faction === "goose" && !opts.isBomb) {
       victim.alive = false; victim.diedThisRound = true;
       killer.alive = false; killer.diedThisRound = true;
+      if (victim.id === state.myId || killer.id === state.myId) {
+        state.birdwatchOn = false; state.astralActive = false;
+      }
       spawnBody(victim, false);
       spawnBody(killer, false);
       if (killer.id === state.myId || victim.id === state.myId) {
@@ -738,6 +785,12 @@
     victim.alive = false;
     victim.diedThisRound = true;
     killer.killedThisRound = true;
+    if (victim.id === state.myId) {
+      state.birdwatchOn = false; state.astralActive = false;
+    }
+    if (state.spectateMode && state.spectateTargetId === victim.id) {
+      window.HTT_GD && window.HTT_GD.onCycleSpectate();
+    }
     if (killer.role === "vigilante") killer.vigilanteUsed = true;
 
     // Free anyone swallowed by victim if victim was Pelican!
@@ -769,8 +822,9 @@
 
     // Canadian Goose auto-report after 1.1s!
     if (victim.role === "canadian" && !opts.isBomb && killer.alive) {
+      var cgGen = state.matchGen;
       setTimeout(function () {
-        if (state.phase === "playing" && killer.alive) {
+        if (state.matchGen === cgGen && state.phase === "playing" && killer.alive) {
           startMeeting(killer, "发现了加拿大鹅 " + victim.name + " 的尸体（自动报警）", true);
         }
       }, 1100);
@@ -876,11 +930,16 @@
   }
 
   function triggerVictory(winClass, title, sub, winners) {
+    state.meetingGen++;
     closeModal();
+    resetJoyVisual();
     document.getElementById("meeting-screen").classList.remove("show");
     document.getElementById("eject-screen").classList.remove("show");
+    document.getElementById("report-banner").classList.remove("show");
     document.getElementById("game-hud").classList.remove("show");
+    state.meeting = null;
     state.phase = "victory";
+    syncJoystickVisibility();
     state.lastWinInfo = { winClass: winClass, title: title, sub: sub };
 
     var vs = document.getElementById("victory-screen");
@@ -911,10 +970,29 @@
 
   // ── 1:1 GGD Meeting Flow (开幕词 -> 讨论 -> 投票 -> 等待中 -> 跳过投票 -> Ejection) ──
   function startMeeting(caller, reasonText, isBodyReport) {
-    if (state.phase === "meeting" || state.phase === "victory") return;
+    if (state.phase === "meeting" || state.phase === "victory" || state.phase === "lobby") return;
+    state.meetingGen++;
+    var myMeetGen = state.meetingGen;
+    var myMatchGen = state.matchGen;
     closeModal();
+    resetJoyVisual();
     DATA.stopActiveMiniGame();
     document.getElementById("float-chat-panel").classList.remove("show");
+
+    // Clear active fire / door sabotages when meeting is triggered (prevents post-meeting instant fire loss)
+    if (state.sabotage.type === "fire" || state.sabotage.type === "doors") {
+      state.sabotage.type = null;
+      state.sabotage.endMs = 0;
+      state.sabotage.fireA = false;
+      state.sabotage.fireB = false;
+    }
+    state.doorStates = {};
+    state.birdwatchOn = false;
+    if (state.astralActive && state.players[state.myId]) {
+      state.astralActive = false;
+      state.players[state.myId].x = state.astralBodyX;
+      state.players[state.myId].y = state.astralBodyY;
+    }
 
     // Any players inside Pelican belly die when a meeting is called!
     for (var k in state.players) {
@@ -939,9 +1017,11 @@
 
     setTimeout(function () {
       document.getElementById("report-banner").classList.remove("show");
+      if (state.matchGen !== myMatchGen || state.meetingGen !== myMeetGen) return;
       if (checkVictoryConditions()) return;
 
       state.phase = "meeting";
+      syncJoystickVisibility();
       state.meeting = {
         callerId: caller ? caller.id : state.myId,
         reason: reasonText,
@@ -957,7 +1037,7 @@
       };
 
       pushChat("系统", "📢 " + (caller ? caller.name : "玩家") + " " + reasonText, true);
-      scheduleAiMeetingSpeech(caller, lastBody);
+      scheduleAiMeetingSpeech(caller, lastBody, myMatchGen, myMeetGen);
 
       // Falcon auto-skips immediately
       for (var fk in state.players) {
@@ -986,7 +1066,7 @@
     return cands.length ? cands[0].p : null;
   }
 
-  function scheduleAiMeetingSpeech(caller, lastBody) {
+  function scheduleAiMeetingSpeech(caller, lastBody, genSnap, meetSnap) {
     var aliveBots = [];
     for (var k in state.players) if (state.players[k].isBot && state.players[k].alive) aliveBots.push(state.players[k]);
     aliveBots.sort(function () { return Math.random() - 0.5; });
@@ -994,7 +1074,7 @@
     for (var i = 0; i < count; i++) {
       (function (bot, delay) {
         setTimeout(function () {
-          if (state.phase !== "meeting" || !bot.alive) return;
+          if (state.matchGen !== genSnap || state.meetingGen !== meetSnap || state.phase !== "meeting" || !bot.alive) return;
           var r = DATA.ROLES[bot.role];
           var room = bot.lastSeenRoom || "桌球室";
           var line = "";
@@ -1020,6 +1100,15 @@
     }
   }
 
+  function checkAllVoted() {
+    if (!state.meeting || state.meeting.stage !== "voting") return;
+    var allVoted = true;
+    for (var k in state.players) {
+      if (state.players[k].alive && !state.meeting.votes[k]) { allVoted = false; break; }
+    }
+    if (allVoted) beginMeetingTally();
+  }
+
   function castVote(voterId, targetId) {
     if (!state.meeting || state.meeting.stage !== "voting") return;
     var voter = state.players[voterId];
@@ -1032,12 +1121,7 @@
       state.meeting.selectedTarget = null;
     }
     renderMeetingGrid();
-    // Check if all alive voted
-    var allVoted = true;
-    for (var k in state.players) {
-      if (state.players[k].alive && !state.meeting.votes[k]) { allVoted = false; break; }
-    }
-    if (allVoted) beginMeetingTally();
+    checkAllVoted();
   }
 
   function beginMeetingTally() {
@@ -1046,7 +1130,11 @@
     state.meeting.stageStart = Date.now();
     state.meeting.revealed = true;
     renderMeetingGrid();
-    setTimeout(resolveMeetingVotes, 3600);
+    var genSnap = state.matchGen, meetSnap = state.meetingGen;
+    setTimeout(function () {
+      if (state.matchGen !== genSnap || state.meetingGen !== meetSnap) return;
+      resolveMeetingVotes();
+    }, 3600);
   }
 
   function resolveMeetingVotes() {
@@ -1088,15 +1176,19 @@
 
     document.getElementById("eject-text").textContent = ejectText;
     document.getElementById("eject-screen").classList.add("show");
+    var ejMatchGen = state.matchGen;
+    var ejMeetGen = state.meetingGen;
 
     setTimeout(function () {
       document.getElementById("eject-screen").classList.remove("show");
+      if (state.matchGen !== ejMatchGen || state.meetingGen !== ejMeetGen) return;
       if (dodoWinner) {
         triggerVictory("neutral", "呆呆鸟 胜利", dodoWinner.name + " 成功骗票被放逐！", [dodoWinner]);
         return;
       }
       if (checkVictoryConditions()) return;
       state.phase = "playing";
+      syncJoystickVisibility();
       state.killCd = Math.max(state.killCd, 12);
       // Reposition alive players back in Lower Hall / Billiards cleanly
       var idx = 0;
@@ -1123,6 +1215,13 @@
     if (skipBtn) {
       skipBtn.disabled = !canVote;
       skipBtn.className = (state.meeting.votes[state.myId] === "skip") ? "voted" : "";
+      if (state.meeting.revealed) {
+        var skipCnt = 0;
+        for (var sk in state.meeting.votes) if (state.meeting.votes[sk] === "skip") skipCnt++;
+        skipBtn.textContent = "跳过 (" + skipCnt + ")";
+      } else {
+        skipBtn.textContent = state.meeting.votes[state.myId] === "skip" ? "已跳过 ✓" : "跳过";
+      }
     }
 
     // Build reverse vote map for tally reveal
@@ -1333,7 +1432,7 @@
     // Tasks
     for (var i = 0; i < state.myTasks.length; i++) {
       var tk = state.myTasks[i];
-      if (!tk.done && Math.hypot(me.x - tk.x, me.y - tk.y) < 105) {
+      if (!tk.done && Math.hypot(me.x - tk.x, me.y - tk.y) < 118) {
         return { type: "task", task: tk, ico: "🛠️", lbl: tk.title.slice(0, 4) };
       }
     }
@@ -1431,6 +1530,7 @@
   // ── Universal Purple Modal Helpers (4-Tab Encyclopedia, Map, Mini-Game, Wardrobe, Settings, Multiplayer, Egg, Exit) ──
   var currentModalKind = "";
   function openModal(kind, title, maxWidth) {
+    resetJoyVisual();
     currentModalKind = kind;
     var ov = document.getElementById("modal-overlay");
     var card = document.getElementById("modal-card");
@@ -1595,9 +1695,11 @@
         '<button class="ggd-btn gold" style="padding:5px 12px" onclick="HTT_GD.onJoinLanDirect()">⚡ 直连</button></div>';
       if (state.lanRooms.length) {
         state.lanRooms.forEach(function (lr) {
+          var safeUrl = escHtml(String(lr.wsUrl || "").replace(/'/g, ""));
+          var safeCode = escHtml(String(lr.code || "").replace(/'/g, ""));
           pHtml += '<div style="margin-top:5px;display:flex;justify-content:space-between;align-items:center;background:#1e1633;padding:4px 8px;border-radius:7px">' +
-            '<span>📡 ' + escHtml(lr.host || "房主") + ' (#' + escHtml(lr.code) + ')</span>' +
-            '<button class="ggd-btn green" style="padding:3px 9px;font-size:11px" onclick="HTT_GD.onJoinDiscoveredLan(\'' + escHtml(lr.wsUrl) + '\',\'' + escHtml(lr.code) + '\')">加入</button></div>';
+            '<span>📡 ' + escHtml(lr.host || "房主") + ' (#' + safeCode + ')</span>' +
+            '<button class="ggd-btn green" style="padding:3px 9px;font-size:11px" onclick="HTT_GD.onJoinDiscoveredLan(\'' + safeUrl + '\',\'' + safeCode + '\')">加入</button></div>';
         });
       }
     }
@@ -1704,6 +1806,13 @@
   var joyKnob = document.getElementById("joy-knob");
   var JOY_MAX_R = 36;
 
+  function syncJoystickVisibility() {
+    var show = (state.phase === "lobby" || state.phase === "playing");
+    if (joyBase) joyBase.style.display = show ? "flex" : "none";
+    if (joyPad) joyPad.style.display = show ? "block" : "none";
+    if (!show) resetJoyVisual();
+  }
+
   function resetJoyVisual() {
     joyBase.classList.remove("dragging");
     joyBase.style.left = "";
@@ -1718,14 +1827,18 @@
 
   joyPad.addEventListener("pointerdown", function (e) {
     if (state.phase !== "lobby" && state.phase !== "playing") return;
+    if (currentModalKind !== "") return;
     e.preventDefault();
     ensureAudio();
+    try { if (joyPad.setPointerCapture) joyPad.setPointerCapture(e.pointerId); } catch (err) {}
     var rect = joyBase.getBoundingClientRect();
     var cx = rect.left + rect.width * 0.5;
     var cy = rect.top + rect.height * 0.5;
     if (state.settings.floatingJoy) {
-      // Clamp dynamic center nicely inside bottom-left comfort zone
-      var clampedX = Math.max(70, Math.min(window.innerWidth * 0.36, e.clientX));
+      // Clamp dynamic center nicely inside bottom-left comfort zone (never jammed against edge!)
+      var minCx = Math.max(76, rect.width * 0.5 + 26);
+      var maxCx = Math.max(minCx + 20, window.innerWidth * 0.36);
+      var clampedX = Math.max(minCx, Math.min(maxCx, e.clientX));
       var clampedY = Math.max(window.innerHeight * 0.48, Math.min(window.innerHeight - 62, e.clientY));
       cx = clampedX; cy = clampedY;
       joyBase.style.left = (cx - rect.width * 0.5) + "px";
@@ -1761,6 +1874,13 @@
   window.addEventListener("pointercancel", function (e) {
     if (state.joy.active && e.pointerId === state.joy.pointerId) resetJoyVisual();
   });
+  window.addEventListener("blur", function () {
+    resetJoyVisual();
+    state.keys = {};
+  });
+  window.addEventListener("orientationchange", function () {
+    setTimeout(function () { resizeCanvas(); resetJoyVisual(); }, 120);
+  });
 
   // Keyboard Support (WASD / Arrow keys for desktop & Chrome E2E testing)
   window.addEventListener("keydown", function (e) {
@@ -1779,21 +1899,44 @@
     if (isLobby) {
       if (nowMs < p.ai.waitUntil) { p.vx = 0; p.vy = 0; return; }
       if (!p.ai.path.length) {
-        // Stroll casually around the purple waiting lobby room
-        var tx = 385 + Math.random() * 440;
-        var ty = 210 + Math.random() * 355;
-        p.ai.path = [{ x: tx, y: ty }];
+        // Path cleanly along verified open-floor Lobby corridors (prefer mid/lower open spots, avoiding stacking!)
+        var bestWp = Math.floor(Math.random() * 10);
+        for (var tries = 0; tries < 6; tries++) {
+          var cand = Math.floor(Math.random() * 10);
+          var cw = MAP.LOBBY_WAYPOINTS[cand];
+          var crowded = false;
+          for (var ok2 in state.players) {
+            var o2 = state.players[ok2];
+            if (o2.id !== p.id && Math.hypot(o2.x - cw.x, o2.y - cw.y) < 58) { crowded = true; break; }
+          }
+          if (!crowded) { bestWp = cand; break; }
+        }
+        p.ai.path = MAP.findLobbyPath(p.x, p.y, bestWp);
       }
       var wpL = p.ai.path[0];
+      if (!wpL) return;
       var dlx = wpL.x - p.x, dly = wpL.y - p.y, dl = Math.hypot(dlx, dly);
       if (dl < 16) {
         p.ai.path.shift();
-        p.ai.waitUntil = nowMs + 1400 + Math.random() * 2600;
-        p.vx = 0; p.vy = 0;
+        if (!p.ai.path.length) {
+          p.ai.waitUntil = nowMs + 1600 + Math.random() * 2800;
+          p.vx = 0; p.vy = 0;
+        }
       } else {
         p.vx = (dlx / dl) * speed;
         p.vy = (dly / dl) * speed;
+        var prevLX = p.x, prevLY = p.y;
         moveEntity(p, p.vx * dt, p.vy * dt, true, nowMs);
+        if (Math.hypot(p.x - prevLX, p.y - prevLY) < speed * dt * 0.25) {
+          p.ai.stuckTime += dt;
+          if (p.ai.stuckTime > 0.9) {
+            p.ai.stuckTime = 0;
+            p.ai.path = [];
+            p.ai.waitUntil = nowMs + 400;
+          }
+        } else {
+          p.ai.stuckTime = 0;
+        }
       }
       return;
     }
@@ -1815,11 +1958,15 @@
       }
     }
 
-    // Vulture / Cannibal eats nearby corpse
+    // Vulture / Cannibal eats nearest nearby corpse
     if ((p.role === "vulture" || (p.role === "cannibal" && p.eatenCount < 1)) && state.bodies.length) {
-      var nb = state.bodies[0];
-      if (Math.hypot(p.x - nb.x, p.y - nb.y) < 88) {
-        state.bodies.splice(0, 1);
+      var bestBi = -1, bestBd = 92;
+      for (var ci2 = 0; ci2 < state.bodies.length; ci2++) {
+        var bd = Math.hypot(p.x - state.bodies[ci2].x, p.y - state.bodies[ci2].y);
+        if (bd < bestBd) { bestBd = bd; bestBi = ci2; }
+      }
+      if (bestBi >= 0) {
+        state.bodies.splice(bestBi, 1);
         p.eatenCount++;
         checkVictoryConditions();
         return;
@@ -1873,13 +2020,20 @@
       } else if (state.sabotage.type === "lights" && r.faction === "goose" && Math.random() < 0.55) {
         dest = MAP.SABOTAGE_POINTS.lights;
       } else if (p.role === "vulture" && state.bodies.length) {
-        dest = state.bodies[0];
+        var nearV = state.bodies[0], nearVd = 1e9;
+        for (var vi = 0; vi < state.bodies.length; vi++) {
+          var vd = Math.hypot(p.x - state.bodies[vi].x, p.y - state.bodies[vi].y);
+          if (vd < nearVd) { nearVd = vd; nearV = state.bodies[vi]; }
+        }
+        dest = nearV;
       } else {
         var tSpot = MAP.TASK_SPOTS[Math.floor(Math.random() * MAP.TASK_SPOTS.length)];
         p.ai.targetTask = tSpot;
         dest = tSpot;
       }
-      p.ai.path = MAP.findPath(p.x, p.y, dest.x, dest.y);
+      var destX = dest.standX !== undefined ? dest.standX : dest.x;
+      var destY = dest.standY !== undefined ? dest.standY : dest.y;
+      p.ai.path = MAP.findPath(p.x, p.y, destX, destY);
     }
 
     // Follow A* waypoints smoothly
@@ -1932,10 +2086,12 @@
   function moveEntity(p, dx, dy, isLobby, nowMs) {
     var isGhost = !p.alive || (p.id === state.myId && state.astralActive);
     var res = MAP.resolveCircleCollision(p.x + dx, p.y + dy, 15, isLobby, nowMs, state.doorStates, isGhost);
+    var moved = Math.hypot(res.x - p.x, res.y - p.y);
     p.x = res.x;
     p.y = res.y;
     if (Math.abs(dx) > 0.2) p.dir = dx >= 0 ? 1 : -1;
-    if (Math.hypot(dx, dy) > 0.25) p.animPhase += 0.24;
+    // Frame-rate independent stride animation (smooth across 30/60/120Hz displays!)
+    if (moved > 0.15) p.animPhase += moved * 0.068;
     if (!isLobby) {
       var rm = MAP.getRoomAt(p.x, p.y, false);
       if (rm) p.lastSeenRoom = rm.name;
@@ -1972,14 +2128,20 @@
   var ctx = canvas.getContext("2d");
   var dpr = Math.min(2, window.devicePixelRatio || 1);
 
-  function resizeCanvas() {
+  function resizeCanvas(optW, optH) {
     dpr = Math.min(2, window.devicePixelRatio || 1);
-    canvas.width = Math.max(1, Math.floor(window.innerWidth * dpr));
-    canvas.height = Math.max(1, Math.floor(window.innerHeight * dpr));
-    canvas.style.width = window.innerWidth + "px";
-    canvas.style.height = window.innerHeight + "px";
+    var w = (typeof optW === "number" && optW > 10) ? Math.max(window.innerWidth, optW) : window.innerWidth;
+    var h = (typeof optH === "number" && optH > 10) ? Math.max(window.innerHeight, optH) : window.innerHeight;
+    if (window.innerWidth > 10 && window.innerHeight > 10) {
+      w = window.innerWidth;
+      h = window.innerHeight;
+    }
+    canvas.width = Math.max(1, Math.floor(w * dpr));
+    canvas.height = Math.max(1, Math.floor(h * dpr));
+    canvas.style.width = w + "px";
+    canvas.style.height = h + "px";
   }
-  window.addEventListener("resize", resizeCanvas);
+  window.addEventListener("resize", function () { resizeCanvas(); resetJoyVisual(); });
   resizeCanvas();
 
   function drawCharacterEntity(ctx, p, time, isLocal) {
@@ -2177,12 +2339,14 @@
         if (elapsed >= m.discussSec) {
           m.stage = "voting"; m.stageStart = nowMs;
           renderMeetingGrid();
-          // Schedule smart AI votes
+          // Schedule smart AI votes (guarded by matchGen + meetingGen!)
+          var vMatchGen = state.matchGen, vMeetGen = state.meetingGen;
           for (var vk in state.players) {
             var vp = state.players[vk];
             if (vp.isBot && vp.alive && !m.votes[vp.id]) {
               (function (bot) {
                 setTimeout(function () {
+                  if (state.matchGen !== vMatchGen || state.meetingGen !== vMeetGen) return;
                   if (state.phase !== "meeting" || !state.meeting || state.meeting.stage !== "voting") return;
                   var sus = pickMostSuspiciousForAi(bot);
                   var target = (sus && Math.random() < 0.65) ? sus.id : "skip";
@@ -2312,9 +2476,13 @@
       });
     }
 
-    // Vulture Blue Directional Corpse Pointer Arrow (matches video 08:00!)
+    // Vulture Blue Directional Corpse Pointer Arrow (points to NEAREST corpse!)
     if (!isLobby && me && me.alive && me.role === "vulture" && state.bodies.length) {
-      var vb = state.bodies[0];
+      var vb = state.bodies[0], vbDist = Math.hypot(vb.x - me.x, vb.y - me.y);
+      for (var vbi = 1; vbi < state.bodies.length; vbi++) {
+        var d2 = Math.hypot(state.bodies[vbi].x - me.x, state.bodies[vbi].y - me.y);
+        if (d2 < vbDist) { vbDist = d2; vb = state.bodies[vbi]; }
+      }
       var vang = Math.atan2(vb.y - me.y, vb.x - me.x);
       var ax = me.x + Math.cos(vang) * 78, ay = me.y + Math.sin(vang) * 78;
       ctx.save(); ctx.translate(ax, ay); ctx.rotate(vang);
@@ -2423,26 +2591,77 @@
     onOpenEggReward: function () { playSfx("click"); renderEggRewardModal(); },
 
     onReturnToLobby: function () {
+      state.matchGen++;
+      state.meetingGen++;
       closeModal();
+      resetJoyVisual();
+      state.keys = {};
       document.getElementById("victory-screen").classList.remove("show");
       document.getElementById("meeting-screen").classList.remove("show");
+      document.getElementById("eject-screen").classList.remove("show");
+      document.getElementById("report-banner").classList.remove("show");
+      document.getElementById("role-splash").classList.remove("show");
+      document.getElementById("kill-splash").classList.remove("show");
+      document.getElementById("float-chat-panel").classList.remove("show");
       document.getElementById("game-hud").classList.remove("show");
       document.getElementById("lobby-hud").classList.remove("hidden");
       state.phase = "lobby";
+      state.meeting = null;
       state.myReady = false;
       state.bodies = [];
-      state.sabotage.type = null;
       state.doorStates = {};
+      state.sabotage = { type: null, endMs: 0, fireA: false, fireB: false, cooldownUntil: 0, originX: 0, originY: 0 };
+      state.engineerPing = { x: 0, y: 0, until: 0 };
+      state.tasksTotal = 0;
+      state.tasksDone = 0;
+      state.myTasks = [];
+      state.killCd = 0;
+      state.skillCd = 0;
+      state.sabCd = 0;
+      state.birdwatchOn = false;
+      state.astralActive = false;
+      state.astralEndMs = 0;
+      state.spectateMode = false;
+      state.spectateTargetId = null;
+      state.emergencyLeft = 1;
+      state.roundNum = 1;
+      state._inWardrobeZone = false;
       var idx = 0;
-      var spots = [[460, 430], [430, 265], [680, 255], [710, 445], [415, 480], [665, 515], [770, 240], [520, 235], [785, 490]];
+      var spots = MAP.LOBBY_SPAWNS || [[422, 442], [412, 272], [716, 272], [724, 446], [442, 548], [734, 548], [344, 312], [744, 362]];
       for (var k in state.players) {
         var p = state.players[k];
-        p.alive = true; p.hiddenIn = null; p.swallowedBy = null; p.ready = p.isBot;
+        p.alive = true;
+        p.diedThisRound = false;
+        p.role = "goose";
+        p.vx = 0; p.vy = 0;
+        p.hiddenIn = null;
+        p.morphChar = ""; p.morphName = ""; p.morphUntil = 0;
+        p.invisUntil = 0;
+        p.swallowedBy = null;
+        p.infected = false;
+        p.bombUntil = 0; p.bombPlanter = null;
+        p.eatenCount = 0;
+        p.vigilanteUsed = false;
+        p.assassinShots = 2;
+        p.killedThisRound = false;
+        p.tasksDone = 0;
+        p.ready = p.isBot;
+        p.lastSeenRoom = "准备大厅";
         var sp = spots[idx++ % spots.length];
-        p.x = sp[0]; p.y = sp[1]; p.ai.path = [];
+        var safeSp = MAP.resolveCircleCollision(sp[0], sp[1], 18, true, 0, null, false);
+        p.x = safeSp.x; p.y = safeSp.y;
+        p.ai.path = [];
+        p.ai.targetTask = null;
+        p.ai.witnessLog = [];
+        p.ai.roomLog = [];
+        p.ai.stuckTime = 0;
+        p.ai.waitUntil = Date.now() + 1400 + Math.random() * 2400;
       }
-      state.camera.x = state.players[state.myId].x;
-      state.camera.y = state.players[state.myId].y;
+      if (state.players[state.myId]) {
+        state.camera.x = state.players[state.myId].x;
+        state.camera.y = state.players[state.myId].y;
+      }
+      syncJoystickVisibility();
       updateLobbyHud();
     },
 
@@ -2755,7 +2974,14 @@
 
     // Meeting Actions
     onSelectMeetCard: function (pid) {
-      if (!state.meeting) return;
+      if (!state.meeting || state.meeting.stage !== "voting") return;
+      if (pid === null) {
+        state.meeting.selectedTarget = null;
+        renderMeetingGrid();
+        return;
+      }
+      var tgt = state.players[pid];
+      if (!tgt || !tgt.alive) return;
       state.meeting.selectedTarget = (state.meeting.selectedTarget === pid) ? null : pid;
       renderMeetingGrid();
     },
@@ -2763,10 +2989,12 @@
       castVote(state.myId, targetId);
     },
     onOpenAssassinGuess: function (targetId) {
+      if (!state.meeting || (state.meeting.stage !== "discuss" && state.meeting.stage !== "voting")) return;
       renderAssassinGuessModal(targetId);
     },
     onConfirmAssassinGuess: function (targetId, guessedRole) {
       closeModal();
+      if (!state.meeting || (state.meeting.stage !== "discuss" && state.meeting.stage !== "voting")) return;
       var me = state.players[state.myId];
       var tgt = state.players[targetId];
       if (!me || !me.alive || !tgt || !tgt.alive || me.assassinShots <= 0) return;
@@ -2777,11 +3005,14 @@
         pushChat("系统", "🎯 刺客精准狙杀了 " + tgt.name + "！", true);
       } else {
         me.alive = false; me.diedThisRound = true;
+        state.birdwatchOn = false; state.astralActive = false;
         playSfx("kill");
         pushChat("系统", "💥 刺客猜测失误，当场自爆！", true);
       }
       renderMeetingGrid();
-      checkVictoryConditions();
+      if (!checkVictoryConditions()) {
+        checkAllVoted();
+      }
     }
   };
 
