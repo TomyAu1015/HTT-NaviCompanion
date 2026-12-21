@@ -6,7 +6,10 @@
 #include <atomic>
 #include <cstring>
 #include <cstdlib>
+#include <cerrno>
 #include <chrono>
+#include <utility>
+#include <sys/time.h>
 #include <sys/socket.h>
 #include <netdb.h>
 #include <unistd.h>
@@ -21,13 +24,56 @@ public:
     SwitchWsClient() : connected_(false), running_(false) {}
     ~SwitchWsClient() { disconnect(); }
 
-    bool connectToRelay(const std::string& host = "azusa.online", const std::string& port = "443", const std::string& path = "/ddz") {
+    bool connectToRelay(const std::string& host = "azusa.online", const std::string& port = "443", const std::string& path = "/ddz", bool useTls = true) {
         disconnect();
         running_ = true;
-        worker_ = std::thread([this, host, port, path]() {
-            runLoop(host, port, path);
+        worker_ = std::thread([this, host, port, path, useTls]() {
+            runLoop(host, port, path, useTls);
         });
         return true;
+    }
+
+    // Parses ws:// or wss:// URL (supports IP:PORT for face-to-face LAN rooms and wss://azusa.online/ddz)
+    bool connectToUrl(const std::string& rawUrl) {
+        std::string s = rawUrl;
+        while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.erase(s.begin());
+        while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.pop_back();
+        if (s.empty()) return false;
+
+        bool useTls = true;
+        if (s.rfind("wss://", 0) == 0) {
+            useTls = true;
+            s = s.substr(6);
+        } else if (s.rfind("ws://", 0) == 0) {
+            useTls = false;
+            s = s.substr(5);
+        } else if (s.rfind("https://", 0) == 0) {
+            useTls = true;
+            s = s.substr(8);
+        } else if (s.rfind("http://", 0) == 0) {
+            useTls = false;
+            s = s.substr(7);
+        } else {
+            // Bare IP or host:port defaults to plain LAN ws:// on port 47810
+            useTls = false;
+        }
+
+        std::string hostPort = s;
+        std::string path = "/";
+        size_t slash = s.find('/');
+        if (slash != std::string::npos) {
+            hostPort = s.substr(0, slash);
+            path = s.substr(slash);
+        }
+        std::string host = hostPort;
+        std::string port = useTls ? "443" : "47810";
+        size_t colon = hostPort.rfind(':');
+        if (colon != std::string::npos) {
+            host = hostPort.substr(0, colon);
+            port = hostPort.substr(colon + 1);
+        }
+        if (host.empty()) return false;
+        return connectToRelay(host, port, path, useTls);
     }
 
     void disconnect() {
@@ -72,6 +118,31 @@ private:
         return false;
     }
 
+    static int ioWrite(bool useTls, mbedtls_ssl_context* ssl, mbedtls_net_context* fd, const unsigned char* data, size_t len) {
+        if (useTls) {
+            return mbedtls_ssl_write(ssl, data, len);
+        }
+        ssize_t r = send(fd->fd, (const char*)data, len, 0);
+        if (r > 0) return (int)r;
+        if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+            return MBEDTLS_ERR_SSL_WANT_WRITE;
+        }
+        return -1;
+    }
+
+    static int ioRead(bool useTls, mbedtls_ssl_context* ssl, mbedtls_net_context* fd, unsigned char* data, size_t len) {
+        if (useTls) {
+            return mbedtls_ssl_read(ssl, data, len);
+        }
+        ssize_t r = recv(fd->fd, (char*)data, len, 0);
+        if (r > 0) return (int)r;
+        if (r == 0) return 0;
+        if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
+            return MBEDTLS_ERR_SSL_WANT_READ;
+        }
+        return -1;
+    }
+
     static void buildMaskedFrame(const std::string& payload, std::vector<uint8_t>& outFrame) {
         outFrame.clear();
         outFrame.push_back(0x81); // FIN + Text frame
@@ -93,7 +164,7 @@ private:
         }
     }
 
-    void runLoop(const std::string& host, const std::string& port, const std::string& path) {
+    void runLoop(const std::string& host, const std::string& port, const std::string& path, bool useTls) {
         mbedtls_net_context server_fd;
         mbedtls_entropy_context entropy;
         mbedtls_ctr_drbg_context ctr_drbg;
@@ -106,50 +177,65 @@ private:
         mbedtls_ctr_drbg_init(&ctr_drbg);
         mbedtls_entropy_init(&entropy);
 
-        const char* pers = "htt_switch_ws";
-        if (mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy, (const unsigned char*)pers, strlen(pers)) != 0) {
-            goto cleanup;
-        }
         if (mbedtls_net_connect(&server_fd, host.c_str(), port.c_str(), MBEDTLS_NET_PROTO_TCP) != 0) {
             goto cleanup;
         }
-        if (mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT) != 0) {
-            goto cleanup;
-        }
-        mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_NONE);
-        mbedtls_ssl_conf_rng(&conf, mbedtls_ctr_drbg_random, &ctr_drbg);
-
-        if (mbedtls_ssl_setup(&ssl, &conf) != 0) goto cleanup;
-        mbedtls_ssl_set_hostname(&ssl, host.c_str());
-        mbedtls_ssl_set_bio(&ssl, &server_fd, mbedtls_net_send, mbedtls_net_recv, NULL);
-
-        while (running_) {
-            int ret = mbedtls_ssl_handshake(&ssl);
-            if (ret == 0) break;
-            if (!isTransientTlsRet(ret)) goto cleanup;
-        }
-        if (!running_) goto cleanup;
 
         {
+            struct timeval tv;
+            tv.tv_sec = 5;
+            tv.tv_usec = 0;
+            setsockopt(server_fd.fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+            setsockopt(server_fd.fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        }
+
+        if (useTls) {
+            const char* pers = "htt_switch_ws";
+            if (mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy, (const unsigned char*)pers, strlen(pers)) != 0) {
+                goto cleanup;
+            }
+            if (mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT) != 0) {
+                goto cleanup;
+            }
+            mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_NONE);
+            mbedtls_ssl_conf_rng(&conf, mbedtls_ctr_drbg_random, &ctr_drbg);
+
+            if (mbedtls_ssl_setup(&ssl, &conf) != 0) goto cleanup;
+            mbedtls_ssl_set_hostname(&ssl, host.c_str());
+            mbedtls_ssl_set_bio(&ssl, &server_fd, mbedtls_net_send, mbedtls_net_recv, NULL);
+
+            while (running_) {
+                int ret = mbedtls_ssl_handshake(&ssl);
+                if (ret == 0) break;
+                if (!isTransientTlsRet(ret)) goto cleanup;
+            }
+            if (!running_) goto cleanup;
+        }
+
+        {
+            std::string hostHeader = host;
+            if ((!useTls && port != "80") || (useTls && port != "443")) {
+                hostHeader += ":" + port;
+            }
             std::string req =
                 "GET " + path + " HTTP/1.1\r\n"
-                "Host: " + host + "\r\n"
+                "Host: " + hostHeader + "\r\n"
                 "Upgrade: websocket\r\n"
                 "Connection: Upgrade\r\n"
                 "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
                 "Sec-WebSocket-Version: 13\r\n\r\n";
             size_t written = 0;
             while (written < req.size() && running_) {
-                int r = mbedtls_ssl_write(&ssl, (const unsigned char*)req.data() + written, req.size() - written);
-                if (r > 0) written += r;
+                int r = ioWrite(useTls, &ssl, &server_fd, (const unsigned char*)req.data() + written, req.size() - written);
+                if (r > 0) written += (size_t)r;
                 else if (!isTransientTlsRet(r)) goto cleanup;
             }
 
             // Read HTTP 101 response header
             std::string hdr;
-            unsigned char ch;
+            unsigned char ch = 0;
             while (running_ && hdr.find("\r\n\r\n") == std::string::npos && hdr.size() < 4096) {
-                int r = mbedtls_ssl_read(&ssl, &ch, 1);
+                int r = ioRead(useTls, &ssl, &server_fd, &ch, 1);
                 if (r == 1) hdr.push_back((char)ch);
                 else if (!isTransientTlsRet(r)) goto cleanup;
             }
@@ -178,8 +264,8 @@ private:
                     buildMaskedFrame(msg, frame);
                     size_t sent = 0;
                     while (sent < frame.size() && running_) {
-                        int r = mbedtls_ssl_write(&ssl, frame.data() + sent, frame.size() - sent);
-                        if (r > 0) sent += r;
+                        int r = ioWrite(useTls, &ssl, &server_fd, frame.data() + sent, frame.size() - sent);
+                        if (r > 0) sent += (size_t)r;
                         else if (isTransientTlsRet(r)) {
                             usleep(2000);
                         } else {
@@ -193,14 +279,14 @@ private:
                 auto now = std::chrono::steady_clock::now();
                 if (std::chrono::duration_cast<std::chrono::seconds>(now - lastPing).count() >= 15) {
                     uint8_t pingFrame[6] = {0x89, 0x80, 0x11, 0x22, 0x33, 0x44};
-                    mbedtls_ssl_write(&ssl, pingFrame, sizeof(pingFrame));
+                    ioWrite(useTls, &ssl, &server_fd, pingFrame, sizeof(pingFrame));
                     lastPing = now;
                 }
 
                 // Drain incoming bytes (up to 8 reads per iteration)
                 bool fatalReadErr = false;
                 for (int reads = 0; reads < 8 && running_; ++reads) {
-                    int r = mbedtls_ssl_read(&ssl, tmp, sizeof(tmp));
+                    int r = ioRead(useTls, &ssl, &server_fd, tmp, sizeof(tmp));
                     if (r > 0) {
                         rxBuf.insert(rxBuf.end(), tmp, tmp + r);
                     } else if (isTransientTlsRet(r)) {
@@ -264,7 +350,7 @@ private:
                         break;
                     } else if (opcode == 0x09) { // Ping -> Pong
                         uint8_t pong[6] = {0x8A, 0x80, 0, 0, 0, 0};
-                        mbedtls_ssl_write(&ssl, pong, sizeof(pong));
+                        ioWrite(useTls, &ssl, &server_fd, pong, sizeof(pong));
                     }
                 }
 
@@ -274,7 +360,7 @@ private:
 
     cleanup:
         connected_ = false;
-        mbedtls_ssl_close_notify(&ssl);
+        if (useTls) mbedtls_ssl_close_notify(&ssl);
         mbedtls_net_free(&server_fd);
         mbedtls_ssl_free(&ssl);
         mbedtls_ssl_config_free(&conf);
@@ -321,13 +407,13 @@ inline std::string switchHttpsRequest(const std::string& method, const std::stri
         size_t sent = 0;
         while (sent < req.size()) {
             int r = mbedtls_ssl_write(&ssl, (const unsigned char*)req.data() + sent, req.size() - sent);
-            if (r > 0) sent += r;
+            if (r > 0) sent += (size_t)r;
             else if (r != MBEDTLS_ERR_SSL_WANT_READ && r != MBEDTLS_ERR_SSL_WANT_WRITE) goto done;
         }
         unsigned char buf[2048];
         while (true) {
             int r = mbedtls_ssl_read(&ssl, buf, sizeof(buf));
-            if (r > 0) resp.append((const char*)buf, r);
+            if (r > 0) resp.append((const char*)buf, (size_t)r);
             else if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE || r == -0x7880) continue;
             else break;
         }

@@ -155,7 +155,7 @@ struct RoomPeer {
 struct DdzCard {
     std::string id;
     int rank;         // 3..15 (15=2), 16=小王, 17=大王
-    std::string suit; // "♠", "♥", "♣", "♦", "🃏"
+    std::string suit; // Spades, Hearts, Clubs, Diamonds, Joker
     bool selected = false;
 
     std::string rankLabel() const {
