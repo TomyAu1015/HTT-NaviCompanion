@@ -74,6 +74,17 @@
             android:enabled="true"
             android:exported="false" />
 
+        <!-- GaoDe-Style Background Navigation Floating Mini-Card Service -->
+        <service
+            android:name=".ui.overlay.FloatingNavCardService"
+            android:enabled="true"
+            android:exported="false" />
+
+        <!-- GaoDe-Style Background Navigation Notification Action Receiver -->
+        <receiver
+            android:name=".ui.overlay.NavNotificationActionReceiver"
+            android:exported="false" />
+
         <!-- QuickSettings Dropdown Tile -->
         <service
             android:name=".ui.overlay.KOnQuickTileService"

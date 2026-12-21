@@ -204,6 +204,8 @@ fun OsmMapView(
     val innerPolyHolder = remember { arrayOfNulls<Polyline>(1) }
     val walkPoly1Holder = remember { arrayOfNulls<Polyline>(1) }
     val walkPoly2Holder = remember { arrayOfNulls<Polyline>(1) }
+    val dynamicSegPolysHolder = remember { mutableListOf<Polyline>() }
+    val transitStopMarkersHolder = remember { mutableListOf<Marker>() }
     val lastAnimatedCoord = remember { arrayOfNulls<LatLng>(1) }
     val lastArrowBmp = remember { arrayOfNulls<Bitmap>(1) }
     val userZoomOverride = remember { arrayOfNulls<Double>(1) }
@@ -453,26 +455,98 @@ fun OsmMapView(
                 lastTransitKey[0] = transitSegments
                 lastUseAmap[0] = useAmapTiles
                 needsRedraw = true
-                if (transitSegments.size >= 3) {
-                    // Bug #3 Fix: 切换到公交分段时清空旧驾车已驶过灰线，并正确更新起点标
+                val hasTransitSegs = transitSegments.any {
+                    it.kind in setOf("WALK", "BIKE", "SUBWAY", "BUS", "RAILWAY", "TRANSIT")
+                }
+                val hasTmcSegs = transitSegments.any { it.kind.startsWith("TMC_") }
+
+                // Clear previous dynamic multi-segment overlays & transit stop pins cleanly
+                dynamicSegPolysHolder.forEach { mapView.overlays.remove(it) }
+                dynamicSegPolysHolder.clear()
+                transitStopMarkersHolder.forEach { mapView.overlays.remove(it) }
+                transitStopMarkersHolder.clear()
+
+                if (hasTransitSegs) {
+                    // 多段换乘公交/地铁全段渲染（支持任意段数：步行→地铁1→换乘步行→地铁2→公交→步行，彻底修复旧版只画前3段的截断 Bug！）
                     traveledOuterHolder[0]?.setPoints(emptyList())
                     traveledPolyHolder[0]?.setPoints(emptyList())
                     altPoly1Holder[0]?.setPoints(emptyList())
                     altPoly2Holder[0]?.setPoints(emptyList())
-                    val w1Pts = transitSegments[0].points.map { pt -> val c = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(pt) else pt; GeoPoint(c.latitude, c.longitude) }
-                    val trPts = transitSegments[1].points.map { pt -> val c = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(pt) else pt; GeoPoint(c.latitude, c.longitude) }
-                    val w2Pts = transitSegments[2].points.map { pt -> val c = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(pt) else pt; GeoPoint(c.latitude, c.longitude) }
-                    if (w1Pts.isNotEmpty()) {
-                        startMarkerHolder[0]?.apply { position = w1Pts.first(); setVisible(true) }
+                    outerPolyHolder[0]?.setPoints(emptyList())
+                    innerPolyHolder[0]?.setPoints(emptyList())
+                    walkPoly1Holder[0]?.setPoints(emptyList())
+                    walkPoly2Holder[0]?.setPoints(emptyList())
+
+                    val density = context.resources.displayMetrics.density
+                    var firstGeo: GeoPoint? = null
+                    val insertAnchorIdx = mapView.overlays.indexOf(userMarkerHolder[0]).let { if (it >= 0) it else mapView.overlays.size }
+                    var curInsertIdx = insertAnchorIdx
+
+                    for (seg in transitSegments) {
+                        if (seg.points.size < 2) continue
+                        val gPts = seg.points.map { pt ->
+                            val c = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(pt) else pt
+                            GeoPoint(c.latitude, c.longitude)
+                        }
+                        if (firstGeo == null) firstGeo = gPts.first()
+                        val poly = Polyline(mapView).apply {
+                            setPoints(gPts)
+                            outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
+                            outlinePaint.strokeJoin = android.graphics.Paint.Join.ROUND
+                            when (seg.kind) {
+                                "WALK" -> {
+                                    outlinePaint.color = AndroidColor.rgb(21, 101, 192)
+                                    outlinePaint.strokeWidth = (4.5f * density).coerceAtLeast(9f)
+                                    outlinePaint.pathEffect = DashPathEffect(floatArrayOf(18f, 12f), 0f)
+                                }
+                                "BIKE" -> {
+                                    outlinePaint.color = AndroidColor.rgb(13, 148, 136)
+                                    outlinePaint.strokeWidth = (5.0f * density).coerceAtLeast(10f)
+                                    outlinePaint.pathEffect = DashPathEffect(floatArrayOf(22f, 10f), 0f)
+                                }
+                                "RAILWAY" -> {
+                                    outlinePaint.color = AndroidColor.rgb(124, 58, 237)
+                                    outlinePaint.strokeWidth = (8.5f * density).coerceAtLeast(14f)
+                                }
+                                else -> {
+                                    val cInt = if (seg.colorHex != 0L) seg.colorHex.toInt() else AndroidColor.rgb(0, 176, 116)
+                                    outlinePaint.color = cInt
+                                    outlinePaint.strokeWidth = (8.0f * density).coerceAtLeast(13f)
+                                }
+                            }
+                        }
+                        mapView.overlays.add(curInsertIdx++, poly)
+                        dynamicSegPolysHolder.add(poly)
+
+                        // Add boarding / alighting station pins for real transit legs
+                        if (seg.kind == "SUBWAY" || seg.kind == "BUS" || seg.kind == "RAILWAY") {
+                            val badgeChar = if (seg.kind == "BUS") "公" else if (seg.kind == "RAILWAY") "铁" else "地"
+                            val badgeColor = if (seg.colorHex != 0L) seg.colorHex.toInt() else AndroidColor.rgb(2, 132, 199)
+                            val pinIcon = makeRouteBadgeDrawable(context, badgeChar, badgeColor)
+                            val boardM = Marker(mapView).apply {
+                                position = gPts.first()
+                                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                                icon = pinIcon
+                                title = seg.label.ifBlank { "乘车站" }
+                            }
+                            val alightM = Marker(mapView).apply {
+                                position = gPts.last()
+                                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                                icon = pinIcon
+                                title = "${seg.label.ifBlank { "换乘/下车" }} 下车站"
+                            }
+                            mapView.overlays.add(curInsertIdx++, boardM)
+                            mapView.overlays.add(curInsertIdx++, alightM)
+                            transitStopMarkersHolder.add(boardM)
+                            transitStopMarkersHolder.add(alightM)
+                        }
+                    }
+
+                    if (firstGeo != null) {
+                        startMarkerHolder[0]?.apply { position = firstGeo; setVisible(true) }
                     } else {
                         startMarkerHolder[0]?.setVisible(false)
                     }
-                    outerPolyHolder[0]?.outlinePaint?.color = AndroidColor.rgb(0, 150, 136)
-                    innerPolyHolder[0]?.outlinePaint?.color = AndroidColor.rgb(0, 230, 118)
-                    outerPolyHolder[0]?.setPoints(trPts)
-                    innerPolyHolder[0]?.setPoints(trPts)
-                    walkPoly1Holder[0]?.setPoints(w1Pts)
-                    walkPoly2Holder[0]?.setPoints(w2Pts)
                 } else {
                     val dispRoute = routePoints.map { pt ->
                         val c = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(pt) else pt
@@ -560,6 +634,35 @@ fun OsmMapView(
                     } else {
                         altPoly1Holder[0]?.setPoints(emptyList())
                         altPoly2Holder[0]?.setPoints(emptyList())
+                    }
+
+                    // 高德实时路况 TMC 拥堵着色叠加（畅通绿 / 缓行黄 / 拥堵红 / 严重拥堵深红）
+                    if (hasTmcSegs && travelMode == NavigationTravelMode.DRIVING) {
+                        val insertAnchorIdx = mapView.overlays.indexOf(userMarkerHolder[0]).let { if (it >= 0) it else mapView.overlays.size }
+                        var curInsertIdx = insertAnchorIdx
+                        for (seg in transitSegments) {
+                            if (!seg.kind.startsWith("TMC_") || seg.points.size < 2) continue
+                            val tColor = when (seg.kind) {
+                                "TMC_DARK_RED" -> AndroidColor.rgb(153, 27, 27)
+                                "TMC_RED" -> AndroidColor.rgb(229, 57, 53)
+                                "TMC_YELLOW" -> AndroidColor.rgb(251, 192, 45)
+                                "TMC_GREEN" -> AndroidColor.rgb(0, 200, 83)
+                                else -> continue
+                            }
+                            val gPts = seg.points.map { pt ->
+                                val c = if (useAmapTiles) CoordinateConverter.wgs84ToGCJ02(pt) else pt
+                                GeoPoint(c.latitude, c.longitude)
+                            }
+                            val tPoly = Polyline(mapView).apply {
+                                setPoints(gPts)
+                                outlinePaint.color = tColor
+                                outlinePaint.strokeWidth = basePx * 0.92f
+                                outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
+                                outlinePaint.strokeJoin = android.graphics.Paint.Join.ROUND
+                            }
+                            mapView.overlays.add(curInsertIdx++, tPoly)
+                            dynamicSegPolysHolder.add(tPoly)
+                        }
                     }
 
                     walkPoly1Holder[0]?.setPoints(emptyList())

@@ -441,6 +441,11 @@ struct TransitPlanOption: Identifiable {
     let realtimeArrivalText: String // e.g. "地鐵3號綫(龍崗綫)(坪地六聯方向) 📡 4分鐘 🚃🚃🚃"
     var intercityBanner: IntercityTrainBannerInfo? = nil
     let steps: [TransitStepItem]
+    var amapSegmentPolylines: [MKPolyline] = []
+    var amapStopAnnotations: [MKPointAnnotation] = []
+    var amapBoardingCoord: CLLocationCoordinate2D? = nil
+    var amapAlightingCoord: CLLocationCoordinate2D? = nil
+    var amapTotalDistanceMeters: Double = 0.0
     
     var formattedDuration: String {
         if totalMinutes >= 60 {
@@ -486,6 +491,9 @@ struct TransitStepItem: Identifiable {
     let exitDesc: String           // e.g. "从 B口 进站"
     let colorHex: String           // Line color (#0076C0, #7CB305, #8E2A59)
     let intervalDesc: String       // e.g. "上车站 首06:25 末23:35 · 发车间隔约4分钟"
+    var departureCoord: CLLocationCoordinate2D? = nil
+    var arrivalCoord: CLLocationCoordinate2D? = nil
+    var stopCoords: [CLLocationCoordinate2D] = []
     
     enum StepKind {
         case walk
@@ -1225,6 +1233,10 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
     @Published var searchResults: [MKMapItem] = []
     @Published var isSearching: Bool = false
     @Published var activeRoute: MKRoute? = nil
+    @Published var candidateAmapRoutes: [KOnAmapRoutePlan] = []
+    @Published var activeAmapRoute: KOnAmapRoutePlan? = nil
+    @Published var amapTrafficPolylines: [MKPolyline] = []
+    var transitPassStationCoords: [CLLocationCoordinate2D] = []
     @Published var destinationName: String = ""
     @Published var destinationCoord: CLLocationCoordinate2D? = nil
     @Published var amapLiveDurationSec: TimeInterval = 0.0
@@ -1233,12 +1245,15 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
     @Published var initialRouteOriginCoordinate: CLLocationCoordinate2D? = nil
     private var consecutiveOffRouteCount: Int = 0
     private var activeGeocodeWorkItem: DispatchWorkItem? = nil
+    private var searchDebounceWorkItem: DispatchWorkItem? = nil
+    private var searchRequestSeq: Int = 0
+    private var routeRequestSeq: Int = 0
     private var currentTapRequestId: Int = 0
     private var currentTapResolvedByPOI: Bool = false
     
     // GaoDe Navigation State Helper: Only true when navigation is actively started (never shows top banner when not navigating!)
     var hasActiveNavigation: Bool {
-        return destinationCoord != nil && (isNavigatingFocused || isDemoSimulating) && (activeRoute != nil || customTransitPolyline != nil || travelMode == .transit)
+        return destinationCoord != nil && (isNavigatingFocused || isDemoSimulating) && (activeRoute != nil || activeAmapRoute != nil || customTransitPolyline != nil || !transitSegmentPolylines.isEmpty || travelMode == .transit)
     }
     @Published var currentStepIndex: Int = 0
     @Published var currentStepInstruction: String = "" {
@@ -1271,16 +1286,45 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         guard isAppInBackground && hasActiveNavigation else { return }
         let step = currentStepInstruction.isEmpty ? "沿当前路线继续前行" : currentStepInstruction
         let now = Date()
-        if !forceAlert && step == lastBgNotifStep && now.timeIntervalSince(lastBgNotifTime) < 6.0 {
+        if !forceAlert && step == lastBgNotifStep && now.timeIntervalSince(lastBgNotifTime) < 5.0 {
             return
         }
         lastBgNotifStep = step
         lastBgNotifTime = now
 
+        let distStr = distanceToNextStepMeters > 0 ? formatSmartDistance(Int(distanceToNextStepMeters)) : "前方"
+        let remMin = max(1, remainingRouteMinutes)
+        let etaFmt = DateFormatter()
+        etaFmt.dateFormat = "HH:mm"
+        let etaStr = etaFmt.string(from: Date().addingTimeInterval(TimeInterval(remMin * 60)))
+        let modeBadge: String = {
+            switch travelMode {
+            case .driving: return "\(Int(currentSpeedKmh)) km/h · 驾车"
+            case .ebike: return "\(Int(currentSpeedKmh)) km/h · 骑行"
+            case .walking: return "步行"
+            case .transit: return "公交/地铁"
+            }
+        }()
+        let dirEmoji: String = {
+            let l = step.lowercased()
+            if travelMode == .transit && (step.contains("地铁") || step.contains("号线") || step.contains("站后下车")) { return "🚇" }
+            if travelMode == .transit && step.contains("公交") { return "🚌" }
+            if l.contains("掉头") || l.contains("调头") { return "↩️" }
+            if l.contains("左前方") || l.contains("靠左") { return "↖️" }
+            if l.contains("右前方") || l.contains("靠右") || l.contains("匝道") { return "↗️" }
+            if l.contains("左") && !l.contains("右") { return "⬅️" }
+            if l.contains("右") && !l.contains("左") { return "➡️" }
+            if l.contains("到达") || l.contains("终点") { return "🏁" }
+            return "⬆️"
+        }()
+
         let content = UNMutableNotificationContent()
-        content.title = "🧭 正在导航前往 \(destinationName)"
-        content.subtitle = String(format: "距目的地 %.1f km · 约 %d 分钟", remainingRouteDistanceKm, max(1, remainingRouteMinutes))
-        content.body = step
+        content.title = "\(dirEmoji) \(distStr) · \(step)"
+        content.subtitle = String(format: "剩 %.1f公里 · %d分钟 · 预计 %@ 到达 · %@", remainingRouteDistanceKm, remMin, etaStr, modeBadge)
+        let destClean = destinationName.isEmpty ? "目的地" : destinationName
+        content.body = "前往 \(destClean) · 下拉可一键返回导航或结束引导"
+        content.categoryIdentifier = "HTT_GAODE_NAV_CATEGORY"
+        content.threadIdentifier = "htt_gaode_nav"
         if forceAlert {
             content.sound = .default
         }
@@ -1288,9 +1332,92 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             content.interruptionLevel = .timeSensitive
         }
 
-        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 0.3, repeats: false)
+        // Render GaoDe-style deep sea-blue frosted turn + distance + character badge thumbnail attachment!
+        if let attachment = renderGaoDeNavNotificationAttachment(
+            distText: distStr,
+            stepText: step,
+            etaText: "预计 \(etaStr)",
+            modeText: modeBadge
+        ) {
+            content.attachments = [attachment]
+        }
+
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 0.25, repeats: false)
         let req = UNNotificationRequest(identifier: "htt_bg_nav_alert", content: content, trigger: trigger)
         UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
+    }
+
+    private func renderGaoDeNavNotificationAttachment(distText: String, stepText: String, etaText: String, modeText: String) -> UNNotificationAttachment? {
+        let size = CGSize(width: 240, height: 140)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        let img = renderer.image { ctx in
+            let cg = ctx.cgContext
+            // Deep sea-blue frosted GaoDe card background
+            let rect = CGRect(origin: .zero, size: size)
+            let bgPath = UIBezierPath(roundedRect: rect.insetBy(dx: 2, dy: 2), cornerRadius: 18)
+            UIColor(red: 0.043, green: 0.118, blue: 0.212, alpha: 1.0).setFill()
+            bgPath.fill()
+            UIColor(red: 0.22, green: 0.74, blue: 0.97, alpha: 0.85).setStroke()
+            bgPath.lineWidth = 3.0
+            bgPath.stroke()
+
+            // Left cyan maneuver icon badge
+            let badgeRect = CGRect(x: 14, y: 20, width: 64, height: 64)
+            let badgePath = UIBezierPath(roundedRect: badgeRect, cornerRadius: 14)
+            UIColor(red: 0.06, green: 0.18, blue: 0.32, alpha: 1.0).setFill()
+            badgePath.fill()
+            UIColor(red: 0.22, green: 0.74, blue: 0.97, alpha: 1.0).setStroke()
+            badgePath.lineWidth = 2.0
+            badgePath.stroke()
+
+            let symName: String = {
+                let l = stepText.lowercased()
+                if travelMode == .transit && (stepText.contains("地铁") || stepText.contains("号线") || stepText.contains("站后下车")) { return "tram.fill" }
+                if travelMode == .transit && stepText.contains("公交") { return "bus.fill" }
+                if l.contains("掉头") || l.contains("调头") { return "arrow.uturn.down" }
+                if l.contains("左前方") || l.contains("靠左") { return "arrow.up.left" }
+                if l.contains("右前方") || l.contains("靠右") || l.contains("匝道") { return "arrow.up.right" }
+                if l.contains("左") && !l.contains("右") { return "arrow.turn.up.left" }
+                if l.contains("右") && !l.contains("左") { return "arrow.turn.up.right" }
+                return "arrow.up"
+            }()
+            let cfg = UIImage.SymbolConfiguration(pointSize: 30, weight: .bold)
+            if let sym = UIImage(systemName: symName, withConfiguration: cfg)?.withTintColor(.white, renderingMode: .alwaysOriginal) {
+                let sSz = sym.size
+                sym.draw(in: CGRect(x: badgeRect.midX - sSz.width / 2, y: badgeRect.midY - sSz.height / 2, width: sSz.width, height: sSz.height))
+            }
+
+            // Right extra-large distance + step instruction
+            let distAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 28, weight: .black),
+                .foregroundColor: UIColor(red: 0.22, green: 0.74, blue: 0.97, alpha: 1.0)
+            ]
+            (distText as NSString).draw(in: CGRect(x: 90, y: 18, width: 138, height: 34), withAttributes: distAttrs)
+
+            let stepAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 13, weight: .bold),
+                .foregroundColor: UIColor.white
+            ]
+            (stepText as NSString).draw(in: CGRect(x: 90, y: 54, width: 138, height: 38), withAttributes: stepAttrs)
+
+            // Bottom telemetry bar
+            cg.setFillColor(UIColor.white.withAlphaComponent(0.10).cgColor)
+            let barPath = UIBezierPath(roundedRect: CGRect(x: 12, y: 100, width: 216, height: 28), cornerRadius: 8)
+            barPath.fill()
+            let metaAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 11.5, weight: .bold),
+                .foregroundColor: UIColor(red: 0.98, green: 0.82, blue: 0.28, alpha: 1.0)
+            ]
+            ("\(etaText) · \(modeText)" as NSString).draw(in: CGRect(x: 20, y: 106, width: 200, height: 18), withAttributes: metaAttrs)
+        }
+        guard let pngData = img.pngData() else { return nil }
+        let fileUrl = FileManager.default.temporaryDirectory.appendingPathComponent("htt_gaode_bg_nav.png")
+        do {
+            try pngData.write(to: fileUrl, options: .atomic)
+            return try UNNotificationAttachment(identifier: "htt_gaode_bg_nav_img", url: fileUrl, options: nil)
+        } catch {
+            return nil
+        }
     }
 
     func cancelBackgroundNavNotification() {
@@ -1663,12 +1790,20 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
 
     @Published var transitSortStrategy: TransitSortStrategy = .suggested {
         didSet {
-            applyTransitFiltersAndSort(shouldUpdateMapRoute: true)
+            if KOnAmapDirectClient.shared.hasUserKey, travelMode == .transit, let dest = destinationCoord {
+                generateBuiltInTransitPlans(from: userCoordinate, to: dest, destTitle: destinationName)
+            } else {
+                applyTransitFiltersAndSort(shouldUpdateMapRoute: true)
+            }
         }
     }
     @Published var preferredTransitVehicles: Set<TransitVehicleMode> = Set(TransitVehicleMode.allCases) {
         didSet {
-            applyTransitFiltersAndSort(shouldUpdateMapRoute: true)
+            if KOnAmapDirectClient.shared.hasUserKey, travelMode == .transit, let dest = destinationCoord {
+                generateBuiltInTransitPlans(from: userCoordinate, to: dest, destTitle: destinationName)
+            } else {
+                applyTransitFiltersAndSort(shouldUpdateMapRoute: true)
+            }
         }
     }
     
@@ -2059,6 +2194,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
     }
 
     func cancelNavigation() {
+        routeRequestSeq += 1
         drivingRecalcDebounceWorkItem?.cancel()
         drivingRecalcDebounceWorkItem = nil
         activeDirectionsRequest?.cancel()
@@ -2068,6 +2204,9 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         stop()
         isNavigatingFocused = false
         activeRoute = nil
+        activeAmapRoute = nil
+        candidateAmapRoutes = []
+        amapTrafficPolylines = []
         customTransitPolyline = nil
         transitSegmentPolylines = []
         transitBoardingStationCoord = nil
@@ -2079,6 +2218,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         transitStopAnnotations = []
         transitActiveLineName = ""
         transitPassStationsList = []
+        transitPassStationCoords = []
         transitBoardingStationName = ""
         transitAlightStationName = ""
         transitFinalDestinationName = ""
@@ -2554,8 +2694,23 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             }
         }
         
-        // 2. Asynchronous non-blocking reverse geocoding with task cancellation
+        // 2. Asynchronous non-blocking reverse geocoding with task cancellation (优先使用高德官方逆地理获取精确门址与周边POI)
         activeGeocodeWorkItem?.cancel()
+        if KOnAmapDirectClient.shared.hasUserKey && KOnAmapDirectClient.isInAmapCoverage(coord) {
+            KOnAmapDirectClient.shared.resolveCityInfo(near: coord) { [weak self] info in
+                DispatchQueue.main.async {
+                    guard let self = self, self.currentTapRequestId == reqId else { return }
+                    if let info = info, (!info.nearestPoiName.isEmpty || !info.formattedAddress.isEmpty) {
+                        self.isReverseGeocoding = false
+                        if !self.currentTapResolvedByPOI {
+                            let bestTitle = info.nearestPoiName.isEmpty ? info.formattedAddress : info.nearestPoiName
+                            let bestAddr = info.formattedAddress.isEmpty ? "\(info.cityName)\(info.district)\(info.nearestPoiAddress)" : info.formattedAddress
+                            self.populatePOIDetails(name: bestTitle, coord: coord, address: bestAddr, phone: nil, rawCategory: "高德逆地理")
+                        }
+                    }
+                }
+            }
+        }
         let workItem = DispatchWorkItem { [weak self] in
             CLGeocoder().reverseGeocodeLocation(tapLoc) { placemarks, _ in
                 DispatchQueue.main.async {
@@ -3677,124 +3832,30 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             }
         }
         // Priority 1: 用户自填高德 Web Key 直连高德真实公交/地铁综合换乘 API (from/to 已为大陆 MapKit GCJ-02 坐标，严禁二次纠偏！)
-        if KOnAmapDirectClient.shared.hasUserKey {
-            let amapKeyRaw = KOnAmapDirectClient.shared.userAmapWebKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            var keyAllowed = CharacterSet.urlQueryAllowed
-            keyAllowed.remove(charactersIn: "&=+#")
-            let amapKey = amapKeyRaw.addingPercentEncoding(withAllowedCharacters: keyAllowed) ?? amapKeyRaw
-            let gFrom = from
-            let gTo = to
-            let regeoStr = "https://restapi.amap.com/v3/geocode/regeo?key=\(amapKey)&location=\(String(format: "%.6f,%.6f", gFrom.longitude, gFrom.latitude))"
-            if let regeoUrl = URL(string: regeoStr) {
-                self.currentStepInstruction = "正在通过高德直连查询真实公交/地铁方案..."
-                URLSession.shared.dataTask(with: URLRequest(url: regeoUrl, timeoutInterval: 6.0)) { [weak self] rData, _, _ in
-                    guard let self = self else { return }
-                    var cityParam = "0755"
-                    if let rd = rData,
-                       let ro = try? JSONSerialization.jsonObject(with: rd) as? [String: Any],
-                       let regeo = ro["regeocode"] as? [String: Any],
-                       let ac = regeo["addressComponent"] as? [String: Any] {
-                        if let cc = ac["citycode"] as? String, !cc.isEmpty { cityParam = cc }
-                        else if let cn = ac["city"] as? String, !cn.isEmpty { cityParam = cn }
+        if KOnAmapDirectClient.shared.hasUserKey && KOnAmapDirectClient.isInAmapCoverage(from) && KOnAmapDirectClient.isInAmapCoverage(to) {
+            let mySeq = self.routeRequestSeq
+            self.currentStepInstruction = "正在通过高德官方直连查询公交/地铁方案..."
+            KOnAmapDirectClient.shared.fetchDirectTransitPlans(
+                from: from,
+                to: to,
+                destTitle: destClean,
+                sortStrategy: self.transitSortStrategy,
+                preferredVehicles: self.preferredTransitVehicles
+            ) { [weak self] realPlans in
+                guard let self = self, self.routeRequestSeq == mySeq, self.travelMode == .transit else { return }
+                self.isRecalculatingRoute = false
+                if !realPlans.isEmpty {
+                    self.rawTransitPlans = realPlans
+                    self.transitPlans = realPlans
+                    self.selectedTransitPlanIndex = 0
+                    if let first = realPlans.first {
+                        self.applyAmapTransitPlan(first, destTitle: destClean)
                     }
-                    let encCity = cityParam.addingPercentEncoding(withAllowedCharacters: keyAllowed) ?? cityParam
-                    let trStr = "https://restapi.amap.com/v3/direction/transit/integrated?key=\(amapKey)&origin=\(String(format: "%.6f,%.6f", gFrom.longitude, gFrom.latitude))&destination=\(String(format: "%.6f,%.6f", gTo.longitude, gTo.latitude))&city=\(encCity)&cityd=\(encCity)&strategy=0&nightflag=0"
-                    guard let trUrl = URL(string: trStr) else {
-                        DispatchQueue.main.async { runAppleMapKitTransitFallback() }
-                        return
-                    }
-                    URLSession.shared.dataTask(with: URLRequest(url: trUrl, timeoutInterval: 8.0)) { [weak self] tData, _, _ in
-                        guard let self = self,
-                              let td = tData,
-                              let root = try? JSONSerialization.jsonObject(with: td) as? [String: Any],
-                              (root["status"] as? String) == "1",
-                              let routeObj = root["route"] as? [String: Any],
-                              let transits = routeObj["transits"] as? [[String: Any]], !transits.isEmpty else {
-                            DispatchQueue.main.async { runAppleMapKitTransitFallback() }
-                            return
-                        }
-                        var realPlans: [TransitPlanOption] = []
-                        for (idx, tr) in transits.prefix(4).enumerated() {
-                            let durSec = Double(tr["duration"] as? String ?? "0") ?? 0
-                            let mins = max(3, Int((durSec / 60.0).rounded()))
-                            let walkM = Int(Double(tr["walking_distance"] as? String ?? "0") ?? 0)
-                            let costStr = (tr["cost"] as? String) ?? "2"
-                            let priceClean = costStr.isEmpty ? "2" : costStr.replacingOccurrences(of: ".0", with: "")
-                            var stepItems: [TransitStepItem] = []
-                            var lineSummary: [String] = []
-                            var totalStops = 0
-                            if let segs = tr["segments"] as? [[String: Any]] {
-                                for seg in segs {
-                                    if let walk = seg["walking"] as? [String: Any],
-                                       let wdStr = walk["distance"] as? String,
-                                       let wdVal = Double(wdStr), wdVal > 10 {
-                                        let wd = Int(wdVal)
-                                        let wm = max(1, Int((wdVal / 76.0).rounded()))
-                                        stepItems.append(TransitStepItem(kind: .walk, lineName: "步行", directionDesc: "步行约 \(wd) 米", fromStation: "", toStation: "", passStations: [], durationMins: wm, walkMeters: wd, doorSideDesc: "", acNotice: "", exitDesc: "", colorHex: "#888888", intervalDesc: "步行约 \(wd) 米（\(wm) 分钟）"))
-                                    }
-                                    if let bus = seg["bus"] as? [String: Any],
-                                       let buslines = bus["buslines"] as? [[String: Any]], let bl = buslines.first {
-                                        let lname = (bl["name"] as? String ?? "公交/地铁").components(separatedBy: "(").first ?? "公交/地铁"
-                                        let dep = (bl["departure_stop"] as? [String: Any])?["name"] as? String ?? "上车站"
-                                        let arr = (bl["arrival_stop"] as? [String: Any])?["name"] as? String ?? "下车站"
-                                        let viaRaw = bl["via_stops"] as? [[String: Any]] ?? []
-                                        let viaNames = viaRaw.compactMap { $0["name"] as? String }
-                                        let stopCnt = max(1, viaNames.count + 1)
-                                        totalStops += stopCnt
-                                        let bDur = max(2, Int((Double(bl["duration"] as? String ?? "120") ?? 120) / 60.0))
-                                        let isSub = lname.contains("地铁") || lname.contains("号线") || lname.contains("线") || (bl["type"] as? String ?? "").contains("地铁")
-                                        lineSummary.append(lname)
-                                        stepItems.append(TransitStepItem(
-                                            kind: isSub ? .subway : .bus,
-                                            lineName: lname,
-                                            directionDesc: "\(dep) → \(arr)（\(stopCnt) 站）",
-                                            fromStation: dep,
-                                            toStation: arr,
-                                            passStations: viaNames,
-                                            durationMins: bDur,
-                                            walkMeters: 0,
-                                            doorSideDesc: isSub ? "地铁列车" : "前门上车",
-                                            acNotice: isSub ? "🚇 高德真实地铁" : "🚌 高德真实公交",
-                                            exitDesc: "\(arr) 下车",
-                                            colorHex: isSub ? "#0098D4" : "#2563EB",
-                                            intervalDesc: "约 \(bDur) 分钟 · 途径 \(stopCnt) 站"
-                                        ))
-                                    }
-                                }
-                            }
-                            let summary = lineSummary.isEmpty ? "步行直达" : lineSummary.joined(separator: " → ")
-                            realPlans.append(TransitPlanOption(
-                                title: "\(mins)分钟 · \(summary)",
-                                badge: idx == 0 ? "高德真实推荐" : "备选方案 \(idx + 1)",
-                                totalMinutes: mins,
-                                totalStations: totalStops,
-                                transferCount: max(0, lineSummary.count - 1),
-                                walkMeters: walkM,
-                                priceYuan: priceClean,
-                                startExitDesc: stepItems.first(where: { $0.kind != .walk })?.fromStation ?? "步行出发",
-                                warningNotice: "✅ 已获取高德官方真实公交/地铁换乘路线（共步行 \(walkM) 米 · 票价 ¥\(priceClean)）",
-                                realtimeArrivalText: "\(summary) · 约 \(mins) 分钟",
-                                steps: stepItems
-                            ))
-                        }
-                        if !realPlans.isEmpty {
-                            DispatchQueue.main.async {
-                                self.rawTransitPlans = realPlans
-                                self.applyTransitFiltersAndSort()
-                                self.selectedTransitPlanIndex = 0
-                                if let first = realPlans.first {
-                                    self.remainingRouteMinutes = first.totalMinutes
-                                    self.currentStepInstruction = first.title
-                                    self.calculateTransitAppleMapsRoute(from: from, to: to, destTitle: destClean, plan: first)
-                                }
-                            }
-                        } else {
-                            DispatchQueue.main.async { runAppleMapKitTransitFallback() }
-                        }
-                    }.resume()
-                }.resume()
-                return
+                } else {
+                    runAppleMapKitTransitFallback()
+                }
             }
+            return
         }
         // Priority 2: 无论远近距离，均优先调用 Apple MapKit 原生真实公交/地铁查询（绝不套用硬编码深圳演示假路线！）
         if directMeters > 0 {
@@ -6851,12 +6912,51 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         }
     }
 
+    func applyAmapTransitPlan(_ plan: TransitPlanOption, destTitle: String) {
+        self.activeRoute = nil
+        self.activeAmapRoute = nil
+        self.candidateRoutes = []
+        self.candidateAmapRoutes = []
+        self.amapTrafficPolylines = []
+        self.transitSegmentPolylines = plan.amapSegmentPolylines
+        self.transitStopAnnotations = plan.amapStopAnnotations
+        self.customTransitPolyline = plan.amapSegmentPolylines.first
+        self.remainingRouteMinutes = max(1, plan.totalMinutes)
+        if plan.amapTotalDistanceMeters > 0 {
+            self.remainingRouteDistanceKm = plan.amapTotalDistanceMeters / 1000.0
+        }
+        let firstRide = plan.steps.first(where: { $0.kind != .walk })
+        let lastRide = plan.steps.last(where: { $0.kind != .walk })
+        self.transitActiveLegIndex = 0
+        self.transitActiveLineName = firstRide?.lineName ?? ""
+        self.transitBoardingStationName = firstRide?.fromStation ?? ""
+        self.transitAlightStationName = firstRide?.toStation ?? lastRide?.toStation ?? ""
+        self.transitBoardingStationCoord = firstRide?.departureCoord ?? plan.amapBoardingCoord
+        self.transitAlightStationCoord = firstRide?.arrivalCoord ?? plan.amapAlightingCoord
+        self.transitPassStationsList = firstRide?.passStations ?? []
+        self.transitPassStationCoords = firstRide?.stopCoords ?? []
+        self.transitCurrentStationIndex = 0
+        if let firstStep = plan.steps.first {
+            self.currentStepInstruction = firstStep.kind == .walk
+                ? "🚶 \(firstStep.directionDesc)"
+                : "🚇 \(firstStep.lineName) · \(firstStep.directionDesc)"
+            self.distanceToNextStepMeters = Double(max(50, firstStep.walkMeters))
+        } else {
+            self.currentStepInstruction = plan.title
+        }
+        self.routeOverviewFitTrigger += 1
+        self.routeSelectionRenderTrigger += 1
+        self.triggerDepartureGreeting(title: destTitle, isReroute: false)
+    }
+
     func selectTransitPlan(at index: Int) {
         guard index >= 0 && index < transitPlans.count else { return }
         selectedTransitPlanIndex = index
         let plan = transitPlans[index]
         remainingRouteMinutes = plan.totalMinutes
-        if let dest = destinationCoord {
+        if !plan.amapSegmentPolylines.isEmpty {
+            applyAmapTransitPlan(plan, destTitle: destinationName)
+        } else if let dest = destinationCoord {
             calculateTransitAppleMapsRoute(from: userCoordinate, to: dest, destTitle: destinationName, plan: plan)
         }
         let charQuote: String
@@ -6949,60 +7049,62 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             self.transitBoardingStationName = firstTransit.fromStation
             self.transitAlightStationName = firstTransit.toStation
             self.transitPassStationsList = firstTransit.passStations
+            self.transitPassStationCoords = firstTransit.stopCoords
             self.transitCurrentStationIndex = 0
             
             self.transitPhase = .walkingToStation
             let destRef = self.destinationCoord ?? self.userCoordinate
-            self.resolveTransitStationCoordinate(stationName: firstTransit.toStation, near: destRef) { [weak self] resolvedAlight in
-                if let ac = resolvedAlight { self?.transitAlightStationCoord = ac }
-            }
-            self.resolveTransitStationCoordinate(stationName: firstTransit.fromStation, near: self.userCoordinate) { [weak self] resolved in
-                guard let self = self else { return }
-                let fallbackDest = self.destinationCoord ?? self.userCoordinate
-                var boardCoord = resolved ?? self.transitBoardingStationCoord ?? fallbackDest
-                if self.metersBetween(self.userCoordinate, boardCoord) < 12 && self.metersBetween(self.userCoordinate, fallbackDest) > 120 {
-                    boardCoord = fallbackDest
+            if let exactAlight = firstTransit.arrivalCoord ?? plan.amapAlightingCoord {
+                self.transitAlightStationCoord = exactAlight
+            } else {
+                self.resolveTransitStationCoordinate(stationName: firstTransit.toStation, near: destRef) { [weak self] resolvedAlight in
+                    if let ac = resolvedAlight { self?.transitAlightStationCoord = ac }
                 }
+            }
+            let beginFirstLeg: (CLLocationCoordinate2D) -> Void = { [weak self] boardCoord in
+                guard let self = self else { return }
                 self.transitBoardingStationCoord = boardCoord
-
-                let legReq = MKDirections.Request()
-                legReq.source = MKMapItem(placemark: MKPlacemark(coordinate: self.userCoordinate))
-                legReq.destination = MKMapItem(placemark: MKPlacemark(coordinate: boardCoord))
-                legReq.transportType = .walking // 公交/地铁首段步行或骑行严格禁止走汽车机动车道
-                legReq.requestsAlternateRoutes = true
-
-                MKDirections(request: legReq).calculate { [weak self] resp, _ in
-                    DispatchQueue.main.async {
+                if KOnAmapDirectClient.shared.hasUserKey && KOnAmapDirectClient.isInAmapCoverage(self.userCoordinate) {
+                    KOnAmapDirectClient.shared.fetchDirectRoutes(
+                        from: self.userCoordinate,
+                        to: boardCoord,
+                        mode: useBike ? .ebike : .walking,
+                        avoidHighways: false,
+                        avoidTolls: false,
+                        routePreference: .gaodeRecommended
+                    ) { [weak self] amapLegs in
                         guard let self = self else { return }
-                        let modePrefix = useBike ? "骑行至" : "步行至"
-                        if let routes = resp?.routes, !routes.isEmpty {
-                            let r = routes.min { a, b in
-                                let aOver = self.routeContainsOverpassOrHighway(a) ? 1 : 0
-                                let bOver = self.routeContainsOverpassOrHighway(b) ? 1 : 0
-                                if aOver != bOver { return aOver < bOver }
-                                return a.distance < b.distance
-                            } ?? routes[0]
-                            r.polyline.title = useBike ? "CYCLING_TEAL" : "WALKING_BLUE"
-                            self.transitSegmentPolylines = []
-                            self.customTransitPolyline = nil
-                            self.activeRoute = r
+                        if let firstLeg = amapLegs.first {
+                            self.transitSegmentPolylines = plan.amapSegmentPolylines
+                            self.transitStopAnnotations = plan.amapStopAnnotations
+                            self.activeAmapRoute = firstLeg
+                            self.customTransitPolyline = firstLeg.polyline
                             self.currentStepIndex = 0
-                            self.remainingRouteDistanceKm = r.distance / 1000.0
-                            let estMins = useBike
-                                ? max(1, Int((r.distance / 250.0).rounded()))
-                                : max(1, Int((r.expectedTravelTime / 60.0).rounded()))
-                            self.remainingRouteMinutes = estMins
-                            let stepText = r.steps.first(where: { !$0.instructions.isEmpty })?.instructions ?? "前往 \(self.transitBoardingStationName)"
-                            self.currentStepInstruction = "\(modePrefix) \(self.transitBoardingStationName) (\(stepText))"
-                            self.distanceToNextStepMeters = r.steps.first?.distance ?? r.distance
-                        } else {
-                            let distM = Double(self.metersBetween(self.userCoordinate, boardCoord))
-                            self.currentStepInstruction = "\(useBike ? "骑行" : "步行")前往 \(self.transitBoardingStationName)"
-                            self.distanceToNextStepMeters = distM
-                            self.remainingRouteDistanceKm = distM / 1000.0
-                            self.remainingRouteMinutes = max(1, Int((distM / (useBike ? 250.0 : 76.0)).rounded()))
+                            self.remainingRouteDistanceKm = firstLeg.distanceMeters / 1000.0
+                            self.remainingRouteMinutes = max(1, Int((firstLeg.durationSeconds / 60.0).rounded()))
+                            let stepText = firstLeg.steps.first?.instruction ?? "前往 \(self.transitBoardingStationName)"
+                            self.currentStepInstruction = "\(useBike ? "🚲 骑行至" : "🚶 步行至") \(self.transitBoardingStationName) · \(stepText)"
+                            self.distanceToNextStepMeters = firstLeg.steps.first?.distanceMeters ?? firstLeg.distanceMeters
+                            self.routeSelectionRenderTrigger += 1
+                            return
                         }
+                        self.fallbackAppleTransitFirstLeg(to: boardCoord, useBike: useBike)
                     }
+                    return
+                }
+                self.fallbackAppleTransitFirstLeg(to: boardCoord, useBike: useBike)
+            }
+            if let exactBoard = firstTransit.departureCoord ?? plan.amapBoardingCoord {
+                beginFirstLeg(exactBoard)
+            } else {
+                self.resolveTransitStationCoordinate(stationName: firstTransit.fromStation, near: self.userCoordinate) { [weak self] resolved in
+                    guard let self = self else { return }
+                    let fallbackDest = self.destinationCoord ?? self.userCoordinate
+                    var boardCoord = resolved ?? self.transitBoardingStationCoord ?? fallbackDest
+                    if self.metersBetween(self.userCoordinate, boardCoord) < 12 && self.metersBetween(self.userCoordinate, fallbackDest) > 120 {
+                        boardCoord = fallbackDest
+                    }
+                    beginFirstLeg(boardCoord)
                 }
             }
         }
@@ -7022,6 +7124,45 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             }
         }
         playVoice(id: activeBaseId() + 39, customQuote: charQuote, clearQueue: true)
+    }
+
+    private func fallbackAppleTransitFirstLeg(to boardCoord: CLLocationCoordinate2D, useBike: Bool) {
+        let legReq = MKDirections.Request()
+        legReq.source = MKMapItem(placemark: MKPlacemark(coordinate: self.userCoordinate))
+        legReq.destination = MKMapItem(placemark: MKPlacemark(coordinate: boardCoord))
+        legReq.transportType = .walking
+        legReq.requestsAlternateRoutes = true
+        MKDirections(request: legReq).calculate { [weak self] resp, _ in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                let modePrefix = useBike ? "骑行至" : "步行至"
+                if let routes = resp?.routes, !routes.isEmpty {
+                    let r = routes.min { a, b in
+                        let aOver = self.routeContainsOverpassOrHighway(a) ? 1 : 0
+                        let bOver = self.routeContainsOverpassOrHighway(b) ? 1 : 0
+                        if aOver != bOver { return aOver < bOver }
+                        return a.distance < b.distance
+                    } ?? routes[0]
+                    r.polyline.title = useBike ? "CYCLING_TEAL" : "WALKING_BLUE"
+                    self.activeRoute = r
+                    self.currentStepIndex = 0
+                    self.remainingRouteDistanceKm = r.distance / 1000.0
+                    let estMins = useBike
+                        ? max(1, Int((r.distance / 250.0).rounded()))
+                        : max(1, Int((r.expectedTravelTime / 60.0).rounded()))
+                    self.remainingRouteMinutes = estMins
+                    let stepText = r.steps.first(where: { !$0.instructions.isEmpty })?.instructions ?? "前往 \(self.transitBoardingStationName)"
+                    self.currentStepInstruction = "\(modePrefix) \(self.transitBoardingStationName) (\(stepText))"
+                    self.distanceToNextStepMeters = r.steps.first?.distance ?? r.distance
+                } else {
+                    let distM = Double(self.metersBetween(self.userCoordinate, boardCoord))
+                    self.currentStepInstruction = "\(useBike ? "骑行" : "步行")前往 \(self.transitBoardingStationName)"
+                    self.distanceToNextStepMeters = distM
+                    self.remainingRouteDistanceKm = distM / 1000.0
+                    self.remainingRouteMinutes = max(1, Int((distM / (useBike ? 250.0 : 76.0)).rounded()))
+                }
+            }
+        }
     }
 
         func openSystemMapsForTransit() { showTransitPlanSheet = true }
@@ -8433,61 +8574,52 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
     
     // MARK: - 4. Multi-Modal Destination Search & Turn-by-Turn Route Engine
     func searchPlaces(query: String) {
+        searchDebounceWorkItem?.cancel()
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        searchRequestSeq += 1
+        let mySeq = searchRequestSeq
         guard !trimmed.isEmpty else {
+            isSearching = false
             searchResults = []
             return
         }
         isSearching = true
-        // 若用户填写了自己的高德 Web 服务 API Key，100% 手机直连高德官方 POI（不经过任何 VPS）
-        if KOnAmapDirectClient.shared.hasUserKey {
-            KOnAmapDirectClient.shared.searchPlaces(query: trimmed, near: userCoordinate) { [weak self] amapItems in
-                guard let self = self else { return }
-                if !amapItems.isEmpty {
-                    self.isSearching = false
-                    let userLoc = CLLocation(latitude: self.userCoordinate.latitude, longitude: self.userCoordinate.longitude)
-                    self.searchResults = amapItems.sorted { a, b in
-                        let da = a.placemark.location?.distance(from: userLoc) ?? Double.greatestFiniteMagnitude
-                        let db = b.placemark.location?.distance(from: userLoc) ?? Double.greatestFiniteMagnitude
-                        return da < db
-                    }
-                    return
-                }
-                let req = MKLocalSearch.Request()
-                req.naturalLanguageQuery = trimmed
-                req.resultTypes = [.address, .pointOfInterest]
-                req.region = MKCoordinateRegion(center: self.userCoordinate, latitudinalMeters: 120000, longitudinalMeters: 120000)
-                MKLocalSearch(request: req).start { [weak self] response, _ in
-                    DispatchQueue.main.async {
-                        guard let self = self else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, self.searchRequestSeq == mySeq else { return }
+            // 若用户填写了自己的高德 Web 服务 API Key，100% 手机直连高德官方 (regeo city + inputtips + place/text) 并保留高德官方相关性+同城优先排序
+            if KOnAmapDirectClient.shared.hasUserKey && KOnAmapDirectClient.isInAmapCoverage(self.userCoordinate) {
+                KOnAmapDirectClient.shared.searchPlaces(query: trimmed, near: self.userCoordinate) { [weak self] amapItems in
+                    guard let self = self, self.searchRequestSeq == mySeq else { return }
+                    if !amapItems.isEmpty {
                         self.isSearching = false
-                        let userLoc = CLLocation(latitude: self.userCoordinate.latitude, longitude: self.userCoordinate.longitude)
-                        self.searchResults = (response?.mapItems ?? []).sorted { a, b in
-                            let da = a.placemark.location?.distance(from: userLoc) ?? Double.greatestFiniteMagnitude
-                            let db = b.placemark.location?.distance(from: userLoc) ?? Double.greatestFiniteMagnitude
-                            return da < db
-                        }
+                        self.searchResults = amapItems
+                        return
                     }
+                    self.runAppleMapKitPlaceSearch(query: trimmed, seq: mySeq)
                 }
+                return
             }
-            return
+            self.runAppleMapKitPlaceSearch(query: trimmed, seq: mySeq)
         }
+        searchDebounceWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: work)
+    }
+
+    private func runAppleMapKitPlaceSearch(query trimmed: String, seq mySeq: Int) {
         let req = MKLocalSearch.Request()
         req.naturalLanguageQuery = trimmed
         req.resultTypes = [.address, .pointOfInterest]
         req.region = MKCoordinateRegion(center: userCoordinate, latitudinalMeters: 120000, longitudinalMeters: 120000)
-        
         MKLocalSearch(request: req).start { [weak self] response, _ in
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self = self, self.searchRequestSeq == mySeq else { return }
                 self.isSearching = false
                 let userLoc = CLLocation(latitude: self.userCoordinate.latitude, longitude: self.userCoordinate.longitude)
-                let items = (response?.mapItems ?? []).sorted { a, b in
+                self.searchResults = (response?.mapItems ?? []).sorted { a, b in
                     let da = a.placemark.location?.distance(from: userLoc) ?? Double.greatestFiniteMagnitude
                     let db = b.placemark.location?.distance(from: userLoc) ?? Double.greatestFiniteMagnitude
                     return da < db
                 }
-                self.searchResults = items
             }
         }
     }
@@ -8514,6 +8646,8 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
     func calculateAndStartRoute(to destCoord: CLLocationCoordinate2D, title: String, isReroute: Bool = false, silentFilterUpdate: Bool = false) {
         drivingRecalcDebounceWorkItem?.cancel()
         activeDirectionsRequest?.cancel()
+        routeRequestSeq += 1
+        let myRouteSeq = routeRequestSeq
         tappedMapCoord = nil
         destinationCoord = destCoord
         destinationName = title
@@ -8525,7 +8659,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         consecutiveOffRouteCount = 0
         isRecalculatingRoute = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 10.0) { [weak self] in
-            if self?.isRecalculatingRoute == true {
+            if self?.routeRequestSeq == myRouteSeq && self?.isRecalculatingRoute == true {
                 self?.isRecalculatingRoute = false
             }
         }
@@ -8533,16 +8667,25 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         showMapMode = true
         
         if travelMode == .transit {
+            activeRoute = nil
+            activeAmapRoute = nil
+            candidateRoutes = []
+            candidateAmapRoutes = []
+            amapTrafficPolylines = []
             generateBuiltInTransitPlans(from: userCoordinate, to: destCoord, destTitle: title)
-            isRecalculatingRoute = false
-            let planIndex = (selectedTransitPlanIndex < transitPlans.count) ? selectedTransitPlanIndex : 0
-            if !transitPlans.isEmpty {
-                selectedTransitPlanIndex = planIndex
+            // 当配置了高德 Web Key 时，generateBuiltInTransitPlans 内部异步完成后直接渲染高德真实分段折线，严禁同步抢跑 Apple 假线！
+            if !(KOnAmapDirectClient.shared.hasUserKey && KOnAmapDirectClient.isInAmapCoverage(userCoordinate) && KOnAmapDirectClient.isInAmapCoverage(destCoord)) {
+                isRecalculatingRoute = false
+                let planIndex = (selectedTransitPlanIndex < transitPlans.count) ? selectedTransitPlanIndex : 0
+                if !transitPlans.isEmpty {
+                    selectedTransitPlanIndex = planIndex
+                }
+                calculateTransitAppleMapsRoute(from: userCoordinate, to: destCoord, destTitle: title, plan: (!transitPlans.isEmpty ? transitPlans[selectedTransitPlanIndex] : nil))
             }
-            calculateTransitAppleMapsRoute(from: userCoordinate, to: destCoord, destTitle: title, plan: (!transitPlans.isEmpty ? transitPlans[selectedTransitPlanIndex] : nil))
             if !isReroute {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-                    self?.showTransitPlanSheet = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+                    guard let self = self, self.routeRequestSeq == myRouteSeq, self.travelMode == .transit else { return }
+                    self.showTransitPlanSheet = true
                 }
             }
             return
@@ -8550,9 +8693,101 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         
         // When driving / e-bike / walking, ensure transit states are cleared!
         transitPlans = []
+        rawTransitPlans = []
+        transitSegmentPolylines = []
         customTransitPolyline = nil
         transitStopAnnotations = []
-        
+        activeAmapRoute = nil
+        candidateAmapRoutes = []
+        amapTrafficPolylines = []
+
+        // Priority 0: 当用户配置了高德 Web Key 且起终点在高德覆盖区，四模式（驾车TMC/步行/骑行v4）100% 直连高德官方规划！
+        if KOnAmapDirectClient.shared.hasUserKey && KOnAmapDirectClient.isInAmapCoverage(userCoordinate) && KOnAmapDirectClient.isInAmapCoverage(destCoord) {
+            let curMode = travelMode
+            KOnAmapDirectClient.shared.fetchDirectRoutes(
+                from: userCoordinate,
+                to: destCoord,
+                mode: curMode,
+                avoidHighways: drivingAvoidOptions.contains(.avoidHighways),
+                avoidTolls: drivingAvoidOptions.contains(.avoidTolls),
+                routePreference: routePreference
+            ) { [weak self] amapPlans in
+                guard let self = self, self.routeRequestSeq == myRouteSeq, self.travelMode == curMode else { return }
+                if !amapPlans.isEmpty {
+                    self.isRecalculatingRoute = false
+                    self.candidateAmapRoutes = amapPlans
+                    self.selectedRouteIndex = 0
+                    self.applyAmapRoutePlan(amapPlans[0], title: title, isReroute: isReroute, silentFilterUpdate: silentFilterUpdate)
+                    return
+                }
+                // 高德直连无结果或网络异常时优雅回退至 Apple MapKit 原生规划
+                self.runAppleMapKitDirections(to: destCoord, title: title, isReroute: isReroute, silentFilterUpdate: silentFilterUpdate, myRouteSeq: myRouteSeq)
+            }
+            return
+        }
+
+        runAppleMapKitDirections(to: destCoord, title: title, isReroute: isReroute, silentFilterUpdate: silentFilterUpdate, myRouteSeq: myRouteSeq)
+    }
+
+    func selectAmapCandidateRoute(at index: Int) {
+        guard index >= 0 && index < candidateAmapRoutes.count else { return }
+        selectedRouteIndex = index
+        applyAmapRoutePlan(candidateAmapRoutes[index], title: destinationName, isReroute: false, silentFilterUpdate: true)
+    }
+
+    private func applyAmapRoutePlan(_ plan: KOnAmapRoutePlan, title: String, isReroute: Bool, silentFilterUpdate: Bool = false) {
+        self.activeRoute = nil
+        self.candidateRoutes = []
+        self.activeAmapRoute = plan
+        self.customTransitPolyline = plan.polyline
+        self.amapTrafficPolylines = (self.travelMode == .driving) ? plan.tmcPolylines : []
+        self.amapLiveDurationSec = plan.durationSeconds
+        self.isMapEnlarged = true
+        self.userZoomDistance = (self.travelMode == .walking) ? 350.0 : 480.0
+        self.announcedStepThresholds.removeAll()
+        self.keepAlivePlayer?.play()
+
+        if !isReroute {
+            self.isNavigatingFocused = false
+            self.mapTrackingUser = false
+            if !silentFilterUpdate {
+                self.routeOverviewFitTrigger += 1
+            }
+            self.routeSelectionRenderTrigger += 1
+        } else {
+            self.isNavigatingFocused = true
+            self.mapTrackingUser = true
+            self.recenterTrigger += 1
+        }
+        self.currentStepIndex = 0
+        if let firstStep = plan.steps.first {
+            self.currentStepInstruction = firstStep.instruction
+            self.distanceToNextStepMeters = max(10.0, firstStep.distanceMeters)
+            if self.travelMode == .driving {
+                self.updateRoadLanes(for: firstStep.instruction)
+                if !silentFilterUpdate {
+                    self.evaluateRoadSpeedLimitAndNotify(for: firstStep.road.isEmpty ? firstStep.instruction : firstStep.road)
+                }
+            } else {
+                self.currentRoadLanes = []
+                self.speedLimitKmh = 0
+            }
+        } else {
+            self.currentStepInstruction = "沿高德推荐路线前往 \(title)"
+            self.distanceToNextStepMeters = plan.distanceMeters
+        }
+        self.remainingRouteDistanceKm = max(0.05, plan.distanceMeters / 1000.0)
+        self.remainingRouteMinutes = max(1, Int((plan.durationSeconds / 60.0).rounded()))
+        let hasHeavyTmc = plan.tmcPolylines.contains { $0.title == "TRAFFIC_RED" }
+        self.isCongested = (self.travelMode == .driving && hasHeavyTmc)
+        self.congestionStatusText = self.isCongested ? "前方路段缓行拥堵（高德实时路况）" : "全线道路畅通（高德实时路况）"
+        self.updateSnappedRouteCoordinate(for: self.userCoordinate)
+        if !silentFilterUpdate {
+            self.triggerDepartureGreeting(title: title, isReroute: isReroute)
+        }
+    }
+
+    private func runAppleMapKitDirections(to destCoord: CLLocationCoordinate2D, title: String, isReroute: Bool, silentFilterUpdate: Bool, myRouteSeq: Int) {
         // Request both automobile and walking routes in parallel so Driving, e-Bike, and Walking each get distinct, authentic paths!
         let reqAuto = MKDirections.Request()
         let reqWalk = MKDirections.Request()
@@ -8580,7 +8815,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             self.activeDirectionsRequest = dir
             dir.calculate { [weak self] resp, err in
                 DispatchQueue.main.async {
-                    guard let self = self else { return }
+                    guard let self = self, self.routeRequestSeq == myRouteSeq else { return }
                     if let nsErr = err as NSError?, nsErr.code == MKError.Code.loadingThrottled.rawValue || nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
                         self.isRecalculatingRoute = false
                         return
@@ -8603,7 +8838,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             self.activeDirectionsRequest = dir
             dir.calculate { [weak self] resp, err in
                 DispatchQueue.main.async {
-                    guard let self = self else { return }
+                    guard let self = self, self.routeRequestSeq == myRouteSeq else { return }
                     if let nsErr = err as NSError?, nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
                         return
                     }
@@ -8649,7 +8884,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             self.activeDirectionsRequest = dir
             dir.calculate { [weak self] resp, err in
                 DispatchQueue.main.async {
-                    guard let self = self else { return }
+                    guard let self = self, self.routeRequestSeq == myRouteSeq else { return }
                     if let nsErr = err as NSError?, nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
                         return
                     }
@@ -9606,10 +9841,20 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
     }
     
     func stopRouteGuidance() {
+        routeRequestSeq += 1
+        drivingRecalcDebounceWorkItem?.cancel()
+        drivingRecalcDebounceWorkItem = nil
+        activeDirectionsRequest?.cancel()
+        activeDirectionsRequest = nil
         stopDemoSimulation()
         activeRoute = nil
+        activeAmapRoute = nil
+        candidateAmapRoutes = []
+        amapTrafficPolylines = []
         customTransitPolyline = nil
+        transitSegmentPolylines = []
         transitStopAnnotations = []
+        transitPassStationCoords = []
         isNavigatingFocused = false
         candidateRoutes = []
         routeHazards = []
@@ -9630,7 +9875,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         showTransitPlanSheet = false
         announcedStepThresholds.removeAll()
         isRecalculatingRoute = false
-        consecutiveOffRouteCount = 0
+        cancelBackgroundNavNotification()
         // Stay on enlarged navigation map page (never shrink to cockpit automatically!)
         let base = activeBaseId()
         let modeOff = activeModeOffset()
@@ -9762,6 +10007,129 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             remain += CLLocation(latitude: a.latitude, longitude: a.longitude).distance(from: CLLocation(latitude: b.latitude, longitude: b.longitude))
         }
         return (bestDist, remain, traveled)
+    }
+
+    // Real-Time Turn-by-Turn GPS Step Evaluation for Amap Direct Routes (Driving / Walking / Bicycling)
+    private func updateAmapNavigationProgress(coord: CLLocationCoordinate2D, rawLoc: CLLocation) {
+        guard let plan = activeAmapRoute, !plan.steps.isEmpty else { return }
+        let steps = plan.steps
+        let userLoc = CLLocation(latitude: coord.latitude, longitude: coord.longitude)
+
+        // 1. Check final destination arrival
+        if let dest = destinationCoord, travelMode != .transit {
+            let distToDest = userLoc.distance(from: CLLocation(latitude: dest.latitude, longitude: dest.longitude))
+            if distToDest <= 38.0 {
+                if !announcedStepThresholds.contains("ARRIVED") {
+                    announcedStepThresholds.insert("ARRIVED")
+                    if navVoiceLanguage != .japanese,
+                       speakClonedNavigation(distanceMeters: 0, key: "arrived_dest", bubbleText: "🎉 已到达目的地：\(destinationName)") {
+                    } else {
+                        let base = activeBaseId()
+                        let modeOff = activeModeOffset()
+                        enqueueVoiceCombo([
+                            (base + modeOff + 37, "🎉 目的地周辺に到着したよ！(\(destinationName))"),
+                            (base + modeOff + 38, "✨ これで音声案内は終了だよ！お疲れ様でした♪")
+                        ])
+                    }
+                }
+                self.activeRoute = nil
+                self.activeAmapRoute = nil
+                self.candidateAmapRoutes = []
+                self.amapTrafficPolylines = []
+                self.customTransitPolyline = nil
+                self.candidateRoutes = []
+                self.isNavigatingFocused = false
+                self.isDemoSimulating = false
+                self.destinationCoord = nil
+                self.destinationName = ""
+                self.currentStepInstruction = "🎉 目的地到着！辛苦啦，前辈♪"
+                self.cancelBackgroundNavNotification()
+                return
+            }
+        }
+
+        // 2. Step progression along Amap step coordinates
+        if currentStepIndex >= steps.count { currentStepIndex = steps.count - 1 }
+        let curStep = steps[currentStepIndex]
+        let stepEndCoord = curStep.coords.last ?? curStep.coords.first ?? coord
+        var distToEnd = userLoc.distance(from: CLLocation(latitude: stepEndCoord.latitude, longitude: stepEndCoord.longitude))
+        if distToEnd <= 32.0 && currentStepIndex + 1 < steps.count {
+            currentStepIndex += 1
+            let nextS = steps[currentStepIndex]
+            let enterKey = "AMAP_\(currentStepIndex)_ENTER"
+            if !announcedStepThresholds.contains(enterKey) {
+                announcedStepThresholds.insert(enterKey)
+                let turnM = classifyTurnOffsetM(from: nextS.instruction)
+                let base = activeBaseId()
+                let modeOff = activeModeOffset()
+                if navVoiceLanguage == .japanese || !speakClonedNavigation(distanceMeters: 0, key: KOnVoiceStitcher.shared.maneuverKey(from: nextS.instruction), bubbleText: "↪️ \(nextS.instruction)") {
+                    enqueueVoiceCombo([(base + modeOff + turnM, "↪️ \(nextS.instruction)")])
+                }
+            }
+            let newEnd = nextS.coords.last ?? nextS.coords.first ?? coord
+            distToEnd = userLoc.distance(from: CLLocation(latitude: newEnd.latitude, longitude: newEnd.longitude))
+        }
+
+        let activeS = steps[currentStepIndex]
+        self.distanceToNextStepMeters = distToEnd
+        if self.currentStepInstruction != activeS.instruction {
+            self.currentStepInstruction = activeS.instruction
+            if self.travelMode == .driving {
+                self.updateRoadLanes(for: activeS.instruction)
+                self.evaluateRoadSpeedLimitAndNotify(for: activeS.road.isEmpty ? activeS.instruction : activeS.road)
+            }
+        }
+
+        // 3. Remaining distance & ETA
+        let futureDist = steps.dropFirst(currentStepIndex + 1).reduce(0.0) { $0 + $1.distanceMeters }
+        let totalRemM = max(10.0, distToEnd + futureDist)
+        self.remainingRouteDistanceKm = totalRemM / 1000.0
+        let ratio = plan.distanceMeters > 1.0 ? min(1.0, max(0.02, totalRemM / plan.distanceMeters)) : 1.0
+        self.remainingRouteMinutes = max(1, Int(((plan.durationSeconds * ratio) / 60.0).rounded()))
+
+        // 4. Turn distance voice triggers (500m / 300m / 100m / 40m)
+        let thresholds: [(Double, Double, String)] = [(360, 580, "500米"), (170, 355, "300米"), (60, 165, "100米"), (0, 59, "前方路口")]
+        for (minD, maxD, lbl) in thresholds {
+            let key = "AMAP_\(currentStepIndex)_\(lbl)"
+            if distToEnd >= minD && distToEnd <= maxD && !announcedStepThresholds.contains(key) {
+                announcedStepThresholds.insert(key)
+                let q = (lbl == "前方路口") ? "↪️ 前方路口：\(activeS.instruction)" : "📍 前方约\(lbl)：\(activeS.instruction)"
+                if navVoiceLanguage != .japanese,
+                   speakClonedNavigation(distanceMeters: Int(distToEnd), key: KOnVoiceStitcher.shared.maneuverKey(from: activeS.instruction), bubbleText: q) {
+                    break
+                }
+                let turnM = classifyTurnOffsetM(from: activeS.instruction)
+                enqueueVoiceCombo([(activeBaseId() + activeModeOffset() + turnM, q)])
+                break
+            }
+        }
+
+        // 5. Off-route detection & throttled Amap rerouting
+        if !isRecalculatingRoute && travelMode != .transit, let dest = destinationCoord {
+            let pts = plan.polyline.points()
+            let ptCount = plan.polyline.pointCount
+            var minSegDist = 999999.0
+            if ptCount >= 2 {
+                for i in 0..<(ptCount - 1) {
+                    let (_, d, _) = projectPointOntoSegment(p: coord, a: pts[i].coordinate, b: pts[i + 1].coordinate)
+                    if d < minSegDist { minSegDist = d }
+                }
+            }
+            let offThreshold: Double = (travelMode == .walking) ? 32.0 : ((travelMode == .ebike) ? 45.0 : 58.0)
+            let accOk = isDemoSimulating || (rawLoc.horizontalAccuracy >= 0 && rawLoc.horizontalAccuracy <= 45.0)
+            let moving = isDemoSimulating || travelMode == .walking || currentSpeedKmh >= 3.5 || minSegDist > 80.0
+            if accOk && moving && minSegDist > offThreshold {
+                consecutiveOffRouteCount += (minSegDist > 80.0 ? 2 : 1)
+                if consecutiveOffRouteCount >= 2 && Date().timeIntervalSince(lastRerouteTime) > 8.0 {
+                    consecutiveOffRouteCount = 0
+                    lastRerouteTime = Date()
+                    playVoice(id: activeBaseId() + activeModeOffset() + 43, customQuote: "🔄 检测到偏离路线，正在通过高德重新规划路线♪", clearQueue: true)
+                    calculateAndStartRoute(to: dest, title: destinationName, isReroute: true)
+                }
+            } else {
+                consecutiveOffRouteCount = 0
+            }
+        }
     }
 
     // Real-Time Turn-by-Turn GPS Step Evaluation
@@ -10281,10 +10649,14 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
                 self.evaluatePureDrivingAutoTrigger(speedKmh: self.currentSpeedKmh)
             }
             
+            // 统一使用地图对齐坐标 (大陆 GCJ-02 / 港澳及海外 WGS-84)，彻底修复原版用原始 WGS-84 loc 与 GCJ-02 站点比对导致 500 米偏差的核心 Bug！
+            let effectiveBaseCoord = self.hasMapUserLocation ? self.userCoordinate : CoordinateConverter.wgs84ToGCJ02(loc.coordinate)
+            let effectiveBaseLoc = CLLocation(latitude: effectiveBaseCoord.latitude, longitude: effectiveBaseCoord.longitude)
+
             // TRANSIT NAVIGATION AUTO-SWITCH ENGINE (GaoDe 1:1 Lifecycle!)
             if self.travelMode == .transit && self.transitPhase != .idle {
                 if self.transitPhase == .walkingToStation, let bCoord = self.transitBoardingStationCoord {
-                    let distToStation = loc.distance(from: CLLocation(latitude: bCoord.latitude, longitude: bCoord.longitude))
+                    let distToStation = effectiveBaseLoc.distance(from: CLLocation(latitude: bCoord.latitude, longitude: bCoord.longitude))
                     self.distanceToNextStepMeters = distToStation
                     
                     // Arrived at station (< 55m) or boarded vehicle (speed > 16 km/h) -> Auto-switch to In-Vehicle Mode!
@@ -10294,47 +10666,59 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
                         let line = self.transitActiveLineName.isEmpty ? "公交/地铁" : self.transitActiveLineName
                         let nextSt = self.transitPassStationsList.first ?? self.transitAlightStationName
                         let remStops = max(1, self.transitPassStationsList.count)
-                        self.currentStepInstruction = "乘坐 \(line) · 下一站: \(nextSt) (还有 \(remStops) 站)"
+                        self.currentStepInstruction = "🚇 \(line) · \(remStops)站后下车 · 下一站：\(nextSt)"
                         
                         let boardMsg = "🎉 已到达 [\(self.transitBoardingStationName)]！请上车乘坐 [\(line)]！"
                         self.playVoice(id: self.activeBaseId() + 39, customQuote: boardMsg, clearQueue: true)
                     }
                 } else if self.transitPhase == .inTransitVehicle {
-                    // In transit vehicle: Track stations along the line!
+                    // In transit vehicle: 优先按高德真实 via_stops 坐标匹配当前站点，精准报站与剩余站数！
                     let totalStops = self.transitPassStationsList.count
-                    if totalStops > 0 {
-                        let stepFraction = min(0.99, max(0.0, self.tripDistanceKm / max(1.0, self.remainingRouteDistanceKm)))
-                        let currIdx = min(totalStops - 1, Int(stepFraction * Double(totalStops)))
-                        self.transitCurrentStationIndex = currIdx
-                        
-                        let currSt = self.transitPassStationsList[currIdx]
-                        let nextSt = (currIdx < totalStops - 1) ? self.transitPassStationsList[currIdx + 1] : self.transitAlightStationName
-                        let remStops = max(1, totalStops - currIdx)
-                        self.currentStepInstruction = "\(self.transitActiveLineName) · 当前: \(currSt) ➔ 下一站: \(nextSt) (还有 \(remStops) 站)"
-                        
-                        // Destination station arrival warning & Alight Transition!
-                        let distToAlightM: Double = {
-                            if let aCoord = self.transitAlightStationCoord {
-                                return loc.distance(from: CLLocation(latitude: aCoord.latitude, longitude: aCoord.longitude))
-                            }
-                            return Double.greatestFiniteMagnitude
-                        }()
-                        if (remStops <= 1 && stepFraction >= 0.65) || distToAlightM <= 450.0 {
-                            let arriveMsg = "🔔 即将到达下车站 [\(self.transitAlightStationName)]，请提前做好下车准备！"
-                            if !self.announcedStepThresholds.contains("TRANSIT_ALIGHT_SOON") {
-                                self.announcedStepThresholds.insert("TRANSIT_ALIGHT_SOON")
-                                self.playVoice(id: self.activeBaseId() + 39, customQuote: arriveMsg, clearQueue: true)
-                            }
+                    var currIdx = self.transitCurrentStationIndex
+                    if !self.transitPassStationCoords.isEmpty {
+                        var bestIdx = 0
+                        var bestD = Double.greatestFiniteMagnitude
+                        for (si, sc) in self.transitPassStationCoords.enumerated() {
+                            let d = effectiveBaseLoc.distance(from: CLLocation(latitude: sc.latitude, longitude: sc.longitude))
+                            if d < bestD { bestD = d; bestIdx = si }
                         }
-                        
-                        // When actually near alight station (<= 140m or >= 90% of transit leg): Automatically trigger final pedestrian walking leg!
-                        if distToAlightM <= 140.0 || (currIdx == totalStops - 1 && stepFraction >= 0.90) {
-                            let alightMsg = "🔔 已到达下车站 [\(self.transitAlightStationName)]！正在为您开启出站后末段步行导航..."
-                            if !self.announcedStepThresholds.contains("TRANSIT_ALIGHT_NOW") {
-                                self.announcedStepThresholds.insert("TRANSIT_ALIGHT_NOW")
-                                self.playVoice(id: self.activeBaseId() + 39, customQuote: alightMsg, clearQueue: true)
-                                self.startFinalTransitWalkingLeg()
-                            }
+                        if totalStops > 0 {
+                            currIdx = min(totalStops - 1, max(0, bestIdx))
+                        }
+                    } else if totalStops > 0 {
+                        let stepFraction = min(0.99, max(0.0, self.tripDistanceKm / max(1.0, self.remainingRouteDistanceKm)))
+                        currIdx = min(totalStops - 1, Int(stepFraction * Double(totalStops)))
+                    }
+                    self.transitCurrentStationIndex = currIdx
+                    let remStops = max(1, totalStops - currIdx)
+                    let nextSt: String = {
+                        if totalStops > 0 && currIdx < totalStops - 1 {
+                            return self.transitPassStationsList[currIdx + 1]
+                        }
+                        return self.transitAlightStationName
+                    }()
+                    self.currentStepInstruction = "🚇 \(self.transitActiveLineName) · \(remStops)站后下车（下一站：\(nextSt)）"
+
+                    let distToAlightM: Double = {
+                        if let aCoord = self.transitAlightStationCoord {
+                            return effectiveBaseLoc.distance(from: CLLocation(latitude: aCoord.latitude, longitude: aCoord.longitude))
+                        }
+                        return Double.greatestFiniteMagnitude
+                    }()
+                    self.distanceToNextStepMeters = distToAlightM < 50000 ? distToAlightM : self.distanceToNextStepMeters
+                    if remStops <= 1 || distToAlightM <= 480.0 {
+                        let arriveMsg = "🔔 即将到达下车站 [\(self.transitAlightStationName)]，请提前做好下车准备！"
+                        if !self.announcedStepThresholds.contains("TRANSIT_ALIGHT_SOON") {
+                            self.announcedStepThresholds.insert("TRANSIT_ALIGHT_SOON")
+                            self.playVoice(id: self.activeBaseId() + 39, customQuote: arriveMsg, clearQueue: true)
+                        }
+                    }
+                    if distToAlightM <= 140.0 {
+                        let alightMsg = "🔔 已到达下车站 [\(self.transitAlightStationName)]！正在为您开启出站后末段步行导航..."
+                        if !self.announcedStepThresholds.contains("TRANSIT_ALIGHT_NOW") {
+                            self.announcedStepThresholds.insert("TRANSIT_ALIGHT_NOW")
+                            self.playVoice(id: self.activeBaseId() + 39, customQuote: alightMsg, clearQueue: true)
+                            self.startFinalTransitWalkingLeg()
                         }
                     }
                 }
@@ -10354,9 +10738,11 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             }
             
             // 当 MKMapView 已接管国内对齐定位 (hasMapUserLocation == true) 时，严禁再用 CLLocationManager 覆盖 userCoordinate，彻底消除 iOS 导航定位偏移！
-            let effectiveBaseCoord = self.hasMapUserLocation ? self.userCoordinate : CoordinateConverter.wgs84ToGCJ02(loc.coordinate)
             if !self.hasMapUserLocation {
                 self.updateSnappedRouteCoordinate(for: effectiveBaseCoord, course: loc.course)
+            }
+            if self.activeAmapRoute != nil && self.hasActiveNavigation {
+                self.updateAmapNavigationProgress(coord: effectiveBaseCoord, rawLoc: loc)
             }
             if self.hasActiveNavigation && self.travelMode.supportsSpeedLimit {
                 let curCLLoc = CLLocation(latitude: effectiveBaseCoord.latitude, longitude: effectiveBaseCoord.longitude)

@@ -61,7 +61,8 @@ private fun characterThemeColor(char: CharacterFilter): Color = when (char) {
 
 @Composable
 fun CockpitScreen(
-    onStartFloatingPet: () -> Unit
+    onStartFloatingPet: () -> Unit,
+    isInPipMode: Boolean = false
 ) {
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -150,7 +151,93 @@ fun CockpitScreen(
             )
         }
 
-        if (isPureDrivingMode) {
+        val hasActiveNav by manager.hasActiveNavigation.collectAsState()
+        val pipStepInstr by manager.currentStepInstruction.collectAsState()
+        val pipDistMeters by manager.distanceToNextStepMeters.collectAsState()
+        val pipRemKm by manager.remainingRouteDistanceKm.collectAsState()
+        val pipRemMin by manager.remainingRouteMinutes.collectAsState()
+        val pipTravelMode by manager.travelMode.collectAsState()
+        val pipSprite by manager.currentSpriteFrame.collectAsState()
+
+        if (isInPipMode && hasActiveNav) {
+            // GaoDe-Style Compact Picture-in-Picture Background Navigation Card
+            val turnBmp = remember(pipStepInstr, pipTravelMode) {
+                com.tomy.httnavicompanion.ui.overlay.GaoDeTurnIconRenderer.renderTurnBitmap(pipStepInstr, pipTravelMode, 112)
+            }
+            val distText = com.tomy.httnavicompanion.ui.overlay.GaoDeTurnIconRenderer.formatSmartDistance(pipDistMeters)
+            val etaText = com.tomy.httnavicompanion.ui.overlay.GaoDeTurnIconRenderer.formatEtaHHmm(pipRemMin)
+            val modeText = com.tomy.httnavicompanion.ui.overlay.GaoDeTurnIconRenderer.modeLabel(pipTravelMode)
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF0B1E36))
+                    .border(2.dp, Color(0xFF38BDF8), RoundedCornerShape(12.dp))
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Image(
+                        bitmap = turnBmp.asImageBitmap(),
+                        contentDescription = null,
+                        modifier = Modifier.size(44.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            distText,
+                            color = Color(0xFF38BDF8),
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Black,
+                            maxLines = 1
+                        )
+                        Text(
+                            pipStepInstr.ifBlank { "沿当前路线前行" },
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (pipSprite != null) {
+                        Image(
+                            bitmap = pipSprite!!.asImageBitmap(),
+                            contentDescription = null,
+                            modifier = Modifier.size(34.dp),
+                            contentScale = ContentScale.Fit
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        String.format(java.util.Locale.US, "剩 %.1fkm · %d分 · 预计 %s", pipRemKm, maxOf(1, pipRemMin), etaText),
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        if (pipTravelMode == NavigationTravelMode.DRIVING || pipTravelMode == NavigationTravelMode.EBIKE) "${pureSpeedKmh}km/h" else modeText,
+                        color = HTTGold,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Black,
+                        maxLines = 1
+                    )
+                }
+            }
+        } else if (isPureDrivingMode) {
             // Pure Driving HUD Mode (Anti-Clutter >15 km/h Auto-Focus)
             Column(
                 modifier = Modifier
@@ -718,6 +805,9 @@ fun TopBezelBar(
                 maxLines = 1
             )
         }
+
+        // 4.9 QQ Account Login/Bind Pill (1:1 parity with iOS 15+ QQ Binding)
+        KOnQQBindPillButton(compact = false)
 
         // 4.5 Navigation Voice Language Menu (Japanese / Cantonese / Mandarin)
         var showNavVoiceMenu by remember { mutableStateOf(false) }
@@ -2331,57 +2421,117 @@ fun EnlargedNavigationHUDView(
                 }
             }
 
-            // Active Turn-by-Turn Banner at VERY TOP (1:1 iOS Layout — never blocks center map!)
+            // Active Turn-by-Turn Banner at VERY TOP (高德经典深海蓝磨砂风卡片，双端 1:1 对齐！)
             if (hasNav && !isRoutePreviewing) {
                 val etaCal = java.util.Calendar.getInstance().apply { add(java.util.Calendar.MINUTE, remMins.coerceAtLeast(1)) }
                 val etaStr = String.format("%02d:%02d", etaCal.get(java.util.Calendar.HOUR_OF_DAY), etaCal.get(java.util.Calendar.MINUTE))
+                val turnBmp = remember(stepInstruction, travelMode) {
+                    com.tomy.httnavicompanion.ui.overlay.GaoDeTurnIconRenderer.renderTurnBitmap(stepInstruction, travelMode, 112)
+                }
+                val modeSpeedBadge = when (travelMode) {
+                    NavigationTravelMode.DRIVING -> "${speed}km/h · 驾车"
+                    NavigationTravelMode.EBIKE -> "${speed}km/h · 骑行"
+                    NavigationTravelMode.WALKING -> "步行"
+                    NavigationTravelMode.TRANSIT -> "公交地铁"
+                }
                 Surface(
-                    color = Color(0xFF0F141E).copy(alpha = 0.94f),
-                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFF0B1E36).copy(alpha = 0.95f),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.2.dp, HTTGold.copy(alpha = 0.85f), RoundedCornerShape(14.dp))
+                        .border(1.5.dp, Color(0xFF38BDF8).copy(alpha = 0.72f), RoundedCornerShape(16.dp))
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val turnIcon = when {
-                                travelMode == NavigationTravelMode.TRANSIT -> Icons.Default.DirectionsTransit
-                                travelMode == NavigationTravelMode.WALKING -> Icons.Default.DirectionsWalk
-                                travelMode == NavigationTravelMode.EBIKE -> Icons.Default.DirectionsBike
-                                stepInstruction.contains("调头") || stepInstruction.contains("掉头") -> Icons.Default.UTurnLeft
-                                stepInstruction.contains("左") && !stepInstruction.contains("右") -> Icons.Default.TurnLeft
-                                stepInstruction.contains("右") && !stepInstruction.contains("左") -> Icons.Default.TurnRight
-                                else -> Icons.Default.ArrowUpward
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Image(
+                                bitmap = turnBmp.asImageBitmap(),
+                                contentDescription = null,
+                                modifier = Modifier.size(48.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
+                                    Text(
+                                        distLabel,
+                                        color = Color(0xFF38BDF8),
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.Black,
+                                        fontFamily = FontFamily.Monospace,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        destName.ifBlank { "实时引导" },
+                                        color = HTTGold,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    stepInstruction,
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Black,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(HTTCrimson),
-                                contentAlignment = Alignment.Center
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(turnIcon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(stepInstruction, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(distLabel, color = Color(0xFF4ADE80), fontSize = 12.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace)
-                                    if (remKm > 0.05) {
-                                        Text(String.format("· 余 %.1fkm · %d分 · 预计 %s 到达", remKm, remMins.coerceAtLeast(1), etaStr), color = HTTGold, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(Color(0xFFDC2626).copy(alpha = 0.9f))
+                                        .clickable { manager.stopNavigation() }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("结束", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Black)
+                                }
+                                if (travelMode == NavigationTravelMode.TRANSIT) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color(0xFF0284C7))
+                                            .clickable { onOpenTransitPlan() }
+                                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("换乘", color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.Black)
                                     }
                                 }
                             }
-                            Box(
-                                modifier = Modifier
-                                    .size(26.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF8B1A24))
-                                    .clickable { manager.stopNavigation() },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Default.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-                            }
                         }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                String.format(java.util.Locale.US, "剩 %.1f公里 · %d分钟 · 预计 %s 到达", remKm, remMins.coerceAtLeast(1), etaStr),
+                                color = Color(0xFFCBD5E1),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                modeSpeedBadge,
+                                color = HTTGold,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1
+                            )
+                        }
+
                         if (candidateRoutes.size > 1) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                 candidateRoutes.forEachIndexed { idx, r ->
@@ -2391,8 +2541,8 @@ fun EnlargedNavigationHUDView(
                                         modifier = Modifier
                                             .weight(1f)
                                             .clip(RoundedCornerShape(7.dp))
-                                            .background(if (sel) HTTCrimson else Color.White.copy(alpha = 0.08f))
-                                            .border(1.dp, if (sel) HTTGold else Color.Transparent, RoundedCornerShape(7.dp))
+                                            .background(if (sel) Color(0xFF0284C7) else Color.White.copy(alpha = 0.08f))
+                                            .border(1.dp, if (sel) Color(0xFF38BDF8) else Color.Transparent, RoundedCornerShape(7.dp))
                                             .clickable { manager.selectRoute(idx) }
                                             .padding(vertical = 3.dp, horizontal = 4.dp),
                                         contentAlignment = Alignment.Center

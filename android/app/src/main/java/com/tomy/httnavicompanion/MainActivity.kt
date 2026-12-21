@@ -22,6 +22,9 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.google.android.gms.location.*
 import com.tomy.httnavicompanion.ui.cockpit.CockpitScreen
 import com.tomy.httnavicompanion.ui.overlay.FloatingMascotService
@@ -35,6 +38,7 @@ class MainActivity : ComponentActivity() {
     private var systemLocationListener: LocationListener? = null
     @Volatile private var hasReceivedRealLocation = false
     @Volatile private var locationUpdatesStarted = false
+    private var isInPipModeState by mutableStateOf(false)
 
     private val requestLocationPermission = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -58,7 +62,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             HTTNaviCompanionTheme {
                 CockpitScreen(
-                    onStartFloatingPet = { startOverlayService() }
+                    onStartFloatingPet = { startOverlayService() },
+                    isInPipMode = isInPipModeState
                 )
             }
         }
@@ -352,6 +357,12 @@ class MainActivity : ComponentActivity() {
             return true
         }
         return super.onKeyUp(keyCode, event)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode)
+        isInPipModeState = isInPictureInPictureMode
     }
 
     override fun onStart() {

@@ -522,19 +522,25 @@ fun KOnGameRoomSheetDialog(onDismiss: () -> Unit) {
                         overflow = TextOverflow.Ellipsis
                     )
                     if (inLobbyNow) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(MjCardGreen)
-                                .clickable {
-                                    ddzEngine.leaveRoomAndResetLobby()
-                                    mjEngine.leaveRoomAndResetLobby()
-                                    rmkEngine.leaveRoomAndResetLobby()
-                                    onDismiss()
-                                }
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(tr("✕ 关闭", "✕ 關閉", "✕ Close"), color = MjGold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            KOnQQBindPillButton(compact = true)
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(MjCardGreen)
+                                    .clickable {
+                                        ddzEngine.leaveRoomAndResetLobby()
+                                        mjEngine.leaveRoomAndResetLobby()
+                                        rmkEngine.leaveRoomAndResetLobby()
+                                        onDismiss()
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text(tr("✕ 关闭", "✕ 關閉", "✕ Close"), color = MjGold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     } else {
                         Spacer(Modifier.width(72.dp))

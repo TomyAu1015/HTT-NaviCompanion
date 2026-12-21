@@ -288,7 +288,7 @@ struct HTTSmoothMapView: UIViewRepresentable {
         if movedForGraySplit { context.coordinator.lastGraySplitCoord = manager.userCoordinate }
         let routeChanged = (context.coordinator.lastRoute !== manager.activeRoute) ||
                            (context.coordinator.lastCustomPolyline !== manager.customTransitPolyline) ||
-                           (context.coordinator.lastCandidateCount != manager.candidateRoutes.count) ||
+                           (context.coordinator.lastCandidateCount != (manager.candidateRoutes.count + manager.candidateAmapRoutes.count)) ||
                            movedForGraySplit ||
                            selectionChanged
         
@@ -298,7 +298,7 @@ struct HTTSmoothMapView: UIViewRepresentable {
             }
             context.coordinator.lastRoute = manager.activeRoute
             context.coordinator.lastCustomPolyline = manager.customTransitPolyline
-            context.coordinator.lastCandidateCount = manager.candidateRoutes.count
+            context.coordinator.lastCandidateCount = manager.candidateRoutes.count + manager.candidateAmapRoutes.count
             context.coordinator.lastSelectionRenderTrigger = manager.routeSelectionRenderTrigger
             context.coordinator.lastTappedLat = manager.tappedMapCoord?.latitude
             context.coordinator.lastTappedLon = manager.tappedMapCoord?.longitude
@@ -309,7 +309,57 @@ struct HTTSmoothMapView: UIViewRepresentable {
                 mapView.addAnnotation(context.coordinator.vehicleAnnotation)
             }
             
-            if manager.travelMode == .transit, manager.activeRoute == nil, let transitPoly = manager.customTransitPolyline {
+            if manager.travelMode == .transit && !manager.transitSegmentPolylines.isEmpty {
+                // 高德/多段公交地铁真实分段折线渲染（支持任意段数：步行虚蓝 + 地铁翡翠绿 + 公交宝蓝 + 城际青蓝 + 全站点大头针）
+                for segPoly in manager.transitSegmentPolylines {
+                    mapView.addOverlay(segPoly, level: .aboveRoads)
+                }
+                mapView.addAnnotations(manager.transitStopAnnotations)
+                if let startC = manager.initialRouteOriginCoordinate {
+                    let sPin = MKPointAnnotation()
+                    sPin.coordinate = startC
+                    sPin.title = "我的位置"
+                    sPin.subtitle = "START_PIN"
+                    mapView.addAnnotation(sPin)
+                }
+                if let destC = manager.destinationCoord {
+                    let dPin = MKPointAnnotation()
+                    dPin.coordinate = destC
+                    dPin.title = manager.destinationName
+                    dPin.subtitle = "DEST_PIN"
+                    mapView.addAnnotation(dPin)
+                }
+            } else if manager.activeRoute == nil, let amapPlan = manager.activeAmapRoute {
+                // 高德直连驾车 (TMC实时拥堵绿/黄/红着色) / 步行 / 骑行 完整折线与备选方案渲染！
+                for (idx, cand) in manager.candidateAmapRoutes.enumerated() {
+                    if cand.id != amapPlan.id {
+                        cand.polyline.title = "ALT_ROUTE_\(idx)"
+                        mapView.addOverlay(cand.polyline, level: .aboveRoads)
+                    }
+                }
+                if manager.travelMode == .driving && !manager.amapTrafficPolylines.isEmpty {
+                    for tPoly in manager.amapTrafficPolylines {
+                        mapView.addOverlay(tPoly, level: .aboveRoads)
+                    }
+                } else {
+                    mapView.addOverlay(amapPlan.polyline, level: .aboveRoads)
+                }
+                if amapPlan.polyline.pointCount > 0 {
+                    let firstCoord = manager.initialRouteOriginCoordinate ?? amapPlan.polyline.points()[0].coordinate
+                    let startPin = MKPointAnnotation()
+                    startPin.coordinate = firstCoord
+                    startPin.title = "我的位置"
+                    startPin.subtitle = "START_PIN"
+                    mapView.addAnnotation(startPin)
+                }
+                if let dest = manager.destinationCoord {
+                    let pin = MKPointAnnotation()
+                    pin.coordinate = dest
+                    pin.title = manager.destinationName
+                    pin.subtitle = "DEST_PIN"
+                    mapView.addAnnotation(pin)
+                }
+            } else if manager.travelMode == .transit, manager.activeRoute == nil, let transitPoly = manager.customTransitPolyline {
                 // Public Transit Mode: Draw synchronized transit route with realistic colored segments & station pins!
                 mapView.addAnnotations(manager.transitStopAnnotations)
                 
@@ -553,10 +603,18 @@ struct HTTSmoothMapView: UIViewRepresentable {
                 mapView.addAnnotation(tappedPin)
             }
             
-            if !manager.isNavigatingFocused && (overviewFitChanged || routeChanged) && (manager.activeRoute != nil || manager.customTransitPolyline != nil || !manager.candidateRoutes.isEmpty) {
+            if !manager.isNavigatingFocused && (overviewFitChanged || routeChanged) && (manager.activeRoute != nil || manager.activeAmapRoute != nil || manager.customTransitPolyline != nil || !manager.transitSegmentPolylines.isEmpty || !manager.candidateRoutes.isEmpty || !manager.candidateAmapRoutes.isEmpty) {
                 context.coordinator.lastOverviewFitTrigger = manager.routeOverviewFitTrigger
                 var unionRect = MKMapRect.null
-                if manager.travelMode == .transit, let tPoly = manager.customTransitPolyline {
+                if manager.travelMode == .transit && !manager.transitSegmentPolylines.isEmpty {
+                    for seg in manager.transitSegmentPolylines {
+                        unionRect = unionRect.union(seg.boundingMapRect)
+                    }
+                } else if !manager.candidateAmapRoutes.isEmpty {
+                    for cand in manager.candidateAmapRoutes {
+                        unionRect = unionRect.union(cand.polyline.boundingMapRect)
+                    }
+                } else if manager.travelMode == .transit, let tPoly = manager.customTransitPolyline {
                     unionRect = tPoly.boundingMapRect
                 } else {
                     for cand in manager.candidateRoutes {
@@ -1393,6 +1451,10 @@ struct ContentView: View {
                             VStack(spacing: isCompactH ? 5 : 7) {
                                 topBezelBar
                                     .frame(width: usableW)
+                                if manager.hasActiveNavigation {
+                                    gaoDeFloatingReturnNavCard
+                                        .frame(width: usableW)
+                                }
                                 
                                 HStack(alignment: .top, spacing: colSpacing) {
                                     // Left Column: Speedometer + Tactical Buttons + Cruise/Nav + Outfit/Camera/Gift + Author Bar!
@@ -1468,6 +1530,9 @@ struct ContentView: View {
                         ScrollView((manager.showMapMode && !manager.isDraggingMascot) ? .vertical : [], showsIndicators: false) {
                             VStack(spacing: isSmallPortrait ? 6 : 8) {
                                 topBezelBar
+                                if manager.hasActiveNavigation {
+                                    gaoDeFloatingReturnNavCard
+                                }
                                 speedometerCockpit(isCompact: isSmallPortrait)
                                 mainStageOrMapSection(stageWidth: contentW, stageHeight: portraitStageH)
                                 characterSelectorStrip
@@ -1910,7 +1975,7 @@ struct ContentView: View {
                         
                         if manager.tappedMapCoord != nil {
                             tappedMapPointNavigationCard
-                        } else if !manager.isNavigatingFocused && (manager.activeRoute != nil || manager.customTransitPolyline != nil || !manager.candidateRoutes.isEmpty) {
+                        } else if !manager.isNavigatingFocused && (manager.activeRoute != nil || manager.activeAmapRoute != nil || manager.customTransitPolyline != nil || !manager.transitSegmentPolylines.isEmpty || !manager.candidateRoutes.isEmpty || !manager.candidateAmapRoutes.isEmpty) {
                             // Compact Bottom-Right Pre-Navigation Route Card
                             landscapeCompactPreNavCard
                         }
@@ -2129,7 +2194,7 @@ struct ContentView: View {
                         tappedMapPointNavigationCard
                             .padding(.horizontal, 12)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
-                    } else if !manager.isNavigatingFocused && (manager.activeRoute != nil || manager.customTransitPolyline != nil || !manager.candidateRoutes.isEmpty) {
+                    } else if !manager.isNavigatingFocused && (manager.activeRoute != nil || manager.activeAmapRoute != nil || manager.customTransitPolyline != nil || !manager.transitSegmentPolylines.isEmpty || !manager.candidateRoutes.isEmpty || !manager.candidateAmapRoutes.isEmpty) {
                         // When user taps [路线] or [导航], POI card is dismissed and route preview is displayed!
                         bottomPreNavRouteSelectionCard
                             .padding(.horizontal, 12)
@@ -2208,7 +2273,34 @@ struct ContentView: View {
             }
             
             HStack(spacing: 6) {
-                if manager.travelMode != .transit && !manager.candidateRoutes.isEmpty {
+                if manager.travelMode != .transit && !manager.candidateAmapRoutes.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(0..<manager.candidateAmapRoutes.count, id: \.self) { idx in
+                                let plan = manager.candidateAmapRoutes[idx]
+                                let isSel = (manager.selectedRouteIndex == idx)
+                                let mins = max(1, Int((plan.durationSeconds / 60.0).rounded()))
+                                let distStr = String(format: "%.1fkm", plan.distanceMeters / 1000.0)
+                                Button(action: { manager.selectAmapCandidateRoute(at: idx) }) {
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text("\(mins)分 · \(distStr)")
+                                            .font(.system(size: 11, weight: .black))
+                                            .foregroundColor(isSel ? .white : httGold)
+                                        Text(plan.badge)
+                                            .font(.system(size: 9, weight: .bold))
+                                            .foregroundColor(isSel ? httCream : .cyan)
+                                            .lineLimit(1)
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(isSel ? httCrimson : Color.white.opacity(0.14))
+                                    .cornerRadius(7)
+                                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(isSel ? httGold : Color.clear, lineWidth: 1.2))
+                                }
+                            }
+                        }
+                    }
+                } else if manager.travelMode != .transit && !manager.candidateRoutes.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             ForEach(0..<manager.candidateRoutes.count, id: \.self) { idx in
@@ -2243,109 +2335,182 @@ struct ContentView: View {
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(httGold, lineWidth: 1.5))
     }
 
-    // MARK: - Top Turn-by-Turn Instruction Banner Card
+    // MARK: - Top Turn-by-Turn Instruction Banner Card (高德经典深海蓝磨砂风卡片)
     private var topNavigationBannerCard: some View {
-        HStack(alignment: .center, spacing: 10) {
-            // Maneuver Turn Arrow + Step Distance (GaoDe column layout!)
-            VStack(spacing: 2) {
+        let etaText = manager.estimatedArrivalTimeString(durationMinutes: max(1, manager.remainingRouteMinutes))
+        let modeSpeedTag: String = {
+            switch manager.travelMode {
+            case .driving: return "\(Int(manager.currentSpeedKmh)) km/h · 驾车"
+            case .ebike: return "\(Int(manager.currentSpeedKmh)) km/h · 骑行"
+            case .walking: return "步行"
+            case .transit: return "公交地铁"
+            }
+        }()
+        return VStack(spacing: 6) {
+            HStack(alignment: .center, spacing: 10) {
+                // Left: GaoDe cyan-bordered large directional vector icon badge
                 ZStack {
-                    Circle()
-                        .fill(httCrimson)
-                        .frame(width: 44, height: 44)
-                        .overlay(Circle().stroke(httGold, lineWidth: 2))
-                    
-                    Image(systemName: (manager.travelMode == .transit && manager.transitPhase == .inTransitVehicle) ? "tram.fill" : turnIconName(for: manager.currentStepInstruction))
-                        .font(.system(size: 22, weight: .bold))
-                        .foregroundColor(httCream)
-                }
-                
-                if manager.distanceToNextStepMeters > 0 {
-                    Text(manager.formatSmartDistance(Int(manager.distanceToNextStepMeters)))
-                        .font(.system(size: 13, weight: .black, design: .monospaced))
-                        .foregroundColor(httGold)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                }
-            }
-            .frame(width: 54)
-            
-            // Middle Info: Primary Maneuver Instruction (up to 2 lines, never clipped!) + Destination & Route ETA
-            VStack(alignment: .leading, spacing: 3) {
-                // Primary Maneuver Instruction (Large bold, prominent like GaoDe)
-                Text(manager.currentStepInstruction.isEmpty
-                     ? tr("沿着当前道路直行", "沿著當前道路直行", "Continue straight ahead")
-                     : manager.currentStepInstruction)
-                    .font(.system(size: 15, weight: .black))
-                    .foregroundColor(.white)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.85)
-                    .fixedSize(horizontal: false, vertical: true)
-                
-                // Secondary Bar: Destination + Total Remaining Distance & Time (Single clean line)
-                HStack(spacing: 5) {
-                    Text(manager.destinationName.isEmpty ? tr("实时路线引导", "即時路線引導", "Route Guidance") : manager.destinationName)
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(httGold)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    
-                    if manager.remainingRouteDistanceKm > 0 {
-                        Text("·")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundColor(.gray)
-                        Text(String(format: "%.1f km · %d %@", manager.remainingRouteDistanceKm, manager.remainingRouteMinutes, tr("分钟", "分鐘", "min")))
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                            .foregroundColor(httCream.opacity(0.92))
-                            .lineLimit(1)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            
-            // Trailing Controls: [X] Exit Navigation + [换乘] Transit Plan Button
-            VStack(spacing: 5) {
-                Button(action: {
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) {
-                        manager.stopRouteGuidance()
-                    }
-                }) {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundColor(.red)
-                        .padding(2)
-                        .background(Color.black.opacity(0.6))
-                        .clipShape(Circle())
-                }
-                
-                if manager.travelMode == .transit && manager.destinationCoord != nil {
-                    Button(action: {
-                        manager.showTransitPlanSheet = true
-                    }) {
-                        HStack(spacing: 2) {
-                            Image(systemName: "tram.fill")
-                                .font(.system(size: 9, weight: .bold))
-                            Text(tr("换乘", "換乘", "Plan"))
-                                .font(.system(size: 9, weight: .black))
-                        }
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(Color(red: 0.06, green: 0.18, blue: 0.33))
+                        .frame(width: 50, height: 50)
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(red: 0.22, green: 0.74, blue: 0.97), lineWidth: 1.8))
+
+                    Image(systemName: (manager.travelMode == .transit && (manager.transitPhase == .inTransitVehicle || manager.currentStepInstruction.contains("地铁") || manager.currentStepInstruction.contains("号线"))) ? "tram.fill" : turnIconName(for: manager.currentStepInstruction))
+                        .font(.system(size: 25, weight: .bold))
                         .foregroundColor(.white)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 3)
-                        .background(Color.purple.opacity(0.92))
-                        .cornerRadius(6)
-                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(httGold, lineWidth: 1))
+                }
+
+                // Middle: Extra-large bold distance + crisp road / transit station & exit line
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        if manager.distanceToNextStepMeters > 0 {
+                            Text(manager.formatSmartDistance(Int(manager.distanceToNextStepMeters)))
+                                .font(.system(size: 22, weight: .black, design: .monospaced))
+                                .foregroundColor(Color(red: 0.22, green: 0.74, blue: 0.97))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        Text(manager.destinationName.isEmpty ? tr("实时引导", "即時引導", "Guidance") : manager.destinationName)
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(httGold)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+
+                    Text(manager.currentStepInstruction.isEmpty
+                         ? tr("沿着当前道路直行", "沿著當前道路直行", "Continue straight ahead")
+                         : manager.currentStepInstruction)
+                        .font(.system(size: 14.5, weight: .black))
+                        .foregroundColor(.white)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.85)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                // Trailing: Quick [结束] + [换乘] actions
+                VStack(spacing: 4) {
+                    Button(action: {
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) {
+                            manager.stopRouteGuidance()
+                        }
+                    }) {
+                        Text(tr("结束", "結束", "End"))
+                            .font(.system(size: 10.5, weight: .black))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.red.opacity(0.86))
+                            .cornerRadius(7)
+                    }
+
+                    if manager.travelMode == .transit && manager.destinationCoord != nil {
+                        Button(action: {
+                            manager.showTransitPlanSheet = true
+                        }) {
+                            HStack(spacing: 2) {
+                                Image(systemName: "tram.fill")
+                                    .font(.system(size: 9, weight: .bold))
+                                Text(tr("换乘", "換乘", "Plan"))
+                                    .font(.system(size: 9.5, weight: .black))
+                            }
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(Color(red: 0.01, green: 0.52, blue: 0.78))
+                            .cornerRadius(6)
+                        }
                     }
                 }
+                .frame(width: 48)
             }
-            .frame(width: 46)
+
+            // Bottom Compact Telemetry Bar (剩余距离 · 剩余时间 · 预计到达时间 ETA · 实时车速/模式)
+            HStack(spacing: 6) {
+                Text(String(format: "剩 %.1f 公里 · %d 分钟 · %@", max(0.0, manager.remainingRouteDistanceKm), max(1, manager.remainingRouteMinutes), etaText))
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundColor(Color(red: 0.80, green: 0.85, blue: 0.91))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Spacer(minLength: 4)
+                Text(modeSpeedTag)
+                    .font(.system(size: 10.5, weight: .black))
+                    .foregroundColor(httGold)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Color.white.opacity(0.08))
+            .cornerRadius(8)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(
             RoundedRectangle(cornerRadius: 16)
-                .fill(Color.black.opacity(0.88))
-                .overlay(RoundedRectangle(cornerRadius: 16).stroke(httGold, lineWidth: 2))
+                .fill(Color(red: 0.043, green: 0.118, blue: 0.212).opacity(0.94))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color(red: 0.22, green: 0.74, blue: 0.97).opacity(0.65), lineWidth: 1.5))
                 .shadow(color: .black.opacity(0.55), radius: 8)
         )
+    }
+
+    // MARK: - GaoDe-Style Floating Mini Navigation Bar (Shown in Cockpit when shrinking map while actively navigating)
+    private var gaoDeFloatingReturnNavCard: some View {
+        let etaText = manager.estimatedArrivalTimeString(durationMinutes: max(1, manager.remainingRouteMinutes))
+        return HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(Color(red: 0.06, green: 0.18, blue: 0.33))
+                    .frame(width: 40, height: 40)
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(red: 0.22, green: 0.74, blue: 0.97), lineWidth: 1.5))
+                Image(systemName: (manager.travelMode == .transit && manager.currentStepInstruction.contains("地铁")) ? "tram.fill" : turnIconName(for: manager.currentStepInstruction))
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundColor(.white)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    if manager.distanceToNextStepMeters > 0 {
+                        Text(manager.formatSmartDistance(Int(manager.distanceToNextStepMeters)))
+                            .font(.system(size: 15, weight: .black, design: .monospaced))
+                            .foregroundColor(Color(red: 0.22, green: 0.74, blue: 0.97))
+                    }
+                    Text(manager.currentStepInstruction.isEmpty ? "正在导航中" : manager.currentStepInstruction)
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                }
+                Text(String(format: "剩 %.1f km · %d 分 · %@", max(0.0, manager.remainingRouteDistanceKm), max(1, manager.remainingRouteMinutes), etaText))
+                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                    .foregroundColor(Color(red: 0.80, green: 0.85, blue: 0.91))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Button(action: { manager.isMapEnlarged = true }) {
+                Text(tr("返回导航", "返回導航", "Return"))
+                    .font(.system(size: 11, weight: .black))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(Color(red: 0.01, green: 0.52, blue: 0.78))
+                    .cornerRadius(8)
+            }
+            Button(action: { manager.stopRouteGuidance() }) {
+                Text(tr("结束", "結束", "End"))
+                    .font(.system(size: 11, weight: .black))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(Color.red.opacity(0.86))
+                    .cornerRadius(8)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(Color(red: 0.043, green: 0.118, blue: 0.212).opacity(0.95))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(red: 0.22, green: 0.74, blue: 0.97).opacity(0.75), lineWidth: 1.4))
+        )
+        .shadow(color: .black.opacity(0.45), radius: 8, x: 0, y: 4)
     }
 
     private func drawGaoDeLaneArrow(lane: RoadLaneItem) -> some View {
@@ -3044,8 +3209,56 @@ struct ContentView: View {
                 }
                 
                 // 4. Vertical List of Candidate Routes (Tap card to inspect route on map; tap green [开始] button to start navigation!)
+                let amapSnapshot = Array(manager.candidateAmapRoutes.enumerated())
                 let routesSnapshot = Array(manager.candidateRoutes.enumerated())
-                if !routesSnapshot.isEmpty {
+                if !amapSnapshot.isEmpty {
+                    ScrollView(.vertical, showsIndicators: true) {
+                        VStack(spacing: 7) {
+                            ForEach(amapSnapshot, id: \.element.id) { idx, plan in
+                                let isSel = (idx == manager.selectedRouteIndex)
+                                let mins = max(1, Int((plan.durationSeconds / 60.0).rounded()))
+                                let distStr = String(format: "%.1f km", plan.distanceMeters / 1000.0)
+                                HStack(spacing: 10) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack(spacing: 6) {
+                                            Text("\(mins) \(tr("分钟", "分鐘", "min"))")
+                                                .font(.system(size: 16, weight: .black))
+                                                .foregroundColor(isSel ? .white : httGold)
+                                            Text(distStr)
+                                                .font(.system(size: 12, weight: .bold))
+                                                .foregroundColor(httCream.opacity(0.85))
+                                        }
+                                        Text(plan.badge)
+                                            .font(.system(size: 11, weight: .bold))
+                                            .foregroundColor(isSel ? .cyan : .gray)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Button(action: {
+                                        manager.selectAmapCandidateRoute(at: idx)
+                                        manager.startFocusedNavigation()
+                                    }) {
+                                        Text(tr("开始", "開始", "Go"))
+                                            .font(.system(size: 13, weight: .black))
+                                            .padding(.horizontal, 14)
+                                            .padding(.vertical, 8)
+                                            .background(Color.green)
+                                            .foregroundColor(.black)
+                                            .cornerRadius(10)
+                                    }
+                                }
+                                .padding(10)
+                                .background(isSel ? Color(red: 0.08, green: 0.22, blue: 0.38) : Color.white.opacity(0.08))
+                                .cornerRadius(12)
+                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(isSel ? httGold : Color.white.opacity(0.15), lineWidth: isSel ? 1.5 : 1))
+                                .onTapGesture {
+                                    manager.selectAmapCandidateRoute(at: idx)
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 175)
+                } else if !routesSnapshot.isEmpty {
                     ScrollView(.vertical, showsIndicators: true) {
                         VStack(spacing: 7) {
                             ForEach(routesSnapshot, id: \.offset) { idx, routeItem in

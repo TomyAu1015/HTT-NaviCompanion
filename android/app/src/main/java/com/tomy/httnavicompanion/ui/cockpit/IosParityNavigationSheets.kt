@@ -521,8 +521,15 @@ fun InAppTransitPlanDialog(
                                         Text("${plan.totalMinutes} 分钟", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Black)
                                         Text("预计 $etaText 到达", color = ParityGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                     }
+                                    val walkDesc = if (plan.walkMeters > 0) {
+                                        if (plan.walkMeters >= 1000) String.format(Locale.US, "步行 %.1f公里", plan.walkMeters / 1000.0)
+                                        else "步行 ${plan.walkMeters}米"
+                                    } else {
+                                        "步行 ${plan.walkMinutes}分"
+                                    }
+                                    val fareLabel = plan.fareText.ifBlank { "¥${plan.fareYuan}" }
                                     Text(
-                                        "${plan.badge} · 步行 ${plan.walkMinutes}分 · 换乘 ${plan.transferCount}次 · 约 ¥${plan.fareYuan}",
+                                        "${plan.badge} · $walkDesc · 换乘 ${plan.transferCount}次 · $fareLabel",
                                         color = Color(0xFFCBD5E1),
                                         fontSize = 10.5.sp
                                     )
@@ -566,9 +573,22 @@ fun InAppTransitPlanDialog(
                                                     .clip(CircleShape)
                                                     .background(dotColor)
                                             )
-                                            Column(modifier = Modifier.weight(1f)) {
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                                 Text(st.title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                                 Text(st.detail, color = Color(0xFF9CA3AF), fontSize = 10.5.sp)
+                                                if (st.entranceHint.isNotBlank() || st.exitHint.isNotBlank()) {
+                                                    val ioText = buildList {
+                                                        if (st.entranceHint.isNotBlank()) add("进站：${st.entranceHint}")
+                                                        if (st.exitHint.isNotBlank()) add("出站：${st.exitHint}")
+                                                    }.joinToString("  ·  ")
+                                                    Text("🚪 $ioText", color = Color(0xFF38BDF8), fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                                }
+                                                if (st.stops.size >= 3) {
+                                                    val viaStr = st.stops.drop(1).dropLast(1).take(12).joinToString(" → ")
+                                                    if (viaStr.isNotBlank()) {
+                                                        Text("途经：$viaStr", color = Color(0xFF94A3B8), fontSize = 9.8.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                                    }
+                                                }
                                             }
                                             Text("${st.durationMinutes}分", color = ParityGold, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                                         }

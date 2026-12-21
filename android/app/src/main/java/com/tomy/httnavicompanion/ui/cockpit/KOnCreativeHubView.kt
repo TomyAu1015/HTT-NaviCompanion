@@ -1552,6 +1552,26 @@ private fun KOnConvoyPanelBody(
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.White.copy(alpha = 0.06f))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val qqUid by com.tomy.httnavicompanion.audio.QQCoinBinder.qqUid.collectAsState()
+            val qqToken by com.tomy.httnavicompanion.audio.QQCoinBinder.qqToken.collectAsState()
+            Text(
+                if (qqUid.isNotEmpty() && qqToken.isNotEmpty()) "🔑 已登录 QQ：$qqUid（车队云端已放行）"
+                else "🔒 远程车队联机建议先绑定 QQ 账号",
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 11.sp,
+                modifier = Modifier.weight(1f)
+            )
+            KOnQQBindPillButton(compact = true)
+        }
         Button(
             onClick = {
                 if (KOnConvoyManager.isConnected) KOnConvoyManager.leaveRoom()

@@ -5,9 +5,12 @@ import android.app.PictureInPictureParams
 import android.os.Build
 import android.util.Rational
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,11 +20,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.tomy.httnavicompanion.audio.QQCoinBinder
 import com.tomy.httnavicompanion.data.*
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 private val PwrBg = Color(0xFF151822)
@@ -70,6 +76,52 @@ fun KOnAndroidPowerSheetDialog(
                     modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    // 0. 个人账号：登录 / 绑定 QQ（1:1 对齐 iOS 15+ 棋牌室与车队联机账号）
+                    PowerCard("🪙 登录 / 绑定 QQ 账号（棋牌室 · 车队 · 群金币）") {
+                        val qqUid by QQCoinBinder.qqUid.collectAsState()
+                        val qqToken by QQCoinBinder.qqToken.collectAsState()
+                        val qqCoins by QQCoinBinder.coins.collectAsState()
+                        val isBound = qqUid.isNotEmpty() && qqToken.isNotEmpty()
+                        var openBindDialog by remember { mutableStateOf(false) }
+                        val qqScope = rememberCoroutineScope()
+                        LaunchedEffect(Unit) {
+                            QQCoinBinder.init(context)
+                            if (isBound) QQCoinBinder.refreshCoins(context)
+                        }
+                        Text(
+                            if (isBound) "✅ 已绑定 QQ：$qqUid · 当前群金币：$qqCoins 🪙"
+                            else "未绑定 QQ 账号；远程服务器棋牌联机、车队云端房与群金币结算需要先绑定 QQ。",
+                            color = if (isBound) PwrGreen else Color.White.copy(alpha = 0.78f),
+                            fontSize = 11.5.sp,
+                            fontWeight = if (isBound) FontWeight.Bold else FontWeight.Normal
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { openBindDialog = true },
+                                colors = ButtonDefaults.buttonColors(containerColor = PwrGold)
+                            ) {
+                                Text(
+                                    if (isBound) "⚙️ 管理 / 切换 QQ" else "🪙 立即登录绑定 QQ",
+                                    color = Color.Black,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Black
+                                )
+                            }
+                            if (isBound) {
+                                OutlinedButton(
+                                    onClick = { qqScope.launch { QQCoinBinder.refreshCoins(context, manual = true) } }
+                                ) { Text("刷新金币", color = PwrGold, fontSize = 12.sp) }
+                                OutlinedButton(
+                                    onClick = { QQCoinBinder.unbind(context) }
+                                ) { Text("解绑", color = Color(0xFFFF6B6B), fontSize = 12.sp) }
+                            }
+                        }
+                        if (openBindDialog) {
+                            KOnQQBindDialog(onDismiss = { openBindDialog = false })
+                        }
+                    }
+
                     // 1. 用户自填高德 Web 服务 Key 直连
                     PowerCard("🗺️ 高德 Web 服务 API Key（手机直连·零 VPS）") {
                         Text(
@@ -209,4 +261,229 @@ private fun PowerSwitchRow(label: String, checked: Boolean, onCheckedChange: (Bo
         Text(label, color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, modifier = Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
+}
+
+// ============================================================================
+// 统一「登录 / 绑定 QQ」高可见度胶囊按键 + 完整绑定/解绑/底注/刷新弹窗 (1:1 对齐 iOS 15+)
+// ============================================================================
+@Composable
+fun KOnQQBindPillButton(
+    compact: Boolean = false
+) {
+    val context = LocalContext.current
+    val qqUid by QQCoinBinder.qqUid.collectAsState()
+    val qqToken by QQCoinBinder.qqToken.collectAsState()
+    val qqCoins by QQCoinBinder.coins.collectAsState()
+    val isBound = qqUid.isNotEmpty() && qqToken.isNotEmpty()
+    var showBindDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        QQCoinBinder.init(context)
+        if (QQCoinBinder.isBound) QQCoinBinder.refreshCoins(context)
+    }
+
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(if (compact) 14.dp else 8.dp))
+            .background(if (isBound) Color(0xFFE0B861) else Color(0xFFF59E0B))
+            .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(if (compact) 14.dp else 8.dp))
+            .clickable { showBindDialog = true }
+            .padding(horizontal = if (compact) 8.dp else 8.dp, vertical = if (compact) 5.dp else 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Text(
+            text = when {
+                isBound -> "🪙 $qqCoins"
+                compact -> "🪙 绑定QQ"
+                else -> "🪙 登录绑定QQ"
+            },
+            color = Color.Black,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Black,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+
+    if (showBindDialog) {
+        KOnQQBindDialog(onDismiss = { showBindDialog = false })
+    }
+}
+
+@Composable
+fun KOnQQBindDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val qqScope = rememberCoroutineScope()
+    val qqUid by QQCoinBinder.qqUid.collectAsState()
+    val qqToken by QQCoinBinder.qqToken.collectAsState()
+    val qqCoins by QQCoinBinder.coins.collectAsState()
+    val anteState by QQCoinBinder.coinAnte.collectAsState()
+    val qqStatus by QQCoinBinder.status.collectAsState()
+    val isBusy by QQCoinBinder.isBusy.collectAsState()
+    val isBound = qqUid.isNotEmpty() && qqToken.isNotEmpty()
+
+    var qqInput by remember(qqUid) { mutableStateOf(qqUid) }
+    var qqCode by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        QQCoinBinder.init(context)
+        if (QQCoinBinder.isBound) {
+            QQCoinBinder.refreshCoins(context, manual = false)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = PwrBg,
+        titleContentColor = Color.White,
+        textContentColor = Color.White,
+        title = { Text("🪙 登录 / 绑定 QQ 群金币", fontWeight = FontWeight.Black, fontSize = 16.sp, color = PwrGold) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    "仅「在线服务器联机且 ≥2 名真人」增减 QQ 群金币；金币不足将自动按练习局不扣不加。绑定后可用于放课后棋牌室与车队云端联机。",
+                    fontSize = 11.5.sp,
+                    color = Color.White.copy(alpha = 0.78f)
+                )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("联机底注:", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    listOf(5, 10, 20, 50).forEach { amt ->
+                        val sel = anteState == amt
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (sel) Color(0xFFF59E0B) else Color.White.copy(alpha = 0.14f))
+                                .clickable { QQCoinBinder.setAnte(context, amt) }
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                "${amt}🪙",
+                                color = if (sel) Color.Black else Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                if (isBound) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF14532D).copy(alpha = 0.65f))
+                            .border(1.dp, PwrGreen.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            "✅ 已绑定 QQ：$qqUid · 当前群金币：$qqCoins 🪙",
+                            fontSize = 12.sp,
+                            color = PwrGold,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = qqInput,
+                        onValueChange = { v -> qqInput = v.filter { it.isDigit() }.take(13) },
+                        label = { Text("输入 QQ 号", fontSize = 11.sp) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = PwrGold,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.35f)
+                        )
+                    )
+                    Button(
+                        onClick = { qqScope.launch { QQCoinBinder.requestCode(qqInput) } },
+                        enabled = !isBusy,
+                        colors = ButtonDefaults.buttonColors(containerColor = PwrBlue),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                    ) {
+                        Text("发验证码", color = Color.Black, fontSize = 11.5.sp, fontWeight = FontWeight.Black)
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = qqCode,
+                        onValueChange = { v -> qqCode = v.filter { it.isDigit() }.take(8) },
+                        label = { Text("6位机器人私聊验证码", fontSize = 11.sp) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = PwrGreen,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.35f)
+                        )
+                    )
+                    Button(
+                        onClick = {
+                            qqScope.launch {
+                                if (QQCoinBinder.verifyCode(context, qqInput, qqCode)) {
+                                    qqCode = ""
+                                    onDismiss()
+                                }
+                            }
+                        },
+                        enabled = !isBusy,
+                        colors = ButtonDefaults.buttonColors(containerColor = PwrGreen),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                    ) {
+                        Text("确认绑定", color = Color.Black, fontSize = 11.5.sp, fontWeight = FontWeight.Black)
+                    }
+                }
+
+                if (qqStatus.isNotEmpty()) {
+                    Text(qqStatus, fontSize = 11.5.sp, color = PwrGold, fontWeight = FontWeight.Bold)
+                }
+
+                if (isBound) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { qqScope.launch { QQCoinBinder.refreshCoins(context, manual = true) } },
+                            enabled = !isBusy,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("🔄 刷新金币", color = PwrGold, fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
+                        OutlinedButton(
+                            onClick = { QQCoinBinder.unbind(context) },
+                            enabled = !isBusy,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("解除绑定", color = Color(0xFFFF6B6B), fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("关闭", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        }
+    )
 }

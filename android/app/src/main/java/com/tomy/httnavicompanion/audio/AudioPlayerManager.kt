@@ -363,7 +363,14 @@ data class TransitStepItem(
     val durationMinutes: Int = 5,
     val stopCount: Int = 0,
     val stops: List<String> = emptyList(),
-    val exitHint: String = ""
+    val exitHint: String = "",
+    val entranceHint: String = "",
+    val departureStop: String = "",
+    val arrivalStop: String = "",
+    val departureCoord: LatLng? = null,
+    val arrivalCoord: LatLng? = null,
+    val stopCoords: List<LatLng> = emptyList(),
+    val firstLastTime: String = ""
 )
 
 data class TransitPlanOption(
@@ -376,7 +383,11 @@ data class TransitPlanOption(
     val fareYuan: Int,
     val lineBadges: List<Pair<String, Long>>,
     val steps: List<TransitStepItem>,
-    val vehicleMode: TransitVehicleMode = TransitVehicleMode.ALL
+    val vehicleMode: TransitVehicleMode = TransitVehicleMode.ALL,
+    val walkMeters: Int = 0,
+    val fareText: String = "",
+    val isAmapReal: Boolean = false,
+    val routeIndex: Int = -1
 )
 
 // 对齐 iOS RoadLaneItem（多车道方向引导）
@@ -942,10 +953,15 @@ class AudioPlayerManager(
 
     fun onAppForegroundChanged(inForeground: Boolean) {
         isAppInForeground = inForeground
+        val ctx = HTTNaviApp.instance
         if (inForeground) {
             cancelBackgroundNavNotification()
-        } else if (_hasActiveNavigation.value) {
+            runCatching { ctx.stopService(Intent(ctx, com.tomy.httnavicompanion.ui.overlay.FloatingNavCardService::class.java)) }
+        } else if (_hasActiveNavigation.value && !_isRoutePreviewing.value) {
             postOrUpdateBackgroundNavNotification(forceAlert = true)
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || android.provider.Settings.canDrawOverlays(ctx)) {
+                runCatching { ctx.startService(Intent(ctx, com.tomy.httnavicompanion.ui.overlay.FloatingNavCardService::class.java)) }
+            }
         }
     }
 
@@ -959,41 +975,78 @@ class AudioPlayerManager(
         }
         val step = _currentStepInstruction.value.ifBlank { "沿当前路线继续前行" }
         val now = System.currentTimeMillis()
-        if (!forceAlert && step == lastBgNotifStep && (now - lastBgNotifAtMs) < 8000L) return
+        if (!forceAlert && step == lastBgNotifStep && (now - lastBgNotifAtMs) < 5000L) return
         lastBgNotifStep = step
         lastBgNotifAtMs = now
 
         val channelId = "htt_bg_nav_channel"
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel(channelId, "后台实时导航弹窗", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "App 退入后台时实时推送转向与距离提醒"
+            val ch = NotificationChannel(channelId, "高德风后台实时导航弹窗", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "App 退入后台时实时推送高德风转向、公交站点与 ETA 卡片"
                 enableVibration(false)
             }
             nm.createNotificationChannel(ch)
         }
 
+        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+        val returnIntent = Intent(ctx, com.tomy.httnavicompanion.ui.overlay.NavNotificationActionReceiver::class.java).apply {
+            action = com.tomy.httnavicompanion.ui.overlay.NavNotificationActionReceiver.ACTION_RETURN_NAV
+        }
+        val returnPending = PendingIntent.getBroadcast(ctx, 20262, returnIntent, piFlags)
+
+        val stopIntent = Intent(ctx, com.tomy.httnavicompanion.ui.overlay.NavNotificationActionReceiver::class.java).apply {
+            action = com.tomy.httnavicompanion.ui.overlay.NavNotificationActionReceiver.ACTION_STOP_NAV
+        }
+        val stopPending = PendingIntent.getBroadcast(ctx, 20263, stopIntent, piFlags)
+
         val launchIntent = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
-        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
-        val pendingIntent = PendingIntent.getActivity(ctx, 20261, launchIntent, piFlags)
+        val contentPending = PendingIntent.getActivity(ctx, 20261, launchIntent, piFlags)
 
+        val mode = _travelMode.value
+        val distStr = com.tomy.httnavicompanion.ui.overlay.GaoDeTurnIconRenderer.formatSmartDistance(_distanceToNextStepMeters.value)
         val remKm = String.format(java.util.Locale.US, "%.1f", _remainingRouteDistanceKm.value)
         val remMin = maxOf(1, _remainingRouteMinutes.value)
-        val dest = _destinationName.value.ifBlank { "目的地" }
-        val bodyText = "$step · 距目的地 ${remKm} km · 约 ${remMin} 分钟"
+        val etaStr = com.tomy.httnavicompanion.ui.overlay.GaoDeTurnIconRenderer.formatEtaHHmm(remMin)
+        val modeTag = com.tomy.httnavicompanion.ui.overlay.GaoDeTurnIconRenderer.modeLabel(mode)
+        val speedPart = if (mode == NavigationTravelMode.DRIVING || mode == NavigationTravelMode.EBIKE) " · ${_currentSpeedKmh.value}km/h" else " · $modeTag"
+        val metaLine = "剩 ${remKm}公里 · ${remMin}分钟 · 预计 ${etaStr} 到达$speedPart"
+        val turnBmp = com.tomy.httnavicompanion.ui.overlay.GaoDeTurnIconRenderer.renderTurnBitmap(step, mode, 112)
+        val avatarBmp = _currentSpriteFrame.value
+
+        val compactView = android.widget.RemoteViews(ctx.packageName, R.layout.notif_gaode_nav_compact).apply {
+            setImageViewBitmap(R.id.iv_notif_turn, turnBmp)
+            setTextViewText(R.id.tv_notif_distance, distStr)
+            setTextViewText(R.id.tv_notif_instruction, step)
+            setTextViewText(R.id.tv_notif_meta, metaLine)
+            if (avatarBmp != null) setImageViewBitmap(R.id.iv_notif_avatar, avatarBmp)
+        }
+        val expandedView = android.widget.RemoteViews(ctx.packageName, R.layout.notif_gaode_nav_expanded).apply {
+            setImageViewBitmap(R.id.iv_notif_turn, turnBmp)
+            setTextViewText(R.id.tv_notif_distance, distStr)
+            setTextViewText(R.id.tv_notif_instruction, step)
+            setTextViewText(R.id.tv_notif_meta, metaLine)
+            setTextViewText(R.id.tv_notif_mode, modeTag)
+            if (avatarBmp != null) setImageViewBitmap(R.id.iv_notif_avatar, avatarBmp)
+            setOnClickPendingIntent(R.id.btn_notif_return, returnPending)
+            setOnClickPendingIntent(R.id.btn_notif_stop, stopPending)
+        }
 
         val notif = NotificationCompat.Builder(ctx, channelId)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("🧭 前辈！正在带你前往 $dest ♪")
-            .setContentText(bodyText)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
+            .setContentTitle("$distStr · $step")
+            .setContentText(metaLine)
+            .setCustomContentView(compactView)
+            .setCustomBigContentView(expandedView)
+            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setOnlyAlertOnce(!forceAlert)
-            .setContentIntent(pendingIntent)
+            .setContentIntent(contentPending)
             .build()
 
         try {
@@ -1003,9 +1056,11 @@ class AudioPlayerManager(
 
     fun cancelBackgroundNavNotification() {
         lastBgNotifStep = ""
+        val ctx = HTTNaviApp.instance
         try {
-            NotificationManagerCompat.from(HTTNaviApp.instance).cancel(20261)
+            NotificationManagerCompat.from(ctx).cancel(20261)
         } catch (_: Throwable) {}
+        runCatching { ctx.stopService(Intent(ctx, com.tomy.httnavicompanion.ui.overlay.FloatingNavCardService::class.java)) }
     }
     val appVersion: String = com.tomy.httnavicompanion.BuildConfig.APP_BUILD_DATE
     val appShortVersion: String = com.tomy.httnavicompanion.BuildConfig.APP_SHORT_VER
@@ -1284,9 +1339,12 @@ class AudioPlayerManager(
             minSegDist = CoordinateConverter.distanceMeters(coord, pts[0])
         }
 
+        val isRidingTransitLeg = _travelMode.value == NavigationTravelMode.TRANSIT &&
+            (route.steps.getOrNull(currentRouteStepIdx)?.transitLineName?.isNotBlank() == true)
         val offLimit = when (_travelMode.value) {
             NavigationTravelMode.WALKING -> 32.0
             NavigationTravelMode.EBIKE -> 45.0
+            NavigationTravelMode.TRANSIT -> 85.0
             else -> com.tomy.httnavicompanion.data.NavHysteresisSpec.OFF_ROUTE_DIST_M
         }
         val requiredStrikes = 2
@@ -1295,10 +1353,10 @@ class AudioPlayerManager(
             _travelMode.value == NavigationTravelMode.WALKING ||
             _isDemoSimulating.value ||
             (minSegDist > 65.0)
-        if (accuracyReliable && minSegDist > offLimit && isActuallyMoving && !_isRoutePreviewing.value && !isRecalculatingRoute) {
+        if (!isRidingTransitLeg && accuracyReliable && minSegDist > offLimit && isActuallyMoving && !_isRoutePreviewing.value && !isRecalculatingRoute) {
             offRouteStrikeCount += 1
             val now = System.currentTimeMillis()
-            if (offRouteStrikeCount >= requiredStrikes && dest != null && now - lastRerouteMillis > 5000L) {
+            if (offRouteStrikeCount >= requiredStrikes && dest != null && now - lastRerouteMillis > 8000L) {
                 offRouteStrikeCount = 0
                 lastRerouteMillis = now
                 playVoice(id = activeBaseId() + 43, customQuote = "🔄 哎呀，好像走偏啦！正在重新规划路线，别着急哦♪", clearQueue = true)
@@ -1315,8 +1373,33 @@ class AudioPlayerManager(
             val step = steps[currentRouteStepIdx]
             val distToManeuver = CoordinateConverter.distanceMeters(coord, step.maneuverLocation).toInt()
             _distanceToNextStepMeters.value = distToManeuver
-            _currentStepInstruction.value = step.instruction
-            refreshRoadSpeedLimit(coord, step.instruction)
+            // 实时公交/地铁乘车段：根据真实 via_stops 坐标动态推进站点与剩余站数、下车/出站口提醒！
+            val displayInstruction = if (_travelMode.value == NavigationTravelMode.TRANSIT && step.transitStopCoords.size >= 2 && step.transitStopNames.size == step.transitStopCoords.size) {
+                var nearestStopIdx = 0
+                var bestStopDist = Double.MAX_VALUE
+                for (si in step.transitStopCoords.indices) {
+                    val sd = CoordinateConverter.distanceMeters(coord, step.transitStopCoords[si])
+                    if (sd < bestStopDist) { bestStopDist = sd; nearestStopIdx = si }
+                }
+                val remStops = (step.transitStopNames.lastIndex - nearestStopIdx).coerceAtLeast(0)
+                val arrStop = step.transitStopNames.last()
+                val exitSuffix = if (step.exitHint.isNotBlank()) " · ${step.exitHint}出" else ""
+                if (remStops <= 1 && distToManeuver <= 500) {
+                    val alightWarnKey = "${currentRouteStepIdx}_ALIGHT_SOON"
+                    if (!announcedStepThresholds.contains(alightWarnKey)) {
+                        announcedStepThresholds.add(alightWarnKey)
+                        playVoice(id = activeBaseId() + 39, customQuote = "🔔 即将到达 ${arrStop}，请准备下车${exitSuffix}！", clearQueue = false)
+                    }
+                    "🚇 ${step.transitLineName} · 即将到站 ${arrStop}${exitSuffix}"
+                } else {
+                    val nextStopName = step.transitStopNames.getOrNull((nearestStopIdx + 1).coerceAtMost(step.transitStopNames.lastIndex)) ?: arrStop
+                    "🚇 ${step.transitLineName} · ${remStops}站后下车（下一站 $nextStopName${exitSuffix}）"
+                }
+            } else {
+                step.instruction
+            }
+            _currentStepInstruction.value = displayInstruction
+            refreshRoadSpeedLimit(coord, displayInstruction)
             if (!isAppInForeground && _hasActiveNavigation.value) { postOrUpdateBackgroundNavNotification(forceAlert = false) }
             var futureDist = distToManeuver.toDouble()
             for (idx in (currentRouteStepIdx + 1) until steps.size) {
@@ -1369,7 +1452,8 @@ class AudioPlayerManager(
                 playVoice(id = activeBaseId() + 38, customQuote = "🎉 已到达目的地 ${_destinationName.value} 附近，本次导航结束！", clearQueue = true)
             }
 
-            if (distToManeuver <= 32 && currentRouteStepIdx < steps.lastIndex) {
+            val advanceRadius = if (_travelMode.value == NavigationTravelMode.TRANSIT && step.transitLineName.isNotBlank()) 110 else 32
+            if (distToManeuver <= advanceRadius && currentRouteStepIdx < steps.lastIndex) {
                 currentRouteStepIdx += 1
                 val nextStep = steps[currentRouteStepIdx]
                 val enterKey = "${currentRouteStepIdx}_ENTER"
@@ -1437,10 +1521,18 @@ class AudioPlayerManager(
         }.start()
     }
 
+    private var recalcTimeoutRunnable: Runnable? = null
+
     fun startRouteToPlace(destName: String, destCoord: LatLng, isReroute: Boolean = false) {
         if (isReroute && isRecalculatingRoute) return
+        recalcTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
         isRecalculatingRoute = true
-        mainHandler.postDelayed({ isRecalculatingRoute = false }, 12000L)
+        val myRouteSeq = routeRequestSeq.incrementAndGet()
+        val timeoutRun = Runnable {
+            if (routeRequestSeq.get() == myRouteSeq) isRecalculatingRoute = false
+        }
+        recalcTimeoutRunnable = timeoutRun
+        mainHandler.postDelayed(timeoutRun, 12000L)
         val recAddr = if (_tappedTitle.value == destName && _tappedAddress.value.isNotBlank()) _tappedAddress.value else String.format("%.4f, %.4f", destCoord.latitude, destCoord.longitude)
         recordRecentDestination(destName, recAddr, destCoord)
         _tappedCoord.value = null
@@ -1456,7 +1548,9 @@ class AudioPlayerManager(
 
         val start = _userCoordinate.value
         val mode = _travelMode.value
-        val myRouteSeq = routeRequestSeq.incrementAndGet()
+        val curStrategy = _routeStrategy.value
+        val curTransitSort = _transitSortStrategy.value
+        val curTransitVehicle = _transitVehicleMode.value
 
         Thread {
             try {
@@ -1467,10 +1561,15 @@ class AudioPlayerManager(
                     travelMode = mode,
                     avoidHighways = avoids.contains(DrivingAvoidanceOption.AVOID_HIGHWAY),
                     avoidTolls = avoids.contains(DrivingAvoidanceOption.AVOID_TOLL),
-                    transitFirstLegUseBike = _transitFirstLegUseBike.value
+                    transitFirstLegUseBike = _transitFirstLegUseBike.value,
+                    routeStrategy = curStrategy,
+                    transitSortStrategy = curTransitSort,
+                    transitVehicleMode = curTransitVehicle,
+                    destName = destName
                 )
                 mainHandler.post {
                     if (myRouteSeq != routeRequestSeq.get()) return@post
+                    recalcTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
                     isRecalculatingRoute = false
                     val adjustedRoutes = if (mode == NavigationTravelMode.EBIKE) {
                         applyCyclingVehicleSpeed(routes, _cyclingVehicleType.value)
@@ -1482,14 +1581,19 @@ class AudioPlayerManager(
                     val firstDistKm = (adjustedRoutes.firstOrNull()?.totalDistanceMeters ?: 0.0) / 1000.0
                     _isIntercityRoute.value = firstDistKm >= 60.0
                     if (mode == NavigationTravelMode.TRANSIT) {
-                        _transitPlanOptions.value = MapAndRouteEngine.buildTransitPlanOptions(
-                            startWgs = start,
-                            destWgs = destCoord,
-                            destName = destName,
-                            firstLegUseBike = _transitFirstLegUseBike.value,
-                            sortStrategy = _transitSortStrategy.value,
-                            vehicleMode = _transitVehicleMode.value
-                        )
+                        val realAmapPlans = adjustedRoutes.mapNotNull { it.transitPlan }
+                        _transitPlanOptions.value = if (realAmapPlans.isNotEmpty()) {
+                            realAmapPlans
+                        } else {
+                            MapAndRouteEngine.buildTransitPlanOptions(
+                                startWgs = start,
+                                destWgs = destCoord,
+                                destName = destName,
+                                firstLegUseBike = _transitFirstLegUseBike.value,
+                                sortStrategy = curTransitSort,
+                                vehicleMode = curTransitVehicle
+                            )
+                        }
                         _selectedTransitPlanIndex.value = 0
                     } else {
                         _transitPlanOptions.value = emptyList()
@@ -1504,6 +1608,7 @@ class AudioPlayerManager(
             } catch (_: Throwable) {
                 mainHandler.post {
                     if (myRouteSeq == routeRequestSeq.get()) {
+                        recalcTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
                         isRecalculatingRoute = false
                     }
                 }
@@ -1637,20 +1742,36 @@ class AudioPlayerManager(
     }
 
     fun setTransitSortStrategy(strategy: TransitSortStrategy) {
+        if (_transitSortStrategy.value == strategy) return
         _transitSortStrategy.value = strategy
-        refreshTransitPlanOptions()
+        val dest = _destinationCoord.value
+        if (dest != null && _travelMode.value == NavigationTravelMode.TRANSIT && com.tomy.httnavicompanion.data.KOnPrefsStore.amapWebKey.isNotBlank()) {
+            startRouteToPlace(_destinationName.value.ifBlank { "目的地" }, dest)
+        } else {
+            refreshTransitPlanOptions()
+        }
     }
 
     fun setTransitVehicleMode(mode: TransitVehicleMode) {
+        if (_transitVehicleMode.value == mode) return
         _transitVehicleMode.value = mode
-        refreshTransitPlanOptions()
+        val dest = _destinationCoord.value
+        if (dest != null && _travelMode.value == NavigationTravelMode.TRANSIT && com.tomy.httnavicompanion.data.KOnPrefsStore.amapWebKey.isNotBlank()) {
+            startRouteToPlace(_destinationName.value.ifBlank { "目的地" }, dest)
+        } else {
+            refreshTransitPlanOptions()
+        }
     }
 
     fun selectTransitPlan(index: Int) {
         val list = _transitPlanOptions.value
         if (index in list.indices) {
             _selectedTransitPlanIndex.value = index
-            _remainingRouteMinutes.value = list[index].totalMinutes.coerceAtLeast(1)
+            val chosen = list[index]
+            if (chosen.routeIndex in _candidateRoutes.value.indices) {
+                selectRoute(chosen.routeIndex)
+            }
+            _remainingRouteMinutes.value = chosen.totalMinutes.coerceAtLeast(1)
         }
     }
 
@@ -1740,6 +1861,8 @@ class AudioPlayerManager(
 
     fun stopNavigation() {
         routeRequestSeq.incrementAndGet()
+        recalcTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        recalcTimeoutRunnable = null
         isRecalculatingRoute = false
         offRouteStrikeCount = 0
         announcedStepThresholds.clear()

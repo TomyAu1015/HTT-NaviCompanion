@@ -89,6 +89,23 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey : Any]? = nil) -> Bool {
         AudioPlayerManager.shared.configureAudioSession()
         UNUserNotificationCenter.current().delegate = self
+        let returnAction = UNNotificationAction(
+            identifier: "HTT_NAV_RETURN",
+            title: "🧭 返回导航",
+            options: [.foreground]
+        )
+        let stopAction = UNNotificationAction(
+            identifier: "HTT_NAV_STOP",
+            title: "⏹ 结束导航",
+            options: [.destructive]
+        )
+        let navCategory = UNNotificationCategory(
+            identifier: "HTT_GAODE_NAV_CATEGORY",
+            actions: [returnAction, stopAction],
+            intentIdentifiers: [],
+            options: [.customDismissAction]
+        )
+        UNUserNotificationCenter.current().setNotificationCategories([navCategory])
         if Bundle.main.object(forInfoDictionaryKey: "UIApplicationSceneManifest") == nil {
             let fallbackWindow = UIWindow(frame: UIScreen.main.bounds)
             fallbackWindow.rootViewController = UIHostingController(rootView: ContentView())
@@ -103,6 +120,21 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         // Suppress banner while app is in foreground; show only when in OS background
         completionHandler([])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        DispatchQueue.main.async {
+            if response.actionIdentifier == "HTT_NAV_STOP" {
+                AudioPlayerManager.shared.stopRouteGuidance()
+            } else {
+                if AudioPlayerManager.shared.hasActiveNavigation {
+                    AudioPlayerManager.shared.isMapEnlarged = true
+                }
+            }
+        }
+        completionHandler()
     }
 
     func applicationDidBecomeActive(_ application: UIApplication) {

@@ -22,6 +22,7 @@ class HTTNaviApp : Application() {
         instance = this
         com.tomy.httnavicompanion.data.ServerConfig.init(this)
         com.tomy.httnavicompanion.data.KOnPrefsStore.init(this)
+        com.tomy.httnavicompanion.audio.QQCoinBinder.init(this)
 
         assetDecryptor = AssetDecryptor(this)
         audioPlayerManager = AudioPlayerManager(this, assetDecryptor)

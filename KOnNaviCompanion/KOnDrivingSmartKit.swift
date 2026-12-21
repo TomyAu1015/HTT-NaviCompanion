@@ -40,10 +40,47 @@ final class KOnAudioPriorityCoordinator {
 
 // ============================================================================
 // 2. 用户自填高德 Web 服务 API Key 直连客户端（100% 手机直连，零 VPS）
+//    支持：逆地理城市缓存 + inputtips/place/text 双引擎搜索 + 驾车TMC/步行/骑行v4/综合公交地铁
 // ============================================================================
+struct KOnAmapCityInfo {
+    let citycode: String
+    let adcode: String
+    let cityName: String
+    let district: String
+    let formattedAddress: String
+    let nearestPoiName: String
+    let nearestPoiAddress: String
+    let coord: CLLocationCoordinate2D
+    let timestamp: Date
+}
+
+struct KOnAmapRouteStep {
+    let instruction: String
+    let road: String
+    let action: String
+    let distanceMeters: Double
+    let durationSeconds: Double
+    let coords: [CLLocationCoordinate2D]
+}
+
+struct KOnAmapRoutePlan: Identifiable {
+    let id = UUID()
+    let title: String
+    let badge: String
+    let distanceMeters: Double
+    let durationSeconds: Double
+    let trafficLights: Int
+    let tollsYuan: Int
+    let polyline: MKPolyline
+    let tmcPolylines: [MKPolyline]
+    let steps: [KOnAmapRouteStep]
+}
+
 final class KOnAmapDirectClient: ObservableObject {
     static let shared = KOnAmapDirectClient()
     private let keyStorage = "htt_user_amap_web_key"
+    private let cityCacheLock = NSLock()
+    private var cityCache: [KOnAmapCityInfo] = []
 
     @Published var userAmapWebKey: String {
         didSet {
@@ -67,6 +104,79 @@ final class KOnAmapDirectClient: ObservableObject {
         cs.remove(charactersIn: "&=+#")
         return cs
     }()
+
+    static func isInAmapCoverage(_ coord: CLLocationCoordinate2D) -> Bool {
+        return coord.latitude >= 18.0 && coord.latitude <= 54.5 && coord.longitude >= 73.0 && coord.longitude <= 136.0
+    }
+
+    static func optStr(_ dict: [String: Any]?, _ key: String) -> String {
+        guard let dict = dict, let raw = dict[key] else { return "" }
+        if let s = raw as? String { return s.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if let n = raw as? NSNumber { return n.stringValue }
+        return "" // 高德空字段常为 []
+    }
+
+    static func parseCoord(_ locStr: String) -> CLLocationCoordinate2D? {
+        let parts = locStr.split(separator: ",")
+        guard parts.count == 2,
+              let lon = Double(parts[0].trimmingCharacters(in: .whitespaces)),
+              let lat = Double(parts[1].trimmingCharacters(in: .whitespaces)),
+              lat > 0.5, lon > 70.0 else { return nil }
+        return CLLocationCoordinate2D(latitude: lat, longitude: lon)
+    }
+
+    static func parsePolylineCoords(_ polyStr: String) -> [CLLocationCoordinate2D] {
+        guard !polyStr.isEmpty else { return [] }
+        var out: [CLLocationCoordinate2D] = []
+        for pair in polyStr.split(separator: ";") {
+            let xy = pair.split(separator: ",")
+            guard xy.count == 2,
+                  let lon = Double(xy[0]), let lat = Double(xy[1]),
+                  lat > 0.5, lon > 70.0 else { continue }
+            let c = CLLocationCoordinate2D(latitude: lat, longitude: lon)
+            if let last = out.last, abs(last.latitude - c.latitude) < 1e-7 && abs(last.longitude - c.longitude) < 1e-7 {
+                continue
+            }
+            out.append(c)
+        }
+        return out
+    }
+
+    private static func formatTime4(_ raw: String) -> String {
+        let digits = raw.filter { $0.isNumber }
+        guard digits.count == 4 else { return raw }
+        return "\(digits.prefix(2)):\(digits.suffix(2))"
+    }
+
+    private static func walkTypeTag(_ wt: String) -> String {
+        switch wt.trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "1": return "过人行横道"
+        case "3": return "走地下通道"
+        case "4": return "走过街天桥"
+        case "5": return "走地铁通道"
+        case "8": return "乘扶梯"
+        case "9": return "乘直梯"
+        case "11": return "走空中连廊"
+        case "20": return "走阶梯"
+        case "22": return "过桥"
+        case "23": return "过隧道"
+        default: return ""
+        }
+    }
+
+    private static func metroColorHex(for line: String) -> String {
+        if line.contains("1号线") { return "#00A650" }
+        if line.contains("2号线") { return "#D97706" }
+        if line.contains("3号线") { return "#0284C7" }
+        if line.contains("4号线") { return "#DC2626" }
+        if line.contains("5号线") { return "#9333EA" }
+        if line.contains("6号线") { return "#0D9488" }
+        if line.contains("7号线") { return "#1D4ED8" }
+        if line.contains("10号线") { return "#EC4899" }
+        if line.contains("11号线") { return "#6B21A8" }
+        if line.contains("14号线") { return "#EAB308" }
+        return "#0098D4"
+    }
 
     func testKey(_ key: String, completion: @escaping (Bool, String) -> Void) {
         let clean = key.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -108,53 +218,632 @@ final class KOnAmapDirectClient: ObservableObject {
         }.resume()
     }
 
-    /// 当用户填写了自己的高德 Web Key 时，直接请求高德官方 POI 并转换为 MKMapItem（中国大陆 Apple MapKit 使用 GCJ-02，直接保留高德坐标避免 500m 偏移）
+    /// 缓存的高德逆地理城市解析（iOS 大陆坐标已为 MapKit GCJ-02，严禁二次纠偏！）
+    func resolveCityInfo(near coord: CLLocationCoordinate2D, completion: @escaping (KOnAmapCityInfo?) -> Void) {
+        let clean = userAmapWebKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, Self.isInAmapCoverage(coord),
+              let encKey = clean.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed) else {
+            completion(nil)
+            return
+        }
+        let now = Date()
+        let targetLoc = CLLocation(latitude: coord.latitude, longitude: coord.longitude)
+        cityCacheLock.lock()
+        if let hit = cityCache.first(where: {
+            now.timeIntervalSince($0.timestamp) < 900.0 &&
+            CLLocation(latitude: $0.coord.latitude, longitude: $0.coord.longitude).distance(from: targetLoc) < 2500.0
+        }) {
+            cityCacheLock.unlock()
+            completion(hit)
+            return
+        }
+        cityCacheLock.unlock()
+
+        let locStr = String(format: "%.6f,%.6f", coord.longitude, coord.latitude)
+        guard let url = URL(string: "https://restapi.amap.com/v3/geocode/regeo?key=\(encKey)&location=\(locStr)&extensions=all&radius=250") else {
+            completion(nil)
+            return
+        }
+        URLSession.shared.dataTask(with: URLRequest(url: url, timeoutInterval: 4.5)) { [weak self] data, _, _ in
+            guard let self = self,
+                  let data = data,
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  (root["status"] as? String) == "1",
+                  let regeo = root["regeocode"] as? [String: Any] else {
+                completion(nil)
+                return
+            }
+            let ac = regeo["addressComponent"] as? [String: Any]
+            let citycode = Self.optStr(ac, "citycode")
+            let adcode = Self.optStr(ac, "adcode")
+            let city = Self.optStr(ac, "city").isEmpty ? Self.optStr(ac, "province") : Self.optStr(ac, "city")
+            let district = Self.optStr(ac, "district")
+            let formatted = Self.optStr(regeo, "formatted_address")
+            let pois = regeo["pois"] as? [[String: Any]]
+            let firstPoi = pois?.first
+            let info = KOnAmapCityInfo(
+                citycode: citycode,
+                adcode: adcode,
+                cityName: city,
+                district: district,
+                formattedAddress: formatted,
+                nearestPoiName: Self.optStr(firstPoi, "name"),
+                nearestPoiAddress: Self.optStr(firstPoi, "address"),
+                coord: coord,
+                timestamp: Date()
+            )
+            self.cityCacheLock.lock()
+            if self.cityCache.count > 24 { self.cityCache.removeFirst() }
+            self.cityCache.append(info)
+            self.cityCacheLock.unlock()
+            completion(info)
+        }.resume()
+    }
+
+    /// 对齐高德官方搜索逻辑：先 regeo 取 citycode/adcode，再并行请求 inputtips（实时联想/地铁口）+ place/text（全量POI extensions=all），保持官方相关性 + 同城优先排序
     func searchPlaces(query: String, near center: CLLocationCoordinate2D, completion: @escaping ([MKMapItem]) -> Void) {
         let clean = userAmapWebKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty,
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, !trimmed.isEmpty,
               let encKey = clean.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed),
-              let kw = query.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed) else {
-            completion([])
+              let kw = trimmed.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed) else {
+            DispatchQueue.main.async { completion([]) }
             return
         }
-        let locBias = CoordinateConverter.isInMainlandChina(center)
-            ? "&location=\(String(format: "%.6f,%.6f", center.longitude, center.latitude))"
-            : ""
-        guard let url = URL(string: "https://restapi.amap.com/v3/place/text?key=\(encKey)&keywords=\(kw)\(locBias)&offset=15&extensions=base") else {
-            completion([])
+        resolveCityInfo(near: center) { cityInfo in
+            let cityRaw = {
+                if let ci = cityInfo {
+                    if !ci.citycode.isEmpty { return ci.citycode }
+                    if !ci.adcode.isEmpty { return ci.adcode }
+                    if !ci.cityName.isEmpty { return ci.cityName }
+                }
+                return ""
+            }()
+            let encCityParam: String = {
+                guard !cityRaw.isEmpty, let enc = cityRaw.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed) else { return "" }
+                return "&city=\(enc)"
+            }()
+            let locParam = Self.isInAmapCoverage(center)
+                ? "&location=\(String(format: "%.6f,%.6f", center.longitude, center.latitude))"
+                : ""
+
+            let group = DispatchGroup()
+            let lock = NSLock()
+            var rankedItems: [(rank: Int, distM: Double, sameCity: Bool, exact: Bool, item: MKMapItem)] = []
+            var seenKeys = Set<String>()
+            let userLoc = CLLocation(latitude: center.latitude, longitude: center.longitude)
+            let userCityShort = (cityInfo?.cityName ?? "").replacingOccurrences(of: "市", with: "")
+
+            func addItem(rank: Int, name: String, coord: CLLocationCoordinate2D, city: String, district: String, addr: String) {
+                let gLat = Int(coord.latitude * 2500.0)
+                let gLon = Int(coord.longitude * 2500.0)
+                let key = "\(name.lowercased())_\(gLat)_\(gLon)"
+                var addrDict: [String: Any] = [:]
+                let streetStr = [district, addr].filter { !$0.isEmpty }.joined(separator: " · ")
+                if !streetStr.isEmpty { addrDict["Street"] = streetStr }
+                if !city.isEmpty { addrDict["City"] = city }
+                if !district.isEmpty { addrDict["SubLocality"] = district }
+                let pm = MKPlacemark(coordinate: coord, addressDictionary: addrDict.isEmpty ? nil : addrDict)
+                let mi = MKMapItem(placemark: pm)
+                mi.name = name
+                let dM = CLLocation(latitude: coord.latitude, longitude: coord.longitude).distance(from: userLoc)
+                let sameCity = !userCityShort.isEmpty && (city.contains(userCityShort) || district.contains(userCityShort))
+                let exact = name.caseInsensitiveCompare(trimmed) == .orderedSame
+                lock.lock()
+                if seenKeys.insert(key).inserted {
+                    rankedItems.append((rank: rank, distM: dM, sameCity: sameCity, exact: exact, item: mi))
+                }
+                lock.unlock()
+            }
+
+            // 1. v3/assistant/inputtips
+            if let tipURL = URL(string: "https://restapi.amap.com/v3/assistant/inputtips?key=\(encKey)&keywords=\(kw)\(encCityParam)\(locParam)&datatype=all") {
+                group.enter()
+                URLSession.shared.dataTask(with: URLRequest(url: tipURL, timeoutInterval: 4.5)) { data, _, _ in
+                    defer { group.leave() }
+                    guard let data = data,
+                          let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          (root["status"] as? String) == "1",
+                          let tips = root["tips"] as? [[String: Any]] else { return }
+                    for (idx, tip) in tips.enumerated() {
+                        let name = Self.optStr(tip, "name")
+                        guard !name.isEmpty, let coord = Self.parseCoord(Self.optStr(tip, "location")) else { continue }
+                        let distStr = Self.optStr(tip, "district")
+                        let addr = Self.optStr(tip, "address")
+                        addItem(rank: idx * 2 + 1, name: name, coord: coord, city: distStr, district: distStr, addr: addr)
+                    }
+                }.resume()
+            }
+
+            // 2. v3/place/text (extensions=all, sortrule=weight)
+            if let textURL = URL(string: "https://restapi.amap.com/v3/place/text?key=\(encKey)&keywords=\(kw)\(encCityParam)\(locParam)&offset=20&page=1&extensions=all&sortrule=weight") {
+                group.enter()
+                URLSession.shared.dataTask(with: URLRequest(url: textURL, timeoutInterval: 5.0)) { data, _, _ in
+                    defer { group.leave() }
+                    guard let data = data,
+                          let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          (root["status"] as? String) == "1",
+                          let pois = root["pois"] as? [[String: Any]] else { return }
+                    for (idx, poi) in pois.enumerated() {
+                        let name = Self.optStr(poi, "name")
+                        let coord = Self.parseCoord(Self.optStr(poi, "location")) ?? Self.parseCoord(Self.optStr(poi, "entr_location"))
+                        guard !name.isEmpty, let c = coord else { continue }
+                        let city = Self.optStr(poi, "cityname")
+                        let adname = Self.optStr(poi, "adname")
+                        let biz = Self.optStr(poi, "business_area")
+                        let addr = Self.optStr(poi, "address")
+                        let mergedAddr = [biz, addr].filter { !$0.isEmpty }.joined(separator: " ")
+                        addItem(rank: idx * 2, name: name, coord: c, city: city, district: adname, addr: mergedAddr)
+                    }
+                }.resume()
+            }
+
+            group.notify(queue: .main) {
+                let sorted = rankedItems.sorted { a, b in
+                    func bucket(_ x: (rank: Int, distM: Double, sameCity: Bool, exact: Bool, item: MKMapItem)) -> Int {
+                        if x.exact && x.sameCity { return 0 }
+                        if x.exact { return 1 }
+                        if x.sameCity && x.distM <= 60_000 { return 2 }
+                        if x.distM <= 80_000 { return 3 }
+                        return 4
+                    }
+                    let ba = bucket(a), bb = bucket(b)
+                    if ba != bb { return ba < bb }
+                    if a.rank != b.rank { return a.rank < b.rank }
+                    return a.distM < b.distM
+                }.prefix(25).map { $0.item }
+                completion(Array(sorted))
+            }
+        }
+    }
+
+    /// 高德官方直连驾车 (v3 + TMC实时路况 + 红绿灯 + 收费) / 步行 (v3 + 天桥地道) / 骑行 (v4)
+    func fetchDirectRoutes(
+        from: CLLocationCoordinate2D,
+        to: CLLocationCoordinate2D,
+        mode: NavigationTravelMode,
+        avoidHighways: Bool,
+        avoidTolls: Bool,
+        routePreference: RouteStrategyPreference,
+        completion: @escaping ([KOnAmapRoutePlan]) -> Void
+    ) {
+        let clean = userAmapWebKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, Self.isInAmapCoverage(from), Self.isInAmapCoverage(to),
+              let encKey = clean.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed) else {
+            DispatchQueue.main.async { completion([]) }
             return
         }
-        let req = URLRequest(url: url, timeoutInterval: 6.0)
-        URLSession.shared.dataTask(with: req) { data, _, _ in
-            var results: [MKMapItem] = []
+        let origStr = String(format: "%.6f,%.6f", from.longitude, from.latitude)
+        let destStr = String(format: "%.6f,%.6f", to.longitude, to.latitude)
+        let urlStr: String
+        switch mode {
+        case .walking:
+            urlStr = "https://restapi.amap.com/v3/direction/walking?key=\(encKey)&origin=\(origStr)&destination=\(destStr)"
+        case .ebike:
+            urlStr = "https://restapi.amap.com/v4/direction/bicycling?key=\(encKey)&origin=\(origStr)&destination=\(destStr)"
+        default:
+            let st: String = {
+                if avoidHighways && avoidTolls { return "7" }
+                if avoidHighways || routePreference == .avoidHighway { return "3" }
+                if avoidTolls { return "1" }
+                if routePreference == .highwayFirst { return "19" }
+                if routePreference == .shortest { return "2" }
+                return "10" // 高德综合最优多方案（含躲避拥堵）
+            }()
+            urlStr = "https://restapi.amap.com/v3/direction/driving?key=\(encKey)&origin=\(origStr)&destination=\(destStr)&strategy=\(st)&extensions=all"
+        }
+        guard let url = URL(string: urlStr) else {
+            DispatchQueue.main.async { completion([]) }
+            return
+        }
+        URLSession.shared.dataTask(with: URLRequest(url: url, timeoutInterval: 6.5)) { data, _, _ in
+            var out: [KOnAmapRoutePlan] = []
             if let data = data,
-               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               (root["status"] as? String) == "1",
-               let pois = root["pois"] as? [[String: Any]] {
-                for poi in pois {
-                    guard let name = poi["name"] as? String, !name.isEmpty,
-                          let locStr = poi["location"] as? String else { continue }
-                    let parts = locStr.split(separator: ",")
-                    guard parts.count == 2,
-                          let lon = Double(parts[0]),
-                          let lat = Double(parts[1]),
-                          lat > 0.5, lon > 70.0 else { continue }
-                    let coord = CLLocationCoordinate2D(latitude: lat, longitude: lon)
-                    var addrDict: [String: Any] = [:]
-                    if let addr = poi["address"] as? String, !addr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        addrDict["Street"] = addr.trimmingCharacters(in: .whitespacesAndNewlines)
+               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                let ok: Bool = (mode == .ebike)
+                    ? ((root["errcode"] as? Int) == 0 || Self.optStr(root, "errcode") == "0")
+                    : (Self.optStr(root, "status") == "1")
+                let paths = ok
+                    ? ((root["route"] as? [String: Any])?["paths"] as? [[String: Any]]
+                       ?? (root["data"] as? [String: Any])?["paths"] as? [[String: Any]])
+                    : nil
+                if let paths = paths {
+                    for (pIdx, path) in paths.prefix(3).enumerated() {
+                        let distM = Double(Self.optStr(path, "distance")) ?? 0
+                        let durS = Double(Self.optStr(path, "duration")) ?? 0
+                        let lights = Int(Self.optStr(path, "traffic_lights")) ?? 0
+                        let tolls = Int(Double(Self.optStr(path, "tolls")) ?? 0)
+                        let stratDesc = Self.optStr(path, "strategy")
+                        let stepsRaw = path["steps"] as? [[String: Any]] ?? []
+                        var allCoords: [CLLocationCoordinate2D] = []
+                        var parsedSteps: [KOnAmapRouteStep] = []
+                        var tmcPolys: [MKPolyline] = []
+
+                        for st in stepsRaw {
+                            var instr = Self.optStr(st, "instruction")
+                            if instr.isEmpty { instr = "沿当前道路前进" }
+                            let road = Self.optStr(st, "road")
+                            let action = Self.optStr(st, "action").isEmpty ? Self.optStr(st, "assistant_action") : Self.optStr(st, "action")
+                            if mode == .walking {
+                                let wt = Self.walkTypeTag(Self.optStr(st, "walk_type"))
+                                if !wt.isEmpty && !instr.contains(wt) {
+                                    instr = "\(instr)（\(wt)）"
+                                }
+                            }
+                            let sDist = Double(Self.optStr(st, "distance")) ?? 0
+                            let sDur = Double(Self.optStr(st, "duration")) ?? 0
+                            let sCoords = Self.parsePolylineCoords(Self.optStr(st, "polyline"))
+                            for c in sCoords {
+                                if let last = allCoords.last, abs(last.latitude - c.latitude) < 1e-7 && abs(last.longitude - c.longitude) < 1e-7 { continue }
+                                allCoords.append(c)
+                            }
+                            if !sCoords.isEmpty {
+                                parsedSteps.append(KOnAmapRouteStep(
+                                    instruction: instr,
+                                    road: road,
+                                    action: action,
+                                    distanceMeters: sDist,
+                                    durationSeconds: sDur,
+                                    coords: sCoords
+                                ))
+                            }
+                            if mode == .driving, let tmcs = st["tmcs"] as? [[String: Any]] {
+                                for tmc in tmcs {
+                                    let tStatus = Self.optStr(tmc, "status")
+                                    var tCoords = Self.parsePolylineCoords(Self.optStr(tmc, "polyline"))
+                                    if tCoords.count >= 2 {
+                                        let tp = MKPolyline(coordinates: &tCoords, count: tCoords.count)
+                                        if tStatus.contains("拥堵") {
+                                            tp.title = "TRAFFIC_RED"
+                                        } else if tStatus.contains("缓行") {
+                                            tp.title = "TRAFFIC_YELLOW"
+                                        } else {
+                                            tp.title = "TRAFFIC_GREEN"
+                                        }
+                                        tmcPolys.append(tp)
+                                    }
+                                }
+                            }
+                        }
+
+                        if allCoords.count >= 2 && durS > 0 {
+                            var mutCoords = allCoords
+                            let mainPoly = MKPolyline(coordinates: &mutCoords, count: mutCoords.count)
+                            mainPoly.title = (mode == .ebike) ? "EBIKE_CYAN_BLUE" : (mode == .walking ? "WALKING_BLUE" : "TRAFFIC_GREEN")
+                            let badge: String = {
+                                switch mode {
+                                case .walking: return pIdx == 0 ? "高德步行推荐" : "步行备选 \(pIdx + 1)"
+                                case .ebike: return pIdx == 0 ? "高德骑行推荐" : "骑行备选 \(pIdx + 1)"
+                                default:
+                                    let base = stratDesc.isEmpty ? (pIdx == 0 ? "高德官方推荐" : "高德备选 \(pIdx + 1)") : stratDesc
+                                    var parts = [base]
+                                    if lights > 0 { parts.append("🚦\(lights)灯") }
+                                    if tolls > 0 { parts.append("¥\(tolls)") }
+                                    return parts.joined(separator: " · ")
+                                }
+                            }()
+                            out.append(KOnAmapRoutePlan(
+                                title: badge,
+                                badge: badge,
+                                distanceMeters: distM,
+                                durationSeconds: durS,
+                                trafficLights: lights,
+                                tollsYuan: tolls,
+                                polyline: mainPoly,
+                                tmcPolylines: tmcPolys,
+                                steps: parsedSteps
+                            ))
+                        }
                     }
-                    if let city = poi["cityname"] as? String, !city.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        addrDict["City"] = city.trimmingCharacters(in: .whitespacesAndNewlines)
-                    }
-                    let pm = MKPlacemark(coordinate: coord, addressDictionary: addrDict.isEmpty ? nil : addrDict)
-                    let item = MKMapItem(placemark: pm)
-                    item.name = name
-                    results.append(item)
                 }
             }
-            DispatchQueue.main.async { completion(results) }
+            DispatchQueue.main.async { completion(out) }
         }.resume()
+    }
+
+    /// 高德官方综合公交/地铁换乘（并行逆地理起点 city + 终点 cityd，解析步行/地铁/公交/铁路段、进出站口、途经站坐标与完整分段折线！）
+    func fetchDirectTransitPlans(
+        from: CLLocationCoordinate2D,
+        to: CLLocationCoordinate2D,
+        destTitle: String,
+        sortStrategy: TransitSortStrategy,
+        preferredVehicles: Set<TransitVehicleMode>,
+        completion: @escaping ([TransitPlanOption]) -> Void
+    ) {
+        let clean = userAmapWebKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, Self.isInAmapCoverage(from), Self.isInAmapCoverage(to),
+              let encKey = clean.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed) else {
+            DispatchQueue.main.async { completion([]) }
+            return
+        }
+        let geoGroup = DispatchGroup()
+        var origInfo: KOnAmapCityInfo? = nil
+        var destInfo: KOnAmapCityInfo? = nil
+        geoGroup.enter()
+        resolveCityInfo(near: from) { info in origInfo = info; geoGroup.leave() }
+        geoGroup.enter()
+        resolveCityInfo(near: to) { info in destInfo = info; geoGroup.leave() }
+
+        geoGroup.notify(queue: .global(qos: .userInitiated)) {
+            let city1 = {
+                if let c = origInfo {
+                    if !c.citycode.isEmpty { return c.citycode }
+                    if !c.adcode.isEmpty { return c.adcode }
+                    if !c.cityName.isEmpty { return c.cityName }
+                }
+                return "0755"
+            }()
+            let city2 = {
+                if let c = destInfo {
+                    if !c.citycode.isEmpty { return c.citycode }
+                    if !c.adcode.isEmpty { return c.adcode }
+                    if !c.cityName.isEmpty { return c.cityName }
+                }
+                return city1
+            }()
+            let encC1 = city1.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed) ?? city1
+            let encC2 = city2.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed) ?? city2
+            let allowSubway = preferredVehicles.contains(.subwayLightRail)
+            let allowBus = preferredVehicles.contains(.bus)
+            let strategyCode: String = {
+                if allowBus && !allowSubway { return "5" } // 不坐地铁
+                switch sortStrategy {
+                case .fewerTransfers: return "2"
+                case .lessWalking: return "3"
+                case .suggested, .faster: return "0"
+                }
+            }()
+            let origStr = String(format: "%.6f,%.6f", from.longitude, from.latitude)
+            let destStr = String(format: "%.6f,%.6f", to.longitude, to.latitude)
+            let urlStr = "https://restapi.amap.com/v3/direction/transit/integrated?key=\(encKey)&origin=\(origStr)&destination=\(destStr)&city=\(encC1)&cityd=\(encC2)&strategy=\(strategyCode)&nightflag=1&extensions=all"
+            guard let url = URL(string: urlStr) else {
+                DispatchQueue.main.async { completion([]) }
+                return
+            }
+            URLSession.shared.dataTask(with: URLRequest(url: url, timeoutInterval: 8.0)) { data, _, _ in
+                var realPlans: [TransitPlanOption] = []
+                if let data = data,
+                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   Self.optStr(root, "status") == "1",
+                   let routeObj = root["route"] as? [String: Any],
+                   let transits = routeObj["transits"] as? [[String: Any]] {
+                    for (idx, tr) in transits.prefix(5).enumerated() {
+                        let durSec = Double(Self.optStr(tr, "duration")) ?? 0
+                        let totalDistM = Double(Self.optStr(tr, "distance")) ?? 0
+                        let mins = max(2, Int((durSec / 60.0).rounded()))
+                        let walkM = Int(Double(Self.optStr(tr, "walking_distance")) ?? 0)
+                        let costRaw = Self.optStr(tr, "cost")
+                        let priceClean = costRaw.isEmpty ? "2" : costRaw.replacingOccurrences(of: ".0", with: "")
+
+                        var stepItems: [TransitStepItem] = []
+                        var lineSummary: [String] = []
+                        var segPolys: [MKPolyline] = []
+                        var stopPins: [MKPointAnnotation] = []
+                        var allCoords: [CLLocationCoordinate2D] = []
+                        var firstBoardCoord: CLLocationCoordinate2D? = nil
+                        var lastAlightCoord: CLLocationCoordinate2D? = nil
+                        var firstEntranceStr: String = ""
+                        var totalStops = 0
+
+                        if let segs = tr["segments"] as? [[String: Any]] {
+                            for (sIdx, seg) in segs.enumerated() {
+                                let entObj = seg["entrance"] as? [String: Any]
+                                let extObj = seg["exit"] as? [String: Any]
+                                let entName = Self.optStr(entObj, "name")
+                                let extName = Self.optStr(extObj, "name")
+                                let entCoord = Self.parseCoord(Self.optStr(entObj, "location"))
+                                let extCoord = Self.parseCoord(Self.optStr(extObj, "location"))
+                                if firstEntranceStr.isEmpty && !entName.isEmpty { firstEntranceStr = entName }
+
+                                // 1. Walking leg
+                                if let walk = seg["walking"] as? [String: Any] {
+                                    let wdVal = Double(Self.optStr(walk, "distance")) ?? 0
+                                    let wDurVal = Double(Self.optStr(walk, "duration")) ?? (wdVal / 1.25)
+                                    var wCoords: [CLLocationCoordinate2D] = []
+                                    if let wSteps = walk["steps"] as? [[String: Any]] {
+                                        for ws in wSteps {
+                                            let sc = Self.parsePolylineCoords(Self.optStr(ws, "polyline"))
+                                            wCoords.append(contentsOf: sc)
+                                            allCoords.append(contentsOf: sc)
+                                        }
+                                    }
+                                    if wCoords.count >= 2 {
+                                        var mutW = wCoords
+                                        let wp = MKPolyline(coordinates: &mutW, count: mutW.count)
+                                        wp.title = "TRANSIT_WALK_BLUE"
+                                        segPolys.append(wp)
+                                    }
+                                    if wdVal > 12 {
+                                        let wd = Int(wdVal)
+                                        let wm = max(1, Int((wDurVal / 60.0).rounded()))
+                                        let entHint = (sIdx == 0 && !entName.isEmpty) ? "前往进站口（\(entName)进）" : (sIdx == segs.count - 1 ? "步行至 \(destTitle)" : "站内/街头步行换乘")
+                                        stepItems.append(TransitStepItem(
+                                            kind: .walk,
+                                            lineName: "步行",
+                                            directionDesc: "\(entHint) · 约 \(wd) 米",
+                                            fromStation: "",
+                                            toStation: sIdx == segs.count - 1 ? destTitle : "",
+                                            passStations: [],
+                                            durationMins: wm,
+                                            walkMeters: wd,
+                                            doorSideDesc: "",
+                                            acNotice: "",
+                                            exitDesc: entName.isEmpty ? "" : "\(entName)进站",
+                                            colorHex: "#888888",
+                                            intervalDesc: "步行约 \(wd) 米（\(wm) 分钟）"
+                                        ))
+                                    }
+                                }
+
+                                // 2. Bus / Subway leg
+                                if let bus = seg["bus"] as? [String: Any],
+                                   let buslines = bus["buslines"] as? [[String: Any]],
+                                   let bl = buslines.first {
+                                    let fullName = Self.optStr(bl, "name")
+                                    let lname = (fullName.components(separatedBy: "(").first ?? fullName).trimmingCharacters(in: .whitespaces)
+                                    let finalLine = lname.isEmpty ? "公交/地铁" : lname
+                                    let blType = Self.optStr(bl, "type")
+                                    let isSub = blType.contains("地铁") || blType.contains("轻轨") || finalLine.contains("地铁") || finalLine.contains("号线") || (finalLine.contains("线") && !finalLine.contains("公交") && !finalLine.contains("路"))
+                                    let depObj = bl["departure_stop"] as? [String: Any]
+                                    let arrObj = bl["arrival_stop"] as? [String: Any]
+                                    let dep = Self.optStr(depObj, "name").isEmpty ? "上车站" : Self.optStr(depObj, "name")
+                                    let arr = Self.optStr(arrObj, "name").isEmpty ? "下车站" : Self.optStr(arrObj, "name")
+                                    let depCoord = Self.parseCoord(Self.optStr(depObj, "location")) ?? entCoord
+                                    let arrCoord = Self.parseCoord(Self.optStr(arrObj, "location")) ?? extCoord
+                                    if firstBoardCoord == nil { firstBoardCoord = entCoord ?? depCoord }
+                                    if let ac = arrCoord { lastAlightCoord = ac }
+
+                                    let viaRaw = bl["via_stops"] as? [[String: Any]] ?? []
+                                    var viaNames: [String] = []
+                                    var viaCoords: [CLLocationCoordinate2D] = []
+                                    if let dc = depCoord { viaCoords.append(dc) }
+                                    for vs in viaRaw {
+                                        let vn = Self.optStr(vs, "name")
+                                        if !vn.isEmpty {
+                                            viaNames.append(vn)
+                                            if let vc = Self.parseCoord(Self.optStr(vs, "location")) { viaCoords.append(vc) }
+                                        }
+                                    }
+                                    if let ac = arrCoord { viaCoords.append(ac) }
+                                    let stopCnt = max(1, (Int(Self.optStr(bl, "via_num")) ?? viaNames.count) + 1)
+                                    totalStops += stopCnt
+                                    let bDur = max(2, Int((Double(Self.optStr(bl, "duration")) ?? 120) / 60.0))
+                                    let stTime = Self.formatTime4(Self.optStr(bl, "start_time"))
+                                    let edTime = Self.formatTime4(Self.optStr(bl, "end_time"))
+                                    let flStr = (!stTime.isEmpty && !edTime.isEmpty) ? " · 首\(stTime) 末\(edTime)" : ""
+
+                                    var bCoords = Self.parsePolylineCoords(Self.optStr(bl, "polyline"))
+                                    if bCoords.count >= 2 {
+                                        allCoords.append(contentsOf: bCoords)
+                                        let bp = MKPolyline(coordinates: &bCoords, count: bCoords.count)
+                                        bp.title = isSub ? "TRANSIT_METRO_GREEN" : "TRANSIT_BUS_BLUE"
+                                        segPolys.append(bp)
+                                    }
+                                    if let dc = depCoord {
+                                        let pin = MKPointAnnotation()
+                                        pin.coordinate = dc
+                                        pin.title = entName.isEmpty ? "\(dep) · \(finalLine)" : "\(dep)(\(entName)进) · \(finalLine)"
+                                        pin.subtitle = isSub ? "SUBWAY_STOP_PIN" : "BUS_STOP_PIN"
+                                        stopPins.append(pin)
+                                    }
+                                    if let ac = arrCoord {
+                                        let pin = MKPointAnnotation()
+                                        pin.coordinate = ac
+                                        pin.title = extName.isEmpty ? "\(arr) 下车" : "\(arr)(\(extName)出)"
+                                        pin.subtitle = isSub ? "SUBWAY_STOP_PIN" : "BUS_STOP_PIN"
+                                        stopPins.append(pin)
+                                    }
+
+                                    let inTag = entName.isEmpty ? "" : "(\(entName)进)"
+                                    let outTag = extName.isEmpty ? "" : "(\(extName)出)"
+                                    lineSummary.append(finalLine)
+                                    stepItems.append(TransitStepItem(
+                                        kind: isSub ? .subway : .bus,
+                                        lineName: finalLine,
+                                        directionDesc: "\(dep)\(inTag) → \(arr)\(outTag)（\(stopCnt) 站）",
+                                        fromStation: entName.isEmpty ? dep : "\(dep) (\(entName)进)",
+                                        toStation: extName.isEmpty ? arr : "\(arr) (\(extName)出)",
+                                        passStations: viaNames,
+                                        durationMins: bDur,
+                                        walkMeters: 0,
+                                        doorSideDesc: isSub ? "地铁列车" : "前门上车",
+                                        acNotice: isSub ? "🚇 高德官方地铁\(flStr)" : "🚌 高德官方公交\(flStr)",
+                                        exitDesc: extName.isEmpty ? "\(arr) 下车" : "\(arr) 下车 · \(extName)出站",
+                                        colorHex: isSub ? Self.metroColorHex(for: finalLine) : "#1E88E5",
+                                        intervalDesc: "约 \(bDur) 分钟 · 途经 \(stopCnt) 站\(flStr)",
+                                        departureCoord: entCoord ?? depCoord,
+                                        arrivalCoord: arrCoord,
+                                        stopCoords: viaCoords
+                                    ))
+                                }
+
+                                // 3. Railway (城际/高铁)
+                                if let rail = seg["railway"] as? [String: Any] {
+                                    let rName = Self.optStr(rail, "name")
+                                    let rTrip = Self.optStr(rail, "trip")
+                                    let label = [rTrip, rName].filter { !$0.isEmpty }.joined(separator: " ")
+                                    let depObj = rail["departure_stop"] as? [String: Any]
+                                    let arrObj = rail["arrival_stop"] as? [String: Any]
+                                    let dep = Self.optStr(depObj, "name")
+                                    let arr = Self.optStr(arrObj, "name")
+                                    if !dep.isEmpty && !arr.isEmpty {
+                                        let dc = Self.parseCoord(Self.optStr(depObj, "location"))
+                                        let ac = Self.parseCoord(Self.optStr(arrObj, "location"))
+                                        if firstBoardCoord == nil { firstBoardCoord = dc }
+                                        if let ac = ac { lastAlightCoord = ac }
+                                        var rCoords: [CLLocationCoordinate2D] = []
+                                        if let dc = dc { rCoords.append(dc) }
+                                        var rViaNames: [String] = []
+                                        if let rVias = rail["via_stops"] as? [[String: Any]] {
+                                            for vs in rVias {
+                                                let vn = Self.optStr(vs, "name")
+                                                if !vn.isEmpty { rViaNames.append(vn) }
+                                                if let vc = Self.parseCoord(Self.optStr(vs, "location")) { rCoords.append(vc) }
+                                            }
+                                        }
+                                        if let ac = ac { rCoords.append(ac) }
+                                        if rCoords.count >= 2 {
+                                            allCoords.append(contentsOf: rCoords)
+                                            let rp = MKPolyline(coordinates: &rCoords, count: rCoords.count)
+                                            rp.title = "TRANSIT_MTR_CYAN"
+                                            segPolys.append(rp)
+                                        }
+                                        let rDur = max(5, Int((Double(Self.optStr(rail, "time")) ?? 1800) / 60.0))
+                                        let trainTitle = label.isEmpty ? "城际铁路" : label
+                                        lineSummary.append(trainTitle)
+                                        stepItems.append(TransitStepItem(
+                                            kind: .intercity,
+                                            lineName: trainTitle,
+                                            directionDesc: "\(dep) → \(arr)",
+                                            fromStation: dep,
+                                            toStation: arr,
+                                            passStations: rViaNames,
+                                            durationMins: rDur,
+                                            walkMeters: 0,
+                                            doorSideDesc: "城际/高铁",
+                                            acNotice: "🚄 高德官方城际铁路",
+                                            exitDesc: "\(arr) 下车",
+                                            colorHex: "#7C3AED",
+                                            intervalDesc: "约 \(rDur) 分钟",
+                                            departureCoord: dc,
+                                            arrivalCoord: ac,
+                                            stopCoords: rCoords
+                                        ))
+                                    }
+                                }
+                            }
+                        }
+
+                        let summary = lineSummary.isEmpty ? "步行直达" : lineSummary.joined(separator: " → ")
+                        let startDesc: String = {
+                            if let firstRide = stepItems.first(where: { $0.kind != .walk }) {
+                                return firstRide.fromStation
+                            }
+                            return firstEntranceStr.isEmpty ? "步行出发" : "\(firstEntranceStr)进站"
+                        }()
+                        realPlans.append(TransitPlanOption(
+                            title: "\(mins)分钟 · \(summary)",
+                            badge: idx == 0 ? "高德官方推荐" : "高德备选 \(idx + 1)",
+                            totalMinutes: mins,
+                            totalStations: totalStops,
+                            transferCount: max(0, lineSummary.count - 1),
+                            walkMeters: walkM,
+                            priceYuan: priceClean,
+                            startExitDesc: startDesc,
+                            warningNotice: "✅ 高德官方实时换乘（步行 \(walkM) 米 · ¥\(priceClean)）",
+                            realtimeArrivalText: "\(summary) · 约 \(mins) 分钟",
+                            steps: stepItems,
+                            amapSegmentPolylines: segPolys,
+                            amapStopAnnotations: stopPins,
+                            amapBoardingCoord: firstBoardCoord,
+                            amapAlightingCoord: lastAlightCoord,
+                            amapTotalDistanceMeters: totalDistM
+                        ))
+                    }
+                }
+                DispatchQueue.main.async { completion(realPlans) }
+            }.resume()
+        }
     }
 
     func cleanupLocalCaches() -> String {
@@ -217,15 +906,67 @@ final class KOnAmapDirectClient: ObservableObject {
 struct KOnDrivingSmartSheetView: View {
     @ObservedObject var audioManager: AudioPlayerManager
     @ObservedObject var amapClient = KOnAmapDirectClient.shared
+    @ObservedObject private var qqBinder = KOnQQCoinBinder.shared
     @Environment(\.dismiss) private var dismiss
 
     @State private var amapKeyDraft: String = KOnAmapDirectClient.shared.userAmapWebKey
     @State private var cacheTip: String = "清理音乐与临时缓存，释放 iPhone 存储空间"
+    @State private var qqInputDraft: String = KOnQQCoinBinder.shared.qqUid
+    @State private var qqCodeDraft: String = ""
 
     var body: some View {
         NavigationView {
             ScrollView {
                 VStack(spacing: 14) {
+                    // 0. 个人账号：登录 / 绑定 QQ（棋牌室 · 车队 · 群金币）
+                    smartCard("🪙 登录 / 绑定 QQ 账号（棋牌室 · 车队 · 群金币）") {
+                        if qqBinder.isBound {
+                            Text("✅ 已绑定 QQ：\(qqBinder.qqUid) · 当前群金币：\(qqBinder.coins) 🪙")
+                                .font(.caption.bold())
+                                .foregroundColor(.green)
+                        } else {
+                            Text("绑定 QQ 账号后可用于在线棋牌室群金币结算与远程车队云端联机。")
+                                .font(.caption)
+                                .foregroundColor(.gray)
+                        }
+                        HStack(spacing: 6) {
+                            TextField("输入 QQ 号", text: $qqInputDraft)
+                                .textFieldStyle(.roundedBorder)
+                                .keyboardType(.numberPad)
+                            Button("发验证码") { qqBinder.requestCode(qq: qqInputDraft) }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(qqBinder.isBusy)
+                        }
+                        HStack(spacing: 6) {
+                            TextField("6位机器人私聊验证码", text: $qqCodeDraft)
+                                .textFieldStyle(.roundedBorder)
+                                .keyboardType(.numberPad)
+                            Button("确认绑定") {
+                                qqBinder.verifyCode(qq: qqInputDraft, code: qqCodeDraft) { ok in
+                                    if ok { qqCodeDraft = "" }
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.green)
+                            .disabled(qqBinder.isBusy)
+                        }
+                        if !qqBinder.statusText.isEmpty {
+                            Text(qqBinder.statusText)
+                                .font(.caption2)
+                                .foregroundColor(.yellow)
+                        }
+                        if qqBinder.isBound {
+                            HStack(spacing: 10) {
+                                Button("🔄 刷新金币") { qqBinder.refreshCoins(manual: true) }
+                                    .buttonStyle(.bordered)
+                                    .disabled(qqBinder.isBusy)
+                                Button("解除绑定", role: .destructive) { qqBinder.unbind() }
+                                    .buttonStyle(.bordered)
+                                    .disabled(qqBinder.isBusy)
+                            }
+                        }
+                    }
+
                     // 1. 高德用户自填 Web Service Key 直连
                     smartCard("🗺️ 高德 Web 服务 API Key（手机直连·零 VPS）") {
                         Text("前往 lbs.amap.com 申请免费「Web服务」Key 填入后，搜索地点将 100% 手机直连高德官方；留空则自动使用 Apple MapKit。")
