@@ -2638,13 +2638,40 @@ fun KOnRummikubContent() {
 
 private class HttDeductionJsBridge(
     private val manager: AudioPlayerManager,
+    private val lanRelay: com.tomy.httnavicompanion.audio.DeductionLanRelayServer,
     private val onClose: () -> Unit
 ) {
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     @android.webkit.JavascriptInterface
     fun closeGame() {
-        mainHandler.post { onClose() }
+        mainHandler.post {
+            lanRelay.shutdown()
+            onClose()
+        }
+    }
+
+    @android.webkit.JavascriptInterface
+    fun getLocalIp(): String = lanRelay.getLocalIpAddress()
+
+    @android.webkit.JavascriptInterface
+    fun startLanHost(roomCode: String?, hostName: String?): String {
+        return lanRelay.startHost(roomCode ?: "104", hostName ?: "轻音房主")
+    }
+
+    @android.webkit.JavascriptInterface
+    fun stopLanHost() {
+        lanRelay.stopHost()
+    }
+
+    @android.webkit.JavascriptInterface
+    fun startLanScan() {
+        lanRelay.startScan()
+    }
+
+    @android.webkit.JavascriptInterface
+    fun stopLanScan() {
+        lanRelay.stopScan()
     }
 
     @android.webkit.JavascriptInterface
@@ -2690,11 +2717,27 @@ fun KOnSakuragaokaDeductionAndroidView(
         val raw = if (saved.startsWith("ws://") || saved.startsWith("wss://")) saved else "wss://azusa.online/ddz"
         java.net.URLEncoder.encode(raw, "UTF-8")
     }
+    val webViewHolder = remember { arrayOfNulls<android.webkit.WebView>(1) }
+    val lanRelay = remember {
+        val mainH = android.os.Handler(android.os.Looper.getMainLooper())
+        com.tomy.httnavicompanion.audio.DeductionLanRelayServer(context) { roomsJson ->
+            mainH.post {
+                val wv = webViewHolder[0]
+                if (wv != null && wv.isAttachedToWindow) {
+                    val escaped = org.json.JSONObject.quote(roomsJson)
+                    runCatching {
+                        wv.evaluateJavascript("window.__httLanRoomsUpdated && window.__httLanRoomsUpdated($escaped);", null)
+                    }
+                }
+            }
+        }
+    }
 
     androidx.compose.ui.viewinterop.AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { ctx ->
             android.webkit.WebView(ctx).apply {
+                webViewHolder[0] = this
                 // Explicitly set MATCH_PARENT so Compose AndroidViewHolder measures this WebView
                 // with MeasureSpec.EXACTLY instead of AT_MOST (WRAP_CONTENT). Without MATCH_PARENT,
                 // Chromium AwLayoutSizer enables force_zero_layout_height, collapsing CSS vh units
@@ -2719,7 +2762,7 @@ fun KOnSakuragaokaDeductionAndroidView(
                     allowUniversalAccessFromFileURLs = true
                     mediaPlaybackRequiresUserGesture = false
                 }
-                addJavascriptInterface(HttDeductionJsBridge(manager, onExitGame), "HttDeductionBridge")
+                addJavascriptInterface(HttDeductionJsBridge(manager, lanRelay, onExitGame), "HttDeductionBridge")
                 webChromeClient = android.webkit.WebChromeClient()
                 webViewClient = object : android.webkit.WebViewClient() {
                     override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
@@ -2775,6 +2818,8 @@ fun KOnSakuragaokaDeductionAndroidView(
             }
         },
         onRelease = { wv ->
+            webViewHolder[0] = null
+            runCatching { lanRelay.shutdown() }
             runCatching { wv.removeJavascriptInterface("HttDeductionBridge") }
             runCatching { wv.stopLoading() }
             runCatching { wv.onPause() }

@@ -153,13 +153,28 @@
     addWall(22, 16, 27, 19, 1.1, 0xd97706, false, false);           // Cafeteria Table 1
     addWall(30, 21, 35, 24, 1.1, 0xd97706, false, false);           // Cafeteria Table 2
     addWall(33.5, 11.2, 38.8, 13.0, 1.3, 0xb45309, false, false);   // Bakery Counter
+
+    // Goose Goose Duck Tactical Sightline Partitions & Ambush Blind Corners (blocksSight = true!)
+    addWall(-23.2, -9.6, -21.8, -4.8, 2.15, 0x475569, true, false); // Electrical North Baffle Wall
+    addWall(24.6, -23.6, 31.4, -22.2, 2.05, 0x2563eb, true, false); // 3F Corridor Split-Lane Locker Island
+    addWall(-9.2, -3.6, -7.8,  2.2, 2.25, 0xd6cfc2, true, false);   // Hall West Marble Colonnade Wing
+    addWall( 7.8, -3.6,  9.2,  2.2, 2.25, 0xd6cfc2, true, false);   // Hall East Marble Colonnade Wing
+    addWall(-25.4, 12.6, -24.2, 17.2, 2.25, 0x881337, true, false); // Auditorium Backstage Velvet Partition
+    addWall(-8.4, 22.8, -4.0, 24.2, 1.95, 0x7c4d25, true, false);   // Playground Sports Equipment Kiosk
+    addWall( 4.0, 13.2,  8.4, 14.6, 1.95, 0x7c4d25, true, false);   // Playground Scoreboard Pavilion
   }
   buildCampusWalls();
 
+  // 6 Regional Lockable Partition Doors (Goose Goose Duck Zone Lock System)
   var LOCKED_DOOR_BOXES = [
-    { x1: -3.3, z1: -11.6, x2: 3.3, z2: -10.4 },
-    { x1: -15.6, z1: -3.3, x2: -14.4, z2: 2.3 },
-    { x1:  14.4, z1: -3.3, x2:  15.6, z2: 2.3 }
+    { id: "d_prep_music", zone: "north",  x1: -15.6, z1: -23.1, x2: -14.4, z2: -17.9 },
+    { id: "d_music_cor",  zone: "north",  x1:  14.4, z1: -23.1, x2:  15.6, z2: -17.9 },
+    { id: "d_music_hall", zone: "center", x1:  -3.3, z1: -11.6, x2:   3.3, z2: -10.4 },
+    { id: "d_elec_hall",  zone: "center", x1: -15.6, z1:  -3.3, x2: -14.4, z2:   2.3 },
+    { id: "d_hall_class", zone: "center", x1:  14.4, z1:  -3.3, x2:  15.6, z2:   2.3 },
+    { id: "d_hall_play",  zone: "south",  x1:  -3.3, z1:   8.4, x2:   3.3, z2:   9.6 },
+    { id: "d_aud_play",   zone: "south",  x1: -15.6, z1:  16.4, x2: -14.4, z2:  21.6 },
+    { id: "d_play_cafe",  zone: "south",  x1:  14.4, z1:  16.4, x2:  15.6, z2:  21.6 }
   ];
 
   // 8 Distinct Multi-Step Club Tasks (10~30s each)
@@ -174,17 +189,31 @@
     { id: "bread",   name: "抢购食堂炒面面包",   room: "学生食堂小卖部",   x: 36.0, z:  14.2, kind: "bread",   icon: "🥖" }
   ];
 
+  // Goose Goose Duck 3 Connected Campus Tunnel / Locker Vent Networks (9 Nodes across ALL 9 Zones!)
+  var VENT_NET_META = {
+    west:   { name: "西翼校舍暗道网", color: "#f97316", hex: 0xf97316 },
+    east:   { name: "东翼校舍暗道网", color: "#38bdf8", hex: 0x38bdf8 },
+    center: { name: "中轴地下通道网", color: "#a855f7", hex: 0xa855f7 }
+  };
   var VENTS = [
-    { id: 0, name: "杂物房服装柜", x: -36.5, z: -27.0 },
-    { id: 1, name: "演奏室储物柜", x:  11.8, z: -27.5 },
-    { id: 2, name: "三楼走廊清洁柜", x:  36.5, z: -27.0 },
-    { id: 3, name: "三年二班后门柜", x:  36.5, z:   5.5 },
-    { id: 4, name: "配电室检修口", x: -36.8, z:   5.5 }
+    // Network A (West Wing: Prep <-> Electrical <-> Auditorium)
+    { id: 0, net: "west",   roomId: "prep",       name: "杂物房·服装暗柜",   x: -36.5, z: -27.0, links: [1, 2] },
+    { id: 1, net: "west",   roomId: "elec",       name: "配电室·通风检修口", x: -36.8, z:   5.5, links: [0, 2] },
+    { id: 2, net: "west",   roomId: "auditorium", name: "大讲堂·舞台地窖口", x: -34.2, z:  12.4, links: [0, 1] },
+    // Network B (East Wing: 3F Corridor <-> Classroom 3-2 <-> Cafeteria Kitchen)
+    { id: 3, net: "east",   roomId: "corridor",   name: "三楼走廊·清洁暗柜", x:  36.5, z: -27.0, links: [4, 5] },
+    { id: 4, net: "east",   roomId: "classroom",  name: "三年二班·后门储柜", x:  36.5, z:   5.5, links: [3, 5] },
+    { id: 5, net: "east",   roomId: "cafeteria",  name: "食堂后厨·传菜暗道", x:  36.5, z:  25.2, links: [3, 4] },
+    // Network C (Central Axis: Music Room <-> Hall Stairs <-> Playground Shed)
+    { id: 6, net: "center", roomId: "music",      name: "演奏室·乐器暗柜",   x:  11.8, z: -27.5, links: [7, 8] },
+    { id: 7, net: "center", roomId: "hall",       name: "龟兔大厅·楼梯暗门", x:  10.8, z:   5.4, links: [6, 8] },
+    { id: 8, net: "center", roomId: "playground", name: "操场器材·地下井盖", x: -10.8, z:  25.2, links: [6, 7] }
   ];
 
   var BELL_POS = { x: 0.0, z: -18.2 };
   var ELEC_FIX_POS = { x: -37.2, z: -1.0 };
   var AMP_FIX_POS  = { x: -37.0, z: 24.0 };
+  var AMP_FIX_POS_B = { x: -20.0, z: -7.0 }; // Dual-point Meltdown Node B (Electrical East Amp Relay)
 
   var QUICK_PHRASES = [
     "刚看TA在器材室附近鬼鬼祟祟！",
@@ -224,15 +253,29 @@
     if (rawS) savedSettings = JSON.parse(rawS) || {};
   } catch (e) {}
 
+  var initialWs = params.ws || safeStorageGet("htt_gd_ws", "wss://azusa.online/ddz");
+  var initialIsLan = (params.mode === "local") || (initialWs.indexOf("ws://") === 0 && initialWs.indexOf("azusa.online") === -1);
+
   var state = {
     myId: "p_" + Math.random().toString(36).substring(2, 8),
     myName: params.nick || safeStorageGet("htt_gd_nick", "轻音部员"),
     myChar: params.charKey || safeStorageGet("htt_gd_char", "yui"),
-    serverUrl: params.ws || safeStorageGet("htt_gd_ws", "wss://azusa.online/ddz"),
+    serverUrl: initialIsLan ? "wss://azusa.online/ddz" : initialWs,
+    lanUrl: initialIsLan ? initialWs : safeStorageGet("htt_gd_lan_ws", ""),
+    netMode: initialIsLan ? "local" : "online", // "online" | "local"
+    lanHostActive: false,
+    lanHostUrl: "",
+    lanHostLocalUrl: "",
+    lanIp: "",
+    lanRooms: [],
+    lanScanning: false,
     roomNum: params.room || safeStorageGet("htt_gd_room", "104"),
     platform: params.plat || "web",
     ws: null,
     wsConnected: false,
+    wsManualClose: false,
+    wsRetryCount: 0,
+    wsRetryTimer: null,
     pingMs: 28,
     lastPingSent: 0,
 
@@ -245,13 +288,19 @@
     taskDone: 0,
     taskTotal: 20,
     completedTaskKeys: {},
-    sabotage: { type: "", timer: 0, doorUntil: 0, cd: 0 },
+    sabotage: { type: "", timer: 0, doorUntil: 0, doorZone: "", doorCd: 0, cd: 0, ampA: false, ampB: false },
     meeting: null,
     winner: null,
     matchGraceUntil: 0,
+    matchSeed: Math.floor(Math.random() * 1000000),
+    matchCounter: 0,
 
     killCd: 15,
     skillCd: 12,
+    ventCd: 0,
+    ventAnimTimer: 0,
+    ventAnimIdx: -1,
+    ventEffects: {}, // ventIdx -> expiresAtMs
     emergencyLeft: 1,
     sampledChar: "",
     morphTimer: 0,
@@ -352,6 +401,7 @@
 
   function exitToHostApp() {
     disconnectWs();
+    stopNativeLanServices();
     try {
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.httDeduction) {
         window.webkit.messageHandlers.httDeduction.postMessage({ action: "exit" });
@@ -424,52 +474,162 @@
     try { state.ws.send(JSON.stringify(msg)); } catch (e) {}
   }
 
-  function connectWs() {
-    disconnectWs();
+  function activeWsEndpoint() {
+    if (state.netMode === "local") {
+      if (state.lanHostActive && state.lanHostLocalUrl) return state.lanHostLocalUrl;
+      return normalizeLanWsUrl(state.lanUrl || "");
+    }
+    return state.serverUrl || "wss://azusa.online/ddz";
+  }
+
+  function normalizeLanWsUrl(raw) {
+    var s = String(raw || "").trim();
+    if (!s) return "";
+    if (s.indexOf("ws://") === 0 || s.indexOf("wss://") === 0) return s;
+    if (s.indexOf("http://") === 0) return "ws://" + s.substring(7);
+    if (s.indexOf(":") === -1) return "ws://" + s + ":47810";
+    return "ws://" + s;
+  }
+
+  function connectWs(isRetry) {
+    if (state.wsRetryTimer) { clearTimeout(state.wsRetryTimer); state.wsRetryTimer = null; }
+    disconnectWs(true);
+    state.wsManualClose = false;
+    if (!isRetry) state.wsRetryCount = 0;
     ensureMyPlayer();
     safeStorageSet("htt_gd_nick", state.myName);
     safeStorageSet("htt_gd_char", state.myChar);
-    safeStorageSet("htt_gd_ws", state.serverUrl);
+    if (state.netMode === "online") safeStorageSet("htt_gd_ws", state.serverUrl);
+    else if (state.lanUrl) safeStorageSet("htt_gd_lan_ws", state.lanUrl);
     safeStorageSet("htt_gd_room", state.roomNum);
 
+    var targetUrl = activeWsEndpoint();
+    if (!targetUrl) {
+      addChatLog("系统", "⚠️ 请先创建面对面房间或输入房主局域网地址");
+      updateLobbyUI();
+      return;
+    }
+
     try {
-      var ws = new WebSocket(state.serverUrl);
+      var ws = new WebSocket(targetUrl);
       state.ws = ws;
       ws.onopen = function () {
+        if (state.ws !== ws) return;
         state.wsConnected = true;
+        state.wsRetryCount = 0;
         recomputeHost();
         sendWs("gd_hello", { name: state.myName, charKey: state.myChar, plat: state.platform });
         state.lastPingSent = Date.now();
         sendWs("convoy_ping", { t: state.lastPingSent });
-        addChatLog("系统", "✅ 已连通新加坡节点 · 房间 #" + state.roomNum);
+        var modeTag = (state.netMode === "local") ? "面对面局域网房" : "新加坡在线节点";
+        addChatLog("系统", "✅ 已连通" + modeTag + " · 房间 #" + state.roomNum);
         updateLobbyUI();
       };
       ws.onmessage = function (ev) {
+        if (state.ws !== ws) return;
         var obj = null;
         try { obj = JSON.parse(ev.data); } catch (e) { return; }
         if (!obj || !obj.kind) return;
         handleWsMessage(obj);
       };
       ws.onclose = function () {
+        if (state.ws !== ws) return;
         state.wsConnected = false;
         updateLobbyUI();
+        if (!state.wsManualClose && state.wsRetryCount < 5 && (state.phase === "playing" || state.phase === "meeting" || state.lanHostActive)) {
+          state.wsRetryCount++;
+          var delay = Math.min(8000, 1200 * state.wsRetryCount);
+          addChatLog("系统", "🔄 网络波动，正在第 " + state.wsRetryCount + " 次自动重连...");
+          state.wsRetryTimer = setTimeout(function () { connectWs(true); }, delay);
+        }
       };
       ws.onerror = function () {
+        if (state.ws !== ws) return;
         state.wsConnected = false;
         updateLobbyUI();
       };
     } catch (e) {
-      addChatLog("系统", "⚠️ 连接失败，可使用单机+AI部员模式游玩");
+      addChatLog("系统", "⚠️ 连接失败，可使用单机+高智商AI模式游玩");
     }
   }
 
-  function disconnectWs() {
+  function disconnectWs(silent) {
+    state.wsManualClose = !silent;
+    if (state.wsRetryTimer) { clearTimeout(state.wsRetryTimer); state.wsRetryTimer = null; }
     if (state.ws) {
-      try { sendWs("leaveRoom", {}); state.ws.close(); } catch (e) {}
+      var oldWs = state.ws;
       state.ws = null;
+      try {
+        if (oldWs.readyState === 1) {
+          oldWs.send(JSON.stringify({ kind: "gd_leave", roomCode: wireRoomCode(), pid: state.myId }));
+          oldWs.send(JSON.stringify({ kind: "leaveRoom", roomCode: wireRoomCode(), pid: state.myId }));
+        }
+        oldWs.close();
+      } catch (e) {}
     }
     state.wsConnected = false;
   }
+
+  function stopNativeLanServices() {
+    state.lanHostActive = false;
+    state.lanHostUrl = "";
+    state.lanHostLocalUrl = "";
+    state.lanScanning = false;
+    try {
+      if (window.HttDeductionBridge && window.HttDeductionBridge.stopLanHost) {
+        window.HttDeductionBridge.stopLanHost();
+      }
+      if (window.HttDeductionBridge && window.HttDeductionBridge.stopLanScan) {
+        window.HttDeductionBridge.stopLanScan();
+      }
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.httDeduction) {
+        window.webkit.messageHandlers.httDeduction.postMessage({ action: "lan_host_stop" });
+        window.webkit.messageHandlers.httDeduction.postMessage({ action: "lan_scan_stop" });
+      }
+    } catch (e) {}
+  }
+
+  function hasNativeLanBridge() {
+    return !!(
+      (window.HttDeductionBridge && window.HttDeductionBridge.startLanHost) ||
+      (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.httDeduction)
+    );
+  }
+
+  window.__httLanHostState = function (info) {
+    if (!info) return;
+    if (typeof info === "string") {
+      try { info = JSON.parse(info); } catch (e) { return; }
+    }
+    state.lanHostActive = !!info.active;
+    state.lanIp = info.ip || state.lanIp;
+    state.lanHostUrl = info.wsUrl || "";
+    state.lanHostLocalUrl = info.localWsUrl || info.wsUrl || "";
+    if (info.room) {
+      state.roomNum = String(info.room);
+      var rInp = document.getElementById("inp-room");
+      if (rInp) rInp.value = state.roomNum;
+    }
+    if (state.lanHostActive && state.lanHostUrl) {
+      state.netMode = "local";
+      state.lanUrl = state.lanHostUrl;
+      var lInp = document.getElementById("inp-lan-ws");
+      if (lInp) lInp.value = state.lanHostUrl;
+      showToast("🏠 面对面房间已建好！局域网地址：" + state.lanHostUrl);
+      connectWs(false);
+    } else if (info.error) {
+      showToast("⚠️ " + info.error);
+    }
+    updateLobbyUI();
+  };
+
+  window.__httLanRoomsUpdated = function (rooms) {
+    if (typeof rooms === "string") {
+      try { rooms = JSON.parse(rooms); } catch (e) { rooms = []; }
+    }
+    state.lanRooms = Array.isArray(rooms) ? rooms : [];
+    updateLobbyUI();
+  };
 
   function handleWsMessage(obj) {
     if (obj.kind === "convoy_pong") {
@@ -502,6 +662,27 @@
       return;
     }
 
+    if (obj.kind === "gd_leave" && pid !== state.myId) {
+      if (state.players[pid] && !state.players[pid].isBot) {
+        var leftName = state.players[pid].name;
+        if (state.phase === "lobby") {
+          delete state.players[pid];
+        } else {
+          state.players[pid].alive = false;
+          state.players[pid].disconnected = true;
+        }
+        addChatLog("系统", "👋 " + leftName + " 离开了房间");
+        var prevHost = state.hostId;
+        recomputeHost();
+        if (prevHost !== state.hostId && state.hostId === state.myId) {
+          addChatLog("系统", "👑 房主已切换为 " + state.myName + "，对局继续同步！");
+          broadcastRoomSync();
+        }
+        updateLobbyUI();
+      }
+      return;
+    }
+
     if (obj.kind === "gd_pos" && pid !== state.myId) {
       var p = state.players[pid];
       if (p) {
@@ -509,7 +690,15 @@
         p.vx = obj.vx || 0; p.vz = obj.vz || 0;
         p.dir = obj.dir || p.dir;
         p.disguise = obj.disguise || "";
+        p.inVent = !!obj.inVent;
         p.lastSeen = Date.now();
+      }
+      return;
+    }
+
+    if (obj.kind === "gd_vent_fx") {
+      if (typeof obj.ventIdx === "number" && obj.ventIdx >= 0) {
+        state.ventEffects[obj.ventIdx] = Date.now() + 900;
       }
       return;
     }
@@ -550,6 +739,13 @@
     return null;
   }
 
+  function isDoorBoxLocked(db) {
+    if (!state.sabotage || state.sabotage.doorUntil <= Date.now()) return false;
+    var z = state.sabotage.doorZone || "center";
+    if (z === "all") return true;
+    return db.zone === z;
+  }
+
   function collidesAt(nx, nz, ignoreDoors) {
     var rad = 0.62;
     for (var i = 0; i < WALLS.length; i++) {
@@ -561,6 +757,7 @@
     if (!ignoreDoors && state.sabotage.doorUntil > Date.now()) {
       for (var d = 0; d < LOCKED_DOOR_BOXES.length; d++) {
         var db = LOCKED_DOOR_BOXES[d];
+        if (!isDoorBoxLocked(db)) continue;
         if (nx + rad > db.x1 && nx - rad < db.x2 && nz + rad > db.z1 && nz - rad < db.z2) {
           return true;
         }
@@ -598,21 +795,21 @@
     return { x: 0.0, z: -15.5 };
   }
 
-  // ── 5B. 9-Zone Campus Navigation Graph & A* Pathfinder ─────────────────────
+  // ── 5B. 9-Zone Campus Navigation Graph & A* Pathfinder (Tactical Partition-Aware!) ─
   var NAV_NODES = [
-    // 12 Doorway nodes
-    { id: "d_prep_music",  x: -15.0, z: -20.5, room: "music",      door: false },
-    { id: "d_music_cor",   x:  15.0, z: -20.5, room: "music",      door: false },
-    { id: "d_prep_elec",   x: -28.0, z: -11.0, room: "prep",       door: false },
-    { id: "d_music_hall",  x:   0.0, z: -11.0, room: "music",      door: true  },
-    { id: "d_cor_class",   x:  28.0, z: -11.0, room: "corridor",   door: false },
-    { id: "d_elec_hall",   x: -15.0, z:  -0.5, room: "hall",       door: true  },
-    { id: "d_hall_class",  x:  15.0, z:  -0.5, room: "hall",       door: true  },
-    { id: "d_elec_aud",    x: -28.0, z:   9.0, room: "elec",       door: false },
-    { id: "d_hall_play",   x:   0.0, z:   9.0, room: "hall",       door: false },
-    { id: "d_class_cafe",  x:  28.0, z:   9.0, room: "classroom",  door: false },
-    { id: "d_aud_play",    x: -15.0, z:  19.0, room: "playground", door: false },
-    { id: "d_play_cafe",   x:  15.0, z:  19.0, room: "playground", door: false },
+    // 12 Doorway nodes (tagged with regional doorZone for selective GGD locks)
+    { id: "d_prep_music",  x: -15.0, z: -20.5, room: "music",      doorZone: "north"  },
+    { id: "d_music_cor",   x:  15.0, z: -20.5, room: "music",      doorZone: "north"  },
+    { id: "d_prep_elec",   x: -28.0, z: -11.0, room: "prep",       doorZone: ""       },
+    { id: "d_music_hall",  x:   0.0, z: -11.0, room: "music",      doorZone: "center" },
+    { id: "d_cor_class",   x:  28.0, z: -11.0, room: "corridor",   doorZone: ""       },
+    { id: "d_elec_hall",   x: -15.0, z:  -0.5, room: "hall",       doorZone: "center" },
+    { id: "d_hall_class",  x:  15.0, z:  -0.5, room: "hall",       doorZone: "center" },
+    { id: "d_elec_aud",    x: -28.0, z:   9.0, room: "elec",       doorZone: ""       },
+    { id: "d_hall_play",   x:   0.0, z:   9.0, room: "hall",       doorZone: "south"  },
+    { id: "d_class_cafe",  x:  28.0, z:   9.0, room: "classroom",  doorZone: ""       },
+    { id: "d_aud_play",    x: -15.0, z:  19.0, room: "playground", doorZone: "south"  },
+    { id: "d_play_cafe",   x:  15.0, z:  19.0, room: "playground", doorZone: "south"  },
 
     // Room 0: prep
     { id: "prep_c",   x: -28.0, z: -20.5, room: "prep", patrol: true },
@@ -630,24 +827,32 @@
     { id: "music_se", x:  10.8, z: -16.0, room: "music" },
     { id: "music_sw", x:  -8.0, z: -15.5, room: "music" },
 
-    // Room 2: corridor
+    // Room 2: corridor (split into North & South lanes around locker island!)
     { id: "cor_w",    x:  21.0, z: -20.5, room: "corridor", patrol: true },
-    { id: "cor_c",    x:  28.0, z: -20.5, room: "corridor", patrol: true },
+    { id: "cor_n",    x:  28.0, z: -25.6, room: "corridor", patrol: true },
+    { id: "cor_s",    x:  28.0, z: -17.0, room: "corridor", patrol: true },
     { id: "cor_e",    x:  35.5, z: -20.5, room: "corridor", patrol: true },
     { id: "cor_ne",   x:  36.2, z: -26.5, room: "corridor" },
 
-    // Room 3: elec
+    // Room 3: elec (with north baffle + east amp relay point B!)
     { id: "elec_n",   x: -28.0, z:  -7.2, room: "elec", patrol: true },
+    { id: "elec_ne",  x: -19.6, z:  -7.0, room: "elec", patrol: true },
     { id: "elec_s",   x: -28.0, z:   4.2, room: "elec", patrol: true },
-    { id: "elec_e",   x: -21.0, z:  -0.5, room: "elec", patrol: true },
+    { id: "elec_e",   x: -20.5, z:  -0.5, room: "elec", patrol: true },
     { id: "elec_w",   x: -35.8, z:  -0.5, room: "elec", patrol: true },
     { id: "elec_sw",  x: -36.2, z:   5.2, room: "elec" },
 
-    // Room 4: hall
+    // Room 4: hall (routes cleanly around West/East marble colonnade wings + central statue!)
     { id: "hall_n",   x:   0.0, z:  -6.2, room: "hall", patrol: true },
-    { id: "hall_s",   x:   0.0, z:   5.0, room: "hall", patrol: true },
-    { id: "hall_w",   x:  -7.0, z:  -0.5, room: "hall", patrol: true },
-    { id: "hall_e",   x:   7.0, z:  -0.5, room: "hall", patrol: true },
+    { id: "hall_s",   x:   0.0, z:   5.4, room: "hall", patrol: true },
+    { id: "hall_nw",  x: -11.4, z:  -6.2, room: "hall", patrol: true },
+    { id: "hall_sw",  x: -11.4, z:   5.2, room: "hall", patrol: true },
+    { id: "hall_w",   x: -11.8, z:  -0.5, room: "hall", patrol: true },
+    { id: "hall_ne",  x:  11.4, z:  -6.2, room: "hall", patrol: true },
+    { id: "hall_se",  x:  11.0, z:   5.2, room: "hall", patrol: true },
+    { id: "hall_e",   x:  11.8, z:  -0.5, room: "hall", patrol: true },
+    { id: "hall_iw",  x:  -5.0, z:  -0.5, room: "hall" },
+    { id: "hall_ie",  x:   5.0, z:  -0.5, room: "hall" },
 
     // Room 5: classroom
     { id: "cls_w",    x:  21.0, z:  -0.5, room: "classroom", patrol: true },
@@ -656,19 +861,21 @@
     { id: "cls_s",    x:  28.0, z:   5.2, room: "classroom", patrol: true },
     { id: "cls_se",   x:  36.0, z:   5.5, room: "classroom" },
 
-    // Room 6: auditorium
-    { id: "aud_n",    x: -28.0, z:  13.8, room: "auditorium", patrol: true },
-    { id: "aud_c",    x: -28.0, z:  19.0, room: "auditorium", patrol: true },
+    // Room 6: auditorium (routes around backstage velvet curtain divider!)
+    { id: "aud_n",    x: -28.0, z:  12.0, room: "auditorium", patrol: true },
+    { id: "aud_nw",   x: -33.6, z:  12.4, room: "auditorium" },
+    { id: "aud_c",    x: -28.0, z:  19.8, room: "auditorium", patrol: true },
     { id: "aud_e",    x: -20.5, z:  19.0, room: "auditorium", patrol: true },
     { id: "aud_w",    x: -33.6, z:  19.0, room: "auditorium", patrol: true },
     { id: "aud_sw",   x: -34.2, z:  23.8, room: "auditorium" },
 
-    // Room 7: playground
+    // Room 7: playground (routes around sports kiosk & scoreboard pavilion!)
     { id: "play_n",   x:   0.0, z:  13.5, room: "playground", patrol: true },
     { id: "play_c",   x:   0.0, z:  19.0, room: "playground", patrol: true },
-    { id: "play_w",   x:  -8.5, z:  19.0, room: "playground", patrol: true },
-    { id: "play_e",   x:   8.5, z:  19.0, room: "playground", patrol: true },
-    { id: "play_s",   x:   0.0, z:  24.5, room: "playground", patrol: true },
+    { id: "play_w",   x:  -9.8, z:  19.0, room: "playground", patrol: true },
+    { id: "play_e",   x:   9.8, z:  19.0, room: "playground", patrol: true },
+    { id: "play_s",   x:   0.0, z:  25.2, room: "playground", patrol: true },
+    { id: "play_sw",  x: -10.8, z:  25.2, room: "playground" },
 
     // Room 8: cafeteria
     { id: "cafe_w",   x:  19.0, z:  19.0, room: "cafeteria", patrol: true },
@@ -677,7 +884,7 @@
     { id: "cafe_ne",  x:  35.6, z:  15.2, room: "cafeteria" },
     { id: "cafe_sw",  x:  19.5, z:  24.8, room: "cafeteria", patrol: true },
     { id: "cafe_s",   x:  28.0, z:  25.6, room: "cafeteria", patrol: true },
-    { id: "cafe_se",  x:  37.2, z:  25.5, room: "cafeteria" }
+    { id: "cafe_se",  x:  36.5, z:  25.2, room: "cafeteria" }
   ];
 
   var NAV_EDGE_PAIRS = [
@@ -689,26 +896,28 @@
     ["music_w", "music_sw"], ["music_sw", "music_s"], ["music_s", "music_se"], ["music_se", "music_e"],
     ["music_w", "music_nw"], ["music_nw", "music_n"], ["music_n", "music_ne"], ["music_ne", "music_e"],
     ["music_w", "music_s"], ["music_e", "music_s"], ["music_w", "music_n"], ["music_e", "music_n"],
-    // corridor
-    ["d_music_cor", "cor_w"], ["cor_w", "cor_c"], ["cor_c", "d_cor_class"],
-    ["cor_c", "cor_e"], ["cor_e", "cor_ne"],
-    // elec
+    // corridor (dual split lanes!)
+    ["d_music_cor", "cor_w"], ["cor_w", "cor_n"], ["cor_w", "cor_s"],
+    ["cor_n", "cor_e"], ["cor_s", "cor_e"], ["cor_s", "d_cor_class"], ["cor_e", "cor_ne"],
+    // elec (with north baffle & east amp relay!)
     ["d_prep_elec", "elec_n"], ["d_elec_aud", "elec_s"], ["d_elec_hall", "elec_e"],
-    ["elec_n", "elec_e"], ["elec_e", "elec_s"], ["elec_n", "elec_w"], ["elec_w", "elec_s"],
+    ["elec_n", "elec_w"], ["elec_w", "elec_s"], ["elec_s", "elec_e"], ["elec_e", "elec_ne"],
     ["elec_w", "elec_sw"], ["elec_s", "elec_sw"],
-    // hall
+    // hall (ring around colonnade wings & central statue!)
     ["d_music_hall", "hall_n"], ["d_hall_play", "hall_s"], ["d_elec_hall", "hall_w"], ["d_hall_class", "hall_e"],
-    ["hall_n", "hall_w"], ["hall_n", "hall_e"], ["hall_s", "hall_w"], ["hall_s", "hall_e"],
+    ["hall_n", "hall_nw"], ["hall_nw", "hall_w"], ["hall_w", "hall_sw"], ["hall_sw", "hall_s"],
+    ["hall_n", "hall_ne"], ["hall_ne", "hall_e"], ["hall_e", "hall_se"], ["hall_se", "hall_s"],
+    ["hall_n", "hall_iw"], ["hall_s", "hall_iw"], ["hall_n", "hall_ie"], ["hall_s", "hall_ie"],
     // classroom
     ["d_hall_class", "cls_w"], ["cls_w", "cls_c"], ["d_cor_class", "cls_n"], ["d_class_cafe", "cls_s"],
     ["cls_n", "cls_c"], ["cls_c", "cls_s"], ["cls_w", "cls_n"], ["cls_w", "cls_s"], ["cls_s", "cls_se"],
-    // auditorium
-    ["d_elec_aud", "aud_n"], ["aud_n", "aud_c"], ["aud_c", "aud_e"], ["aud_e", "d_aud_play"],
-    ["aud_c", "aud_w"], ["aud_w", "aud_sw"], ["aud_c", "aud_sw"], ["aud_n", "aud_e"],
-    // playground
+    // auditorium (routes around velvet backstage divider!)
+    ["d_elec_aud", "aud_n"], ["aud_n", "aud_nw"], ["aud_nw", "aud_w"], ["aud_n", "aud_c"],
+    ["aud_c", "aud_e"], ["aud_e", "d_aud_play"], ["aud_c", "aud_w"], ["aud_w", "aud_sw"], ["aud_c", "aud_sw"],
+    // playground (routes around sports kiosk & scoreboard!)
     ["d_hall_play", "play_n"], ["d_aud_play", "play_w"], ["d_play_cafe", "play_e"],
     ["play_n", "play_c"], ["play_w", "play_c"], ["play_e", "play_c"], ["play_s", "play_c"],
-    ["play_n", "play_w"], ["play_n", "play_e"], ["play_s", "play_w"], ["play_s", "play_e"],
+    ["play_n", "play_w"], ["play_w", "play_sw"], ["play_sw", "play_s"], ["play_s", "play_e"],
     // cafeteria
     ["d_play_cafe", "cafe_w"], ["cafe_w", "cafe_nw"], ["cafe_nw", "cafe_n"],
     ["d_class_cafe", "cafe_n"], ["cafe_n", "cafe_ne"], ["cafe_w", "cafe_sw"],
@@ -745,13 +954,19 @@
   }
   buildNavGraph();
 
+  function isNavNodeDoorLocked(node) {
+    if (!node || !node.doorZone) return false;
+    if (!state.sabotage || state.sabotage.doorUntil <= Date.now()) return false;
+    var z = state.sabotage.doorZone || "center";
+    return z === "all" || node.doorZone === z;
+  }
+
   function nearestNavNodeIdx(x, z, ignoreDoors) {
-    var doorsLocked = !ignoreDoors && (state.sabotage.doorUntil > Date.now());
     var bestVis = -1, bestVisD = 1e9;
     var bestAny = 0, bestAnyD = 1e9;
     for (var i = 0; i < NAV_NODES.length; i++) {
       var n = NAV_NODES[i];
-      if (doorsLocked && n.door) continue;
+      if (!ignoreDoors && isNavNodeDoorLocked(n)) continue;
       var d2 = (n.x - x) * (n.x - x) + (n.z - z) * (n.z - z);
       if (d2 < bestAnyD) { bestAnyD = d2; bestAny = i; }
       if (d2 < bestVisD && hasClearLine(x, z, n.x, n.z, ignoreDoors)) {
@@ -766,7 +981,6 @@
     if (hasClearLine(sx, sz, goal.x, goal.z, false)) {
       return [{ x: goal.x, z: goal.z }];
     }
-    var doorsLocked = state.sabotage.doorUntil > Date.now();
     var startIdx = nearestNavNodeIdx(sx, sz, false);
     var endIdx = nearestNavNodeIdx(goal.x, goal.z, false);
     var nCount = NAV_NODES.length;
@@ -801,7 +1015,7 @@
       for (var ei = 0; ei < edges.length; ei++) {
         var nb = edges[ei].to;
         if (closed[nb]) continue;
-        if (doorsLocked && NAV_NODES[nb].door) continue;
+        if (isNavNodeDoorLocked(NAV_NODES[nb])) continue;
         var tentG = gScore[cur] + edges[ei].cost;
         if (tentG < gScore[nb]) {
           cameFrom[nb] = cur;
@@ -980,9 +1194,12 @@
     state.completedTaskKeys = {};
     // Exact quota: every good player contributes TASKS_PER_GOOD (5) tasks -> smooth +5% per task in 6P!
     state.taskTotal = Math.max(TASKS_PER_GOOD * 2, goodCount * TASKS_PER_GOOD);
-    state.sabotage = { type: "", timer: 0, doorUntil: 0, cd: 20 };
+    state.sabotage = { type: "", timer: 0, doorUntil: 0, doorZone: "", doorCd: 12, cd: 20, ampA: false, ampB: false };
     state.meeting = null;
     state.winner = null;
+    state.ventEffects = {};
+    state.matchCounter = (state.matchCounter || 0) + 1;
+    state.matchSeed = ((Date.now() ^ (state.matchCounter * 2654435761)) >>> 0) % 1000000;
     state.matchGraceUntil = Date.now() + 15000;
     state.phase = "playing";
     setupLocalRoundRole();
@@ -997,8 +1214,10 @@
     if (!me) return;
     state.killCd = 16;
     state.skillCd = 12;
+    state.ventCd = 0;
     state.emergencyLeft = 1;
     state.ventIdx = -1;
+    renderVentNavBar();
     state.sampledChar = "";
     state.morphTimer = 0;
     var idxs = makeShuffledTaskIndices(TASKS_PER_GOOD);
@@ -1056,6 +1275,8 @@
   function declareWinner(faction, title, detail) {
     state.phase = "ended";
     state.meeting = null;
+    state.ventIdx = -1;
+    renderVentNavBar();
     state.winner = { faction: faction, title: title, detail: detail };
     closeModal();
     broadcastRoomSync();
@@ -1168,22 +1389,30 @@
     }
 
     if (msg.sub === "sabotage" && state.phase === "playing") {
-      state.sabotage.cd = 32;
       if (msg.sabType === "doors") {
-        state.sabotage.doorUntil = Date.now() + 15000;
-        recordAiEvent("sabotage", actor.name, "发动反锁大门 15s");
-        sendWs("gd_fx", { voiceChar: "sawako", voiceEv: "alert", banner: "🚪 教室大门被反锁 15 秒！" });
+        var zKey = msg.doorZone || "center";
+        if (zKey !== "north" && zKey !== "center" && zKey !== "south" && zKey !== "all") zKey = "center";
+        var zNames = { north: "北翼音乐室隔断门", center: "中庭铜像大厅隔断门", south: "南翼礼堂/食堂隔断门", all: "全校通道隔断门" };
+        state.sabotage.doorZone = zKey;
+        state.sabotage.doorUntil = Date.now() + 14000;
+        state.sabotage.doorCd = 24;
+        recordAiEvent("sabotage", actor.name, "发动区域反锁（" + zNames[zKey] + " 14s）");
+        sendWs("gd_fx", { voiceChar: "sawako", voiceEv: "alert", banner: "🚪 " + zNames[zKey] + "已被反锁 14 秒！" });
         onSabotageStarted("doors");
       } else if (msg.sabType === "lights" && !state.sabotage.type) {
+        state.sabotage.cd = 32;
         state.sabotage.type = "lights";
         recordAiEvent("sabotage", actor.name, "发动全校拉闸断电");
         sendWs("gd_fx", { voiceChar: "mio", voiceEv: "alert", banner: "💡 全校拉闸断电！视野骤降，快去配电室合闸！" });
         onSabotageStarted("lights");
       } else if (msg.sabType === "meltdown" && !state.sabotage.type) {
+        state.sabotage.cd = 36;
         state.sabotage.type = "meltdown";
         state.sabotage.timer = 45;
-        recordAiEvent("sabotage", actor.name, "发动大讲堂音响暴走");
-        sendWs("gd_fx", { voiceChar: "ritsu", voiceEv: "alert", banner: "🚨 礼堂音响暴走 45 秒倒计时！快去大讲堂调音台关闭！" });
+        state.sabotage.ampA = false;
+        state.sabotage.ampB = false;
+        recordAiEvent("sabotage", actor.name, "发动大讲堂双点音响暴走");
+        sendWs("gd_fx", { voiceChar: "ritsu", voiceEv: "alert", banner: "🚨 音响暴走 45s！需解除【大讲堂舞台】+【配电室功放闸】双节点！" });
         onSabotageStarted("meltdown");
       }
       broadcastRoomSync();
@@ -1192,11 +1421,41 @@
 
     if (msg.sub === "fix_sabotage" && state.phase === "playing") {
       var fixedType = state.sabotage.type || "sabotage";
+      if (fixedType === "meltdown") {
+        var nodeKey = msg.node || "A";
+        if (nodeKey === "B") state.sabotage.ampB = true;
+        else state.sabotage.ampA = true;
+        if (state.sabotage.ampA && state.sabotage.ampB) {
+          state.sabotage.type = "";
+          state.sabotage.timer = 0;
+          state.sabotage.ampA = false;
+          state.sabotage.ampB = false;
+          recordAiEvent("fix_sabotage", actor.name, "完成最后节点解除双点音响暴走");
+          sendWs("gd_fx", { voiceChar: "yui", voiceEv: "task", banner: "✅ " + actor.name + " 彻底关闭了暴走音响双节点！" });
+        } else {
+          var remLabel = state.sabotage.ampA ? "【配电室东侧功放稳压闸】" : "【大讲堂舞台主调音台】";
+          recordAiEvent("fix_sabotage", actor.name, "解除音响节点" + nodeKey + "，剩余" + remLabel);
+          sendWs("gd_fx", { voiceChar: "yui", voiceEv: "task", banner: "⚡ 已解除 1/2 节点！还需关闭" + remLabel + "！" });
+        }
+        broadcastRoomSync();
+        return;
+      }
       state.sabotage.type = "";
       state.sabotage.timer = 0;
       recordAiEvent("fix_sabotage", actor.name, "修复了破坏 (" + fixedType + ")");
       sendWs("gd_fx", { voiceChar: "yui", voiceEv: "task", banner: "✅ " + actor.name + " 解除了校园破坏危机！" });
       broadcastRoomSync();
+      return;
+    }
+
+    if (msg.sub === "vent_fx" && state.phase === "playing" && actor.alive) {
+      var vIdx = typeof msg.ventIdx === "number" ? msg.ventIdx : -1;
+      if (vIdx >= 0 && vIdx < VENTS.length) {
+        state.ventEffects[vIdx] = Date.now() + 900;
+        actor.inVent = !!msg.inVent;
+        sendWs("gd_vent_fx", { ventIdx: vIdx, inVent: !!msg.inVent });
+        onVentWitnessCheck(actor, vIdx, msg.kind || "use");
+      }
       return;
     }
 
@@ -1219,6 +1478,8 @@
   function triggerMeeting(callerName, reasonText, callerId) {
     state.phase = "meeting";
     state.bodies = [];
+    state.ventIdx = -1;
+    renderVentNavBar();
     if (state.sabotage.type === "meltdown") {
       state.sabotage.type = "";
       state.sabotage.timer = 0;
@@ -1244,6 +1505,7 @@
       p.tx = p.x; p.tz = p.z;
       p.vx = 0; p.vz = 0;
       p.disguise = "";
+      p.inVent = false;
     }
     prepareBotsForMeeting(callerId || "", reasonText);
     closeModal();
@@ -1323,7 +1585,8 @@
         id: p.id, name: p.name, charKey: p.charKey,
         x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100,
         alive: p.alive, isBot: p.isBot, role: p.role,
-        disguise: p.disguise, cosplayed: p.cosplayed, shield: p.shield
+        disguise: p.disguise, cosplayed: p.cosplayed, shield: p.shield,
+        inVent: !!p.inVent
       });
     }
     sendWs("gd_room_sync", {
@@ -1363,12 +1626,14 @@
             x: sp.x, z: sp.z, tx: sp.x, tz: sp.z, vx: 0, vz: 0, dir: 1, anim: 0,
             alive: sp.alive, isBot: sp.isBot, role: sp.role,
             disguise: sp.disguise || "", cosplayed: !!sp.cosplayed, shield: !!sp.shield,
+            inVent: !!sp.inVent,
             tasksDoneCount: 0, bubble: "", bubbleUntil: 0, lastSeen: Date.now()
           };
         } else {
           loc.name = sp.name; loc.charKey = sp.charKey;
           loc.alive = sp.alive; loc.isBot = sp.isBot; loc.role = sp.role;
           loc.disguise = sp.disguise || ""; loc.cosplayed = !!sp.cosplayed; loc.shield = !!sp.shield;
+          loc.inVent = !!sp.inVent;
           if (sp.id !== state.myId || oldPhase !== state.phase) {
             loc.tx = sp.x; loc.tz = sp.z;
             if (oldPhase !== state.phase) { loc.x = sp.x; loc.z = sp.z; }
@@ -1464,23 +1729,65 @@
     return false;
   }
 
+  var GOOD_PERSONAS = ["buddy_cautious", "task_rusher", "detective_watcher", "brave_fixer"];
+  var BAD_PERSONAS  = ["master_actor", "vent_assassin", "chaos_instigator"];
+  var PERSONA_LABELS = {
+    buddy_cautious: "谨慎抱团型",
+    task_rusher: "高效任务狂",
+    detective_watcher: "蹲点侦探型",
+    brave_fixer: "热心修闸先锋",
+    master_actor: "演技影帝型",
+    vent_assassin: "暗道刺客型",
+    chaos_instigator: "挑拨离间型",
+    dodo_actor: "钓鱼呆呆鸟",
+    pelican_hunter: "潜行换装师"
+  };
+
+  function pickBotPersona(bot, fac, goodBotOrder) {
+    var seed = ((state.matchSeed || 0) + (goodBotOrder || 0) * 37 + bot.charKey.charCodeAt(0) * 19 + Math.floor(Math.random() * 997)) >>> 0;
+    if (fac === "good") {
+      if (bot.role === "detective_yui" && (seed % 3 !== 0)) return "detective_watcher";
+      return GOOD_PERSONAS[seed % GOOD_PERSONAS.length];
+    }
+    if (fac === "bad") {
+      return BAD_PERSONAS[seed % BAD_PERSONAS.length];
+    }
+    if (bot.role === "dodo_ui") return "dodo_actor";
+    return "pelican_hunter";
+  }
+
+  function isBadTeammate(bot, other) {
+    if (!bot || !other || bot.id === other.id) return false;
+    var f1 = (ROLES[bot.role] || ROLES.crew_member).faction;
+    var f2 = (ROLES[other.role] || ROLES.crew_member).faction;
+    return f1 === "bad" && f2 === "bad";
+  }
+
+  function getZoneForRoomId(rmId) {
+    if (rmId === "prep" || rmId === "music" || rmId === "corridor") return "north";
+    if (rmId === "elec" || rmId === "hall" || rmId === "classroom") return "center";
+    return "south";
+  }
+
   function initBotAI(bot, fac, goodBotOrder) {
+    var persona = pickBotPersona(bot, fac, goodBotOrder);
     bot.botTaskList = makeShuffledTaskIndices(TASKS_PER_GOOD);
     bot.botTaskPtr = 0;
     bot.botAtTask = false;
     bot.botTargetTaskId = "";
-    bot.botWait = 0.6 + Math.random() * 1.4;
+    bot.botWait = 0.4 + Math.random() * 1.3;
     if (fac === "bad") {
-      bot.botCd = 18 + Math.random() * 9;
+      // Master actor delays early kills to establish rock-solid trust!
+      bot.botCd = (persona === "master_actor") ? (21 + Math.random() * 9) : (15 + Math.random() * 7);
       bot.botTaskCd = 9999;
     } else if (bot.role === "sheriff_mio") {
-      bot.botCd = 20 + Math.random() * 8;
-      bot.botTaskCd = 8 + goodBotOrder * 7 + Math.random() * 4;
+      bot.botCd = 18 + Math.random() * 7;
+      bot.botTaskCd = 7 + goodBotOrder * 6 + Math.random() * 4;
     } else if (fac === "good") {
       bot.botCd = 30;
-      bot.botTaskCd = 8 + goodBotOrder * 7 + Math.random() * 4;
+      bot.botTaskCd = (persona === "task_rusher" ? 5 : 8) + goodBotOrder * 6 + Math.random() * 4;
     } else {
-      bot.botCd = 24;
+      bot.botCd = 22;
       bot.botTaskCd = 9999;
     }
 
@@ -1489,7 +1796,20 @@
     var visited = {};
     visited[startRoomId] = true;
 
+    // Assign randomized favorite patrol rooms per match so bots never walk the same script twice!
+    var favRooms = [];
+    var rPool = [];
+    for (var ri = 0; ri < ROOMS.length; ri++) rPool.push(ROOMS[ri].id);
+    for (var s = rPool.length - 1; s > 0; s--) {
+      var sw = Math.floor(Math.random() * (s + 1));
+      var tm = rPool[s]; rPool[s] = rPool[sw]; rPool[sw] = tm;
+    }
+    favRooms = rPool.slice(0, 3);
+
     bot.ai = {
+      persona: persona,
+      personaLabel: PERSONA_LABELS[persona] || persona,
+      favRooms: favRooms,
       state: "patrol",
       stateTimer: 0,
       navPath: [],
@@ -1501,6 +1821,7 @@
       targetTaskName: "",
       isFakeTask: false,
       sabFixType: "",
+      sabFixNode: "A",
       stuckX: bot.x,
       stuckZ: bot.z,
       stuckTimer: 0,
@@ -1510,9 +1831,15 @@
       visitedRooms: visited,
       lastRoomId: startRoomId,
       sightings: [],
+      roomPairs: [], // { aId, aName, bId, bName, roomName, time }
       suspicion: {},
+      trust: {},
+      buddyId: "",
+      buddyTime: 0,
+      loiterTrack: {}, // pid -> { x, z, sec }
       alibiHistory: [{ roomName: getRoomNameAt(bot.x, bot.z), taskName: "集合开局", time: Date.now() }],
       witnessedKill: null,
+      witnessedVent: null,
       reportedBody: null,
       detectedBad: null,
       detectedClean: {},
@@ -1520,17 +1847,21 @@
       chaseTimer: 0,
       repathTimer: 0,
       ventTargetIdx: -1,
-      senseTimer: 0.3 + Math.random() * 0.4,
-      sabotageCd: 20 + Math.random() * 12,
-      ventCd: 14 + Math.random() * 10,
-      morphCd: 12 + Math.random() * 10,
+      senseTimer: 0.25 + Math.random() * 0.35,
+      sabotageCd: (persona === "chaos_instigator" ? 14 : 22) + Math.random() * 10,
+      doorLockCd: 14 + Math.random() * 10,
+      ventCd: (persona === "vent_assassin" ? 6 : 12) + Math.random() * 8,
+      morphCd: 11 + Math.random() * 8,
       morphTimer: 0,
-      cosplayCd: 16 + Math.random() * 8,
-      detectCd: 10 + Math.random() * 8,
-      baitCd: 12 + Math.random() * 8,
-      preferTaskNext: true,
+      cosplayCd: 15 + Math.random() * 8,
+      detectCd: 9 + Math.random() * 7,
+      baitCd: 10 + Math.random() * 7,
+      preferTaskNext: (persona === "task_rusher" || persona === "master_actor" || Math.random() < 0.7),
       tasksSimulated: 0,
+      fakeTasksDone: 0,
       killsDone: 0,
+      ventsUsed: 0,
+      doorsLocked: 0,
       sabotagesDone: 0,
       reportsDone: 0,
       speechesDone: 0,
@@ -1576,12 +1907,16 @@
     var bestScore = -1e9;
     for (var i = 0; i < ROOMS.length; i++) {
       var r = ROOMS[i];
-      var sc = Math.random() * 26;
-      if (r.id === curId) sc -= 35;
-      if (!ai.visitedRooms[r.id]) sc += 42;
+      var sc = Math.random() * 28;
+      if (r.id === curId) sc -= 36;
+      if (!ai.visitedRooms[r.id]) sc += 44;
+      if (ai.favRooms && ai.favRooms.indexOf(r.id) !== -1) sc += 14;
+      // Detective watcher favors high-traffic junctions; vent assassin favors vent-rich blind rooms!
+      if (ai.persona === "detective_watcher" && (r.id === "hall" || r.id === "corridor" || r.id === "music")) sc += 18;
+      if (ai.persona === "vent_assassin" && (r.id === "elec" || r.id === "auditorium" || r.id === "prep" || r.id === "cafeteria")) sc += 16;
       if (awayX !== undefined && awayZ !== undefined) {
         var dFar = Math.sqrt((r.labelX - awayX) * (r.labelX - awayX) + (r.labelZ - awayZ) * (r.labelZ - awayZ));
-        sc += dFar * 1.1;
+        sc += dFar * 1.15;
       }
       if (sc > bestScore) { bestScore = sc; bestRoom = r; }
     }
@@ -1607,19 +1942,40 @@
 
   function startBotPostKillEscape(bot) {
     var ai = ensureBotAI(bot);
+    // Smart Impostor: Optionally seal nearby zone doors to block incoming witnesses before escaping!
+    var curR = getRoomAt(bot.x, bot.z);
+    var curZone = curR ? getZoneForRoomId(curR.id) : "center";
+    if (ai.doorLockCd <= 0 && (state.sabotage.doorCd || 0) <= 0 && state.sabotage.doorUntil < Date.now()) {
+      if (ai.persona === "vent_assassin" || Math.random() < 0.52) {
+        ai.doorLockCd = 28 + Math.random() * 10;
+        ai.doorsLocked++;
+        processAuthoritativeAction(bot.id, { sub: "sabotage", sabType: "doors", doorZone: curZone });
+      }
+    }
+    // Check nearest safe vent in any connected network (within 14m)
     if (ai.ventCd <= 0) {
-      var bestVi = -1, bestD2 = 169.0; // within 13m
+      var bestVi = -1, bestD2 = 196.0;
       for (var vi = 0; vi < VENTS.length; vi++) {
         var vd2 = distSq(bot.x, bot.z, VENTS[vi].x, VENTS[vi].z);
         if (vd2 < bestD2) { bestD2 = vd2; bestVi = vi; }
       }
       if (bestVi >= 0) {
-        ai.state = "vent_escape";
-        ai.ventTargetIdx = bestVi;
-        ai.stateTimer = 6.0;
-        var vPt = resolveWalkablePoint(VENTS[bestVi].x, VENTS[bestVi].z, false);
-        setBotPathTo(bot, vPt.x, vPt.z);
-        return;
+        // Ensure no good witness is staring right at that vent before diving in
+        var ventWatched = false;
+        for (var wpid in state.players) {
+          var wp = state.players[wpid];
+          if (!wp.alive || wpid === bot.id) continue;
+          if ((ROLES[wp.role] || ROLES.crew_member).faction === "bad") continue;
+          if (canSeePoint(wp, VENTS[bestVi].x, VENTS[bestVi].z)) { ventWatched = true; break; }
+        }
+        if (!ventWatched) {
+          ai.state = "vent_escape";
+          ai.ventTargetIdx = bestVi;
+          ai.stateTimer = 6.5;
+          var vPt = resolveWalkablePoint(VENTS[bestVi].x, VENTS[bestVi].z, false);
+          setBotPathTo(bot, vPt.x, vPt.z);
+          return;
+        }
       }
     }
     startBotFlee(bot, bot.x, bot.z);
@@ -1635,17 +1991,64 @@
     ai.sabFixType = "";
     bot.botAtTask = false;
 
-    // Good faction prioritizes active critical sabotage
+    // Good faction prioritizes active critical sabotage (splitting smartly across Dual-Point Meltdown A/B!)
     if (fac === "good" && (state.sabotage.type === "meltdown" || state.sabotage.type === "lights")) {
-      var fixPos = state.sabotage.type === "lights" ? ELEC_FIX_POS : AMP_FIX_POS;
+      var fixPos = ELEC_FIX_POS;
+      var fixNode = "A";
+      if (state.sabotage.type === "meltdown") {
+        if (!state.sabotage.ampA && !state.sabotage.ampB) {
+          var dA = distSq(bot.x, bot.z, AMP_FIX_POS.x, AMP_FIX_POS.z);
+          var dB = distSq(bot.x, bot.z, AMP_FIX_POS_B.x, AMP_FIX_POS_B.z);
+          if (dB < dA * 1.15) { fixPos = AMP_FIX_POS_B; fixNode = "B"; }
+          else { fixPos = AMP_FIX_POS; fixNode = "A"; }
+        } else if (!state.sabotage.ampA) {
+          fixPos = AMP_FIX_POS; fixNode = "A";
+        } else {
+          fixPos = AMP_FIX_POS_B; fixNode = "B";
+        }
+      }
       ai.state = "fix_sabotage";
       ai.sabFixType = state.sabotage.type;
+      ai.sabFixNode = fixNode;
       setBotPathTo(bot, fixPos.x, fixPos.z);
       return;
     }
 
     if (fac === "good") {
+      // Cautious Buddy Persona: occasionally pair up with a low-suspicion player to walk together safely!
+      if (ai.persona === "buddy_cautious" && Math.random() < 0.34) {
+        var bestBuddy = null, bestBD2 = 420.0;
+        for (var bpid in state.players) {
+          var bp = state.players[bpid];
+          if (!bp.alive || bpid === bot.id || bp.inVent) continue;
+          if ((ai.suspicion[bpid] || 0) >= 20) continue;
+          var bd2 = distSq(bot.x, bot.z, bp.x, bp.z);
+          if (bd2 > 6.0 && bd2 < bestBD2) { bestBD2 = bd2; bestBuddy = bp; }
+        }
+        if (bestBuddy) {
+          ai.state = "buddy_follow";
+          ai.buddyId = bestBuddy.id;
+          ai.stateTimer = 7.5 + Math.random() * 4.0;
+          setBotPathTo(bot, bestBuddy.x, bestBuddy.z);
+          return;
+        }
+      }
       if (bot.botTaskPtr < bot.botTaskList.length && ai.preferTaskNext) {
+        // Task Rusher picks nearest remaining task in their list for optimal human pathing!
+        var tListIdx = bot.botTaskPtr;
+        if (ai.persona === "task_rusher") {
+          var bestTD2 = 1e9;
+          for (var ti2 = bot.botTaskPtr; ti2 < bot.botTaskList.length; ti2++) {
+            var candT = TASKS[bot.botTaskList[ti2]];
+            var td2 = distSq(bot.x, bot.z, candT.x, candT.z);
+            if (td2 < bestTD2) { bestTD2 = td2; tListIdx = ti2; }
+          }
+          if (tListIdx !== bot.botTaskPtr) {
+            var swT = bot.botTaskList[bot.botTaskPtr];
+            bot.botTaskList[bot.botTaskPtr] = bot.botTaskList[tListIdx];
+            bot.botTaskList[tListIdx] = swT;
+          }
+        }
         var tIdx = bot.botTaskList[bot.botTaskPtr];
         var tk = TASKS[tIdx];
         var sp = getTaskStandPoint(tk);
@@ -1653,7 +2056,7 @@
         ai.targetTaskIdx = tIdx;
         ai.targetTaskId = tk.id;
         ai.targetTaskName = tk.name;
-        ai.preferTaskNext = (Math.random() < 0.55);
+        ai.preferTaskNext = (ai.persona === "task_rusher") ? (Math.random() < 0.78) : (Math.random() < 0.56);
         bot.botTargetTaskId = tk.id;
         setBotPathTo(bot, sp.x, sp.z);
         return;
@@ -1666,8 +2069,24 @@
     }
 
     if (fac === "bad") {
-      if (Math.random() < 0.45) {
-        // Fake task in a different room to blend in
+      // Master Actor fakes tasks frequently (~65%) and occasionally shadows a good player to build trust!
+      var fakeChance = (ai.persona === "master_actor") ? 0.65 : ((ai.persona === "vent_assassin") ? 0.36 : 0.45);
+      if (ai.persona === "master_actor" && Math.random() < 0.28) {
+        var goodCands = [];
+        for (var gpid in state.players) {
+          var gp = state.players[gpid];
+          if (gp.alive && gpid !== bot.id && !isBadTeammate(bot, gp)) goodCands.push(gp);
+        }
+        if (goodCands.length > 0) {
+          var gPick = goodCands[Math.floor(Math.random() * goodCands.length)];
+          ai.state = "buddy_follow";
+          ai.buddyId = gPick.id;
+          ai.stateTimer = 6.5 + Math.random() * 3.5;
+          setBotPathTo(bot, gPick.x, gPick.z);
+          return;
+        }
+      }
+      if (Math.random() < fakeChance) {
         var curRm = getRoomAt(bot.x, bot.z);
         var candTasks = [];
         for (var ti = 0; ti < TASKS.length; ti++) {
@@ -1798,9 +2217,41 @@
     }
   }
 
+  function onVentWitnessCheck(actor, ventIdx, kind) {
+    if (ventIdx < 0 || ventIdx >= VENTS.length || kind === "hop") return;
+    var vt = VENTS[ventIdx];
+    var rName = getRoomNameAt(vt.x, vt.z);
+    var seenId = resolveDisguiseOwnerId(actor);
+    var seenName = getDisplayedNameFor(actor);
+    for (var pid in state.players) {
+      var p = state.players[pid];
+      if (!p.isBot || !p.alive || pid === actor.id) continue;
+      var fac = (ROLES[p.role] || ROLES.crew_member).faction;
+      if (fac !== "good") continue;
+      if (canSeePoint(p, vt.x, vt.z)) {
+        var ai = ensureBotAI(p);
+        ai.suspicion[seenId] = (ai.suspicion[seenId] || 0) + 95;
+        ai.witnessedVent = {
+          suspectId: seenId,
+          suspectName: seenName,
+          ventName: vt.name,
+          roomName: rName
+        };
+        recordAiEvent("vent_witness", p.name, "目击 " + seenName + " 在【" + vt.name + "】钻暗道！");
+        p.bubble = "呀！我看到" + seenName + "钻暗道了！";
+        p.bubbleUntil = Date.now() + 3600;
+        if (p.role === "sheriff_mio" && p.botCd <= 0 && Date.now() > state.matchGraceUntil + 4000) {
+          ai.state = "hunt";
+          ai.chaseTargetId = seenId;
+          ai.chaseTimer = 7.5;
+          p.botWait = 0;
+        }
+      }
+    }
+  }
+
   function onSabotageStarted(sabType) {
     if (sabType === "doors") {
-      // Recompute paths for all moving bots so they detour around locked doors immediately
       for (var dpid in state.players) {
         var db = state.players[dpid];
         if (!db.isBot || !db.alive || !db.ai) continue;
@@ -1810,26 +2261,56 @@
       }
       return;
     }
-    var fixPos = sabType === "lights" ? ELEC_FIX_POS : AMP_FIX_POS;
     var goodBots = [];
     for (var pid in state.players) {
       var p = state.players[pid];
       if (!p.isBot || !p.alive) continue;
       var fac = (ROLES[p.role] || ROLES.crew_member).faction;
-      if (fac === "good") {
-        goodBots.push({ bot: p, d2: distSq(p.x, p.z, fixPos.x, fixPos.z) });
-      }
+      if (fac === "good") goodBots.push(p);
     }
-    goodBots.sort(function (a, b) { return a.d2 - b.d2; });
-    var sendCount = Math.min(goodBots.length, sabType === "meltdown" ? 3 : 2);
-    for (var i = 0; i < sendCount; i++) {
-      var gb = goodBots[i].bot;
-      var gai = ensureBotAI(gb);
-      if (gai.state === "report_body") continue;
-      gai.state = "fix_sabotage";
-      gai.sabFixType = sabType;
-      gb.botWait = 0;
-      setBotPathTo(gb, fixPos.x, fixPos.z);
+    if (sabType === "lights") {
+      goodBots.sort(function (a, b) {
+        var pa = (a.ai && a.ai.persona === "brave_fixer") ? -100 : 0;
+        var pb = (b.ai && b.ai.persona === "brave_fixer") ? -100 : 0;
+        return (distSq(a.x, a.z, ELEC_FIX_POS.x, ELEC_FIX_POS.z) + pa) - (distSq(b.x, b.z, ELEC_FIX_POS.x, ELEC_FIX_POS.z) + pb);
+      });
+      var sendL = Math.min(goodBots.length, 2);
+      for (var i = 0; i < sendL; i++) {
+        var gb = goodBots[i], gai = ensureBotAI(gb);
+        if (gai.state === "report_body") continue;
+        gai.state = "fix_sabotage";
+        gai.sabFixType = "lights";
+        gai.sabFixNode = "A";
+        gb.botWait = 0;
+        setBotPathTo(gb, ELEC_FIX_POS.x, ELEC_FIX_POS.z);
+      }
+      return;
+    }
+    // Dual-point Meltdown: split closest bots across Node A (Auditorium) and Node B (Electrical East)!
+    if (sabType === "meltdown" && goodBots.length > 0) {
+      var assigned = {};
+      // Assign 1-2 closest to Node A
+      goodBots.sort(function (a, b) { return distSq(a.x, a.z, AMP_FIX_POS.x, AMP_FIX_POS.z) - distSq(b.x, b.z, AMP_FIX_POS.x, AMP_FIX_POS.z); });
+      for (var ia = 0; ia < Math.min(goodBots.length, 2); ia++) {
+        var ba = goodBots[ia], aia = ensureBotAI(ba);
+        if (aia.state === "report_body") continue;
+        aia.state = "fix_sabotage"; aia.sabFixType = "meltdown"; aia.sabFixNode = "A";
+        ba.botWait = 0; setBotPathTo(ba, AMP_FIX_POS.x, AMP_FIX_POS.z);
+        assigned[ba.id] = true;
+        if (ia === 0 && goodBots.length >= 2) break;
+      }
+      // Assign 1-2 closest unassigned to Node B
+      goodBots.sort(function (a, b) { return distSq(a.x, a.z, AMP_FIX_POS_B.x, AMP_FIX_POS_B.z) - distSq(b.x, b.z, AMP_FIX_POS_B.x, AMP_FIX_POS_B.z); });
+      var cntB = 0;
+      for (var ib = 0; ib < goodBots.length && cntB < 2; ib++) {
+        var bb = goodBots[ib];
+        if (assigned[bb.id]) continue;
+        var aib = ensureBotAI(bb);
+        if (aib.state === "report_body") continue;
+        aib.state = "fix_sabotage"; aib.sabFixType = "meltdown"; aib.sabFixNode = "B";
+        bb.botWait = 0; setBotPathTo(bb, AMP_FIX_POS_B.x, AMP_FIX_POS_B.z);
+        cntB++;
+      }
     }
   }
 
@@ -1969,12 +2450,13 @@
     var ai = ensureBotAI(bot);
     var now = Date.now();
     var fac = (ROLES[bot.role] || ROLES.crew_member).faction;
+    var visibleNow = [];
 
-    // Record player sightings
+    // Record player sightings + Buddy Trust + Loitering / Stalking Suspicion
     for (var pid in state.players) {
       if (pid === bot.id) continue;
       var other = state.players[pid];
-      if (!other.alive) continue;
+      if (!other.alive || other.inVent) continue;
       if (!canSeePoint(bot, other.x, other.z)) continue;
 
       var seenId = resolveDisguiseOwnerId(other);
@@ -1982,19 +2464,72 @@
       var oRm = getRoomAt(other.x, other.z);
       var oRoomId = oRm ? oRm.id : "corridor";
       var oRoomName = oRm ? oRm.name : "走廊";
+      visibleNow.push({ id: seenId, name: seenName, roomId: oRoomId, roomName: oRoomName, p: other });
 
       var lastS = ai.sightings.length ? ai.sightings[ai.sightings.length - 1] : null;
       if (!lastS || lastS.id !== seenId || lastS.roomId !== oRoomId || (now - lastS.time) > 5500) {
         ai.sightings.push({ id: seenId, name: seenName, roomId: oRoomId, roomName: oRoomName, time: now });
-        if (ai.sightings.length > 18) ai.sightings.shift();
+        if (ai.sightings.length > 20) ai.sightings.shift();
       }
 
       if (fac === "good") {
+        var d2Me = distSq(bot.x, bot.z, other.x, other.z);
+        // Track mutual walking buddy trust
+        if (d2Me < 28.0 && (ai.suspicion[seenId] || 0) < 18) {
+          ai.trust[seenId] = Math.min(35, (ai.trust[seenId] || 0) + 3);
+          if (ai.trust[seenId] >= 12) {
+            ai.buddyId = seenId;
+            ai.buddyTime = now;
+          }
+        }
+        // Track suspicious loitering near a non-task spot or prolonged stalking
+        var lt = ai.loiterTrack[seenId];
+        if (!lt) {
+          ai.loiterTrack[seenId] = { x: other.x, z: other.z, sec: 0 };
+        } else if (distSq(lt.x, lt.z, other.x, other.z) < 2.2) {
+          lt.sec += 0.55;
+          if (lt.sec > 18 && (!other.isBot || !other.botAtTask)) {
+            ai.suspicion[seenId] = Math.min(55, (ai.suspicion[seenId] || 0) + 8);
+            lt.sec = 8;
+          }
+        } else {
+          lt.x = other.x; lt.z = other.z; lt.sec = 0;
+        }
+        // Suspicion if someone runs AWAY from an active sabotage
+        if (ai.persona === "brave_fixer" && state.sabotage.type === "lights") {
+          var movingAway = (other.vx > 0.35 && other.x > -24);
+          if (movingAway) ai.suspicion[seenId] = Math.min(50, (ai.suspicion[seenId] || 0) + 7);
+        }
         if (other.isBot && other.ai && other.ai.state === "do_task") {
-          ai.suspicion[seenId] = Math.max(-25, (ai.suspicion[seenId] || 0) - 3);
+          ai.suspicion[seenId] = Math.max(-25, (ai.suspicion[seenId] || 0) - 2);
         }
         if (other.role === "dodo_ui" && other.ai && other.ai.state === "bait") {
-          ai.suspicion[seenId] = Math.min(48, (ai.suspicion[seenId] || 0) + 9);
+          ai.suspicion[seenId] = Math.min(52, (ai.suspicion[seenId] || 0) + 10);
+        }
+        // Cautious good bot pulls away if a high-suspicion player gets uncomfortably close!
+        if (ai.persona === "buddy_cautious" && (ai.suspicion[seenId] || 0) >= 35 && d2Me < 24.0 && ai.state !== "flee" && ai.state !== "report_body") {
+          bot.bubble = "咦？先保持距离…";
+          bot.bubbleUntil = now + 2200;
+          startBotFlee(bot, other.x, other.z);
+        }
+      }
+    }
+
+    // Record Room-Pair Memory (who entered / stayed in the same room together!)
+    if (fac === "good" && visibleNow.length >= 2) {
+      for (var va = 0; va < visibleNow.length; va++) {
+        for (var vb = va + 1; vb < visibleNow.length; vb++) {
+          if (visibleNow[va].roomId === visibleNow[vb].roomId && distSq(visibleNow[va].p.x, visibleNow[va].p.z, visibleNow[vb].p.x, visibleNow[vb].p.z) < 42.0) {
+            var lastP = ai.roomPairs.length ? ai.roomPairs[ai.roomPairs.length - 1] : null;
+            if (!lastP || (now - lastP.time) > 5000 || lastP.roomName !== visibleNow[va].roomName) {
+              ai.roomPairs.push({
+                aId: visibleNow[va].id, aName: visibleNow[va].name,
+                bId: visibleNow[vb].id, bName: visibleNow[vb].name,
+                roomName: visibleNow[va].roomName, time: now
+              });
+              if (ai.roomPairs.length > 12) ai.roomPairs.shift();
+            }
+          }
         }
       }
     }
@@ -2012,7 +2547,7 @@
           for (var spid in state.players) {
             if (spid === bot.id) continue;
             var sp = state.players[spid];
-            if (!sp.alive) continue;
+            if (!sp.alive || sp.inVent) continue;
             var sd2 = distSq(sp.x, sp.z, bd.x, bd.z);
             if (sd2 < bestSusD2 && canSeePoint(bot, sp.x, sp.z)) {
               bestSusD2 = sd2;
@@ -2021,9 +2556,26 @@
             }
           }
           if (suspectId) {
-            ai.suspicion[suspectId] = (ai.suspicion[suspectId] || 0) + 46;
+            ai.suspicion[suspectId] = (ai.suspicion[suspectId] || 0) + 48;
+          }
+          // Cross-reference roomPairs: who was last seen with the victim?!
+          for (var rpi = ai.roomPairs.length - 1; rpi >= 0; rpi--) {
+            var rp = ai.roomPairs[rpi];
+            if (now - rp.time > 38000) continue;
+            var partnerId = "";
+            if (rp.aId === bd.victimId) partnerId = rp.bId;
+            else if (rp.bId === bd.victimId) partnerId = rp.aId;
+            if (partnerId && partnerId !== bot.id && state.players[partnerId] && state.players[partnerId].alive) {
+              ai.suspicion[partnerId] = (ai.suspicion[partnerId] || 0) + 38;
+              if (!suspectId) {
+                suspectId = partnerId;
+                suspectName = state.players[partnerId].name;
+              }
+              break;
+            }
           }
           ai.reportedBody = {
+            victimId: bd.victimId,
             victimName: bd.name,
             roomName: bRoom,
             suspectId: suspectId,
@@ -2036,7 +2588,6 @@
           bot.bubbleUntil = now + 3000;
           break;
         } else if (bot.role === "dodo_ui" && ai.state !== "bait") {
-          // Dodo purposefully lingers near a body to look suspicious!
           ai.state = "bait";
           ai.stateTimer = 5.5;
           bot.botWait = 0;
@@ -2052,14 +2603,19 @@
   function countWitnessesAround(actor, target) {
     var cnt = 0;
     var lightsOut = (state.sabotage.type === "lights");
-    var maxW2 = lightsOut ? (5.5 * 5.5) : (13.0 * 13.0);
+    var maxW2 = lightsOut ? (5.2 * 5.2) : (13.5 * 13.5);
+    var approachingW2 = lightsOut ? (6.5 * 6.5) : (10.5 * 10.5);
     for (var pid in state.players) {
       var p = state.players[pid];
-      if (!p.alive || pid === actor.id || pid === target.id) continue;
+      if (!p.alive || p.inVent || pid === actor.id || pid === target.id) continue;
       var fac = (ROLES[p.role] || ROLES.crew_member).faction;
       if (fac === "bad") continue;
-      if (distSq(p.x, p.z, target.x, target.z) < maxW2 && canSeePoint(p, target.x, target.z)) {
+      var d2 = distSq(p.x, p.z, target.x, target.z);
+      if (d2 < maxW2 && canSeePoint(p, target.x, target.z)) {
         cnt++;
+      } else if (d2 < approachingW2 && state.sabotage.doorUntil < Date.now() && !lightsOut) {
+        // Third party approaching through nearby corridor -> risky unless doors locked or lights out!
+        if (Math.abs(p.vx || 0) + Math.abs(p.vz || 0) > 0.25) cnt++;
       }
     }
     return cnt;
@@ -2068,8 +2624,9 @@
   function addMeetingChat(senderName, text, speakerId) {
     if (state.meeting) {
       if (!state.meeting.chat) state.meeting.chat = [];
-      state.meeting.chat.push({ s: senderName, t: text });
-      if (state.meeting.chat.length > 18) state.meeting.chat.shift();
+      var spObj = speakerId ? state.players[speakerId] : null;
+      state.meeting.chat.push({ s: senderName, t: text, pid: speakerId || "", ck: spObj ? spObj.charKey : "" });
+      if (state.meeting.chat.length > 20) state.meeting.chat.shift();
     }
     if (speakerId && state.players[speakerId]) {
       state.players[speakerId].bubble = text;
@@ -2092,7 +2649,9 @@
     }
     var h = "";
     for (var i = 0; i < list.length; i++) {
-      h += '<div class="meet-chat-line"><b>' + list[i].s + ':</b> ' + list[i].t + '</div>';
+      var item = list[i];
+      var avaHtml = item.ck ? ('<img class="meet-ava" style="width:16px;height:16px;margin-right:4px" src="' + getCharAvatarSrc(item.ck) + '" alt="" />') : "";
+      h += '<div class="meet-chat-line">' + avaHtml + '<b>' + item.s + ':</b> ' + item.t + '</div>';
     }
     box.innerHTML = h;
     box.scrollTop = box.scrollHeight;
@@ -2109,7 +2668,6 @@
       ai.meetAccusedId = "";
       bots.push(p);
     }
-    // Shuffle non-caller bots for staggered speech timing
     var order = [];
     for (var i = 0; i < bots.length; i++) {
       if (bots[i].id === callerId) order.unshift(bots[i]);
@@ -2124,13 +2682,15 @@
       var b = order[k];
       var bai = ensureBotAI(b);
       var speakDelay = (k === 0 && b.id === callerId)
-        ? (1300 + Math.random() * 800)
-        : (2800 + k * 2300 + Math.random() * 900);
+        ? (1200 + Math.random() * 700)
+        : (2600 + k * 2100 + Math.random() * 800);
       bai.meetSpeakAt = now + speakDelay;
-      bai.meetVoteAt = now + Math.max(speakDelay + 3200, 9500 + k * 1400 + Math.random() * 1400);
+      bai.meetVoteAt = now + Math.max(speakDelay + 3000, 9200 + k * 1300 + Math.random() * 1300);
     }
     if (state.meeting) {
       state.meeting.accusations = {};
+      state.meeting.accusedBy = {}; // targetId -> { accuserId, accuserName, hard }
+      state.meeting.vouches = {};   // targetId -> count
     }
   }
 
@@ -2140,6 +2700,7 @@
       if (!p.isBot || !p.alive) continue;
       var ai = ensureBotAI(p);
       ai.witnessedKill = null;
+      ai.witnessedVent = null;
       ai.reportedBody = null;
       ai.detectedBad = null;
       ai.chaseTargetId = "";
@@ -2147,9 +2708,10 @@
       ai.unstuckStep = 0;
       ai.stuckX = p.x;
       ai.stuckZ = p.z;
+      p.inVent = false;
       p.botWait = 0.5 + Math.random() * 1.2;
       if ((ROLES[p.role] || ROLES.crew_member).faction === "bad") {
-        p.botCd = Math.max(p.botCd || 0, 16);
+        p.botCd = Math.max(p.botCd || 0, 15);
       }
       assignNextBotObjective(p);
     }
@@ -2160,88 +2722,138 @@
     var fac = (ROLES[bot.role] || ROLES.crew_member).faction;
     var lastAlibi = ai.alibiHistory.length ? ai.alibiHistory[ai.alibiHistory.length - 1] : null;
     var lastSight = ai.sightings.length ? ai.sightings[ai.sightings.length - 1] : null;
+    var accMap = (state.meeting && state.meeting.accusations) ? state.meeting.accusations : {};
+    var accByMap = (state.meeting && state.meeting.accusedBy) ? state.meeting.accusedBy : {};
     var accusedId = "";
+    var isHardEvidence = false;
     var text = "";
 
     if (fac === "good") {
       if (ai.witnessedKill && state.players[ai.witnessedKill.killerId] && state.players[ai.witnessedKill.killerId].alive) {
         accusedId = ai.witnessedKill.killerId;
-        if (ai.witnessedKill.isSelfShield) {
-          text = "刚才【" + ai.witnessedKill.killerName + "】在" + ai.witnessedKill.roomName + "偷袭了我，幸好我的红茶护盾挡下了！大家快投TA！";
-        } else {
-          text = "我亲眼看到【" + ai.witnessedKill.killerName + "】在" + ai.witnessedKill.roomName + "对" + ai.witnessedKill.victimName + "动手了！大家快投TA！";
-        }
+        isHardEvidence = true;
+        text = ai.witnessedKill.isSelfShield
+          ? ("实锤！刚才【" + ai.witnessedKill.killerName + "】在" + ai.witnessedKill.roomName + "偷袭我，幸好我的红茶护盾弹开了TA！直接出TA！")
+          : ("我亲眼目击【" + ai.witnessedKill.killerName + "】在" + ai.witnessedKill.roomName + "放倒了" + ai.witnessedKill.victimName + "！铁狼，全员归票出TA！");
+      } else if (ai.witnessedVent && state.players[ai.witnessedVent.suspectId] && state.players[ai.witnessedVent.suspectId].alive) {
+        accusedId = ai.witnessedVent.suspectId;
+        isHardEvidence = true;
+        text = "抓到现行了！我亲眼看到【" + ai.witnessedVent.suspectName + "】在" + ai.witnessedVent.roomName + "钻「" + ai.witnessedVent.ventName + "」暗道！好人钻不了管道，必出TA！";
       } else if (bot.role === "detective_yui" && ai.detectedBad && state.players[ai.detectedBad.id] && state.players[ai.detectedBad.id].alive) {
         accusedId = ai.detectedBad.id;
-        text = "我是天然侦探！刚才灵感查验了【" + ai.detectedBad.name + "】，TA本轮干过危险举动，建议出TA！";
+        isHardEvidence = true;
+        text = "我是天然侦探！刚才贴身灵感查验了【" + ai.detectedBad.name + "】，TA这回合动过手，强烈建议归票出TA！";
       } else if (ai.reportedBody && state.meeting && state.meeting.callerId === bot.id) {
         if (ai.reportedBody.suspectId && state.players[ai.reportedBody.suspectId] && state.players[ai.reportedBody.suspectId].alive) {
           accusedId = ai.reportedBody.suspectId;
-          text = "我在" + ai.reportedBody.roomName + "发现倒地的" + ai.reportedBody.victimName + "，【" + ai.reportedBody.suspectName + "】当时就在附近离开，非常可疑！";
+          text = "我在" + ai.reportedBody.roomName + "发现倒地的" + ai.reportedBody.victimName + "，【" + ai.reportedBody.suspectName + "】刚才和TA同区或从现场溜走，你解释一下行踪！";
         } else {
-          text = "我在" + ai.reportedBody.roomName + "发现了倒地的" + ai.reportedBody.victimName + "，附近没看到凶手，大家快报刚才的位置！";
+          text = "我在" + ai.reportedBody.roomName + "发现了" + ai.reportedBody.victimName + "的倒地现场，周围没人影，可能是钻暗道跑了！大家快报位置！";
         }
       } else {
-        // Share genuine alibi + sighting
-        var bestSusId = "", bestSusScore = 32;
-        for (var sid in ai.suspicion) {
-          if (sid !== bot.id && state.players[sid] && state.players[sid].alive && ai.suspicion[sid] > bestSusScore) {
-            bestSusScore = ai.suspicion[sid];
-            bestSusId = sid;
-          }
-        }
-        if (bestSusId) {
-          accusedId = bestSusId;
-          var susName = state.players[bestSusId].name;
-          text = (lastAlibi ? ("我刚在" + lastAlibi.roomName + "做「" + lastAlibi.taskName + "」，") : "") +
-            "我觉得【" + susName + "】刚才的举动很不对劲，大家重点怀疑TA！";
-        } else if (lastAlibi && lastSight && state.players[lastSight.id] && state.players[lastSight.id].alive) {
-          text = "我刚在" + lastAlibi.roomName + "做「" + lastAlibi.taskName + "」，路过看到" + lastSight.name + "往" + lastSight.roomName + "方向走了。";
-        } else if (lastAlibi) {
-          text = "我一直在" + lastAlibi.roomName + "做「" + lastAlibi.taskName + "」，没撞见异常，信息不够可以先弃票。";
+        // Check if someone accused ME -> defend with genuine alibi & buddy!
+        var whoHitMe = accByMap[bot.id];
+        if (whoHitMe && state.players[whoHitMe.accuserId] && state.players[whoHitMe.accuserId].alive) {
+          var myBud = (ai.buddyId && state.players[ai.buddyId] && state.players[ai.buddyId].alive) ? state.players[ai.buddyId] : null;
+          text = "@" + whoHitMe.accuserName + " 你看错了吧！我一直在" + (lastAlibi ? (lastAlibi.roomName + "做「" + lastAlibi.taskName + "」") : "做社团任务") +
+            (myBud ? ("，而且刚才和" + myBud.name + "一起走可以互保！") : "，根本没靠近现场，反倒是你急着带节奏很可疑！");
+          ai.suspicion[whoHitMe.accuserId] = (ai.suspicion[whoHitMe.accuserId] || 0) + 16;
         } else {
-          text = "我刚才一直在校舍里巡逻做任务，这轮信息太少建议先弃票观察。";
+          // Check strong existing accusation from earlier speaker to react conversationally
+          var topAccId = "", topAccVal = 28;
+          for (var aid in accMap) {
+            if (aid !== bot.id && state.players[aid] && state.players[aid].alive && accMap[aid] > topAccVal && !ai.detectedClean[aid]) {
+              topAccVal = accMap[aid]; topAccId = aid;
+            }
+          }
+          var bestSusId = "", bestSusScore = 30;
+          for (var sid in ai.suspicion) {
+            if (sid !== bot.id && state.players[sid] && state.players[sid].alive && ai.suspicion[sid] > bestSusScore) {
+              bestSusScore = ai.suspicion[sid]; bestSusId = sid;
+            }
+          }
+          if (bestSusId) {
+            accusedId = bestSusId;
+            text = (lastAlibi ? ("我刚在" + lastAlibi.roomName + "做「" + lastAlibi.taskName + "」，") : "") +
+              "我一直留意着【" + state.players[bestSusId].name + "】，TA刚才走位和停留时间特别反常，重点投TA！";
+          } else if (topAccId && accByMap[topAccId]) {
+            accusedId = topAccId;
+            var accInfo = accByMap[topAccId];
+            text = "同意" + accInfo.accuserName + "的判断！我刚才在" + (lastAlibi ? lastAlibi.roomName : "走廊") + "也没见到【" + state.players[topAccId].name + "】做正经任务，这轮跟票出TA！";
+          } else if (ai.buddyId && state.players[ai.buddyId] && state.players[ai.buddyId].alive && (Date.now() - ai.buddyTime) < 28000) {
+            var budObj = state.players[ai.buddyId];
+            if (state.meeting && state.meeting.vouches) state.meeting.vouches[ai.buddyId] = (state.meeting.vouches[ai.buddyId] || 0) + 1;
+            text = "我可以先保一下【" + budObj.name + "】，刚才我们一直结伴在" + (lastAlibi ? lastAlibi.roomName : "校舍") + "行动；其余人线索还少，建议先弃票！";
+          } else if (lastAlibi && lastSight && state.players[lastSight.id] && state.players[lastSight.id].alive) {
+            text = "报个点：我刚在" + lastAlibi.roomName + "做「" + lastAlibi.taskName + "」，路过看到" + lastSight.name + "往" + lastSight.roomName + "走了，暂时没实锤可以先Skip。";
+          } else {
+            text = "我一直在" + (lastAlibi ? (lastAlibi.roomName + "做「" + lastAlibi.taskName + "」") : "巡逻做任务") + "，信息不够别盲投，小心投出呆呆鸟，先弃票！";
+          }
         }
       }
     } else if (fac === "bad") {
-      // Bad bot fabricates plausible location and deflects onto a non-bad player
-      var fakeTk = TASKS[Math.floor(Math.random() * TASKS.length)];
-      var frameTarget = null;
-      // Prefer someone already accused or a living good player
-      var bestAccScore = -1;
+      // Mastermind Impostor Speech:
+      // 1) Fabricate credible alibi from a SAFE room (avoiding murder room!)
+      var murderRoom = (state.meeting && state.meeting.reason) ? state.meeting.reason : "";
+      var safeTasks = [];
+      for (var sti = 0; sti < TASKS.length; sti++) {
+        if (murderRoom.indexOf(TASKS[sti].room) === -1) safeTasks.push(TASKS[sti]);
+      }
+      var fakeTk = safeTasks.length ? safeTasks[Math.floor(Math.random() * safeTasks.length)] : TASKS[0];
+      var alibiStr = (lastAlibi && murderRoom.indexOf(lastAlibi.roomName) === -1 && lastAlibi.taskName !== "集合开局")
+        ? ("我刚才一直在" + lastAlibi.roomName + "做「" + lastAlibi.taskName + "」")
+        : ("我刚才一直在" + fakeTk.room + "做「" + fakeTk.name + "」");
+
+      // 2) Check if I am under fire -> sharp counter-accusation!
+      var attackerOnMe = accByMap[bot.id];
+      // 3) Check if my bad teammate is under fire -> deflect heat!
+      var endangeredMate = null;
+      for (var mpid in state.players) {
+        var mp = state.players[mpid];
+        if (mp.alive && isBadTeammate(bot, mp) && (accMap[mpid] || 0) >= 18) {
+          endangeredMate = mp; break;
+        }
+      }
+      // Pick best non-bad frame target (prefer someone already suspected or a lone good player)
+      var frameTarget = null, bestFrameSc = -1;
       for (var pid in state.players) {
         var cp = state.players[pid];
-        if (!cp.alive || pid === bot.id) continue;
-        if ((ROLES[cp.role] || ROLES.crew_member).faction === "bad") continue;
-        var aSc = (state.meeting && state.meeting.accusations && state.meeting.accusations[pid]) ? state.meeting.accusations[pid] : Math.random() * 10;
-        if (aSc > bestAccScore) { bestAccScore = aSc; frameTarget = cp; }
+        if (!cp.alive || pid === bot.id || isBadTeammate(bot, cp)) continue;
+        var fSc = (accMap[pid] || 0) * 1.4 + Math.random() * 14;
+        if (cp.role === "dodo_ui") fSc -= 15; // Smart bad AI avoids handing free win to obvious Dodo!
+        if (fSc > bestFrameSc) { bestFrameSc = fSc; frameTarget = cp; }
       }
-      if (frameTarget && Math.random() < 0.72) {
+
+      if (attackerOnMe && state.players[attackerOnMe.accuserId] && state.players[attackerOnMe.accuserId].alive && !isBadTeammate(bot, state.players[attackerOnMe.accuserId])) {
+        accusedId = attackerOnMe.accuserId;
+        text = "@" + attackerOnMe.accuserName + " 你别血口喷人！"+ alibiStr + "，根本没去过现场！你这么急着咬我，该不会是自刀自报或者乱带节奏吧？大家投【" + attackerOnMe.accuserName + "】！";
+      } else if (endangeredMate && frameTarget) {
         accusedId = frameTarget.id;
-        text = "我一直在" + fakeTk.room + "做「" + fakeTk.name + "」，刚才看到【" + frameTarget.name + "】神色慌张从走廊跑过去，这轮投TA吧！";
+        text = "等等，我觉得【" + endangeredMate.name + "】刚才和我错身过不像凶手啊，" + alibiStr + "，反倒是【" + frameTarget.name + "】刚才一个人往暗角溜，别被带偏了，考虑出【" + frameTarget.name + "】或先弃票！";
+      } else if (frameTarget && (ai.persona === "chaos_instigator" || Math.random() < 0.68)) {
+        accusedId = frameTarget.id;
+        text = alibiStr + "，刚才路过走廊看到【" + frameTarget.name + "】急匆匆避开大家走，时间线完全对不上，这轮先出TA试试！";
       } else {
-        text = "我刚在" + fakeTk.room + "忙着做「" + fakeTk.name + "」，完全没看到现场，感觉可以先把可疑的投出去。";
+        text = alibiStr + "，完全没听到动静，感觉目前证据太模糊了，不如先弃票继续观察一轮？";
       }
     } else if (bot.role === "dodo_ui") {
-      // Dodo deliberately speaks evasively / suspiciously to bait votes onto itself!
+      // Subtle self-contradictory Dodo lines to bait suspicion
       var dodoLines = [
-        "呃…我、我刚才好像路过现场附近了，但我真的什么都没干哦！千万别投我啦…",
-        "我忘记自己刚才在哪个房间了…反正不是我干的！你们别看我呀！",
-        "唔…那个配电室和器材柜挺好玩的，我只是在旁边发呆而已，真的不是坏人哦！"
+        "呃…我刚才在食堂…啊不对！好像是在配电室发呆来着！总之真的不是我干的哦，千万别投我！",
+        "我只是路过现场看了两眼而已，忘记按报告键了…你们干嘛都盯着我看呀！",
+        "刚才器材柜那边发出响声我好奇凑近看了一下，我什么技能都没有，求求别投我出局嘛！"
       ];
       text = dodoLines[Math.floor(Math.random() * dodoLines.length)];
-      // Suspicious speech increases good bots' suspicion of Dodo slightly
       for (var gpid in state.players) {
         var gp = state.players[gpid];
         if (gp.isBot && gp.alive && gpid !== bot.id && (ROLES[gp.role] || ROLES.crew_member).faction === "good") {
           var gai = ensureBotAI(gp);
-          gai.suspicion[bot.id] = (gai.suspicion[bot.id] || 0) + 18;
+          gai.suspicion[bot.id] = (gai.suspicion[bot.id] || 0) + 19;
         }
       }
     } else {
-      // Pelican Cosplay plays low-key
-      text = (lastAlibi ? ("我刚在" + lastAlibi.roomName + "转了一圈，") : "我一直在操场附近溜达，") +
-        "没看到谁动手，大家觉得没把握就先弃票吧。";
+      text = (lastAlibi ? ("我刚才一直在" + lastAlibi.roomName + "附近转悠，") : "我一直在操场那边看樱花，") +
+        "没看到谁动的手，信息太少我先弃票吧。";
     }
 
     ai.meetSpoke = true;
@@ -2249,20 +2861,23 @@
     ai.meetAccusedId = accusedId;
     if (accusedId && state.meeting) {
       if (!state.meeting.accusations) state.meeting.accusations = {};
-      state.meeting.accusations[accusedId] = (state.meeting.accusations[accusedId] || 0) + (ai.witnessedKill ? 40 : 20);
-      // Other good bots weigh credible accusations
+      if (!state.meeting.accusedBy) state.meeting.accusedBy = {};
+      state.meeting.accusations[accusedId] = (state.meeting.accusations[accusedId] || 0) + (isHardEvidence ? 45 : 22);
+      if (!state.meeting.accusedBy[accusedId] || isHardEvidence) {
+        state.meeting.accusedBy[accusedId] = { accuserId: bot.id, accuserName: bot.name, hard: isHardEvidence };
+      }
       for (var opid in state.players) {
         var op = state.players[opid];
         if (op.isBot && op.alive && opid !== bot.id && opid !== accusedId) {
           var oFac = (ROLES[op.role] || ROLES.crew_member).faction;
           if (oFac === "good") {
             var oai = ensureBotAI(op);
-            oai.suspicion[accusedId] = (oai.suspicion[accusedId] || 0) + (ai.witnessedKill ? 30 : 14);
+            oai.suspicion[accusedId] = (oai.suspicion[accusedId] || 0) + (isHardEvidence ? 34 : 14);
           }
         }
       }
     }
-    recordAiEvent("meeting_chat", bot.name, text);
+    recordAiEvent("meeting_chat", bot.name + "[" + (ai.personaLabel || "") + "]", text);
     addMeetingChat(bot.name, text, bot.id);
   }
 
@@ -2270,45 +2885,50 @@
     var ai = ensureBotAI(bot);
     var fac = (ROLES[bot.role] || ROLES.crew_member).faction;
     var acc = (state.meeting && state.meeting.accusations) ? state.meeting.accusations : {};
+    var vouches = (state.meeting && state.meeting.vouches) ? state.meeting.vouches : {};
 
     if (fac === "good") {
-      var bestId = "skip", bestScore = 36;
+      // Consolidate votes when evidence is solid; Skip cleanly when evidence is weak!
+      var bestId = "skip", bestScore = 38;
       for (var pid in state.players) {
         var p = state.players[pid];
         if (!p.alive || pid === bot.id) continue;
-        var sc = (ai.suspicion[pid] || 0) + (acc[pid] || 0) * 0.55;
-        if (ai.detectedClean[pid]) sc -= 45;
+        var sc = (ai.suspicion[pid] || 0) + (acc[pid] || 0) * 0.62 - (vouches[pid] || 0) * 14 - (ai.trust[pid] || 0) * 0.4;
+        if (ai.detectedClean[pid]) sc -= 48;
         if (sc > bestScore) { bestScore = sc; bestId = pid; }
       }
       return bestId;
     }
 
     if (fac === "bad") {
-      // Bandwagon on highest-accused non-bad player, or own accused frame target
-      if (ai.meetAccusedId && state.players[ai.meetAccusedId] && state.players[ai.meetAccusedId].alive) {
+      // Never vote out a bad teammate! Coordinate vote onto highest-accused non-bad target, or Skip to tie/save mate!
+      var mateUnderFire = false;
+      for (var mpid in state.players) {
+        if (state.players[mpid].alive && isBadTeammate(bot, state.players[mpid]) && (acc[mpid] || 0) >= 25) {
+          mateUnderFire = true; break;
+        }
+      }
+      if (ai.meetAccusedId && state.players[ai.meetAccusedId] && state.players[ai.meetAccusedId].alive && !isBadTeammate(bot, state.players[ai.meetAccusedId])) {
         return ai.meetAccusedId;
       }
-      var bBest = "skip", bScore = -1;
+      var bBest = "skip", bScore = mateUnderFire ? 10 : 18;
       for (var bpid in state.players) {
         var bp = state.players[bpid];
-        if (!bp.alive || bpid === bot.id) continue;
-        if ((ROLES[bp.role] || ROLES.crew_member).faction === "bad") continue;
-        var sc2 = (acc[bpid] || 0) + Math.random() * 12;
+        if (!bp.alive || bpid === bot.id || isBadTeammate(bot, bp)) continue;
+        var sc2 = (acc[bpid] || 0) * 1.15 + Math.random() * 10;
+        if (bp.role === "dodo_ui") sc2 -= 12;
         if (sc2 > bScore) { bScore = sc2; bBest = bpid; }
       }
       return bBest;
     }
 
-    if (bot.role === "dodo_ui") {
-      return "skip";
-    }
+    if (bot.role === "dodo_ui") return "skip";
 
-    // Pelican: vote out suspected killer if strong signal, else skip to keep hunting
-    var pBest = "skip", pScore = 45;
+    var pBest = "skip", pScore = 44;
     for (var ppid in state.players) {
       var pp = state.players[ppid];
       if (!pp.alive || ppid === bot.id) continue;
-      var sc3 = (ai.suspicion[ppid] || 0) + (acc[ppid] || 0) * 0.4;
+      var sc3 = (ai.suspicion[ppid] || 0) + (acc[ppid] || 0) * 0.45;
       if (sc3 > pScore) { pScore = sc3; pBest = ppid; }
     }
     return pBest;
@@ -2348,6 +2968,7 @@
       bot.botCd = Math.max(0, (bot.botCd || 0) - dt);
       bot.botTaskCd = Math.max(0, (bot.botTaskCd || 0) - dt);
       ai.sabotageCd = Math.max(0, ai.sabotageCd - dt);
+      ai.doorLockCd = Math.max(0, (ai.doorLockCd || 0) - dt);
       ai.ventCd = Math.max(0, ai.ventCd - dt);
       ai.morphCd = Math.max(0, ai.morphCd - dt);
       ai.cosplayCd = Math.max(0, ai.cosplayCd - dt);
@@ -2405,22 +3026,32 @@
         }
       }
 
-      // Bad Faction active tactical sabotage & isolated-target hunting
+      // Bad Faction active tactical sabotage, regional door traps & isolated-target hunting
       if (fac === "bad") {
-        if (ai.sabotageCd <= 0 && (state.sabotage.cd || 0) <= 0 && !state.sabotage.type && state.sabotage.doorUntil < now && now > state.matchGraceUntil + 5000) {
+        if (ai.sabotageCd <= 0 && (state.sabotage.cd || 0) <= 0 && !state.sabotage.type && now > state.matchGraceUntil + 5000) {
           var rSab = Math.random();
-          var sabPick = rSab < 0.45 ? "lights" : (rSab < 0.75 ? "doors" : "meltdown");
+          var sabPick = (ai.persona === "chaos_instigator")
+            ? (rSab < 0.50 ? "lights" : "meltdown")
+            : (rSab < 0.62 ? "lights" : "meltdown");
           ai.sabotagesDone++;
-          ai.sabotageCd = 34 + Math.random() * 14;
+          ai.sabotageCd = (ai.persona === "chaos_instigator" ? 28 : 36) + Math.random() * 14;
           processAuthoritativeAction(bot.id, { sub: "sabotage", sabType: sabPick });
+        } else if (ai.doorLockCd <= 0 && (state.sabotage.doorCd || 0) <= 0 && state.sabotage.doorUntil < now && now > state.matchGraceUntil + 8000 && Math.random() < 0.025) {
+          var myRmD = getRoomAt(bot.x, bot.z);
+          var zPick = myRmD ? getZoneForRoomId(myRmD.id) : "center";
+          ai.doorLockCd = 28 + Math.random() * 12;
+          ai.doorsLocked++;
+          processAuthoritativeAction(bot.id, { sub: "sabotage", sabType: "doors", doorZone: zPick });
         }
 
         if (bot.botCd <= 0 && now > state.matchGraceUntil && ai.state !== "hunt" && ai.state !== "flee" && ai.state !== "vent_escape") {
           var bestVic = null, bestVicD2 = 156.0; // within 12.5m
           for (var vpid in state.players) {
             var vp = state.players[vpid];
-            if (!vp.alive || vpid === bot.id) continue;
+            if (!vp.alive || vp.inVent || vpid === bot.id) continue;
             if ((ROLES[vp.role] || ROLES.crew_member).faction === "bad") continue;
+            // Master Actor avoids reckless kills right by the central bell unless lights are out!
+            if (ai.persona === "master_actor" && state.sabotage.type !== "lights" && distSq(vp.x, vp.z, BELL_POS.x, BELL_POS.z) < 36.0) continue;
             var vd2 = distSq(bot.x, bot.z, vp.x, vp.z);
             if (vd2 < bestVicD2 && canSeePoint(bot, vp.x, vp.z) && countWitnessesAround(bot, vp) === 0) {
               bestVicD2 = vd2;
@@ -2431,7 +3062,7 @@
             if (bot.role === "duck_morph" && ai.morphCd <= 0 && !bot.disguise) {
               var mCands = [];
               for (var mpid in state.players) {
-                if (mpid !== bot.id && mpid !== bestVic.id && state.players[mpid].alive) mCands.push(state.players[mpid]);
+                if (mpid !== bot.id && mpid !== bestVic.id && state.players[mpid].alive && !isBadTeammate(bot, state.players[mpid])) mCands.push(state.players[mpid]);
               }
               if (mCands.length > 0) {
                 var mPick = mCands[Math.floor(Math.random() * mCands.length)];
@@ -2487,6 +3118,7 @@
         if (bot.botWait <= 0) {
           if (ai.state === "do_task") {
             ai.tasksSimulated++;
+            if (ai.isFakeTask) ai.fakeTasksDone = (ai.fakeTasksDone || 0) + 1;
             ai.alibiHistory.push({
               roomName: getRoomNameAt(bot.x, bot.z),
               taskName: ai.targetTaskName || "社团任务",
@@ -2501,7 +3133,6 @@
                 processAuthoritativeAction(bot.id, { sub: "task_done", taskId: ai.targetTaskId });
                 bot.botTaskPtr = (bot.botTaskPtr || 0) + 1;
               } else {
-                // Still rotate task pointer or patrol next so bot NEVER freezes on same task!
                 ai.preferTaskNext = false;
               }
             }
@@ -2509,9 +3140,9 @@
             assignNextBotObjective(bot);
           } else if (ai.state === "fix_sabotage") {
             if (state.sabotage.type === ai.sabFixType && state.sabotage.type) {
-              bot.bubble = (state.sabotage.type === "lights") ? "电闸合上啦！恢复照明！" : "暴走音响关掉了！";
+              bot.bubble = (state.sabotage.type === "lights") ? "电闸合上啦！恢复照明！" : ("节点" + (ai.sabFixNode || "A") + "音响已解除！");
               bot.bubbleUntil = now + 3200;
-              processAuthoritativeAction(bot.id, { sub: "fix_sabotage" });
+              processAuthoritativeAction(bot.id, { sub: "fix_sabotage", node: ai.sabFixNode || "A" });
             }
             assignNextBotObjective(bot);
           } else {
@@ -2609,20 +3240,58 @@
 
       if (ai.state === "vent_escape") {
         ai.stateTimer -= dt;
-        if (ai.stateTimer <= 0 || ai.ventTargetIdx < 0) {
+        if (ai.stateTimer <= 0 || ai.ventTargetIdx < 0 || ai.ventTargetIdx >= VENTS.length) {
           startBotFlee(bot, bot.x, bot.z);
           continue;
         }
-        var vReached = moveBotAlongPath(bot, dt, 4.8, 1.8);
+        var vReached = moveBotAlongPath(bot, dt, 4.9, 1.85);
         if (vReached) {
-          var destIdx = (ai.ventTargetIdx + 1 + Math.floor(Math.random() * (VENTS.length - 1))) % VENTS.length;
+          // Travel strictly along the CONNECTED Goose Goose Duck vent network (`links`) to the farthest node!
+          var entryV = VENTS[ai.ventTargetIdx];
+          state.ventEffects[ai.ventTargetIdx] = now + 900;
+          onVentWitnessCheck(bot, ai.ventTargetIdx, "enter");
+          var links = (entryV && entryV.links && entryV.links.length) ? entryV.links : [0];
+          var destIdx = links[0], maxFar = -1;
+          for (var lki = 0; lki < links.length; lki++) {
+            var candV = VENTS[links[lki]];
+            var dFar = distSq(bot.x, bot.z, candV.x, candV.z) + Math.random() * 25;
+            if (dFar > maxFar) { maxFar = dFar; destIdx = links[lki]; }
+          }
           var destV = resolveWalkablePoint(VENTS[destIdx].x, VENTS[destIdx].z, false);
           bot.x = destV.x;
           bot.z = destV.z;
-          ai.ventCd = 24 + Math.random() * 10;
-          recordAiEvent("vent", bot.name, "钻柜子暗道转移至 " + VENTS[destIdx].name);
-          ai.state = "patrol";
-          pickPatrolDestination(bot);
+          state.ventEffects[destIdx] = now + 900;
+          sendWs("gd_vent_fx", { ventIdx: destIdx, inVent: false });
+          onVentWitnessCheck(bot, destIdx, "exit");
+          ai.ventCd = 18 + Math.random() * 9;
+          ai.ventsUsed = (ai.ventsUsed || 0) + 1;
+          ai.alibiHistory.push({ roomName: getRoomNameAt(bot.x, bot.z), taskName: "整理器材", time: now });
+          if (ai.alibiHistory.length > 6) ai.alibiHistory.shift();
+          recordAiEvent("vent", bot.name, "经[" + (VENT_NET_META[entryV.net] ? VENT_NET_META[entryV.net].name : "暗道") + "]从 " + entryV.name + " 穿梭至 " + VENTS[destIdx].name);
+          // Immediately fake a task or patrol calmly in the destination room to craft an alibi!
+          assignNextBotObjective(bot);
+        }
+        continue;
+      }
+
+      if (ai.state === "buddy_follow") {
+        ai.stateTimer -= dt;
+        var bud = state.players[ai.buddyId];
+        if (!bud || !bud.alive || bud.inVent || ai.stateTimer <= 0) {
+          assignNextBotObjective(bot);
+          continue;
+        }
+        var bd2 = distSq(bot.x, bot.z, bud.x, bud.z);
+        if (bd2 < 7.0) {
+          bot.vx = 0; bot.vz = 0;
+          ai.trust[bud.id] = Math.min(35, (ai.trust[bud.id] || 0) + dt * 2.5);
+        } else {
+          ai.repathTimer = (ai.repathTimer || 0) - dt;
+          if (ai.repathTimer <= 0 || !ai.navPath || ai.navPath.length === 0) {
+            ai.repathTimer = 0.85;
+            setBotPathTo(bot, bud.x, bud.z, true);
+          }
+          moveBotAlongPath(bot, dt, 4.35, 2.2);
         }
         continue;
       }
@@ -2643,10 +3312,17 @@
           assignNextBotObjective(bot);
           continue;
         }
+        if (state.sabotage.type === "meltdown") {
+          if (ai.sabFixNode === "A" && state.sabotage.ampA && !state.sabotage.ampB) {
+            ai.sabFixNode = "B"; setBotPathTo(bot, AMP_FIX_POS_B.x, AMP_FIX_POS_B.z);
+          } else if (ai.sabFixNode === "B" && state.sabotage.ampB && !state.sabotage.ampA) {
+            ai.sabFixNode = "A"; setBotPathTo(bot, AMP_FIX_POS.x, AMP_FIX_POS.z);
+          }
+        }
         var fixArr = moveBotAlongPath(bot, dt, 4.7, 2.2);
         if (fixArr) {
-          bot.botWait = 2.4 + Math.random() * 1.4;
-          bot.bubble = (state.sabotage.type === "lights") ? "正在紧急合闸..." : "正在校准音响...";
+          bot.botWait = 2.2 + Math.random() * 1.4;
+          bot.bubble = (state.sabotage.type === "lights") ? "正在紧急合闸..." : ("正在关闭节点" + (ai.sabFixNode || "A") + "音响...");
           bot.bubbleUntil = now + 2600;
         }
         continue;
@@ -2658,11 +3334,12 @@
           ai.state = "do_task";
           bot.botAtTask = true;
           if (ai.isFakeTask) {
-            bot.botWait = 6.5 + Math.random() * 5.0;
+            // Realistic 10~19s fake task stay so impostors blend in seamlessly like real human players!
+            bot.botWait = (ai.persona === "master_actor" ? 11.5 : 9.5) + Math.random() * 8.0;
           } else if (bot.role === "tea_mugi") {
-            bot.botWait = 9.0 + Math.random() * 8.0; // Mugi 20% faster
+            bot.botWait = 9.0 + Math.random() * 8.0;
           } else {
-            bot.botWait = 10.5 + Math.random() * 11.5; // Realistic 10~22s task stay
+            bot.botWait = 10.5 + Math.random() * 11.5;
           }
           recordAiEvent("task_start", bot.name, (ai.isFakeTask ? "假装做任务「" : "开始做任务「") + (ai.targetTaskName || "社团任务") + "」");
           if (Math.random() < 0.65 && ai.targetTaskName) {
@@ -2707,6 +3384,8 @@
   var bodyMeshes = {};
   var taskBeacons = [];
   var lockedDoorMeshes = [];
+  var ventMeshes = [];
+  var ampNodeBBeacon = null;
   var sakuraPetals3D = [];
   var sakuraPetals2D = [];
   var elecBeaconLight = null;
@@ -2886,6 +3565,8 @@
         container.appendChild(renderer3D.domElement);
         buildThreeScene();
       } catch (e) {
+        if (window.console && console.error) console.error("Three.js init error:", e);
+        renderer3D = null;
         use2DFallback = true;
       }
     } else {
@@ -2893,6 +3574,7 @@
     }
 
     if (use2DFallback) {
+      container.innerHTML = "";
       canvas2D = document.createElement("canvas");
       canvas2D.style.width = "100%";
       canvas2D.style.height = "100%";
@@ -4081,23 +4763,101 @@
       });
     }
 
-    // ── E. Golden 3D Navigation Arrow, Vents & Task Beacons ──
+    // ── E. Golden 3D Navigation Arrow, Tactical Partitions, RM-500HTT Wall Posters, 9 Vents & Beacons ──
+    // 1) 7 Bespoke 3D Tactical Sightline Partitions (matching Goose Goose Duck cover & blind corners!)
+    addMesh(new THREE.BoxGeometry(1.4, 2.15, 4.8), new THREE.MeshLambertMaterial({ color: 0x334155 }), -22.5, 1.075, -7.2); // Elec North Baffle
+    addMesh(new THREE.BoxGeometry(1.46, 0.22, 4.82), new THREE.MeshBasicMaterial({ color: 0xfacc15 }), -22.5, 0.32, -7.2);
+    // Elec East Amp Relay Box (Dual-Point Meltdown Node B!)
+    addMesh(new THREE.BoxGeometry(1.4, 1.75, 1.2), ampMat, -20.0, 0.88, -8.3);
+    addMesh(new THREE.SphereGeometry(0.18, 10, 8), new THREE.MeshBasicMaterial({ color: 0xef4444 }), -20.0, 1.92, -8.3);
+    // 3F Corridor Split-Lane Locker Island
+    addMesh(new THREE.BoxGeometry(6.8, 2.05, 1.4), new THREE.MeshLambertMaterial({ map: lockerTex }), 28.0, 1.025, -22.9);
+    // Hall West & East Marble Colonnade Wings
+    var matMarble = new THREE.MeshLambertMaterial({ color: 0xe7dfd1 });
+    addMesh(new THREE.BoxGeometry(1.35, 2.25, 5.8), matMarble, -8.5, 1.125, -0.7);
+    addMesh(new THREE.BoxGeometry(1.48, 0.16, 5.95), matBrass, -8.5, 2.26, -0.7);
+    addMesh(new THREE.BoxGeometry(1.35, 2.25, 5.8), matMarble,  8.5, 1.125, -0.7);
+    addMesh(new THREE.BoxGeometry(1.48, 0.16, 5.95), matBrass,  8.5, 2.26, -0.7);
+    // Auditorium Backstage Velvet Partition Curtain
+    addMesh(new THREE.BoxGeometry(1.15, 2.25, 4.6), matCrimson, -24.8, 1.125, 14.9);
+    addMesh(new THREE.BoxGeometry(1.22, 0.14, 4.66), matBrass, -24.8, 2.26, 14.9);
+    // Playground Sports Equipment Kiosk & Scoreboard Pavilion
+    addMesh(new THREE.BoxGeometry(4.4, 1.95, 1.4), matWoodWarm, -6.2, 0.975, 23.5);
+    addMesh(new THREE.BoxGeometry(4.6, 0.18, 1.65), matCrimson, -6.2, 2.02, 23.5);
+    addMesh(new THREE.BoxGeometry(4.4, 1.95, 1.4), matWoodDark, 6.2, 0.975, 13.9);
+    addMesh(new THREE.BoxGeometry(4.6, 0.18, 1.65), matBrass, 6.2, 2.02, 13.9);
+
+    // 2) 9 Curated RM-500HTT Official K-ON! Framed Wall Posters across Sakuragaoka Campus!
+    var konArt = window.HTT_KON_ART || null;
+    if (konArt && konArt.posters) {
+      var posterLoader = new THREE.TextureLoader();
+      var posterSpecs = [
+        { key: "music_band",   x:  -0.2, y: 1.78, z: -29.82, w: 3.1, h: 1.78, ry: 0 },
+        { key: "music_group",  x:   6.8, y: 1.78, z: -29.82, w: 2.9, h: 1.66, ry: 0 },
+        { key: "prep_tea",     x: -35.8, y: 1.75, z: -29.82, w: 2.8, h: 1.60, ry: 0 },
+        { key: "sawako_mask",  x: -39.82, y: 1.68, z: -20.5, w: 2.6, h: 1.50, ry: Math.PI / 2 },
+        { key: "corridor_duo", x:  28.2, y: 1.72, z: -29.82, w: 3.0, h: 1.70, ry: 0 },
+        { key: "class_sunset", x:  31.2, y: 1.18, z:  -9.82, w: 2.7, h: 1.52, ry: 0 },
+        { key: "aud_live",     x: -32.2, y: 1.25, z:  10.18, w: 3.1, h: 1.75, ry: 0 },
+        { key: "play_cheer",   x:   6.2, y: 1.15, z:  14.66, w: 3.2, h: 1.65, ry: 0 },
+        { key: "cafe_welcome", x:  23.5, y: 1.22, z:  10.18, w: 2.8, h: 1.60, ry: 0 }
+      ];
+      for (var psi = 0; psi < posterSpecs.length; psi++) {
+        var psp = posterSpecs[psi];
+        var pUrl = konArt.posters[psp.key];
+        if (!pUrl) continue;
+        var pTex = posterLoader.load(pUrl);
+        pTex.magFilter = THREE.LinearFilter;
+        pTex.minFilter = THREE.LinearFilter;
+        // Golden oak picture frame backing
+        addMesh(new THREE.BoxGeometry(psp.w + 0.22, psp.h + 0.22, 0.08), matWoodDark, psp.x, psp.y, psp.z, 0, psp.ry, 0);
+        var pOffX = Math.sin(psp.ry) * 0.06;
+        var pOffZ = Math.cos(psp.ry) * 0.06;
+        addMesh(new THREE.PlaneGeometry(psp.w, psp.h), new THREE.MeshBasicMaterial({ map: pTex }), psp.x + pOffX, psp.y, psp.z + pOffZ, 0, psp.ry, 0);
+      }
+    }
+
+    // 3) Golden 3D Navigation Arrow
     var arrowGeo = new THREE.ConeGeometry(0.40, 1.12, 8);
     arrowGeo.rotateX(Math.PI / 2);
     navArrowMesh = new THREE.Mesh(arrowGeo, new THREE.MeshBasicMaterial({ color: 0xfde047 }));
     navArrowMesh.visible = false;
     scene3D.add(navArrowMesh);
 
-    var ventTex = makeCanvasTex(64, 64, function (g, w, h) {
+    // 4) 9 Connected Goose Goose Duck Vent / Tunnel Hatches with Hinged Lids & Network Rings
+    var ventTex = makeCanvasTex(96, 96, function (g, w, h) {
       g.fillStyle = "#334155"; g.fillRect(0, 0, w, h);
-      g.strokeStyle = "#64748b"; g.lineWidth = 4; g.strokeRect(3, 3, w - 6, h - 6);
+      g.strokeStyle = "#94a3b8"; g.lineWidth = 6; g.strokeRect(4, 4, w - 8, h - 8);
       g.fillStyle = "#0f172a";
-      for (var vy = 12; vy < h - 10; vy += 10) g.fillRect(10, vy, w - 20, 5);
+      for (var vy = 16; vy < h - 14; vy += 13) g.fillRect(14, vy, w - 28, 7);
+      g.fillStyle = "#facc15";
+      g.fillRect(w - 18, h / 2 - 6, 8, 12);
     });
     var ventMat = new THREE.MeshLambertMaterial({ map: ventTex });
+    var ventHoleMat = new THREE.MeshBasicMaterial({ color: 0x050814 });
+    ventMeshes = [];
     for (var vi = 0; vi < VENTS.length; vi++) {
       var vt = VENTS[vi];
-      addMesh(new THREE.BoxGeometry(1.5, 0.12, 1.5), ventMat, vt.x, 0.07, vt.z);
+      var vMeta = VENT_NET_META[vt.net] || VENT_NET_META.west;
+      var vGroup = new THREE.Group();
+      vGroup.position.set(vt.x, 0, vt.z);
+      var darkPit = new THREE.Mesh(new THREE.PlaneGeometry(1.38, 1.38), ventHoleMat);
+      darkPit.rotation.x = -Math.PI / 2; darkPit.position.y = 0.03; vGroup.add(darkPit);
+      var lidPivot = new THREE.Group();
+      lidPivot.position.set(0, 0.08, -0.72);
+      var lidMesh = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.11, 1.52), ventMat);
+      lidMesh.position.set(0, 0, 0.72);
+      lidPivot.add(lidMesh);
+      vGroup.add(lidPivot);
+      var netRing = new THREE.Mesh(
+        new THREE.RingGeometry(0.95, 1.18, 20),
+        new THREE.MeshBasicMaterial({ color: vMeta.hex, side: THREE.DoubleSide, transparent: true, opacity: 0.72 })
+      );
+      netRing.rotation.x = -Math.PI / 2; netRing.position.y = 0.04;
+      netRing.visible = false;
+      vGroup.add(netRing);
+      scene3D.add(vGroup);
+      ventMeshes.push({ group: vGroup, lidPivot: lidPivot, ring: netRing, netHex: vMeta.hex });
     }
 
     var ringGeo = new THREE.RingGeometry(0.68, 0.98, 24);
@@ -4110,6 +4870,12 @@
       scene3D.add(rmesh);
       taskBeacons.push({ id: tk.id, mesh: rmesh });
     }
+    // Dual-point Amp Meltdown Node B Beacon (Electrical East)
+    ampNodeBBeacon = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0xef4444, side: THREE.DoubleSide }));
+    ampNodeBBeacon.rotation.x = -Math.PI / 2;
+    ampNodeBBeacon.position.set(AMP_FIX_POS_B.x, 0.07, AMP_FIX_POS_B.z);
+    ampNodeBBeacon.visible = false;
+    scene3D.add(ampNodeBBeacon);
   }
 
   function attachRigVisualToEntry(entry, visChar) {
@@ -4284,6 +5050,12 @@
     dirLight.intensity = lightsOut ? 0.10 : 0.62;
     if (rimLight) rimLight.intensity = lightsOut ? 0.05 : 0.22;
 
+    var vigEl = document.getElementById("vision-vignette");
+    if (vigEl) {
+      var vCls = state.ventIdx >= 0 ? "in-vent" : (lightsOut ? "lights-out" : "");
+      if (vigEl.className !== vCls) vigEl.className = vCls;
+    }
+
     // Animate Electrical Room warning beacon
     if (elecBeaconLight) {
       var bPulse = 0.5 + 0.5 * Math.sin(nowSec * (state.sabotage.type === "lights" ? 12.0 : 3.0));
@@ -4306,20 +5078,37 @@
       }
     }
 
-    var doorsLocked = state.sabotage.doorUntil > nowMs;
     for (var dmi = 0; dmi < lockedDoorMeshes.length; dmi++) {
-      lockedDoorMeshes[dmi].visible = doorsLocked;
+      lockedDoorMeshes[dmi].visible = isDoorBoxLocked(LOCKED_DOOR_BOXES[dmi]);
     }
 
+    // Animate 9 Vent / Tunnel Hatches (open lid rattle on jump + role-gated network rings!)
+    var meCanVent = canRoleVent(me.role) && me.alive;
     var pulse = 0.85 + Math.sin(nowMs * 0.007) * 0.18;
+    for (var vmi = 0; vmi < ventMeshes.length; vmi++) {
+      var vm = ventMeshes[vmi];
+      vm.ring.visible = meCanVent;
+      if (meCanVent) {
+        var activeThis = (state.ventIdx === vmi);
+        vm.ring.scale.set(activeThis ? 1.25 : pulse, activeThis ? 1.25 : pulse, 1);
+      }
+      var fxUntil = state.ventEffects[vmi] || 0;
+      var targetLid = (fxUntil > nowMs) ? -1.15 : (state.ventIdx === vmi ? -0.35 : 0);
+      vm.lidPivot.rotation.x += (targetLid - vm.lidPivot.rotation.x) * Math.min(1, stepDt * 14);
+    }
+
     for (var bi = 0; bi < taskBeacons.length; bi++) {
       var bc = taskBeacons[bi];
       var myT = null;
       for (var ti = 0; ti < state.myTasks.length; ti++) {
         if (state.myTasks[ti].id === bc.id) myT = state.myTasks[ti];
       }
-      bc.mesh.visible = !!(myT && !myT.done) || (bc.id === "power" && state.sabotage.type === "lights") || (bc.id === "lyrics" && state.sabotage.type === "meltdown");
+      bc.mesh.visible = !!(myT && !myT.done) || (bc.id === "power" && state.sabotage.type === "lights") || (bc.id === "lyrics" && state.sabotage.type === "meltdown" && !state.sabotage.ampA);
       bc.mesh.scale.set(pulse, pulse, 1);
+    }
+    if (ampNodeBBeacon) {
+      ampNodeBBeacon.visible = (state.sabotage.type === "meltdown" && !state.sabotage.ampB);
+      ampNodeBBeacon.scale.set(pulse, pulse, 1);
     }
 
     if (navArrowMesh) {
@@ -4340,8 +5129,10 @@
       var p = state.players[pid];
       activeIds[pid] = true;
       var pm = getOrCreatePlayerMesh(p);
-      var visible = (pid === state.myId) || canSeePoint(me, p.x, p.z);
+      var hiddenInVent = !!p.inVent || (pid === state.myId && state.ventIdx >= 0);
+      var visible = (pid === state.myId) || (!hiddenInVent && canSeePoint(me, p.x, p.z));
       if (!p.alive && me.alive && state.phase === "playing") visible = false;
+      if (pid === state.myId && state.ventIdx >= 0) visible = false;
 
       pm.root.visible = visible;
       pm.shadow.visible = visible && p.alive;
@@ -4491,7 +5282,14 @@
   function getNearestObjective(me) {
     if (state.phase !== "playing" || !me) return null;
     if (state.sabotage.type === "lights") return ELEC_FIX_POS;
-    if (state.sabotage.type === "meltdown") return AMP_FIX_POS;
+    if (state.sabotage.type === "meltdown") {
+      if (!state.sabotage.ampA && !state.sabotage.ampB) {
+        var dA = distSq(me.x, me.z, AMP_FIX_POS.x, AMP_FIX_POS.z);
+        var dB = distSq(me.x, me.z, AMP_FIX_POS_B.x, AMP_FIX_POS_B.z);
+        return dA <= dB ? AMP_FIX_POS : AMP_FIX_POS_B;
+      }
+      return !state.sabotage.ampA ? AMP_FIX_POS : AMP_FIX_POS_B;
+    }
     var bestD = 1e9, navGoal = null;
     for (var nti = 0; nti < state.myTasks.length; nti++) {
       var ntObj = state.myTasks[nti];
@@ -4621,7 +5419,29 @@
       ctx2D.beginPath(); ctx2D.arc((t2d[t2i][0] - 0.5) * scale, (t2d[t2i][1] - 0.4) * scale, 1.1 * scale, 0, Math.PI * 2); ctx2D.fill();
     }
 
-    // Active Task Beacons
+    // Active Task Beacons + 9 Vent Hatches + Locked Doors in 2D Fallback
+    var lightsOut2D = (state.sabotage.type === "lights" && me.alive && (ROLES[me.role] || ROLES.crew_member).faction !== "bad");
+    var vig2 = document.getElementById("vision-vignette");
+    if (vig2) {
+      var v2c = state.ventIdx >= 0 ? "in-vent" : (lightsOut2D ? "lights-out" : "");
+      if (vig2.className !== v2c) vig2.className = v2c;
+    }
+    var meCanVent2D = canRoleVent(me.role) && me.alive;
+    for (var v2i = 0; v2i < VENTS.length; v2i++) {
+      var v2 = VENTS[v2i];
+      var v2m = VENT_NET_META[v2.net] || VENT_NET_META.west;
+      ctx2D.fillStyle = "#1e293b";
+      ctx2D.fillRect((v2.x - 0.72) * scale, (v2.z - 0.72) * scale, 1.44 * scale, 1.44 * scale);
+      ctx2D.strokeStyle = meCanVent2D ? v2m.color : "#64748b";
+      ctx2D.lineWidth = meCanVent2D ? 2.5 : 1.2;
+      ctx2D.strokeRect((v2.x - 0.72) * scale, (v2.z - 0.72) * scale, 1.44 * scale, 1.44 * scale);
+    }
+    for (var ld2 = 0; ld2 < LOCKED_DOOR_BOXES.length; ld2++) {
+      var db2 = LOCKED_DOOR_BOXES[ld2];
+      if (!isDoorBoxLocked(db2)) continue;
+      ctx2D.fillStyle = "rgba(220,38,38,0.88)";
+      ctx2D.fillRect(db2.x1 * scale, db2.z1 * scale, (db2.x2 - db2.x1) * scale, (db2.z2 - db2.z1) * scale);
+    }
     for (var ti = 0; ti < state.myTasks.length; ti++) {
       var tk = state.myTasks[ti];
       if (!tk.done) {
@@ -4662,6 +5482,7 @@
     // Players (Crisp Character Portraits inside Colored Badges!)
     for (var pid in state.players) {
       var p = state.players[pid];
+      if (p.inVent || (pid === state.myId && state.ventIdx >= 0)) continue;
       if (pid !== state.myId && !canSeePoint(me, p.x, p.z)) continue;
       if (!p.alive && me.alive && state.phase === "playing") continue;
       var px = p.x * scale, pz = p.z * scale;
@@ -4723,17 +5544,54 @@
     var ox = 44, oz = 33;
     for (var i = 0; i < ROOMS.length; i++) {
       var r = ROOMS[i];
-      g.fillStyle = "rgba(148,163,184,0.36)";
+      g.fillStyle = "rgba(148,163,184,0.34)";
       g.fillRect((r.x1 + ox) * sx, (r.z1 + oz) * sz, (r.x2 - r.x1) * sx, (r.z2 - r.z1) * sz);
     }
+    // Locked door highlights on radar
+    for (var di = 0; di < LOCKED_DOOR_BOXES.length; di++) {
+      if (!isDoorBoxLocked(LOCKED_DOOR_BOXES[di])) continue;
+      var db = LOCKED_DOOR_BOXES[di];
+      g.fillStyle = "#ef4444";
+      g.fillRect((db.x1 + ox) * sx - 1, (db.z1 + oz) * sz - 1, Math.max(3, (db.x2 - db.x1) * sx + 2), Math.max(3, (db.z2 - db.z1) * sz + 2));
+    }
+    var me = state.players[state.myId];
+    // Vent network lines on radar for vent-capable roles
+    if (me && canRoleVent(me.role)) {
+      g.lineWidth = 1;
+      for (var vi = 0; vi < VENTS.length; vi++) {
+        var v = VENTS[vi];
+        var vm = VENT_NET_META[v.net] || VENT_NET_META.west;
+        g.strokeStyle = vm.color;
+        for (var li = 0; li < v.links.length; li++) {
+          if (v.links[li] > vi) {
+            var v2 = VENTS[v.links[li]];
+            g.beginPath();
+            g.moveTo((v.x + ox) * sx, (v.z + oz) * sz);
+            g.lineTo((v2.x + ox) * sx, (v2.z + oz) * sz);
+            g.stroke();
+          }
+        }
+      }
+    }
+    // Meeting bell golden square
+    g.fillStyle = "#fef08a";
+    g.fillRect((BELL_POS.x + ox) * sx - 2, (BELL_POS.z + oz) * sz - 2, 4, 4);
     for (var ti = 0; ti < state.myTasks.length; ti++) {
       var t = state.myTasks[ti];
       if (!t.done) {
         g.fillStyle = "#facc15";
-        g.beginPath(); g.arc((t.x + ox) * sx, (t.z + oz) * sz, 2.8, 0, Math.PI * 2); g.fill();
+        g.beginPath(); g.arc((t.x + ox) * sx, (t.z + oz) * sz, 2.5, 0, Math.PI * 2); g.fill();
       }
     }
-    var me = state.players[state.myId];
+    // Active sabotage red pulse dots
+    if (state.sabotage.type === "lights") {
+      g.fillStyle = "#ef4444";
+      g.beginPath(); g.arc((ELEC_FIX_POS.x + ox) * sx, (ELEC_FIX_POS.z + oz) * sz, 3.8, 0, Math.PI * 2); g.fill();
+    } else if (state.sabotage.type === "meltdown") {
+      g.fillStyle = "#ef4444";
+      if (!state.sabotage.ampA) { g.beginPath(); g.arc((AMP_FIX_POS.x + ox) * sx, (AMP_FIX_POS.z + oz) * sz, 3.8, 0, Math.PI * 2); g.fill(); }
+      if (!state.sabotage.ampB) { g.beginPath(); g.arc((AMP_FIX_POS_B.x + ox) * sx, (AMP_FIX_POS_B.z + oz) * sz, 3.8, 0, Math.PI * 2); g.fill(); }
+    }
     if (me) {
       g.fillStyle = "#4ade80";
       g.beginPath(); g.arc((me.x + ox) * sx, (me.z + oz) * sz, 3.6, 0, Math.PI * 2); g.fill();
@@ -4755,17 +5613,19 @@
     if (state.phase === "playing" && me) {
       state.killCd = Math.max(0, state.killCd - dt);
       state.skillCd = Math.max(0, state.skillCd - dt);
+      state.ventCd = Math.max(0, (state.ventCd || 0) - dt);
       if (state.morphTimer > 0) {
         state.morphTimer = Math.max(0, state.morphTimer - dt);
         if (state.morphTimer <= 0) me.disguise = "";
       }
       if (isHost()) {
         state.sabotage.cd = Math.max(0, (state.sabotage.cd || 0) - dt);
+        state.sabotage.doorCd = Math.max(0, (state.sabotage.doorCd || 0) - dt);
         if (state.sabotage.type === "meltdown") {
           state.sabotage.timer -= dt;
           if (state.sabotage.timer <= 0) {
             state.sabotage.type = "";
-            declareWinner("bad", "💥 礼堂音响暴走引爆！", "未能在 45 秒内校准暴走音响，捣蛋鬼阵营直接获胜！");
+            declareWinner("bad", "💥 礼堂音响暴走引爆！", "未能在 45 秒内解除双点暴走音响，捣蛋鬼阵营直接获胜！");
           }
         }
       }
@@ -4811,8 +5671,21 @@
           vx: Math.round(me.vx * 10) / 10,
           vz: Math.round(me.vz * 10) / 10,
           dir: me.dir,
-          disguise: me.disguise || ""
+          disguise: me.disguise || "",
+          inVent: state.ventIdx >= 0
         });
+      }
+      // Host stale-peer watchdog (15s silence -> clean host migration / disconnect cleanup)
+      if (state.wsConnected && state.hostId !== state.myId) {
+        var hostP = state.players[state.hostId];
+        if (hostP && !hostP.isBot && hostP.lastSeen && (Date.now() - hostP.lastSeen > 15000)) {
+          hostP.disconnected = true;
+          recomputeHost();
+          if (state.hostId === state.myId) {
+            addChatLog("系统", "👑 原房主断线，已自动接管房主继续对局！");
+            broadcastRoomSync();
+          }
+        }
       }
     }
 
@@ -4832,13 +5705,110 @@
     else renderFrame3D(dt);
   }
 
-  // ── 10. HUD, Collapsible Panels & Action Proximity ─────────────────────────
+  // ── 10. HUD, Vent Network UI, Collapsible Panels & Action Proximity ────────
+  function canRoleVent(role) {
+    var r = ROLES[role] || ROLES.crew_member;
+    return r.faction === "bad";
+  }
+
+  function getCharAvatarSrc(charKey) {
+    var art = window.HTT_KON_ART;
+    if (art && art.avatars && art.avatars[charKey]) return art.avatars[charKey];
+    if (window.HTT_CHIBI_SPRITES && window.HTT_CHIBI_SPRITES[charKey] && window.HTT_CHIBI_SPRITES[charKey].idle) {
+      return window.HTT_CHIBI_SPRITES[charKey].idle[0];
+    }
+    var cm = null;
+    for (var i = 0; i < CHAR_CATALOG.length; i++) {
+      if (CHAR_CATALOG[i].key === charKey) { cm = CHAR_CATALOG[i]; break; }
+    }
+    return makeProceduralChibiDataURL(cm || CHAR_CATALOG[0], "idle");
+  }
+
+  function renderVentNavBar() {
+    var bar = document.getElementById("vent-nav-bar");
+    if (!bar) return;
+    var me = state.players[state.myId];
+    if (state.phase !== "playing" || !me || !me.alive || state.ventIdx < 0 || state.ventIdx >= VENTS.length) {
+      bar.style.display = "none";
+      return;
+    }
+    var cur = VENTS[state.ventIdx];
+    var netM = VENT_NET_META[cur.net] || VENT_NET_META.west;
+    var html = '<div class="vent-bar-head" style="color:' + netM.color + '">🕳️ [' + netM.name + '] 当前藏身：' + cur.name + '（点击节点穿梭或钻出）</div><div class="vent-bar-btns">';
+    for (var li = 0; li < cur.links.length; li++) {
+      var targetIdx = cur.links[li];
+      var tv = VENTS[targetIdx];
+      if (!tv) continue;
+      var arrow = (tv.z < cur.z - 4) ? "⬆️ " : ((tv.z > cur.z + 4) ? "⬇️ " : (tv.x < cur.x ? "⬅️ " : "➡️ "));
+      html += '<button class="vent-hop-btn" style="border-color:' + netM.color + '" onclick="HTT_GD.onHopVent(' + targetIdx + ')">' + arrow + tv.name + '</button>';
+    }
+    html += '<button class="vent-hop-btn exit-btn" onclick="HTT_GD.onExitVent()">🚪 钻出暗道 (EXIT)</button></div>';
+    bar.innerHTML = html;
+    bar.style.borderColor = netM.color;
+    bar.style.display = "block";
+  }
+
+  function enterVentLocal(vi) {
+    var me = state.players[state.myId];
+    if (!me || !me.alive || vi < 0 || vi >= VENTS.length) return;
+    if (state.ventCd > 0) {
+      showToast("⏳ 暗道盖板冷却中 (" + Math.ceil(state.ventCd) + "s)");
+      return;
+    }
+    state.ventIdx = vi;
+    me.x = VENTS[vi].x;
+    me.z = VENTS[vi].z;
+    me.inVent = true;
+    state.ventEffects[vi] = Date.now() + 900;
+    playSfx("step");
+    sendOrRunAction({ sub: "vent_fx", ventIdx: vi, inVent: true, kind: "enter" });
+    renderVentNavBar();
+    showToast("🕳️ 已钻入【" + VENTS[vi].name + "】！点击下方节点穿梭，注意出口风险！");
+  }
+
+  function hopVentLocal(targetIdx) {
+    var me = state.players[state.myId];
+    if (!me || !me.alive || state.ventIdx < 0) return;
+    var cur = VENTS[state.ventIdx];
+    if (!cur || cur.links.indexOf(targetIdx) === -1) return;
+    state.ventIdx = targetIdx;
+    me.x = VENTS[targetIdx].x;
+    me.z = VENTS[targetIdx].z;
+    state.ventEffects[targetIdx] = Date.now() + 700;
+    playSfx("click");
+    sendOrRunAction({ sub: "vent_fx", ventIdx: targetIdx, inVent: true, kind: "hop" });
+    renderVentNavBar();
+    showToast("🕳️ 地下暗道潜行至：" + VENTS[targetIdx].name);
+  }
+
+  function exitVentLocal() {
+    var me = state.players[state.myId];
+    if (!me || state.ventIdx < 0) return;
+    var outIdx = state.ventIdx;
+    var outPt = resolveWalkablePoint(VENTS[outIdx].x, VENTS[outIdx].z, false);
+    me.x = outPt.x;
+    me.z = outPt.z;
+    me.inVent = false;
+    state.ventIdx = -1;
+    state.ventCd = 2.8;
+    state.ventEffects[outIdx] = Date.now() + 900;
+    playSfx("step");
+    sendOrRunAction({ sub: "vent_fx", ventIdx: outIdx, inVent: false, kind: "exit" });
+    renderVentNavBar();
+    showToast("💨 已从【" + VENTS[outIdx].name + "】钻出！");
+  }
+
   function findNearestTask(me) {
     if (state.sabotage.type === "lights" && distSq(me.x, me.z, ELEC_FIX_POS.x, ELEC_FIX_POS.z) < 9.5) {
       return { id: "fix_lights", name: "紧急合闸恢复供电", kind: "fix_lights", icon: "⚡", isSabFix: true };
     }
-    if (state.sabotage.type === "meltdown" && distSq(me.x, me.z, AMP_FIX_POS.x, AMP_FIX_POS.z) < 9.5) {
-      return { id: "fix_amp", name: "紧急关闭暴走音响", kind: "fix_amp", icon: "🚨", isSabFix: true };
+    if (state.sabotage.type === "meltdown") {
+      if (!state.sabotage.ampA && distSq(me.x, me.z, AMP_FIX_POS.x, AMP_FIX_POS.z) < 9.5) {
+        return { id: "fix_amp", name: "关闭大讲堂主调音台 (节点A)", kind: "fix_amp", icon: "🚨", isSabFix: true, sabNode: "A" };
+      }
+      if (!state.sabotage.ampB && distSq(me.x, me.z, AMP_FIX_POS_B.x, AMP_FIX_POS_B.z) < 9.5) {
+        return { id: "fix_amp", name: "关闭配电室功放稳压闸 (节点B)", kind: "fix_amp", icon: "🚨", isSabFix: true, sabNode: "B" };
+      }
     }
     for (var i = 0; i < state.myTasks.length; i++) {
       var t = state.myTasks[i];
@@ -4901,7 +5871,9 @@
     var aliveCnt = 0, totalCnt = 0;
     for (var k in state.players) { totalCnt++; if (state.players[k].alive) aliveCnt++; }
 
-    document.getElementById("hud-room").textContent = "#" + state.roomNum + " · " + (state.wsConnected ? (state.pingMs + "ms") : "本地AI");
+    var roomPrefix = state.netMode === "local" ? "📡面对面#" : "#";
+    var connLabel = state.wsConnected ? (state.netMode === "local" ? "局域网直连" : (state.pingMs + "ms")) : "本地AI";
+    document.getElementById("hud-room").textContent = roomPrefix + state.roomNum + " · " + connLabel;
     document.getElementById("hud-alive").textContent = "幸存 " + aliveCnt + "/" + totalCnt;
     var rm = getRoomAt(me.x, me.z);
     var rInfo = ROLES[me.role] || ROLES.crew_member;
@@ -4930,10 +5902,14 @@
       sabBanner.textContent = "💡 全校断电！快去【社团配电室】合闸！";
     } else if (state.sabotage.type === "meltdown") {
       sabBanner.style.display = "block";
-      sabBanner.textContent = "🚨 音响暴走 " + Math.ceil(state.sabotage.timer) + "s！快去【大讲堂舞台】关闭！";
+      var doneNodes = (state.sabotage.ampA ? 1 : 0) + (state.sabotage.ampB ? 1 : 0);
+      var remTxt = !state.sabotage.ampA && !state.sabotage.ampB ? "大讲堂+配电室" : (!state.sabotage.ampA ? "大讲堂舞台" : "配电室东闸");
+      sabBanner.textContent = "🚨 音响暴走 " + Math.ceil(state.sabotage.timer) + "s (" + doneNodes + "/2)！快去【" + remTxt + "】";
     } else if (state.sabotage.doorUntil > Date.now()) {
+      var zLabels = { north: "北翼音乐室", center: "中庭大厅", south: "南翼礼堂食堂", all: "全校" };
+      var zl = zLabels[state.sabotage.doorZone || "center"] || "中庭";
       sabBanner.style.display = "block";
-      sabBanner.textContent = "🚪 大门已反锁 (" + Math.ceil((state.sabotage.doorUntil - Date.now()) / 1000) + "s)";
+      sabBanner.textContent = "🚪 " + zl + "隔断门已反锁 (" + Math.ceil((state.sabotage.doorUntil - Date.now()) / 1000) + "s)";
     } else {
       sabBanner.style.display = "none";
     }
@@ -4941,36 +5917,42 @@
     var nearTask = findNearestTask(me);
     var nearBody = me.alive ? findNearestBody(me) : null;
     var nearBell = me.alive && !state.sabotage.type && state.emergencyLeft > 0 && distSq(me.x, me.z, BELL_POS.x, BELL_POS.z) < 13.0;
-    var nearVent = (me.alive && rInfo.faction === "bad") ? findNearestVent(me) : -1;
+    var nearVent = (me.alive && canRoleVent(me.role)) ? findNearestVent(me) : -1;
 
     var guideEl = document.getElementById("hud-guide-tip");
     if (guideEl) {
-      if (state.phase !== "playing" || !state.settings.showGuide) {
+      if (state.phase !== "playing" || !state.settings.showGuide || state.ventIdx >= 0) {
         guideEl.style.display = "none";
       } else {
         guideEl.style.display = "block";
         if (state.sabotage.type === "lights") {
           guideEl.textContent = "⚡ 全校断电！跟红色箭头去【社团配电室】点【互动】合闸";
         } else if (state.sabotage.type === "meltdown") {
-          guideEl.textContent = "🚨 音响暴走！冲向【大讲堂舞台】点【互动】关闭";
+          var nextAmp = !state.sabotage.ampA ? "大讲堂舞台(A)" : "配电室东侧功放闸(B)";
+          guideEl.textContent = "🚨 双点音响暴走！冲向【" + nextAmp + "】点【互动】拆解";
         } else if (nearBody) {
           guideEl.textContent = "⚠️ 发现倒地部员！立即点右下角【报告】召开茶会！";
         } else if (nearTask) {
           guideEl.textContent = "✨ 已到达【" + nearTask.name + "】！点右下角【互动 / 任务】开始操作";
         } else if (rInfo.faction === "bad") {
-          guideEl.textContent = "😈 捣蛋鬼：趁落单偷袭、钻柜子转移，或点【破坏】制造混乱";
+          guideEl.textContent = nearVent >= 0
+            ? ("🕳️ 旁边有【" + VENTS[nearVent].name + "】暗道！点【钻入暗道】可跨房间潜行")
+            : "😈 捣蛋鬼：假装做任务博信任，趁落单偷袭后钻暗道逃离！";
         } else {
           var nextT = getNearestObjective(me);
           if (nextT && nextT.room) {
             guideEl.textContent = "🎯 跟金色箭头去【" + nextT.room + "】做「" + nextT.name + "」";
           } else {
-            guideEl.textContent = "✅ 个人任务全满！去巡逻揪出捣蛋鬼，或回演奏室按警铃开会";
+            guideEl.textContent = "✅ 个人任务全满！去巡逻观察谁走位可疑，或回演奏室按警铃开会";
           }
         }
       }
     }
 
-    setBtnState("btn-use", !!(nearTask || nearVent >= 0 || state.ventIdx >= 0), state.ventIdx >= 0 ? "钻往下一柜\n(VENT)" : (nearVent >= 0 && !nearTask ? "钻器材柜\n(VENT)" : "互动 / 任务\n(USE)"));
+    var ventBtnLbl = state.ventIdx >= 0
+      ? "钻出暗道\n(EXIT)"
+      : (nearVent >= 0 && !nearTask ? (state.ventCd > 0 ? ("暗道 " + Math.ceil(state.ventCd) + "s\n(VENT)") : "钻入暗道\n(VENT)") : "互动 / 任务\n(USE)");
+    setBtnState("btn-use", !!(nearTask || (nearVent >= 0 && state.ventCd <= 0) || state.ventIdx >= 0), ventBtnLbl);
     setBtnState("btn-report", !!nearBody, "报告\n(REPORT)");
     setBtnState("btn-meet", nearBell, "开会 / 警铃\n(MEETING)");
 
@@ -5109,7 +6091,7 @@
       closeModal();
       playVoice(state.myChar, "task");
       if (task.isSabFix) {
-        sendOrRunAction({ sub: "fix_sabotage" });
+        sendOrRunAction({ sub: "fix_sabotage", node: task.sabNode || "A" });
       } else {
         task.done = true;
         if (isGood) {
@@ -5986,45 +6968,166 @@
   }
 
   function openSabotageModal() {
-    var box = openModalBase("sabotage", "😈 发动校园捣蛋破坏", "关闭 ✕");
+    var box = openModalBase("sabotage", "😈 鹅鸭杀破坏面板 · 区域反锁 & 全校危机", "关闭 ✕");
+    var mainCd = Math.ceil(state.sabotage.cd || 0);
+    var doorCd = Math.ceil(state.sabotage.doorCd || 0);
+    var mainDis = (mainCd > 0 || !!state.sabotage.type);
+    var doorDis = (doorCd > 0 || state.sabotage.doorUntil > Date.now());
     box.innerHTML =
-      '<div style="display:-webkit-flex;display:flex;-webkit-flex-direction:column;flex-direction:column">' +
-      '<button class="big-gold-btn" style="background:#ef4444;color:#fff;margin-bottom:8px" id="sab-1">💡 全校拉闸断电（好人视野缩减至 1/3）</button>' +
-      '<button class="big-gold-btn" style="background:#d97706;color:#fff;margin-bottom:8px" id="sab-2">🚪 反锁音乐室与走廊大门（封锁 15 秒）</button>' +
-      '<button class="big-gold-btn" style="background:#9333ea;color:#fff" id="sab-3">🚨 礼堂音响暴走（45秒未去舞台拆解则坏人直接赢！）</button>' +
+      '<div style="font-size:11px;color:#cbd5e1;margin-bottom:6px">⚡ <b>全校重大破坏</b>（与区域关门独立冷却）</div>' +
+      '<div style="display:-webkit-flex;display:flex;-webkit-flex-direction:column;flex-direction:column;margin-bottom:9px">' +
+        '<button class="big-gold-btn" style="background:' + (mainDis ? '#475569' : '#ef4444') + ';color:#fff;margin-bottom:6px" id="sab-lights"' + (mainDis ? ' disabled' : '') + '>💡 全校拉闸断电（好人视野骤降，需去配电室修闸）' + (mainCd > 0 ? ' [' + mainCd + 's]' : '') + '</button>' +
+        '<button class="big-gold-btn" style="background:' + (mainDis ? '#475569' : '#9333ea') + ';color:#fff" id="sab-melt"' + (mainDis ? ' disabled' : '') + '>🚨 双点音响暴走（45s 限时拆解大讲堂+配电室双节点！）' + (mainCd > 0 ? ' [' + mainCd + 's]' : '') + '</button>' +
+      '</div>' +
+      '<div style="font-size:11px;color:#fde047;margin-bottom:5px">🚪 <b>区域反锁隔断门</b>（封锁 14s 隔离目击者，独立冷却' + (doorCd > 0 ? (' ' + doorCd + 's') : '就绪') + '）</div>' +
+      '<div class="lobby-row" style="margin-bottom:2px">' +
+        '<button class="big-gold-btn" style="-webkit-flex:1;flex:1;background:' + (doorDis ? '#475569' : '#d97706') + ';color:#fff;font-size:11px" id="sab-d-north"' + (doorDis ? ' disabled' : '') + '>🔒 北翼演奏室门</button>' +
+        '<button class="big-gold-btn" style="-webkit-flex:1;flex:1;background:' + (doorDis ? '#475569' : '#ea580c') + ';color:#fff;font-size:11px" id="sab-d-center"' + (doorDis ? ' disabled' : '') + '>🔒 中庭大厅门</button>' +
+        '<button class="big-gold-btn" style="-webkit-flex:1;flex:1;background:' + (doorDis ? '#475569' : '#b45309') + ';color:#fff;font-size:11px" id="sab-d-south"' + (doorDis ? ' disabled' : '') + '>🔒 南翼操场门</button>' +
       '</div>';
-    document.getElementById("sab-1").onclick = function () { closeModal(); sendOrRunAction({ sub: "sabotage", sabType: "lights" }); };
-    document.getElementById("sab-2").onclick = function () { closeModal(); sendOrRunAction({ sub: "sabotage", sabType: "doors" }); };
-    document.getElementById("sab-3").onclick = function () { closeModal(); sendOrRunAction({ sub: "sabotage", sabType: "meltdown" }); };
+    document.getElementById("sab-lights").onclick = function () { closeModal(); sendOrRunAction({ sub: "sabotage", sabType: "lights" }); };
+    document.getElementById("sab-melt").onclick = function () { closeModal(); sendOrRunAction({ sub: "sabotage", sabType: "meltdown" }); };
+    document.getElementById("sab-d-north").onclick = function () { closeModal(); sendOrRunAction({ sub: "sabotage", sabType: "doors", doorZone: "north" }); };
+    document.getElementById("sab-d-center").onclick = function () { closeModal(); sendOrRunAction({ sub: "sabotage", sabType: "doors", doorZone: "center" }); };
+    document.getElementById("sab-d-south").onclick = function () { closeModal(); sendOrRunAction({ sub: "sabotage", sabType: "doors", doorZone: "south" }); };
   }
 
   function openCampusMapModal() {
-    var box = openModalBase("map", "🗺️ 樱丘女子高校 9 区全图 & 任务导航", "关闭 ✕");
-    box.innerHTML = '<canvas id="full-map-cv" width="440" height="260" style="width:100%;max-width:440px;background:#0f172a;border-radius:10px;display:block;margin:0 auto"></canvas>';
+    var me = state.players[state.myId];
+    var showVents = me && canRoleVent(me.role);
+    var box = openModalBase("map", "🗺️ 樱丘女子高校全图 · 走廊/暗道/警铃/任务导航", "关闭 ✕");
+    box.innerHTML =
+      '<canvas id="full-map-cv" width="460" height="264" style="width:100%;max-width:460px;background:#0b1220;border:1.5px solid #475569;border-radius:10px;display:block;margin:0 auto"></canvas>' +
+      '<div style="display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap;-webkit-justify-content:center;justify-content:center;font-size:10px;color:#cbd5e1;margin-top:6px">' +
+        '<span style="margin:2px 6px"><b style="color:#4ade80">●</b> 我</span>' +
+        '<span style="margin:2px 6px"><b style="color:#facc15">★</b> 待做任务</span>' +
+        '<span style="margin:2px 6px"><b style="color:#fef08a">🔔</b> 紧急茶会铃</span>' +
+        '<span style="margin:2px 6px"><b style="color:#ef4444">▬</b> 反锁隔断门/破坏点</span>' +
+        (showVents
+          ? '<span style="margin:2px 6px"><b style="color:#f97316">┈</b> 西翼暗道 <b style="color:#38bdf8">┈</b> 东翼暗道 <b style="color:#a855f7">┈</b> 中轴暗道</span>'
+          : '<span style="margin:2px 6px"><b style="color:#94a3b8">▮</b> 视野隔断墙</span>') +
+      '</div>';
     var cv = document.getElementById("full-map-cv");
     var g = cv.getContext("2d");
-    var sx = 440 / 88, sz = 260 / 66, ox = 44, oz = 33;
+    var sx = 460 / 88, sz = 264 / 66, ox = 44, oz = 33;
+    function mx(x) { return (x + ox) * sx; }
+    function mz(z) { return (z + oz) * sz; }
+
+    // 1) Draw connecting passages first
+    for (var pi = 0; pi < PASSAGES.length; pi++) {
+      var ps = PASSAGES[pi];
+      g.fillStyle = "#334155";
+      g.fillRect(mx(ps.x1), mz(ps.z1), (ps.x2 - ps.x1) * sx, (ps.z2 - ps.z1) * sz);
+    }
+
+    // 2) Draw 9 Rooms with subtle themed floor tint + crisp labels
+    var roomTints = {
+      prep: "#2d2538", music: "#362b22", corridor: "#2a2730",
+      elec: "#1e293b", hall: "#33262b", classroom: "#2e2b22",
+      auditorium: "#351e26", playground: "#1c3326", cafeteria: "#352e22"
+    };
     for (var i = 0; i < ROOMS.length; i++) {
       var r = ROOMS[i];
-      g.fillStyle = "#1e293b";
-      g.fillRect((r.x1 + ox) * sx, (r.z1 + oz) * sz, (r.x2 - r.x1) * sx, (r.z2 - r.z1) * sz);
-      g.strokeStyle = "#64748b";
-      g.strokeRect((r.x1 + ox) * sx, (r.z1 + oz) * sz, (r.x2 - r.x1) * sx, (r.z2 - r.z1) * sz);
-      g.fillStyle = "#e2e8f0"; g.font = "bold 11px sans-serif"; g.textAlign = "center";
-      g.fillText(r.name, (r.labelX + ox) * sx, (r.labelZ + oz) * sz);
+      g.fillStyle = roomTints[r.id] || "#1e293b";
+      g.fillRect(mx(r.x1), mz(r.z1), (r.x2 - r.x1) * sx, (r.z2 - r.z1) * sz);
+      g.strokeStyle = "#64748b"; g.lineWidth = 1.5;
+      g.strokeRect(mx(r.x1), mz(r.z1), (r.x2 - r.x1) * sx, (r.z2 - r.z1) * sz);
+      g.fillStyle = "rgba(226,232,240,0.92)"; g.font = "bold 10.5px sans-serif"; g.textAlign = "center";
+      g.fillText(r.name, mx(r.labelX), mz(r.labelZ) + 3);
     }
+
+    // 3) Draw tactical sightline partitions (inside rooms)
+    g.fillStyle = "rgba(148,163,184,0.48)";
+    for (var wi = 0; wi < WALLS.length; wi++) {
+      var wl = WALLS[wi];
+      if (!wl.renderWall && wl.sight) {
+        g.fillRect(mx(wl.x1), mz(wl.z1), Math.max(2, (wl.x2 - wl.x1) * sx), Math.max(2, (wl.z2 - wl.z1) * sz));
+      }
+    }
+
+    // 4) Draw 8 Lockable Partition Doors (amber unlocked indicator / bold red when locked!)
+    for (var di = 0; di < LOCKED_DOOR_BOXES.length; di++) {
+      var db = LOCKED_DOOR_BOXES[di];
+      var locked = isDoorBoxLocked(db);
+      g.fillStyle = locked ? "#ef4444" : "rgba(251,191,36,0.45)";
+      g.fillRect(mx(db.x1) - 1, mz(db.z1) - 1, Math.max(4, (db.x2 - db.x1) * sx + 2), Math.max(4, (db.z2 - db.z1) * sz + 2));
+    }
+
+    // 5) Draw 3 Connected Goose Goose Duck Vent/Tunnel Networks (dashed color lines + nodes for bad/vent roles!)
+    if (showVents) {
+      g.save();
+      if (g.setLineDash) g.setLineDash([5, 4]);
+      g.lineWidth = 2;
+      for (var vi = 0; vi < VENTS.length; vi++) {
+        var vt = VENTS[vi];
+        var vm = VENT_NET_META[vt.net] || VENT_NET_META.west;
+        g.strokeStyle = vm.color;
+        for (var li = 0; li < vt.links.length; li++) {
+          if (vt.links[li] > vi) {
+            var vt2 = VENTS[vt.links[li]];
+            g.beginPath();
+            g.moveTo(mx(vt.x), mz(vt.z));
+            g.lineTo(mx(vt2.x), mz(vt2.z));
+            g.stroke();
+          }
+        }
+      }
+      g.restore();
+      for (var vni = 0; vni < VENTS.length; vni++) {
+        var vn = VENTS[vni];
+        var vnm = VENT_NET_META[vn.net] || VENT_NET_META.west;
+        g.fillStyle = "#0f172a";
+        g.beginPath(); g.arc(mx(vn.x), mz(vn.z), 5.5, 0, Math.PI * 2); g.fill();
+        g.strokeStyle = vnm.color; g.lineWidth = 2;
+        g.stroke();
+        g.fillStyle = vnm.color;
+        g.beginPath(); g.arc(mx(vn.x), mz(vn.z), 2.3, 0, Math.PI * 2); g.fill();
+      }
+    }
+
+    // 6) Draw Emergency Tea Bell marker
+    g.fillStyle = "#fef08a";
+    g.font = "bold 12px sans-serif"; g.textAlign = "center";
+    g.fillText("🔔", mx(BELL_POS.x), mz(BELL_POS.z) + 4);
+
+    // 7) Draw Active Sabotage Alert Markers
+    if (state.sabotage.type === "lights") {
+      g.strokeStyle = "#ef4444"; g.lineWidth = 2.5;
+      g.beginPath(); g.arc(mx(ELEC_FIX_POS.x), mz(ELEC_FIX_POS.z), 9, 0, Math.PI * 2); g.stroke();
+      g.fillStyle = "#fca5a5"; g.font = "bold 10px sans-serif";
+      g.fillText("⚡合闸", mx(ELEC_FIX_POS.x) + 18, mz(ELEC_FIX_POS.z) + 3);
+    } else if (state.sabotage.type === "meltdown") {
+      if (!state.sabotage.ampA) {
+        g.strokeStyle = "#ef4444"; g.lineWidth = 2.5;
+        g.beginPath(); g.arc(mx(AMP_FIX_POS.x), mz(AMP_FIX_POS.z), 9, 0, Math.PI * 2); g.stroke();
+        g.fillStyle = "#fca5a5"; g.font = "bold 10px sans-serif";
+        g.fillText("🚨节点A", mx(AMP_FIX_POS.x) + 20, mz(AMP_FIX_POS.z) + 3);
+      }
+      if (!state.sabotage.ampB) {
+        g.strokeStyle = "#ef4444"; g.lineWidth = 2.5;
+        g.beginPath(); g.arc(mx(AMP_FIX_POS_B.x), mz(AMP_FIX_POS_B.z), 9, 0, Math.PI * 2); g.stroke();
+        g.fillStyle = "#fca5a5"; g.font = "bold 10px sans-serif";
+        g.fillText("🚨节点B", mx(AMP_FIX_POS_B.x), mz(AMP_FIX_POS_B.z) - 10);
+      }
+    }
+
+    // 8) Draw Remaining Tasks
     for (var ti = 0; ti < state.myTasks.length; ti++) {
       var t = state.myTasks[ti];
       if (!t.done) {
         g.fillStyle = "#facc15";
-        g.beginPath(); g.arc((t.x + ox) * sx, (t.z + oz) * sz, 5, 0, Math.PI * 2); g.fill();
+        g.beginPath(); g.arc(mx(t.x), mz(t.z), 5, 0, Math.PI * 2); g.fill();
+        g.strokeStyle = "#111827"; g.lineWidth = 1.2; g.stroke();
       }
     }
-    var me = state.players[state.myId];
+
+    // 9) Draw Local Player Marker
     if (me) {
       g.fillStyle = "#22c55e";
-      g.beginPath(); g.arc((me.x + ox) * sx, (me.z + oz) * sz, 6, 0, Math.PI * 2); g.fill();
-      g.fillStyle = "#fff"; g.fillText("我", (me.x + ox) * sx, (me.z + oz) * sz - 8);
+      g.beginPath(); g.arc(mx(me.x), mz(me.z), 6.5, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = "#ffffff"; g.lineWidth = 1.8; g.stroke();
+      g.fillStyle = "#ffffff"; g.font = "bold 10px sans-serif";
+      g.fillText("我", mx(me.x), mz(me.z) - 9);
     }
   }
 
@@ -6039,12 +7142,15 @@
         if ((ROLES[state.players[k].role] || ROLES.crew_member).faction === "bad") teammates.push(state.players[k].name);
       }
     }
+    var avaSrc = getCharAvatarSrc(me.charKey);
     box.innerHTML =
-      '<div class="task-stage-box" style="padding:14px 12px">' +
-      '<div style="font-size:20px;font-weight:900;color:' + r.color + ';margin-bottom:8px">' + r.badge + '</div>' +
-      '<p style="font-size:13px;line-height:1.6;color:#e2e8f0;margin:6px 0">' + r.desc + '</p>' +
-      (teammates.length ? '<p style="color:#fca5a5;font-size:12px;margin-top:6px">同伙名单：' + teammates.join("、") + '</p>' : '') +
-      '<button class="big-gold-btn" style="margin-top:12px;padding:9px 22px;font-size:13px" onclick="HTT_GD.onCloseModal()">🎸 明白，开始行动！</button></div>';
+      '<div class="task-stage-box" style="padding:12px">' +
+      '<img src="' + avaSrc + '" alt="" style="width:62px;height:62px;border-radius:14px;border:2px solid ' + r.color + ';margin-bottom:6px;object-fit:cover" />' +
+      '<div style="font-size:19px;font-weight:900;color:' + r.color + ';margin-bottom:6px">' + r.badge + '</div>' +
+      '<p style="font-size:12.5px;line-height:1.55;color:#e2e8f0;margin:5px 0">' + r.desc + '</p>' +
+      (r.faction === "bad" ? '<p style="color:#fdba74;font-size:11.5px;margin:4px 0">🕳️ 提示：打开地图 (MAP) 可查看 3 组彩色互联暗道网！</p>' : '') +
+      (teammates.length ? '<p style="color:#fca5a5;font-size:12px;margin-top:5px">😈 坏人同伙：' + teammates.join("、") + '</p>' : '') +
+      '<button class="big-gold-btn" style="margin-top:10px;padding:9px 22px;font-size:13px" onclick="HTT_GD.onCloseModal()">🎸 明白，开始行动！</button></div>';
   }
 
   // ── 13. Public UI Action Handlers (HTT_GD) ─────────────────────────────────
@@ -6052,22 +7158,99 @@
     onUse: function () {
       var me = state.players[state.myId];
       if (!me || state.phase !== "playing") return;
+      if (state.ventIdx >= 0) { exitVentLocal(); return; }
       var t = findNearestTask(me);
       if (t) { openTaskMiniGame(t); return; }
-      if ((ROLES[me.role] || ROLES.crew_member).faction === "bad" && me.alive) {
-        if (state.ventIdx >= 0) {
-          state.ventIdx = (state.ventIdx + 1) % VENTS.length;
-          me.x = VENTS[state.ventIdx].x; me.z = VENTS[state.ventIdx].z;
-          showToast("🕳️ 暗道转移至：" + VENTS[state.ventIdx].name + "（推摇杆钻出）");
-        } else {
-          var vi = findNearestVent(me);
-          if (vi >= 0) {
-            state.ventIdx = vi;
-            me.x = VENTS[vi].x; me.z = VENTS[vi].z;
-            showToast("🕳️ 已钻入柜中暗道！再点【互动】切换出口，推摇杆钻出");
-          }
-        }
+      if (canRoleVent(me.role) && me.alive) {
+        var vi = findNearestVent(me);
+        if (vi >= 0) enterVentLocal(vi);
       }
+    },
+    onHopVent: function (targetIdx) {
+      hopVentLocal(targetIdx);
+    },
+    onExitVent: function () {
+      exitVentLocal();
+    },
+    onSetNetMode: function (mode) {
+      var nextMode = (mode === "local") ? "local" : "online";
+      if (state.netMode === nextMode) return;
+      state.netMode = nextMode;
+      if (nextMode === "online" && state.lanHostActive) {
+        stopNativeLanServices();
+      }
+      updateLobbyUI();
+    },
+    onToggleLanHost: function () {
+      state.myName = (document.getElementById("inp-nick").value || "轻音部员").trim();
+      state.roomNum = (document.getElementById("inp-room").value || "104").trim();
+      state.netMode = "local";
+      if (state.lanHostActive) {
+        stopNativeLanServices();
+        disconnectWs(false);
+        showToast("🛑 已关闭面对面局域网房间");
+        updateLobbyUI();
+        return;
+      }
+      if (window.HttDeductionBridge && window.HttDeductionBridge.startLanHost) {
+        try {
+          var resStr = window.HttDeductionBridge.startLanHost(state.roomNum, state.myName);
+          window.__httLanHostState(resStr);
+        } catch (e) {
+          showToast("⚠️ 启动安卓局域网建房失败");
+        }
+      } else if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.httDeduction) {
+        window.webkit.messageHandlers.httDeduction.postMessage({
+          action: "lan_host_start",
+          roomCode: state.roomNum,
+          hostName: state.myName
+        });
+        showToast("📡 正在开启 iOS 面对面局域网房间...");
+      } else {
+        showToast("💡 网页预览模式：请填写手机房主显示的 ws://192.168.x.x:47810 直连");
+      }
+      updateLobbyUI();
+    },
+    onScanLanRooms: function () {
+      state.netMode = "local";
+      state.lanScanning = true;
+      if (window.HttDeductionBridge && window.HttDeductionBridge.startLanScan) {
+        try { window.HttDeductionBridge.startLanScan(); } catch (e) {}
+        showToast("🔍 正在扫描同一 Wi-Fi / 热点下的面对面房间...");
+      } else if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.httDeduction) {
+        window.webkit.messageHandlers.httDeduction.postMessage({ action: "lan_scan_start" });
+        showToast("🔍 正在扫描附近 iOS / Android 面对面房间...");
+      } else {
+        showToast("💡 请直接输入房主局域网地址（例如 192.168.1.8）点击直连");
+      }
+      updateLobbyUI();
+    },
+    onJoinLanDirect: function () {
+      state.myName = (document.getElementById("inp-nick").value || "轻音部员").trim();
+      state.roomNum = (document.getElementById("inp-room").value || "104").trim();
+      state.botFillTarget = parseInt(document.getElementById("sel-bots").value, 10) || 0;
+      state.netMode = "local";
+      var raw = (document.getElementById("inp-lan-ws").value || "").trim();
+      var norm = normalizeLanWsUrl(raw);
+      if (!norm) {
+        showToast("⚠️ 请输入房主局域网 IP 或 ws:// 地址");
+        return;
+      }
+      state.lanUrl = norm;
+      document.getElementById("inp-lan-ws").value = norm;
+      connectWs(false);
+    },
+    onJoinDiscoveredLan: function (wsUrl, roomCode) {
+      state.netMode = "local";
+      if (roomCode) {
+        state.roomNum = String(roomCode);
+        var ri = document.getElementById("inp-room");
+        if (ri) ri.value = state.roomNum;
+      }
+      state.lanUrl = normalizeLanWsUrl(wsUrl);
+      var li = document.getElementById("inp-lan-ws");
+      if (li) li.value = state.lanUrl;
+      connectWs(false);
     },
     onReport: function () {
       var me = state.players[state.myId];
@@ -6230,9 +7413,14 @@
           distTraveled: Math.round((ai.distTraveled || 0) * 10) / 10,
           visitedRooms: vr,
           stuckRecoveries: ai.stuckRecoveries || 0,
+          persona: ai.persona || "",
+          personaLabel: ai.personaLabel || "",
           tasksDoneCount: p.tasksDoneCount || 0,
           tasksSimulated: ai.tasksSimulated || 0,
+          fakeTasksDone: ai.fakeTasksDone || 0,
           killsDone: ai.killsDone || 0,
+          ventsUsed: ai.ventsUsed || 0,
+          doorsLocked: ai.doorsLocked || 0,
           sabotagesDone: ai.sabotagesDone || 0,
           reportsDone: ai.reportsDone || 0,
           speechesDone: ai.speechesDone || 0,
@@ -6241,8 +7429,18 @@
           yaw: pm ? Math.round((pm.yaw || 0) * 100) / 100 : 0
         });
       }
+      var meSnap = state.players[state.myId] || null;
       return {
         phase: state.phase,
+        myRole: meSnap ? meSnap.role : "",
+        myFaction: meSnap ? (ROLES[meSnap.role] || ROLES.crew_member).faction : "",
+        myX: meSnap ? Math.round(meSnap.x * 100) / 100 : 0,
+        myZ: meSnap ? Math.round(meSnap.z * 100) / 100 : 0,
+        netMode: state.netMode,
+        lanUrl: state.lanUrl,
+        ventIdx: state.ventIdx,
+        ventCount: VENTS.length,
+        matchSeed: state.matchSeed,
         use2DFallback: use2DFallback,
         navNodeCount: NAV_NODES.length,
         taskDone: state.taskDone,
@@ -6251,7 +7449,10 @@
         sabotage: {
           type: state.sabotage.type,
           timer: Math.round((state.sabotage.timer || 0) * 10) / 10,
-          doorsLocked: state.sabotage.doorUntil > Date.now()
+          doorsLocked: state.sabotage.doorUntil > Date.now(),
+          doorZone: state.sabotage.doorZone || "",
+          ampA: !!state.sabotage.ampA,
+          ampB: !!state.sabotage.ampB
         },
         meeting: state.meeting ? {
           caller: state.meeting.caller,
@@ -6282,18 +7483,22 @@
     var myVote = m.votes[state.myId];
     var grid = document.getElementById("meet-seats");
     var html = "";
-    for (var pid in state.players) {
-      var p = state.players[pid];
-      var voted = !!m.votes[pid];
-      var canClick = me && me.alive && p.alive && !myVote && !m.tallied;
-      html += '<div class="vote-card' + (p.alive ? "" : " dead") + '">' +
-        '<div><b>' + p.name + (pid === state.myId ? " (我)" : "") + '</b> ' +
-        (p.alive ? (voted ? '<span style="color:#4ade80;font-size:10.5px">✔已投</span>' : '<span style="color:#94a3b8;font-size:10.5px">思考中</span>') : '<span style="color:#ef4444;font-size:10.5px">💫已出局</span>') +
-        '</div>' +
-        (canClick ? '<button class="vote-btn" onclick="HTT_GD.onVote(\'' + pid + '\')">投TA</button>' : '') +
-        (myVote === pid ? '<span style="color:#facc15;font-size:11px;font-weight:bold">🎯已选</span>' : '') +
-        '</div>';
-    }
+      for (var pid in state.players) {
+        var p = state.players[pid];
+        var voted = !!m.votes[pid];
+        var canClick = me && me.alive && p.alive && !myVote && !m.tallied;
+        var ava = getCharAvatarSrc(p.charKey);
+        html += '<div class="vote-card' + (p.alive ? "" : " dead") + '">' +
+          '<div style="display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center">' +
+            '<img class="meet-ava" src="' + ava + '" alt="" />' +
+            '<div><b>' + p.name + (pid === state.myId ? " (我)" : "") + '</b> ' +
+            (p.alive ? (voted ? '<span style="color:#4ade80;font-size:10.5px">✔已投</span>' : '<span style="color:#94a3b8;font-size:10.5px">推理中</span>') : '<span style="color:#ef4444;font-size:10.5px">💫已出局</span>') +
+            '</div>' +
+          '</div>' +
+          (canClick ? '<button class="vote-btn" onclick="HTT_GD.onVote(\'' + pid + '\')">投TA</button>' : '') +
+          (myVote === pid ? '<span style="color:#facc15;font-size:11px;font-weight:bold">🎯已选</span>' : '') +
+          '</div>';
+      }
     grid.innerHTML = html;
     var skipBtn = document.getElementById("btn-skip-vote");
     skipBtn.disabled = !(me && me.alive && !myVote && !m.tallied);
@@ -6324,6 +7529,49 @@
   function updateLobbyUI() {
     ensureMyPlayer();
     syncModalLayout();
+    var isLan = (state.netMode === "local");
+    var tabOn = document.getElementById("tab-mode-online");
+    var tabLan = document.getElementById("tab-mode-lan");
+    var onRow = document.getElementById("online-net-row");
+    var lanBox = document.getElementById("lan-net-box");
+    if (tabOn) tabOn.className = "mode-tab" + (!isLan ? " active-online" : "");
+    if (tabLan) tabLan.className = "mode-tab" + (isLan ? " active-lan" : "");
+    if (onRow) onRow.style.display = isLan ? "none" : "flex";
+    if (lanBox) lanBox.style.display = isLan ? "block" : "none";
+
+    var hostBtn = document.getElementById("btn-lan-host");
+    if (hostBtn) {
+      hostBtn.textContent = state.lanHostActive ? ("🟢 已建面对面房 #" + state.roomNum + " (点关闭)") : "🏠 创建面对面房间(房主)";
+      hostBtn.style.background = state.lanHostActive ? "#16a34a" : "#ea580c";
+    }
+    var hostInfo = document.getElementById("lan-host-info");
+    if (hostInfo) {
+      if (state.lanHostActive && state.lanHostUrl) {
+        hostInfo.innerHTML = '✅ <b>面对面直连房已开启！</b>同 Wi-Fi / 热点好友选【面对面开房】扫描或填 <b style="color:#fde047">' + state.lanHostUrl + '</b>（房号 <b>' + state.roomNum + '</b>）秒连！';
+      } else if (state.wsConnected && isLan) {
+        hostInfo.innerHTML = '🟢 已直连面对面局域网房间 <b style="color:#fde047">' + (state.lanUrl || "") + '</b>（房号 <b>#' + state.roomNum + '</b>）';
+      } else {
+        hostInfo.innerHTML = hasNativeLanBridge()
+          ? '💡 支持 iOS 15+ 与 Android 跨平台免流量局域网/个人热点面对面开房！'
+          : '💡 输入手机房主的局域网地址（如 192.168.1.8:47810）即可直连同玩！';
+      }
+    }
+    var rList = document.getElementById("lan-rooms-list");
+    if (rList) {
+      if (state.lanRooms && state.lanRooms.length > 0) {
+        var rh = "";
+        for (var lri = 0; lri < state.lanRooms.length; lri++) {
+          var rm = state.lanRooms[lri];
+          var rWs = rm.wsUrl || ("ws://" + rm.ip + ":" + (rm.wsPort || 47810));
+          rh += '<div class="lan-room-pill"><span>📡 房#' + (rm.code || "104") + ' · ' + (rm.host || "房主") + ' (' + (rm.ip || "") + ')</span>' +
+            '<button class="big-gold-btn" style="padding:3px 8px;font-size:10.5px" onclick="HTT_GD.onJoinDiscoveredLan(\'' + rWs + '\',\'' + (rm.code || "104") + '\')">加入</button></div>';
+        }
+        rList.innerHTML = rh;
+      } else {
+        rList.innerHTML = state.lanScanning ? '<div style="color:#93c5fd;margin-top:3px">🔎 正在搜索附近局域网面对面房间...</div>' : "";
+      }
+    }
+
     var cGrid = document.getElementById("char-picker");
     var selCharObj = CHAR_CATALOG[0];
     if (cGrid) {
@@ -6332,7 +7580,8 @@
         var c = CHAR_CATALOG[i];
         var sel = (state.myChar === c.key);
         if (sel) selCharObj = c;
-        ch += '<button class="char-chip' + (sel ? " sel" : "") + '" onclick="HTT_GD.onSelectChar(\'' + c.key + '\')">' + c.en + '(' + c.name + ')</button>';
+        var cAva = getCharAvatarSrc(c.key);
+        ch += '<button class="char-chip' + (sel ? " sel" : "") + '" onclick="HTT_GD.onSelectChar(\'' + c.key + '\')"><img src="' + cAva + '" alt="" />' + c.en + '(' + c.name + ')</button>';
       }
       cGrid.innerHTML = ch;
     }
@@ -6346,8 +7595,10 @@
     }
     var st = document.getElementById("lobby-status");
     if (st) {
-      st.textContent = (state.wsConnected ? ("🟢 新加坡节点 " + state.pingMs + "ms · 房#" + state.roomNum) : "⚪ 本地AI可秒开 / 点【连联机房】跨端同玩") +
-        " | 真人: " + list.join("、");
+      var badge = state.wsConnected
+        ? (isLan ? ("🟠 面对面局域网直连 · 房#" + state.roomNum + " (" + state.pingMs + "ms)") : ("🟢 新加坡在线节点 " + state.pingMs + "ms · 房#" + state.roomNum))
+        : (isLan ? "📡 面对面模式：建房/扫码直连或直接AI开局" : "⚪ 本地高智商AI可秒开 / 点【连在线房】跨端同玩");
+      st.textContent = badge + " | 真人: " + list.join("、");
     }
   }
 
@@ -6403,9 +7654,8 @@
       knob.style.transform = "translate(" + dx + "px," + dy + "px)";
       state.joyX = dx / maxR;
       state.joyZ = dy / maxR;
-      if (state.ventIdx >= 0 && d > 18) {
-        state.ventIdx = -1;
-        showToast("💨 已从暗道钻出！");
+      if (state.ventIdx >= 0 && d > 22) {
+        exitVentLocal();
       }
     }
     function resetKnob() {
@@ -6470,12 +7720,28 @@
     document.getElementById("inp-nick").value = state.myName;
     document.getElementById("inp-room").value = state.roomNum;
     document.getElementById("inp-ws").value = state.serverUrl;
+    var lanInp = document.getElementById("inp-lan-ws");
+    if (lanInp) lanInp.value = state.lanUrl || "";
+
+    // Mount curated RM-500HTT & Desktop Pet brand art badges into UI headers
+    var art = window.HTT_KON_ART;
+    if (art) {
+      var lb = document.getElementById("lobby-htt-badge");
+      if (lb && art.badges && art.badges.htt_heart) { lb.src = art.badges.htt_heart; lb.style.display = "inline-block"; }
+      var ltb = document.getElementById("lobby-tea-banner");
+      if (ltb && art.pet && art.pet.tea_party) { ltb.src = art.pet.tea_party; ltb.style.display = "inline-block"; }
+      var mti = document.getElementById("meet-tea-icon");
+      if (mti && art.badges && art.badges.tea_cup) { mti.src = art.badges.tea_cup; mti.style.display = "inline-block"; }
+      var mtp = document.getElementById("meet-tea-party");
+      if (mtp && art.pet && art.pet.tea_party) { mtp.src = art.pet.tea_party; mtp.style.display = "inline-block"; }
+    }
+
     ensureMyPlayer();
     initRenderer();
     initControls();
     applyHudLayoutSettings();
     updateLobbyUI();
-    if (params.autoconnect === "1") connectWs();
+    if (params.autoconnect === "1" || (state.netMode === "local" && state.lanUrl)) connectWs(false);
 
     var lastTs = Date.now();
     function loop() {

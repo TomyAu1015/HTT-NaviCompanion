@@ -2,6 +2,7 @@ import SwiftUI
 import Foundation
 import MapKit
 import CoreLocation
+import Network
 
 // ============================================================================
 // 1. iOS 统一音频会话优先级协调器（PTT > 导航 > AI > 音乐，零开销消除抢焦）
@@ -310,6 +311,360 @@ struct KOnDrivingSmartSheetView: View {
 // ============================================================================
 import WebKit
 
+// ============================================================================
+// 5B. iOS 15+ Face-to-Face LAN WebSocket Relay + Bonjour/UDP Discovery
+// ============================================================================
+@available(iOS 13.0, *)
+final class KOnDeductionLanRelay {
+    static let wsPort: UInt16 = 47810
+    static let udpPort: UInt16 = 47811
+    private static let bonjourType = "_kon-gd._tcp"
+
+    private final class PeerConn {
+        let id = UUID()
+        let conn: NWConnection
+        var roomCode: String = ""
+        init(_ conn: NWConnection) { self.conn = conn }
+    }
+
+    private struct DiscoveredLanRoom {
+        let key: String
+        let code: String
+        let host: String
+        let ip: String
+        let wsPort: Int
+        var lastSeen: TimeInterval
+    }
+
+    private let queue = DispatchQueue(label: "com.htt.deduction.lanrelay", qos: .userInitiated)
+    private var listener: NWListener?
+    private var browser: NWBrowser?
+    private var udpAdvTimer: DispatchSourceTimer?
+    private var udpSocketFd: Int32 = -1
+    private var udpScanFd: Int32 = -1
+    private var isScanning: Bool = false
+    private var peers: [UUID: PeerConn] = [:]
+    private var discovered: [String: DiscoveredLanRoom] = [:]
+    private var currentRoomCode: String = "104"
+    private var currentHostName: String = "房主"
+
+    var onHostStateChanged: (([String: Any]) -> Void)?
+    var onRoomsUpdated: (([[String: Any]]) -> Void)?
+
+    func startHost(roomCode: String, hostName: String) {
+        stopHost()
+        let cleanRoom = roomCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        currentRoomCode = cleanRoom.isEmpty ? "104" : cleanRoom
+        let cleanHost = hostName.trimmingCharacters(in: .whitespacesAndNewlines)
+        currentHostName = cleanHost.isEmpty ? "轻音房主" : cleanHost
+
+        let wsOpts = NWProtocolWebSocket.Options()
+        wsOpts.autoReplyPing = true
+        let params = NWParameters.tcp
+        params.allowLocalEndpointReuse = true
+        params.defaultProtocolStack.applicationProtocols.insert(wsOpts, at: 0)
+
+        guard let port = NWEndpoint.Port(rawValue: Self.wsPort) else { return }
+        do {
+            let l = try NWListener(using: params, on: port)
+            let svcName = "HTT-GD-\(currentRoomCode)-\(String(currentHostName.prefix(8)))"
+            l.service = NWListener.Service(name: svcName, type: Self.bonjourType)
+            l.stateUpdateHandler = { [weak self] st in
+                guard let self = self else { return }
+                switch st {
+                case .ready:
+                    let ip = KOnLanSyncServer.getLocalWiFiIP() ?? "127.0.0.1"
+                    self.startUdpAdvertiser(ip: ip)
+                    let payload: [String: Any] = [
+                        "active": true,
+                        "ip": ip,
+                        "port": Int(Self.wsPort),
+                        "room": self.currentRoomCode,
+                        "wsUrl": "ws://\(ip):\(Self.wsPort)",
+                        "localWsUrl": "ws://127.0.0.1:\(Self.wsPort)"
+                    ]
+                    DispatchQueue.main.async { self.onHostStateChanged?(payload) }
+                case .failed(let err):
+                    let payload: [String: Any] = ["active": false, "error": "iOS 局域网建房失败: \(err.localizedDescription)"]
+                    DispatchQueue.main.async { self.onHostStateChanged?(payload) }
+                default:
+                    break
+                }
+            }
+            l.newConnectionHandler = { [weak self] conn in
+                self?.acceptPeer(conn)
+            }
+            l.start(queue: queue)
+            self.listener = l
+        } catch {
+            let payload: [String: Any] = ["active": false, "error": "iOS 局域网建房失败: \(error.localizedDescription)"]
+            DispatchQueue.main.async { self.onHostStateChanged?(payload) }
+        }
+    }
+
+    func stopHost() {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            self.udpAdvTimer?.cancel()
+            self.udpAdvTimer = nil
+            if self.udpSocketFd >= 0 { close(self.udpSocketFd); self.udpSocketFd = -1 }
+            self.listener?.cancel()
+            self.listener = nil
+            for (_, p) in self.peers { p.conn.cancel() }
+            self.peers.removeAll()
+        }
+    }
+
+    func startScan() {
+        stopScan()
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            self.discovered.removeAll()
+            self.isScanning = true
+
+            // 1. Bonjour browser (_kon-gd._tcp)
+            let desc = NWBrowser.Descriptor.bonjour(type: Self.bonjourType, domain: "local.")
+            let b = NWBrowser(for: desc, using: .tcp)
+            b.browseResultsChangedHandler = { [weak self] results, _ in
+                guard let self = self else { return }
+                for r in results {
+                    if case .service(let name, _, _, _) = r.endpoint {
+                        self.resolveBonjourEndpoint(r.endpoint, serviceName: name)
+                    }
+                }
+            }
+            b.start(queue: self.queue)
+            self.browser = b
+
+            // 2. UDP listener on 47811 (discovers Android & iOS broadcast beacons)
+            let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+            if fd >= 0 {
+                var yes: Int32 = 1
+                setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+                setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &yes, socklen_t(MemoryLayout<Int32>.size))
+                var tv = timeval(tv_sec: 1, tv_usec: 0)
+                setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+                var addr = sockaddr_in()
+                addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+                addr.sin_family = sa_family_t(AF_INET)
+                addr.sin_port = Self.udpPort.bigEndian
+                addr.sin_addr.s_addr = INADDR_ANY.bigEndian
+                let bound = withUnsafePointer(to: &addr) {
+                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                        bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                    }
+                }
+                if bound == 0 {
+                    self.udpScanFd = fd
+                    DispatchQueue.global(qos: .utility).async { [weak self] in
+                        self?.udpReceiveLoop(fd: fd)
+                    }
+                } else {
+                    close(fd)
+                }
+            }
+        }
+    }
+
+    func stopScan() {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            self.isScanning = false
+            self.browser?.cancel()
+            self.browser = nil
+            if self.udpScanFd >= 0 { close(self.udpScanFd); self.udpScanFd = -1 }
+        }
+    }
+
+    func shutdown() {
+        stopHost()
+        stopScan()
+    }
+
+    private func startUdpAdvertiser(ip: String) {
+        udpAdvTimer?.cancel()
+        if udpSocketFd >= 0 { close(udpSocketFd); udpSocketFd = -1 }
+        let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+        guard fd >= 0 else { return }
+        var yes: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &yes, socklen_t(MemoryLayout<Int32>.size))
+        udpSocketFd = fd
+
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: 1.4)
+        timer.setEventHandler { [weak self] in
+            guard let self = self, self.udpSocketFd >= 0 else { return }
+            let curIp = KOnLanSyncServer.getLocalWiFiIP() ?? ip
+            let obj: [String: Any] = [
+                "type": "kon_gd_room",
+                "code": self.currentRoomCode,
+                "host": self.currentHostName,
+                "ip": curIp,
+                "wsPort": Int(Self.wsPort)
+            ]
+            guard let data = try? JSONSerialization.data(withJSONObject: obj) else { return }
+            var bcast = sockaddr_in()
+            bcast.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            bcast.sin_family = sa_family_t(AF_INET)
+            bcast.sin_port = Self.udpPort.bigEndian
+            bcast.sin_addr.s_addr = INADDR_BROADCAST
+            data.withUnsafeBytes { rawBuf in
+                guard let base = rawBuf.baseAddress else { return }
+                withUnsafePointer(to: &bcast) {
+                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                        _ = sendto(self.udpSocketFd, base, data.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                    }
+                }
+            }
+        }
+        timer.resume()
+        udpAdvTimer = timer
+    }
+
+    private func udpReceiveLoop(fd: Int32) {
+        var buf = [UInt8](repeating: 0, count: 1024)
+        while isScanning {
+            var srcAddr = sockaddr_in()
+            var srcLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let n = withUnsafeMutablePointer(to: &srcAddr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    recvfrom(fd, &buf, buf.count, 0, $0, &srcLen)
+                }
+            }
+            if n > 0 {
+                let data = Data(buf[0..<n])
+                if let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                   (obj["type"] as? String) == "kon_gd_room" {
+                    let ip = (obj["ip"] as? String) ?? ""
+                    let port = (obj["wsPort"] as? Int) ?? Int(Self.wsPort)
+                    let code = (obj["code"] as? String) ?? "104"
+                    let host = (obj["host"] as? String) ?? "房主"
+                    if !ip.isEmpty {
+                        queue.async { [weak self] in
+                            guard let self = self else { return }
+                            let key = "\(ip):\(port)"
+                            self.discovered[key] = DiscoveredLanRoom(key: key, code: code, host: host, ip: ip, wsPort: port, lastSeen: Date().timeIntervalSince1970)
+                            self.emitRooms()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func resolveBonjourEndpoint(_ endpoint: NWEndpoint, serviceName: String) {
+        let conn = NWConnection(to: endpoint, using: .tcp)
+        conn.stateUpdateHandler = { [weak self] st in
+            guard let self = self else { return }
+            if case .ready = st {
+                if let remote = conn.currentPath?.remoteEndpoint,
+                   case .hostPort(let host, let port) = remote {
+                    let ipRaw = "\(host)".components(separatedBy: "%").first ?? ""
+                    let parts = serviceName.components(separatedBy: "-")
+                    let code = parts.count >= 3 ? parts[2] : "104"
+                    let hName = parts.count >= 4 ? parts[3] : serviceName
+                    if !ipRaw.isEmpty && !ipRaw.contains(":") {
+                        let pInt = Int(port.rawValue)
+                        let key = "\(ipRaw):\(pInt)"
+                        self.discovered[key] = DiscoveredLanRoom(key: key, code: code, host: hName, ip: ipRaw, wsPort: pInt, lastSeen: Date().timeIntervalSince1970)
+                        self.emitRooms()
+                    }
+                }
+                conn.cancel()
+            } else if case .failed = st {
+                conn.cancel()
+            }
+        }
+        conn.start(queue: queue)
+    }
+
+    private func emitRooms() {
+        let now = Date().timeIntervalSince1970
+        discovered = discovered.filter { now - $0.value.lastSeen < 10.0 }
+        let arr: [[String: Any]] = discovered.values.map { r in
+            [
+                "code": r.code,
+                "host": r.host,
+                "ip": r.ip,
+                "wsPort": r.wsPort,
+                "wsUrl": "ws://\(r.ip):\(r.wsPort)"
+            ]
+        }
+        DispatchQueue.main.async { self.onRoomsUpdated?(arr) }
+    }
+
+    private func acceptPeer(_ conn: NWConnection) {
+        let peer = PeerConn(conn)
+        peers[peer.id] = peer
+        conn.stateUpdateHandler = { [weak self] st in
+            if case .failed = st {
+                self?.peers.removeValue(forKey: peer.id)
+                conn.cancel()
+            } else if case .cancelled = st {
+                self?.peers.removeValue(forKey: peer.id)
+            }
+        }
+        conn.start(queue: queue)
+        receiveNextMessage(from: peer)
+    }
+
+    private func receiveNextMessage(from peer: PeerConn) {
+        peer.conn.receiveMessage { [weak self] data, context, _, err in
+            guard let self = self else { return }
+            if err != nil {
+                self.peers.removeValue(forKey: peer.id)
+                peer.conn.cancel()
+                return
+            }
+            if let data = data, !data.isEmpty, let raw = String(data: data, encoding: .utf8) {
+                self.handleRelayMessage(from: peer, raw: raw)
+            }
+            if let wsMeta = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata,
+               wsMeta.opcode == .close {
+                self.peers.removeValue(forKey: peer.id)
+                peer.conn.cancel()
+                return
+            }
+            self.receiveNextMessage(from: peer)
+        }
+    }
+
+    private func sendText(_ text: String, to peer: PeerConn) {
+        let meta = NWProtocolWebSocket.Metadata(opcode: .text)
+        let ctx = NWConnection.ContentContext(identifier: "text", metadata: [meta])
+        peer.conn.send(content: Data(text.utf8), contentContext: ctx, isComplete: true, completion: .idempotent)
+    }
+
+    private func handleRelayMessage(from sender: PeerConn, raw: String) {
+        guard let data = raw.data(using: .utf8),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        let kind = (obj["kind"] as? String) ?? (obj["type"] as? String) ?? ""
+        let room = ((obj["roomCode"] as? String) ?? (obj["room"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+
+        if kind == "convoy_ping" || kind == "ping" {
+            let pong: [String: Any] = [
+                "kind": "convoy_pong",
+                "t": obj["t"] ?? Int(Date().timeIntervalSince1970 * 1000),
+                "roomCode": sender.roomCode
+            ]
+            if let pd = try? JSONSerialization.data(withJSONObject: pong),
+               let ps = String(data: pd, encoding: .utf8) {
+                sendText(ps, to: sender)
+            }
+            return
+        }
+        if kind == "leaveRoom" {
+            sender.roomCode = ""
+            return
+        }
+        if !room.isEmpty { sender.roomCode = room }
+        guard !sender.roomCode.isEmpty else { return }
+        for (id, peer) in peers where id != sender.id && peer.roomCode == sender.roomCode {
+            sendText(raw, to: peer)
+        }
+    }
+}
+
 final class HttDeductionWebView: WKWebView {
     private var lastReportedSize: CGSize = .zero
 
@@ -367,6 +722,7 @@ struct KOnSakuragaokaDeductionView: UIViewRepresentable {
         cfg.userContentController.add(WeakDeductionScriptMessageHandler(context.coordinator), name: "httDeduction")
         cfg.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
         let wv = HttDeductionWebView(frame: UIScreen.main.bounds, configuration: cfg)
+        context.coordinator.webView = wv
         wv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         wv.isOpaque = false
         wv.backgroundColor = UIColor(red: 0.08, green: 0.10, blue: 0.14, alpha: 1.0)
@@ -401,6 +757,7 @@ struct KOnSakuragaokaDeductionView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ uiView: HttDeductionWebView, coordinator: Coordinator) {
+        coordinator.shutdownLan()
         uiView.stopLoading()
         uiView.configuration.userContentController.removeScriptMessageHandler(forName: "httDeduction")
         uiView.loadHTMLString("", baseURL: nil)
@@ -409,17 +766,70 @@ struct KOnSakuragaokaDeductionView: UIViewRepresentable {
     final class Coordinator: NSObject, WKScriptMessageHandler {
         let manager: AudioPlayerManager
         let onExit: () -> Void
+        weak var webView: HttDeductionWebView?
+        private var lanRelay: AnyObject?
+
         init(manager: AudioPlayerManager, onExit: @escaping () -> Void) {
             self.manager = manager
             self.onExit = onExit
+        }
+
+        private func ensureLanRelay() -> AnyObject? {
+            if #available(iOS 13.0, *) {
+                if let existing = lanRelay as? KOnDeductionLanRelay { return existing }
+                let relay = KOnDeductionLanRelay()
+                relay.onHostStateChanged = { [weak self] payload in
+                    guard let wv = self?.webView,
+                          let data = try? JSONSerialization.data(withJSONObject: payload),
+                          let json = String(data: data, encoding: .utf8) else { return }
+                    wv.evaluateJavaScript("window.__httLanHostState && window.__httLanHostState(\(json));", completionHandler: nil)
+                }
+                relay.onRoomsUpdated = { [weak self] rooms in
+                    guard let wv = self?.webView,
+                          let data = try? JSONSerialization.data(withJSONObject: rooms),
+                          let json = String(data: data, encoding: .utf8) else { return }
+                    wv.evaluateJavaScript("window.__httLanRoomsUpdated && window.__httLanRoomsUpdated(\(json));", completionHandler: nil)
+                }
+                lanRelay = relay
+                return relay
+            }
+            return nil
+        }
+
+        func shutdownLan() {
+            if #available(iOS 13.0, *) {
+                (lanRelay as? KOnDeductionLanRelay)?.shutdown()
+            }
+            lanRelay = nil
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard let body = message.body as? [String: Any],
                   let action = body["action"] as? String else { return }
             if action == "exit" {
+                shutdownLan()
                 DispatchQueue.main.async { self.onExit() }
                 return
+            }
+            if #available(iOS 13.0, *) {
+                if action == "lan_host_start" {
+                    let rc = (body["roomCode"] as? String) ?? "104"
+                    let hn = (body["hostName"] as? String) ?? "轻音房主"
+                    (ensureLanRelay() as? KOnDeductionLanRelay)?.startHost(roomCode: rc, hostName: hn)
+                    return
+                }
+                if action == "lan_host_stop" {
+                    (lanRelay as? KOnDeductionLanRelay)?.stopHost()
+                    return
+                }
+                if action == "lan_scan_start" {
+                    (ensureLanRelay() as? KOnDeductionLanRelay)?.startScan()
+                    return
+                }
+                if action == "lan_scan_stop" {
+                    (lanRelay as? KOnDeductionLanRelay)?.stopScan()
+                    return
+                }
             }
             if action == "voice" {
                 let ck = (body["charKey"] as? String) ?? "yui"
