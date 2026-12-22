@@ -205,6 +205,14 @@ jobs:
             ls -lh build/Release-iphoneos/KOnNaviCompanion.app/Music | head -n 25 || true
           fi
 
+          # 2.55 Embed K-ON Game Room BGM directory into App Bundle
+          if [ -d "KOnNaviCompanion/GameRoomBGM" ]; then
+            mkdir -p build/Release-iphoneos/KOnNaviCompanion.app/GameRoomBGM
+            cp -r KOnNaviCompanion/GameRoomBGM/* build/Release-iphoneos/KOnNaviCompanion.app/GameRoomBGM/ 2>/dev/null || true
+            echo "Embedded GameRoomBGM files:"
+            ls -lh build/Release-iphoneos/KOnNaviCompanion.app/GameRoomBGM | head -n 25 || true
+          fi
+
           # 2.6 Embed 2.5D Sakuragaoka Deduction (Goose Goose Duck) Three.js & Chibi Assets
           if [ -d "KOnNaviCompanion/deduction" ]; then
             mkdir -p build/Release-iphoneos/KOnNaviCompanion.app/deduction

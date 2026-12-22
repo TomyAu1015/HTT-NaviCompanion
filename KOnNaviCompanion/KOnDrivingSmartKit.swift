@@ -1499,16 +1499,25 @@ struct KOnSakuragaokaDeductionView: UIViewRepresentable {
         let wsUrl = (savedWs.hasPrefix("ws://") || savedWs.hasPrefix("wss://")) ? savedWs : "wss://azusa.online/ddz"
         let encWs = wsUrl.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed) ?? ""
 
+        let qqBinder = KOnQQCoinBinder.shared
+        let qqBoundStr = qqBinder.isBound ? "1" : "0"
+        let qqCoinsStr = "\(qqBinder.coins)"
+        let qqUidStr = qqBinder.qqUid.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed) ?? ""
+        let grAudio = KOnGameRoomAudioEngine.shared
+        let bgmOnStr = grAudio.bgmEnabled ? "1" : "0"
+        let bgmVolStr = "\(Int(round(grAudio.bgmVolume * 100)))"
+
         if let htmlURL = Bundle.main.url(forResource: "sakuragaoka_deduction", withExtension: "html", subdirectory: "deduction") {
             let dirURL = htmlURL.deletingLastPathComponent()
             var comps = URLComponents(url: htmlURL, resolvingAgainstBaseURL: false)
-            comps?.percentEncodedQuery = "plat=ios&nick=\(nick)&charKey=\(charRaw)&ws=\(encWs)"
+            comps?.percentEncodedQuery = "plat=ios&nick=\(nick)&charKey=\(charRaw)&ws=\(encWs)&qqBound=\(qqBoundStr)&qqCoins=\(qqCoinsStr)&qqUid=\(qqUidStr)&bgmOn=\(bgmOnStr)&bgmVol=\(bgmVolStr)"
             if let finalURL = comps?.url {
                 wv.loadFileURL(finalURL, allowingReadAccessTo: dirURL)
             } else {
                 wv.loadFileURL(htmlURL, allowingReadAccessTo: dirURL)
             }
         }
+        qqBinder.refreshCoins()
         return wv
     }
 
@@ -1591,30 +1600,30 @@ struct KOnSakuragaokaDeductionView: UIViewRepresentable {
                     return
                 }
             }
-            if action == "voice" {
-                let ck = (body["charKey"] as? String) ?? "yui"
-                let ev = (body["event"] as? String) ?? "start"
-                let cf: AudioPlayerManager.CharacterFilter = {
-                    switch ck {
-                    case "mio": return .mio
-                    case "ritsu": return .ritsu
-                    case "mugi": return .mugi
-                    case "azusa": return .azusa
-                    default: return .yui
+            if action == "bgm_settings" {
+                let enabled = (body["enabled"] as? Bool) ?? true
+                let vol = (body["volume"] as? Double).map { Float($0) } ?? KOnGameRoomAudioEngine.shared.bgmVolume
+                KOnGameRoomAudioEngine.shared.setBgmFromWeb(enabled: enabled, volume: vol)
+                return
+            }
+            if action == "qq_coin_query" || action == "qq_coin_settle" {
+                KOnQQCoinBinder.shared.refreshCoins()
+                let pushBalance: () -> Void = { [weak self] in
+                    guard let wv = self?.webView else { return }
+                    let qb = KOnQQCoinBinder.shared
+                    let payload: [String: Any] = ["bound": qb.isBound, "coins": qb.coins, "uid": qb.qqUid]
+                    if let data = try? JSONSerialization.data(withJSONObject: payload),
+                       let json = String(data: data, encoding: .utf8) {
+                        wv.evaluateJavaScript("window.__httQQCoinState && window.__httQQCoinState(\(json));", completionHandler: nil)
                     }
-                }()
-                let voiceKey: String = {
-                    switch ev {
-                    case "start": return "start_trip"
-                    case "task": return "go_straight"
-                    case "meeting": return "pedestrian_cross"
-                    case "win": return "arrive"
-                    default: return "speed_warn"
-                    }
-                }()
-                DispatchQueue.main.async {
-                    _ = self.manager.playVoicePackEvent(voiceKey, character: cf, fallbackToMascot: true)
                 }
+                DispatchQueue.main.async { pushBalance() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { pushBalance() }
+                return
+            }
+            if action == "voice" {
+                // Character voices are intentionally muted in Game Room games (replaced by K-ON! BGM + crisp SFX).
+                return
             }
         }
     }

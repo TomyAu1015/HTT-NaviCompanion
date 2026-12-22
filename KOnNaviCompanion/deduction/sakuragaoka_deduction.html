@@ -544,28 +544,46 @@
   #vic-winners { display: flex; gap: 14px; justify-content: center; align-items: flex-end; }
   #vic-winners img { width: 72px; height: 72px; filter: drop-shadow(0 8px 14px rgba(0,0,0,0.75)); }
 
-  /* Egg Hatch Card */
-  #egg-modal-body {
-    display: flex; align-items: center; gap: 18px; padding: 12px 10px;
+  /* QQ Group Coin Settlement Card */
+  #coin-modal-body {
+    display: flex; flex-direction: column; gap: 9px; padding: 6px 4px;
   }
-  .egg-visual {
-    width: 96px; height: 112px; flex-shrink: 0;
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
+  .coin-banner {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    background: #2e2450; border: 2px solid #facc15; border-radius: 11px; padding: 6px 10px;
   }
-  .egg-shell {
-    width: 66px; height: 82px; border-radius: 50% 50% 46% 46% / 60% 60% 40% 40%;
-    background: radial-gradient(circle at 35% 30%, #ffffff, #cbd5e1 62%, #64748b 100%);
-    border: 3px solid #1e1b4b; box-shadow: 0 0 24px rgba(250,204,21,0.55);
-    display: flex; align-items: center; justify-content: center; font-size: 28px;
-    animation: eggWobble 0.6s infinite alternate;
+  .coin-banner.practice {
+    border-color: #94a3b8; background: #262140;
   }
-  @keyframes eggWobble { from { transform: rotate(-6deg); } to { transform: rotate(6deg); } }
-  .silver-coin {
+  .coin-pill {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 900;
+  }
+  .coin-pill.online { background: rgba(250,204,21,0.2); color: #fde047; border: 1.5px solid #facc15; }
+  .coin-pill.practice { background: rgba(148,163,184,0.2); color: #e2e8f0; border: 1.5px solid #94a3b8; }
+  .coin-list {
+    display: flex; flex-direction: column; gap: 4px; max-height: 108px; overflow-y: auto;
+  }
+  .coin-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    background: rgba(15, 10, 32, 0.52); border: 1.5px solid rgba(167,139,250,0.32);
+    border-radius: 9px; padding: 4px 9px;
+  }
+  .coin-row.is-me { border-color: #fde047; background: rgba(250,204,21,0.12); }
+  .coin-delta { font-size: 12.5px; font-weight: 900; font-family: monospace; white-space: nowrap; }
+  .coin-delta.pos { color: #4ade80; }
+  .coin-delta.neg { color: #f87171; }
+  .coin-delta.zero { color: #cbd5e1; }
+  .coin-footer {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding-top: 5px; border-top: 1.5px solid rgba(255,255,255,0.14);
+  }
+  .qq-coin-icon {
     display: inline-flex; align-items: center; justify-content: center;
-    width: 18px; height: 18px; border-radius: 50%;
-    background: linear-gradient(135deg, #f8fafc, #94a3b8);
-    border: 2px solid #1e293b; color: #1e293b;
-    font-size: 11px; font-weight: 900; vertical-align: middle; margin-right: 3px;
+    width: 19px; height: 19px; border-radius: 50%;
+    background: linear-gradient(135deg, #fef08a, #eab308);
+    border: 2px solid #713f12; color: #422006;
+    font-size: 11px; font-weight: 900; vertical-align: middle; margin-right: 4px;
   }
 
   /* ── 4-Tab Purple Encyclopedia Styles (Video 01:56-04:45) ── */
@@ -836,7 +854,7 @@
   </div>
   <div id="vic-winners"></div>
   <div style="display:flex;gap:12px">
-    <button class="ggd-btn green" onclick="HTT_GD.onOpenEggReward()">继续结算 🥚</button>
+    <button id="btn-vic-settle" class="ggd-btn gold" onclick="HTT_GD.onOpenCoinSettlement()">继续结算 💰</button>
   </div>
 </div>
 

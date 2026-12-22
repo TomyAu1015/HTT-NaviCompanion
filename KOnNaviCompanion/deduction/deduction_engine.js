@@ -32,57 +32,188 @@
   var initWs = params.ws || lsGet("htt_gd_ws", "wss://azusa.online/ddz");
   var initLan = (params.mode === "local" || params.mode === "lan") || (initWs.indexOf("ws://") === 0 && initWs.indexOf("azusa.online") === -1);
 
-  // ── WebAudio Synthesized GGD SFX ──
+  // ── WebAudio Synthesized High-Clarity GGD SFX (Zero Pop, iOS WKWebView & Android WebView Safe) ──
   var audioCtx = null;
+  var noiseBuffer = null;
   function ensureAudio() {
     if (!audioCtx && (window.AudioContext || window.webkitAudioContext)) {
       try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {}
     }
     if (audioCtx && audioCtx.state === "suspended") { try { audioCtx.resume(); } catch (e) {} }
+    if (audioCtx && !noiseBuffer) {
+      try {
+        var sr = audioCtx.sampleRate || 44100;
+        var len = Math.floor(sr * 0.5);
+        noiseBuffer = audioCtx.createBuffer(1, len, sr);
+        var ch = noiseBuffer.getChannelData(0);
+        for (var i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+      } catch (e) {}
+    }
   }
+  function unlockAudioOnce() { ensureAudio(); }
+  window.addEventListener("pointerdown", unlockAudioOnce, { passive: true });
+  window.addEventListener("touchstart", unlockAudioOnce, { passive: true });
+  window.addEventListener("keydown", unlockAudioOnce, { passive: true });
+
+  function toneBurst(oscType, f0, f1, tStart, dur, peakGain) {
+    if (!audioCtx || peakGain <= 0.0008) return;
+    var osc = audioCtx.createOscillator();
+    var g = audioCtx.createGain();
+    osc.type = oscType;
+    osc.frequency.setValueAtTime(Math.max(20, f0), tStart);
+    if (f1 && f1 !== f0) osc.frequency.exponentialRampToValueAtTime(Math.max(20, f1), tStart + dur);
+    g.gain.setValueAtTime(0.0005, tStart);
+    g.gain.linearRampToValueAtTime(peakGain, tStart + Math.min(0.012, dur * 0.2));
+    g.gain.exponentialRampToValueAtTime(0.0005, tStart + dur);
+    osc.connect(g); g.connect(audioCtx.destination);
+    osc.start(tStart); osc.stop(tStart + dur + 0.02);
+  }
+
+  function noiseBurst(tStart, dur, peakGain, filterType, freqStart, freqEnd, qVal) {
+    if (!audioCtx || !noiseBuffer || peakGain <= 0.0008) return;
+    var src = audioCtx.createBufferSource();
+    src.buffer = noiseBuffer;
+    var flt = audioCtx.createBiquadFilter();
+    flt.type = filterType || "bandpass";
+    flt.frequency.setValueAtTime(freqStart || 1200, tStart);
+    if (freqEnd) flt.frequency.exponentialRampToValueAtTime(Math.max(60, freqEnd), tStart + dur);
+    if (qVal) flt.Q.setValueAtTime(qVal, tStart);
+    var g = audioCtx.createGain();
+    g.gain.setValueAtTime(0.0005, tStart);
+    g.gain.linearRampToValueAtTime(peakGain, tStart + Math.min(0.015, dur * 0.25));
+    g.gain.exponentialRampToValueAtTime(0.0005, tStart + dur);
+    src.connect(flt); flt.connect(g); g.connect(audioCtx.destination);
+    src.start(tStart); src.stop(tStart + dur + 0.02);
+  }
+
   function playSfx(type) {
-    if (!state.settings.sfxVol) return;
+    if (!state.settings.sfxVol || !state.settings.masterVol) return;
     ensureAudio();
     if (!audioCtx) return;
     try {
       var now = audioCtx.currentTime;
-      var vol = (state.settings.masterVol / 100) * (state.settings.sfxVol / 100) * 0.25;
-      if (vol <= 0.005) return;
-      var osc = audioCtx.createOscillator();
-      var g = audioCtx.createGain();
-      osc.connect(g); g.connect(audioCtx.destination);
+      var vol = (state.settings.masterVol / 100) * (state.settings.sfxVol / 100) * 0.30;
+      if (vol <= 0.003) return;
       if (type === "click") {
-        osc.type = "triangle"; osc.frequency.setValueAtTime(520, now); osc.frequency.exponentialRampToValueAtTime(780, now + 0.06);
-        g.gain.setValueAtTime(vol * 0.7, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
-        osc.start(now); osc.stop(now + 0.08);
+        toneBurst("triangle", 620, 920, now, 0.055, vol * 0.55);
       } else if (type === "kill") {
-        osc.type = "sawtooth"; osc.frequency.setValueAtTime(240, now); osc.frequency.exponentialRampToValueAtTime(62, now + 0.24);
-        g.gain.setValueAtTime(vol * 1.3, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
-        osc.start(now); osc.stop(now + 0.28);
-      } else if (type === "alarm") {
-        osc.type = "square"; osc.frequency.setValueAtTime(620, now); osc.frequency.setValueAtTime(460, now + 0.14); osc.frequency.setValueAtTime(640, now + 0.28);
-        g.gain.setValueAtTime(vol * 1.0, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
-        osc.start(now); osc.stop(now + 0.5);
+        // Metallic blade slash + deep visceral impact punch
+        noiseBurst(now, 0.14, vol * 1.15, "highpass", 3400, 900, 1.2);
+        toneBurst("sawtooth", 210, 44, now + 0.02, 0.28, vol * 1.25);
+        toneBurst("sine", 130, 36, now + 0.01, 0.32, vol * 1.35);
+      } else if (type === "bell") {
+        // Emergency meeting triple brass bell clang
+        for (var bi = 0; bi < 3; bi++) {
+          var bt = now + bi * 0.16;
+          toneBurst("triangle", 880, 860, bt, 0.18, vol * 0.9);
+          toneBurst("sine", 1340, 1310, bt, 0.15, vol * 0.65);
+          toneBurst("sine", 2120, 2060, bt, 0.12, vol * 0.35);
+        }
+      } else if (type === "report" || type === "alarm") {
+        // Urgent corpse discovery horn & dramatic alert blast
+        toneBurst("sawtooth", 587, 554, now, 0.20, vol * 0.85);
+        toneBurst("square", 293, 277, now, 0.20, vol * 0.55);
+        toneBurst("sawtooth", 659, 622, now + 0.22, 0.28, vol * 0.95);
+        toneBurst("square", 330, 311, now + 0.22, 0.28, vol * 0.60);
+      } else if (type === "sabotage") {
+        // Urgent two-tone sabotage warning siren (lights / fire / locked doors)
+        for (var si = 0; si < 2; si++) {
+          var st = now + si * 0.30;
+          toneBurst("square", 740, 720, st, 0.14, vol * 0.65);
+          toneBurst("square", 520, 500, st + 0.15, 0.14, vol * 0.65);
+        }
       } else if (type === "task") {
-        osc.type = "sine"; osc.frequency.setValueAtTime(523, now); osc.frequency.setValueAtTime(659, now + 0.08); osc.frequency.setValueAtTime(784, now + 0.16);
-        g.gain.setValueAtTime(vol, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
-        osc.start(now); osc.stop(now + 0.34);
-      } else if (type === "egg") {
-        osc.type = "triangle"; osc.frequency.setValueAtTime(440, now); osc.frequency.exponentialRampToValueAtTime(880, now + 0.22);
-        g.gain.setValueAtTime(vol, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
-        osc.start(now); osc.stop(now + 0.3);
+        // Crisp joyful ding-dong task completion chime
+        toneBurst("sine", 1046.5, 1046.5, now, 0.14, vol * 0.85);
+        toneBurst("triangle", 1568, 1568, now + 0.09, 0.24, vol * 0.95);
+        toneBurst("sine", 2093, 2093, now + 0.11, 0.22, vol * 0.45);
+      } else if (type === "vent") {
+        // Metallic hatch/cabinet creak + hollow air whoosh
+        noiseBurst(now, 0.20, vol * 0.75, "bandpass", 650, 240, 2.2);
+        toneBurst("sawtooth", 240, 118, now, 0.18, vol * 0.55);
+      } else if (type === "vote_tick") {
+        // Crisp countdown woodblock tick
+        toneBurst("triangle", 980, 740, now, 0.045, vol * 0.60);
+      } else if (type === "eject") {
+        // Suspenseful descending ejection chime
+        toneBurst("sine", 440, 415, now, 0.18, vol * 0.8);
+        toneBurst("sine", 330, 311, now + 0.17, 0.20, vol * 0.8);
+        toneBurst("triangle", 220, 196, now + 0.34, 0.28, vol * 0.85);
+      } else if (type === "coin" || type === "egg") {
+        // Bright golden QQ coin jingle
+        toneBurst("sine", 1318.5, 1318.5, now, 0.11, vol * 0.85);
+        toneBurst("sine", 1760, 1760, now + 0.08, 0.14, vol * 0.90);
+        toneBurst("triangle", 2093, 2093, now + 0.16, 0.24, vol * 0.80);
+      } else if (type === "win") {
+        // Triumphant victory arpeggio
+        [523.25, 659.25, 783.99, 1046.5].forEach(function (f, i) {
+          toneBurst("triangle", f, f, now + i * 0.09, 0.28, vol * 0.85);
+        });
+      } else if (type === "lose") {
+        // Dramatic descending minor cadence
+        [392, 349.23, 311.13, 261.63].forEach(function (f, i) {
+          toneBurst("sawtooth", f, f * 0.98, now + i * 0.11, 0.24, vol * 0.55);
+        });
       }
     } catch (e) {}
   }
-  function playNativeVoice(charKey, ev) {
-    if (!state.settings.voiceVol) return;
+  // Character voice playback is intentionally disabled across all Game Room games (replaced by K-ON! BGM + crisp SFX).
+  function playNativeVoice() {}
+
+  function notifyNativeBgmSettings() {
+    var enabled = !!state.settings.bgmEnabled;
+    var vol = Math.max(0, Math.min(1, (state.settings.masterVol / 100) * (state.settings.bgmVol / 100)));
     try {
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.httDeduction) {
-        window.webkit.messageHandlers.httDeduction.postMessage({ action: "voice", charKey: charKey, event: ev });
-      } else if (window.HttDeductionBridge && window.HttDeductionBridge.playVoice) {
-        window.HttDeductionBridge.playVoice(charKey, ev);
+        window.webkit.messageHandlers.httDeduction.postMessage({ action: "bgm_settings", enabled: enabled, volume: vol });
+      } else if (window.HttDeductionBridge && window.HttDeductionBridge.setBgmSettings) {
+        window.HttDeductionBridge.setBgmSettings(enabled, vol);
       }
     } catch (e) {}
+  }
+
+  function requestNativeQQCoinRefresh() {
+    try {
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.httDeduction) {
+        window.webkit.messageHandlers.httDeduction.postMessage({ action: "qq_coin_query" });
+      } else if (window.HttDeductionBridge && window.HttDeductionBridge.refreshQQCoins) {
+        window.HttDeductionBridge.refreshQQCoins();
+      }
+    } catch (e) {}
+  }
+
+  function submitNativeCoinSettlement(settlement) {
+    if (!settlement || !settlement.eligible) return;
+    var payload = {
+      action: "qq_coin_settle",
+      roomCode: state.roomNum,
+      mode: settlement.mode,
+      entryFee: settlement.entryFee,
+      pool: settlement.pool,
+      humanCount: settlement.humanCount,
+      winnerHumanCount: settlement.winnerHumanCount,
+      myDelta: settlement.myDelta,
+      myPayout: settlement.myPayout,
+      summary: settlement.headline
+    };
+    try {
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.httDeduction) {
+        window.webkit.messageHandlers.httDeduction.postMessage(payload);
+      } else if (window.HttDeductionBridge && window.HttDeductionBridge.submitCoinResult) {
+        window.HttDeductionBridge.submitCoinResult(JSON.stringify(payload));
+      }
+    } catch (e) {}
+    if (state.wsConnected && state.netMode === "online") {
+      sendWs("gd_coin_settle", {
+        mode: settlement.mode,
+        entryFee: settlement.entryFee,
+        pool: settlement.pool,
+        humanCount: settlement.humanCount,
+        rows: settlement.humanRows.map(function (r) {
+          return { id: r.id, name: r.name, paid: r.paid, payout: r.payout, delta: r.delta, won: r.won };
+        })
+      });
+    }
   }
 
   // ── Authentic PSP Ho-kago Live!! 3D Sprite Accessors (Zero Desktop Pets!) ──
@@ -132,9 +263,17 @@
     },
     settings: {
       masterVol: savedCfg.masterVol !== undefined ? savedCfg.masterVol : 90,
-      sfxVol: savedCfg.sfxVol !== undefined ? savedCfg.sfxVol : 75,
-      voiceVol: savedCfg.voiceVol !== undefined ? savedCfg.voiceVol : 70,
+      bgmEnabled: savedCfg.bgmEnabled !== undefined ? savedCfg.bgmEnabled : (params.bgmOn !== "0"),
+      bgmVol: savedCfg.bgmVol !== undefined ? savedCfg.bgmVol : (parseInt(params.bgmVol || "45", 10) || 45),
+      sfxVol: savedCfg.sfxVol !== undefined ? savedCfg.sfxVol : 85,
       floatingJoy: savedCfg.floatingJoy !== undefined ? savedCfg.floatingJoy : true
+    },
+
+    // Native QQ Group Coin Account State (synced from iOS KOnQQCoinBinder / Android QQCoinBinder)
+    qqCoin: {
+      bound: params.qqBound === "1" || params.qqBound === "true",
+      coins: parseInt(params.qqCoins || "0", 10) || 0,
+      uid: params.qqUid || ""
     },
 
     // Live Match Entities
@@ -179,10 +318,8 @@
     // Ambient World Particles (Study flying papers, footsteps dust)
     studyPapers: [],
     camera: { x: 550, y: 370, zoom: 1.0 },
-    xp: parseInt(lsGet("htt_ggd_xp", "415"), 10) || 415,
-    silver: parseInt(lsGet("htt_ggd_silver", "936"), 10) || 936,
-    level: parseInt(lsGet("htt_ggd_lvl", "8"), 10) || 8,
     lastWinInfo: null,
+    lastVoteTickSec: -1,
 
     // Input State
     joy: { active: false, pointerId: null, dx: 0, dy: 0, ox: 0, oy: 0 },
@@ -208,10 +345,179 @@
       neutralCount: state.rules.neutralCount,
       tasksPerPlayer: state.rules.tasksPerPlayer,
       masterVol: state.settings.masterVol,
+      bgmEnabled: state.settings.bgmEnabled,
+      bgmVol: state.settings.bgmVol,
       sfxVol: state.settings.sfxVol,
-      voiceVol: state.settings.voiceVol,
       floatingJoy: state.settings.floatingJoy
     }));
+  }
+
+  // ── Pure QQ Group Coin Settlement Calculator (AI Excluded · 1 Coin Entry · Winners Split Pool) ──
+  function isRemoteOnlineServerUrl(url) {
+    var u = String(url || "").trim().toLowerCase();
+    if (!u || (u.indexOf("ws://") !== 0 && u.indexOf("wss://") !== 0)) return false;
+    if (u.indexOf("://192.168.") >= 0 || u.indexOf("://10.") >= 0 || u.indexOf("://172.") >= 0 ||
+        u.indexOf("://127.") >= 0 || u.indexOf("://localhost") >= 0) {
+      return false;
+    }
+    return true;
+  }
+
+  function computeQQCoinSettlement(opts) {
+    var playersList = Array.isArray(opts.players) ? opts.players : [];
+    var winnersList = Array.isArray(opts.winners) ? opts.winners : [];
+    var myId = opts.myId || "";
+    var isOnlineServer = !!(opts.isOnlineServer);
+    var humanPlayers = playersList.filter(function (p) { return p && !p.isBot; });
+    var aiCount = playersList.length - humanPlayers.length;
+    var winnerIds = {};
+    winnersList.forEach(function (w) { if (w && w.id) winnerIds[w.id] = true; });
+
+    var humanCount = humanPlayers.length;
+    var eligible = isOnlineServer && humanCount >= 2;
+
+    if (!eligible) {
+      var mode = (!isOnlineServer && humanCount >= 2) ? "lan_practice" : "ai_practice";
+      var practiceRows = humanPlayers.map(function (p) {
+        return {
+          id: p.id,
+          name: p.name,
+          charKey: p.charKey || "yui",
+          role: p.role || "goose",
+          won: !!winnerIds[p.id],
+          paid: 0,
+          payout: 0,
+          delta: 0,
+          remainderBonus: 0
+        };
+      });
+      return {
+        eligible: false,
+        mode: mode,
+        entryFee: 0,
+        pool: 0,
+        humanCount: humanCount,
+        aiCount: aiCount,
+        winnerHumanCount: humanPlayers.filter(function (p) { return !!winnerIds[p.id]; }).length,
+        baseShare: 0,
+        remainder: 0,
+        headline: mode === "lan_practice"
+          ? "面对面局域网局 · 不扣除也不增加 QQ 群金币"
+          : "AI 练习局 · 不扣除也不增加 QQ 群金币",
+        ruleNote: "仅在线服务器联机且真人 ≥ 2 人时结算 QQ 群金币（每人 1 金币，赢家真人平分，AI 不计金币）。",
+        humanRows: practiceRows,
+        myDelta: 0,
+        myPayout: 0,
+        myPaid: 0
+      };
+    }
+
+    var entryFee = 1;
+    var pool = humanCount * entryFee;
+    var winningHumans = humanPlayers.filter(function (p) { return !!winnerIds[p.id]; });
+    var losingHumans = humanPlayers.filter(function (p) { return !winnerIds[p.id]; });
+
+    if (winningHumans.length === 0) {
+      // Pure AI won: refund all human entry fees so no human loses coins to AI!
+      var refundRows = humanPlayers.map(function (p) {
+        return {
+          id: p.id,
+          name: p.name,
+          charKey: p.charKey || "yui",
+          role: p.role || "goose",
+          won: false,
+          paid: entryFee,
+          payout: entryFee,
+          delta: 0,
+          remainderBonus: 0
+        };
+      });
+      return {
+        eligible: true,
+        mode: "ai_won_refund",
+        entryFee: entryFee,
+        pool: pool,
+        humanCount: humanCount,
+        aiCount: aiCount,
+        winnerHumanCount: 0,
+        baseShare: entryFee,
+        remainder: 0,
+        headline: "本局获胜方均为 AI · 真人投入的 1 金币已全额退回",
+        ruleNote: "AI 不扣也不领 QQ 群金币，所有真人净盈亏均为 0 金币。",
+        humanRows: refundRows,
+        myDelta: 0,
+        myPayout: entryFee,
+        myPaid: entryFee
+      };
+    }
+
+    // Deterministic fair integer split among winning real humans (sum(payout) === pool, sum(delta) === 0)
+    var sortedWinners = winningHumans.slice().sort(function (a, b) {
+      var aliveDiff = (b.alive ? 1 : 0) - (a.alive ? 1 : 0);
+      if (aliveDiff !== 0) return aliveDiff;
+      var taskDiff = (b.tasksDone || 0) - (a.tasksDone || 0);
+      if (taskDiff !== 0) return taskDiff;
+      return String(a.id).localeCompare(String(b.id));
+    });
+    var baseShare = Math.floor(pool / sortedWinners.length);
+    var remainder = pool % sortedWinners.length;
+    var payoutMap = {};
+    var remMap = {};
+    for (var wi = 0; wi < sortedWinners.length; wi++) {
+      var extra = wi < remainder ? 1 : 0;
+      payoutMap[sortedWinners[wi].id] = baseShare + extra;
+      remMap[sortedWinners[wi].id] = extra;
+    }
+
+    var settledRows = [];
+    sortedWinners.forEach(function (p) {
+      var pay = payoutMap[p.id];
+      settledRows.push({
+        id: p.id,
+        name: p.name,
+        charKey: p.charKey || "yui",
+        role: p.role || "goose",
+        won: true,
+        paid: entryFee,
+        payout: pay,
+        delta: pay - entryFee,
+        remainderBonus: remMap[p.id] || 0
+      });
+    });
+    losingHumans.forEach(function (p) {
+      settledRows.push({
+        id: p.id,
+        name: p.name,
+        charKey: p.charKey || "yui",
+        role: p.role || "goose",
+        won: false,
+        paid: entryFee,
+        payout: 0,
+        delta: -entryFee,
+        remainderBonus: 0
+      });
+    });
+
+    var myRow = settledRows.find(function (r) { return r.id === myId; }) || { delta: 0, payout: 0, paid: 0 };
+    return {
+      eligible: true,
+      mode: "online_settled",
+      entryFee: entryFee,
+      pool: pool,
+      humanCount: humanCount,
+      aiCount: aiCount,
+      winnerHumanCount: sortedWinners.length,
+      baseShare: baseShare,
+      remainder: remainder,
+      headline: "在线真人 QQ 群金币结算 · 共 " + humanCount + " 名真人 · 奖池 " + pool + " 金币",
+      ruleNote: remainder > 0
+        ? "每人投入 1 金币，赢家 " + sortedWinners.length + " 名真人平分 " + pool + " 金币（整除余 " + remainder + " 金币按存活/任务优先分配，AI 不参与）。"
+        : "每人投入 1 金币，赢家 " + sortedWinners.length + " 名真人平分 " + pool + " 金币（AI 不扣也不领金币）。",
+      humanRows: settledRows,
+      myDelta: myRow.delta,
+      myPayout: myRow.payout,
+      myPaid: myRow.paid
+    };
   }
 
   // ── Toast Banner ──
@@ -447,6 +753,24 @@
     if (typeof rooms === "string") { try { rooms = JSON.parse(rooms); } catch (e) { rooms = []; } }
     state.lanRooms = Array.isArray(rooms) ? rooms : [];
     if (currentModalKind === "multiplayer") renderMultiplayerModal();
+  };
+  window.__httQQCoinState = function (info) {
+    if (typeof info === "string") { try { info = JSON.parse(info); } catch (e) { return; } }
+    if (!info) return;
+    if (info.bound !== undefined) state.qqCoin.bound = !!info.bound;
+    if (info.coins !== undefined && !isNaN(Number(info.coins))) state.qqCoin.coins = Math.max(0, Math.floor(Number(info.coins)));
+    if (info.uid !== undefined) state.qqCoin.uid = String(info.uid || "");
+    if (currentModalKind === "coin_settlement") renderCoinSettlementModal(true);
+  };
+  window.__httBgmState = function (info) {
+    if (typeof info === "string") { try { info = JSON.parse(info); } catch (e) { return; } }
+    if (!info) return;
+    if (info.enabled !== undefined) state.settings.bgmEnabled = !!info.enabled;
+    if (info.volume !== undefined && !isNaN(Number(info.volume))) {
+      state.settings.bgmVol = Math.max(0, Math.min(100, Math.round(Number(info.volume) * 100)));
+    }
+    saveCfg();
+    if (currentModalKind === "settings") renderSettingsModal();
   };
   window.__httForceResize = function (w, h) {
     resizeCanvas(w, h);
@@ -726,7 +1050,6 @@
     document.getElementById("rs-sprite").src = getAvatarUrl(me.charKey, true);
     document.getElementById("role-splash").classList.add("show");
     playSfx("task");
-    playNativeVoice(me.charKey, "start");
 
     pushChat("系统", "新游戏开始！鹅鸭杀宅邸上层全员已就位。", true);
 
@@ -940,7 +1263,15 @@
     state.meeting = null;
     state.phase = "victory";
     syncJoystickVisibility();
-    state.lastWinInfo = { winClass: winClass, title: title, sub: sub };
+    var winArr = (winners || []).slice();
+    state.lastWinInfo = {
+      winClass: winClass,
+      title: title,
+      sub: sub,
+      winners: winArr,
+      settlement: null,
+      submitted: false
+    };
 
     var vs = document.getElementById("victory-screen");
     vs.className = "show win-" + winClass;
@@ -958,14 +1289,15 @@
     document.getElementById("vic-roster").innerHTML = rosterHtml;
 
     var winHtml = "";
-    (winners || []).slice(0, 5).forEach(function (w) {
+    winArr.slice(0, 5).forEach(function (w) {
       winHtml += '<div style="display:flex;flex-direction:column;align-items:center">' +
         '<div style="font-size:11px;font-weight:900;color:#fef08a">' + escHtml(w.name) + '</div>' +
         '<img src="' + getAvatarUrl(w.charKey, true) + '" /></div>';
     });
     document.getElementById("vic-winners").innerHTML = winHtml;
-    playSfx("task");
-    playNativeVoice(state.myChar, "win");
+    var iWon = winArr.some(function (w) { return w && w.id === state.myId; });
+    playSfx(iWon ? "win" : "lose");
+    requestNativeQQCoinRefresh();
   }
 
   // ── 1:1 GGD Meeting Flow (开幕词 -> 讨论 -> 投票 -> 等待中 -> 跳过投票 -> Ejection) ──
@@ -1009,8 +1341,8 @@
     document.getElementById("rb-ava").src = getAvatarUrl(caller ? caller.charKey : state.myChar, true);
     document.getElementById("rb-text").textContent = isBodyReport ? "发现鸟类尸体" : "召开紧急会议";
     document.getElementById("report-banner").classList.add("show");
-    playSfx("alarm");
-    playNativeVoice(caller ? caller.charKey : state.myChar, "meeting");
+    playSfx(isBodyReport ? "report" : "bell");
+    state.lastVoteTickSec = -1;
 
     var lastBody = state.bodies.length ? state.bodies[state.bodies.length - 1] : null;
     state.bodies = []; // Clear bodies once reported
@@ -1176,6 +1508,7 @@
 
     document.getElementById("eject-text").textContent = ejectText;
     document.getElementById("eject-screen").classList.add("show");
+    playSfx("eject");
     var ejMatchGen = state.matchGen;
     var ejMeetGen = state.meetingGen;
 
@@ -1722,17 +2055,21 @@
     openModal("settings", "⚙️ 声音与操作设置", 520);
     var body = document.getElementById("modal-body");
     body.innerHTML =
-      '<div class="role-detail-box" style="margin-top:0;margin-bottom:8px">' +
-      '<div style="display:flex;justify-content:space-between;margin-bottom:4px"><span>🔊 总音量</span><b>' + state.settings.masterVol + '</b></div>' +
-      '<input type="range" min="0" max="100" value="' + state.settings.masterVol + '" style="width:100%;accent-color:#4ade80" oninput="HTT_GD.onSetVol(\'masterVol\',this.value)" />' +
-      '<div style="display:flex;justify-content:space-between;margin:6px 0 4px"><span>🎵 音效音量</span><b>' + state.settings.sfxVol + '</b></div>' +
-      '<input type="range" min="0" max="100" value="' + state.settings.sfxVol + '" style="width:100%;accent-color:#4ade80" oninput="HTT_GD.onSetVol(\'sfxVol\',this.value)" /></div>' +
-      '<div class="role-detail-box" style="margin-top:0;display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">' +
+      '<div class="role-detail-box" style="margin-top:0;margin-bottom:6px;padding:7px 11px">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;font-size:12px"><span>🎶 轻音少女背景音乐 (BGM)</span>' +
+      '<button class="ggd-btn ' + (state.settings.bgmEnabled ? 'green' : 'slate') + '" style="padding:2px 10px;font-size:11px" onclick="HTT_GD.onToggleBgm()">' + (state.settings.bgmEnabled ? '已开启' : '已静音') + '</button></div>' +
+      '<div style="display:flex;justify-content:space-between;margin-bottom:1px;font-size:11.5px"><span>🎵 音乐音量</span><b id="val-bgmVol">' + state.settings.bgmVol + '</b></div>' +
+      '<input type="range" min="0" max="100" value="' + state.settings.bgmVol + '" style="width:100%;height:16px;accent-color:#facc15" oninput="HTT_GD.onSetVol(\'bgmVol\',this.value)" />' +
+      '<div style="display:flex;justify-content:space-between;margin:3px 0 1px;font-size:11.5px"><span>🔊 总音量</span><b id="val-masterVol">' + state.settings.masterVol + '</b></div>' +
+      '<input type="range" min="0" max="100" value="' + state.settings.masterVol + '" style="width:100%;height:16px;accent-color:#4ade80" oninput="HTT_GD.onSetVol(\'masterVol\',this.value)" />' +
+      '<div style="display:flex;justify-content:space-between;margin:3px 0 1px;font-size:11.5px"><span>🔔 音效音量 (击杀/按铃/任务/破坏)</span><b id="val-sfxVol">' + state.settings.sfxVol + '</b></div>' +
+      '<input type="range" min="0" max="100" value="' + state.settings.sfxVol + '" style="width:100%;height:16px;accent-color:#4ade80" oninput="HTT_GD.onSetVol(\'sfxVol\',this.value)" /></div>' +
+      '<div class="role-detail-box" style="margin-top:0;padding:6px 11px;display:flex;justify-content:space-between;align-items:center;margin-bottom:7px;font-size:12px">' +
       '<span>🕹️ 自适应浮动摇杆（点击左下区域动态跟随拇指）</span>' +
-      '<button class="ggd-btn ' + (state.settings.floatingJoy ? 'green' : 'slate') + '" style="padding:4px 12px" onclick="HTT_GD.onToggleFloatJoy()">' + (state.settings.floatingJoy ? '已开启' : '固定位置') + '</button></div>' +
+      '<button class="ggd-btn ' + (state.settings.floatingJoy ? 'green' : 'slate') + '" style="padding:3px 10px;font-size:11px" onclick="HTT_GD.onToggleFloatJoy()">' + (state.settings.floatingJoy ? '已开启' : '固定位置') + '</button></div>' +
       '<div style="display:flex;justify-content:center;gap:10px">' +
-      (state.phase !== "lobby" ? '<button class="ggd-btn gold" onclick="HTT_GD.onReturnToLobby()">回到准备房间</button>' : '') +
-      '<button class="ggd-btn red" onclick="HTT_GD.onConfirmExit()">离开小游戏</button></div>';
+      (state.phase !== "lobby" ? '<button class="ggd-btn gold" style="padding:5px 14px;font-size:12px" onclick="HTT_GD.onReturnToLobby()">回到准备房间</button>' : '') +
+      '<button class="ggd-btn red" style="padding:5px 14px;font-size:12px" onclick="HTT_GD.onConfirmExit()">离开小游戏</button></div>';
   }
 
   function renderExitConfirmModal() {
@@ -1746,31 +2083,85 @@
       '</div></div>';
   }
 
-  function renderEggRewardModal() {
+  function formatCoinDelta(delta) {
+    if (delta > 0) return "+" + delta + " 金币";
+    if (delta < 0) return delta + " 金币";
+    return "0 金币";
+  }
+
+  function renderCoinSettlementModal(isRefreshOnly) {
     document.getElementById("victory-screen").classList.remove("show");
-    openModal("egg_reward", "🥚 对局经验与银币彩蛋结算", 520);
-    var gainXp = 415;
-    var gainSilver = 20;
-    state.xp += gainXp;
-    state.silver += gainSilver;
-    if (state.xp >= 1000) { state.xp -= 1000; state.level++; }
-    lsSet("htt_ggd_xp", state.xp);
-    lsSet("htt_ggd_silver", state.silver);
-    lsSet("htt_ggd_lvl", state.level);
-    playSfx("egg");
+    var winInfo = state.lastWinInfo || { winClass: "goose", title: "对局结束", sub: "", winners: [], settlement: null, submitted: false };
+    var allPlayers = Object.keys(state.players).map(function (k) { return state.players[k]; });
+    var isOnlineSrv = (state.netMode === "online" && state.wsConnected && isRemoteOnlineServerUrl(state.serverUrl));
+    if (!winInfo.settlement) {
+      winInfo.settlement = computeQQCoinSettlement({
+        isOnlineServer: isOnlineSrv,
+        players: allPlayers,
+        winners: winInfo.winners || [],
+        myId: state.myId
+      });
+      state.lastWinInfo = winInfo;
+    }
+    var st = winInfo.settlement;
+    if (!winInfo.submitted && st.eligible) {
+      winInfo.submitted = true;
+      if (state.qqCoin.bound) {
+        state.qqCoin.coins = Math.max(0, state.qqCoin.coins + st.myDelta);
+      }
+      submitNativeCoinSettlement(st);
+    }
+    if (!isRefreshOnly) {
+      openModal("coin_settlement", "💰 QQ 群金币结算", 560);
+      playSfx("coin");
+      requestNativeQQCoinRefresh();
+    }
+
+    var pillCls = st.eligible ? "online" : "practice";
+    var pillTxt = st.eligible ? ("🌐 在线结算 · 奖池 " + st.pool + " 金币") : "🤖 练习局 · 不计金币";
+    var rowsHtml = "";
+    st.humanRows.forEach(function (r) {
+      var roleObj = DATA.ROLES[r.role] || DATA.ROLES.goose;
+      var deltaCls = r.delta > 0 ? "pos" : (r.delta < 0 ? "neg" : "zero");
+      var isMe = (r.id === state.myId);
+      var tag = r.won ? '<span style="color:#4ade80;font-size:10px;font-weight:900">🏆 胜方</span>' : '<span style="color:#94a3b8;font-size:10px;font-weight:800">败方</span>';
+      var remTag = r.remainderBonus > 0 ? ' <span style="color:#fde047;font-size:9.5px">(含余数+1)</span>' : '';
+      rowsHtml +=
+        '<div class="coin-row' + (isMe ? ' is-me' : '') + '">' +
+        '<div style="display:flex;align-items:center;gap:8px;min-width:0">' +
+        '<img src="' + getAvatarUrl(r.charKey) + '" style="width:28px;height:28px;border-radius:6px;background:rgba(255,255,255,0.08)" />' +
+        '<div style="min-width:0">' +
+        '<div style="font-size:12px;font-weight:900;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' +
+        escHtml(r.name) + (isMe ? ' (你)' : '') + ' ' + tag + '</div>' +
+        '<div style="font-size:10px;color:' + roleObj.color + ';font-weight:800">' + escHtml(roleObj.name) + (st.eligible ? (' · 投入 ' + r.paid + ' / 获 ' + r.payout + ' 金币') : ' · 练习局不扣不加') + remTag + '</div>' +
+        '</div></div>' +
+        '<div class="coin-delta ' + deltaCls + '">' + formatCoinDelta(r.delta) + '</div>' +
+        '</div>';
+    });
+
+    var aiNote = st.aiCount > 0
+      ? '<div style="font-size:10.5px;color:#94a3b8;text-align:center">🤖 本局 ' + st.aiCount + ' 名 AI 玩家不扣也不发 QQ 群金币，不计入真人结算。</div>'
+      : '';
+    var balText = state.qqCoin.bound
+      ? ('当前 QQ 群金币：<span class="qq-coin-icon">¥</span><b style="color:#fde047">' + state.qqCoin.coins + ' 金币</b>')
+      : ('<span style="color:#cbd5e1">未绑定 QQ 账号（可在棋牌室右上角绑定同步群金币）</span>');
 
     document.getElementById("modal-body").innerHTML =
-      '<div id="egg-modal-body">' +
-      '<div class="egg-visual"><div class="egg-shell">✨</div><div style="margin-top:6px;font-size:13px;font-weight:900;color:#fef08a"><span class="silver-coin">S</span>+' + gainSilver + ' 银币</div></div>' +
-      '<div style="flex:1">' +
-      '<div style="display:flex;justify-content:space-between;font-size:13px;font-weight:900;margin-bottom:4px"><span>基础经验：</span><span style="color:#fef08a">' + gainXp + '</span></div>' +
-      '<div style="display:flex;justify-content:space-between;font-size:13px;font-weight:900;margin-bottom:10px"><span>总经验：</span><span style="color:#4ade80">+' + gainXp + ' (Lv.' + state.level + ')</span></div>' +
-      '<div style="height:14px;background:#1e1b4b;border-radius:7px;border:2px solid #0f172a;overflow:hidden;margin-bottom:12px">' +
-      '<div style="height:100%;width:' + Math.min(100, Math.round(state.xp / 10)) + '%;background:linear-gradient(90deg,#22c55e,#86efac)"></div></div>' +
-      '<div style="display:flex;justify-content:space-between;align-items:center">' +
-      '<span style="font-size:12px;color:#cbd5e1">当前银币：<span class="silver-coin">S</span>' + state.silver + '</span>' +
-      '<button class="ggd-btn green" onclick="HTT_GD.onReturnToLobby()">返回准备房间 →</button>' +
-      '</div></div></div>';
+      '<div id="coin-modal-body">' +
+      '<div class="coin-banner' + (st.eligible ? '' : ' practice') + '">' +
+      '<div style="min-width:0">' +
+      '<div style="font-size:14px;font-weight:900;color:#fef08a">' + escHtml(winInfo.title || "对局结束") + '</div>' +
+      '<div style="font-size:11px;color:#e2e8f0;margin-top:2px">' + escHtml(st.headline) + '</div>' +
+      '</div>' +
+      '<span class="coin-pill ' + pillCls + '">' + pillTxt + '</span>' +
+      '</div>' +
+      '<div style="font-size:11px;color:#cbd5e1;line-height:1.4">' + escHtml(st.ruleNote) + '</div>' +
+      '<div class="coin-list">' + rowsHtml + '</div>' +
+      aiNote +
+      '<div class="coin-footer">' +
+      '<div style="font-size:11.5px;color:#e2e8f0">' + balText + '</div>' +
+      '<button id="btn-coin-return-lobby" class="ggd-btn green" onclick="HTT_GD.onReturnToLobby()">返回准备房间 →</button>' +
+      '</div></div>';
   }
 
   function renderSabotageMenu() {
@@ -2120,7 +2511,7 @@
       for (var i = 0; i < MAP.DOORS.length; i++) state.doorStates[MAP.DOORS[i].id] = now + 12000;
       showToast("🚪 宅邸所有房门已被反锁 12 秒！");
     }
-    playSfx("alarm");
+    playSfx("sabotage");
   }
 
   // ── Main Canvas & Rendering Engine (Pure 2D Layered + Y-Sorted + Raycast LoS!) ──
@@ -2358,6 +2749,11 @@
         }
       } else if (m.stage === "voting") {
         var frac = Math.max(0, 1 - elapsed / m.voteSec);
+        var remVoteSec = Math.max(0, Math.ceil(m.voteSec - elapsed));
+        if (remVoteSec >= 1 && remVoteSec <= 5 && remVoteSec !== state.lastVoteTickSec) {
+          state.lastVoteTickSec = remVoteSec;
+          playSfx("vote_tick");
+        }
         titleEl.textContent = "投票";
         bar.style.background = frac > 0.35 ? "#eab308" : "#ef4444";
         bar.style.width = (frac * 100) + "%";
@@ -2551,8 +2947,10 @@
 
   // ── Public UI Event Handlers (window.HTT_GD) ──
   window.HTT_GD = {
-    // Expose minimal read-only debug/QA helpers for verification
+    // Expose minimal read-only debug/QA helpers & pure settlement function for unit tests
     _getState: function () { return state; },
+    computeQQCoinSettlement: computeQQCoinSettlement,
+    _playSfx: playSfx,
     _forceOpenMeeting: function () {
       var me = state.players[state.myId];
       startMeeting(me, "在桌球室发现了尸体！", true);
@@ -2587,8 +2985,16 @@
     onOpenFullMap: function () { playSfx("click"); renderFullMapModal(); },
     onOpenSabotageMenu: function () { playSfx("click"); renderSabotageMenu(); },
     onConfirmExit: function () { playSfx("click"); renderExitConfirmModal(); },
-    onCloseModal: function () { playSfx("click"); closeModal(); },
-    onOpenEggReward: function () { playSfx("click"); renderEggRewardModal(); },
+    onCloseModal: function () {
+      playSfx("click");
+      var wasSettlementOrVictory = (currentModalKind === "coin_settlement" || currentModalKind === "egg_reward" || state.phase === "victory");
+      closeModal();
+      if (wasSettlementOrVictory) {
+        HTT_GD.onReturnToLobby();
+      }
+    },
+    onOpenCoinSettlement: function () { playSfx("click"); renderCoinSettlementModal(false); },
+    onOpenEggReward: function () { playSfx("click"); renderCoinSettlementModal(false); },
 
     onReturnToLobby: function () {
       state.matchGen++;
@@ -2711,6 +3117,15 @@
     onSetVol: function (k, v) {
       state.settings[k] = parseInt(v, 10) || 0;
       saveCfg();
+      var lbl = document.getElementById("val-" + k);
+      if (lbl) lbl.textContent = String(state.settings[k]);
+      if (k === "bgmVol" || k === "masterVol") notifyNativeBgmSettings();
+    },
+    onToggleBgm: function () {
+      state.settings.bgmEnabled = !state.settings.bgmEnabled;
+      saveCfg();
+      notifyNativeBgmSettings();
+      renderSettingsModal();
     },
     onToggleFloatJoy: function () {
       state.settings.floatingJoy = !state.settings.floatingJoy;
@@ -2809,14 +3224,17 @@
       playSfx("click");
       if (ctxU.type === "unhide") {
         me.hiddenIn = null;
+        playSfx("vent");
         showToast("🚪 已离开躲藏处");
       } else if (ctxU.type === "hide") {
         me.hiddenIn = ctxU.spot.id;
+        playSfx("vent");
         showToast("🛡️ 已躲入【" + ctxU.spot.name + "】观察四周！");
       } else if (ctxU.type === "portal") {
         var nextIdx = ctxU.spot.links[Math.floor(Math.random() * ctxU.spot.links.length)];
         var dst = MAP.PORTALS[nextIdx];
         me.x = dst.x; me.y = dst.y + 24;
+        playSfx("vent");
         showToast("🪞 通过穿行镜/暗道传送至【" + dst.name + "】！");
       } else if (ctxU.type === "bell") {
         state.emergencyLeft--;
@@ -2841,7 +3259,6 @@
           closeModal();
           tk.done = true;
           playSfx("task");
-          playNativeVoice(me.charKey, "task");
           if (DATA.ROLES[me.role].faction === "goose") {
             me.tasksDone++;
             state.tasksDone++;

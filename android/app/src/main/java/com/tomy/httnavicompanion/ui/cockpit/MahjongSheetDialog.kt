@@ -59,6 +59,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.tomy.httnavicompanion.HTTNaviApp
 import com.tomy.httnavicompanion.audio.*
+import kotlinx.coroutines.launch
 
 
 object HTTGameRoomLocalizer {
@@ -370,6 +371,13 @@ fun KOnGameRoomSheetDialog(onDismiss: () -> Unit) {
     val ddzEngine = manager.doudizhuEngine
     val mjEngine = manager.mahjongEngine
     val rmkEngine = manager.rummikubEngine
+    val grAudio = manager.gameRoomAudio
+    val bgmEnabled by grAudio.bgmEnabled.collectAsState()
+    val bgmVolume by grAudio.bgmVolume.collectAsState()
+    val sfxEnabled by grAudio.sfxEnabled.collectAsState()
+    val sfxVolume by grAudio.sfxVolume.collectAsState()
+    val currentTrackTitle by grAudio.currentTrackTitle.collectAsState()
+    var showAudioSettingsDialog by remember { mutableStateOf(false) }
     val lang by manager.language.collectAsState()
     var selectedGame by remember { mutableStateOf(0) } // 0 = 放课后斗地主(3P), 1 = 广东红中麻将(4P), 2 = 拉密数字牌(2-4P)
 
@@ -423,7 +431,9 @@ fun KOnGameRoomSheetDialog(onDismiss: () -> Unit) {
     }
 
     DisposableEffect(Unit) {
+        grAudio.enterGameRoom()
         onDispose {
+            grAudio.exitGameRoom()
             activity?.requestedOrientation = prevOrientation
             ddzEngine.leaveRoomAndResetLobby()
             mjEngine.leaveRoomAndResetLobby()
@@ -467,6 +477,7 @@ fun KOnGameRoomSheetDialog(onDismiss: () -> Unit) {
             else if (selectedGame == 1) mjEngine.leaveRoomAndResetLobby()
             else rmkEngine.leaveRoomAndResetLobby()
         } else {
+            grAudio.exitGameRoom()
             ddzEngine.leaveRoomAndResetLobby()
             mjEngine.leaveRoomAndResetLobby()
             rmkEngine.leaveRoomAndResetLobby()
@@ -526,12 +537,26 @@ fun KOnGameRoomSheetDialog(onDismiss: () -> Unit) {
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(MjCardGreen)
+                                    .border(1.dp, MjGold.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        grAudio.playSfx(GameRoomSfx.UI_CLICK)
+                                        showAudioSettingsDialog = true
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                            ) {
+                                Text(if (bgmEnabled) "🎵" else "🔇", color = MjGold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
                             KOnQQBindPillButton(compact = true)
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(MjCardGreen)
                                     .clickable {
+                                        grAudio.exitGameRoom()
                                         ddzEngine.leaveRoomAndResetLobby()
                                         mjEngine.leaveRoomAndResetLobby()
                                         rmkEngine.leaveRoomAndResetLobby()
@@ -543,7 +568,19 @@ fun KOnGameRoomSheetDialog(onDismiss: () -> Unit) {
                             }
                         }
                     } else {
-                        Spacer(Modifier.width(72.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(MjCardGreen)
+                                .border(1.dp, MjGold.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                                .clickable {
+                                    grAudio.playSfx(GameRoomSfx.UI_CLICK)
+                                    showAudioSettingsDialog = true
+                                }
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                        ) {
+                            Text(if (bgmEnabled) "🎵 音效" else "🔇 音效", color = MjGold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
                 }
@@ -706,6 +743,92 @@ fun KOnGameRoomSheetDialog(onDismiss: () -> Unit) {
                 }
             }
         }
+        if (showAudioSettingsDialog) {
+            Dialog(onDismissRequest = { showAudioSettingsDialog = false }) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFF12231B),
+                    modifier = Modifier.border(1.5.dp, MjGold, RoundedCornerShape(16.dp))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            tr("🎵 放课后棋牌室音频设置", "🎵 放課後棋牌室音頻設置", "🎵 Game Room Audio"),
+                            color = MjGold,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                        Text(
+                            tr("棋牌室已关闭角色语音播报，播放《轻音少女》BGM 与牌桌音效。", "棋牌室已關閉角色語音播報，播放《輕音少女》BGM 與牌桌音效。", "Character voices disabled in Game Room; playing K-ON! BGM & SFX."),
+                            color = MjCream.copy(alpha = 0.8f),
+                            fontSize = 11.sp
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(tr("《轻音少女》背景音乐 (BGM)", "《輕音少女》背景音樂 (BGM)", "K-ON! BGM"), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Switch(checked = bgmEnabled, onCheckedChange = { grAudio.setBgmEnabled(it) })
+                        }
+                        Column {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(tr("BGM 音量", "BGM 音量", "BGM Volume"), color = MjCream, fontSize = 11.sp)
+                                Text("${(bgmVolume * 100).toInt()}%", color = MjGold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Slider(value = bgmVolume, onValueChange = { grAudio.setBgmVolume(it) }, valueRange = 0f..1f)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                currentTrackTitle.ifBlank { tr("轻音少女 BGM", "輕音少女 BGM", "K-ON! BGM") },
+                                color = MjGold,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Button(
+                                onClick = { grAudio.nextTrack() },
+                                colors = ButtonDefaults.buttonColors(containerColor = MjCardGreen),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(tr("下一首 ⏭", "下一首 ⏭", "Next ⏭"), color = MjGold, fontSize = 11.sp)
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(tr("牌桌游戏音效 (SFX)", "牌桌遊戲音效 (SFX)", "Table SFX"), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Switch(checked = sfxEnabled, onCheckedChange = { grAudio.setSfxEnabled(it) })
+                        }
+                        Column {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(tr("音效音量", "音效音量", "SFX Volume"), color = MjCream, fontSize = 11.sp)
+                                Text("${(sfxVolume * 100).toInt()}%", color = MjGold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Slider(value = sfxVolume, onValueChange = { grAudio.setSfxVolume(it) }, valueRange = 0f..1f)
+                        }
+                        Button(
+                            onClick = { showAudioSettingsDialog = false },
+                            colors = ButtonDefaults.buttonColors(containerColor = MjRed),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(tr("完成", "完成", "Done"), color = Color.White, fontWeight = FontWeight.Black)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -755,6 +878,27 @@ fun KOnMahjongSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = f
     val lastWinHasRedDragon by engine.lastWinHasRedDragon.collectAsState()
     val aiDifficulty by engine.aiDifficulty.collectAsState()
     val lastClaimEvent by engine.lastClaimEvent.collectAsState()
+    val qqCoins by QQCoinBinder.coins.collectAsState()
+    val qqUid by QQCoinBinder.qqUid.collectAsState()
+    val qqBound = qqUid.isNotEmpty() && QQCoinBinder.isBound
+    val isOnlineCoins = engine.isOnlineMultiHumanCoinMatch
+
+    fun mjDeltaText(delta: Int): String = when {
+        delta > 0 -> "+$delta 金币"
+        delta < 0 -> "$delta 金币"
+        else -> "0 金币"
+    }
+
+    fun mjSeatCoinLabel(seat: MahjongSeat): String {
+        if (isOnlineCoins) {
+            if (seat.isAI) return "AI（不计金币）"
+            val bal = if (seat.id == mySeatIdx && qqBound) qqCoins else seat.qqCoins
+            val delta = seat.sessionCoinDelta
+            val dTxt = if (delta == 0) "" else " (${if (delta > 0) "+$delta" else "$delta"})"
+            return if (bal != null) "🪙 ${bal} 金币$dTxt" else if (delta != 0) "🪙 ${mjDeltaText(delta)}" else "🪙 QQ金币"
+        }
+        return if (seat.isAI) "AI · 练习局" else "练习局(不扣不加)"
+    }
 
     LaunchedEffect(Unit) { engine.refreshLocalIpAddress() }
     DisposableEffect(Unit) { onDispose { engine.leaveRoomAndResetLobby() } }
@@ -973,7 +1117,13 @@ fun KOnMahjongSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = f
                                         }
                                         Text(s.name, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(if (s.isAI) "🤖 AI" else "📱 真人", color = if (s.isAI) Color(0xFF64B5F6) else Color(0xFF00E676), fontSize = 8.sp)
-                                        Text("${s.score}分", color = Color.LightGray, fontSize = 8.sp)
+                                        Text(
+                                            mjSeatCoinLabel(s),
+                                            color = if (s.isAI && isOnlineCoins) Color.Gray else Color.LightGray,
+                                            fontSize = 8.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                             }
@@ -1000,7 +1150,7 @@ fun KOnMahjongSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = f
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         seats.getOrNull(oppIdx)?.let { opp ->
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                MjSeatBadge(opp, currentTurn == oppIdx, allMemberFrames[opp.character.charId])
+                                MjSeatBadge(opp, currentTurn == oppIdx, allMemberFrames[opp.character.charId], mjSeatCoinLabel(opp), opp.isAI && isOnlineCoins)
                                 Row(
                                     modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.35f)).padding(horizontal = 5.dp, vertical = 3.dp),
                                     horizontalArrangement = Arrangement.spacedBy(1.5.dp)
@@ -1066,7 +1216,7 @@ fun KOnMahjongSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = f
                                     }
                                 }
                                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    MjSeatBadge(lSeat, currentTurn == leftIdx, allMemberFrames[lSeat.character.charId])
+                                    MjSeatBadge(lSeat, currentTurn == leftIdx, allMemberFrames[lSeat.character.charId], mjSeatCoinLabel(lSeat), lSeat.isAI && isOnlineCoins)
                                     MjSeatMelds(lSeat)
                                     MjDiscardRiver(lSeat, maxCols = 5)
                                 }
@@ -1142,14 +1292,46 @@ fun KOnMahjongSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = f
                                             }
                                             Column {
                                                 Text(
-                                                    "🎉 ${HTTGameRoomLocalizer.localize(wSeat.name, lang)} +${maxOf(baseScore * 2, lastWinScoreDelta)}",
-                                                    color = Color.Yellow, fontSize = 11.sp, fontWeight = FontWeight.Black, maxLines = 1
+                                                    if (isOnlineCoins) {
+                                                        if (wSeat.isAI) "🎉 ${HTTGameRoomLocalizer.localize(wSeat.name, lang)} (AI获胜·不扣金币)"
+                                                        else "🎉 ${HTTGameRoomLocalizer.localize(wSeat.name, lang)} ${mjDeltaText(wSeat.lastRoundCoinDelta)}"
+                                                    } else {
+                                                        "🎉 ${HTTGameRoomLocalizer.localize(wSeat.name, lang)} · 练习局(不扣不加)"
+                                                    },
+                                                    color = Color.Yellow, fontSize = 10.5.sp, fontWeight = FontWeight.Black, maxLines = 1
                                                 )
                                                 Text(
                                                     HTTGameRoomLocalizer.localize(winReason, lang),
                                                     color = MjGold, fontSize = 8.5.sp, fontWeight = FontWeight.Bold, maxLines = 2
                                                 )
                                             }
+                                        }
+                                        if (isOnlineCoins) {
+                                            val humanRanked = seats.filter { !it.isAI }.sortedByDescending { it.sessionCoinDelta }
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(7.dp))
+                                                    .background(Color.Black.copy(alpha = 0.42f))
+                                                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                                                verticalArrangement = Arrangement.spacedBy(1.dp)
+                                            ) {
+                                                Text("🏆 真人 QQ 金币结算" + if (seats.any { it.isAI }) "（AI除外）" else "", color = MjGold, fontSize = 8.5.sp, fontWeight = FontWeight.Black)
+                                                humanRanked.forEachIndexed { idx, hs ->
+                                                    val bal = if (hs.id == mySeatIdx && qqBound) qqCoins else hs.qqCoins
+                                                    val balStr = if (bal != null) " · 🪙$bal" else ""
+                                                    val medal = when (idx) { 0 -> "🥇"; 1 -> "🥈"; 2 -> "🥉"; else -> "4." }
+                                                    Text(
+                                                        "$medal ${hs.name}: ${mjDeltaText(hs.lastRoundCoinDelta)}$balStr",
+                                                        color = when { hs.lastRoundCoinDelta > 0 -> Color(0xFF00E676); hs.lastRoundCoinDelta < 0 -> Color(0xFFFF8A80); else -> Color.White },
+                                                        fontSize = 8.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                        } else if (qqBound) {
+                                            Text("🪙 当前 QQ 群金币：$qqCoins（练习局不扣不加）", color = MjGold, fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
                                         }
                                         if (horseTiles.isNotEmpty()) {
                                             val hitCnt = horseTiles.count { hitHorseIds.contains(it.id) }
@@ -1232,7 +1414,7 @@ fun KOnMahjongSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = f
                         Row(modifier = Modifier.weight(0.35f), horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
                             seats.getOrNull(rightIdx)?.let { rSeat ->
                                 Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    MjSeatBadge(rSeat, currentTurn == rightIdx, allMemberFrames[rSeat.character.charId])
+                                    MjSeatBadge(rSeat, currentTurn == rightIdx, allMemberFrames[rSeat.character.charId], mjSeatCoinLabel(rSeat), rSeat.isAI && isOnlineCoins)
                                     MjSeatMelds(rSeat)
                                     MjDiscardRiver(rSeat, maxCols = 6)
                                 }
@@ -1271,7 +1453,7 @@ fun KOnMahjongSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = f
                                 allMemberFrames[me.character.charId]?.let { bmp ->
                                     Image(bitmap = bmp.asImageBitmap(), contentDescription = null, filterQuality = FilterQuality.None, modifier = Modifier.size(22.dp))
                                 }
-                                Text(HTTGameRoomLocalizer.localize("${me.name}${if (me.isDealer) "[庄]" else ""} · ${me.score}分", lang), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                                Text(HTTGameRoomLocalizer.localize("${me.name}${if (me.isDealer) "[庄]" else ""}", lang) + " · " + mjSeatCoinLabel(me), color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Black, maxLines = 1)
                             }
 
                             Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1425,7 +1607,7 @@ private fun MjRuleRow(title: String, opts: List<Pair<Int, String>>, selected: In
 }
 
 @Composable
-private fun MjSeatBadge(seat: MahjongSeat, isTurn: Boolean, bmp: android.graphics.Bitmap?) {
+private fun MjSeatBadge(seat: MahjongSeat, isTurn: Boolean, bmp: android.graphics.Bitmap?, coinLabel: String, isAiMuted: Boolean) {
     Row(
         modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.45f)).border(if (isTurn) 1.5.dp else 0.8.dp, if (isTurn) MjGold else Color.White.copy(alpha = 0.2f), RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1434,7 +1616,7 @@ private fun MjSeatBadge(seat: MahjongSeat, isTurn: Boolean, bmp: android.graphic
         bmp?.let { Image(bitmap = it.asImageBitmap(), contentDescription = null, filterQuality = FilterQuality.None, modifier = Modifier.size(22.dp)) }
         Column {
             Text(seat.name, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${seat.score}分 · ${seat.hand.size}张", color = MjGold, fontSize = 8.sp)
+            Text("$coinLabel · ${seat.hand.size}张", color = if (isAiMuted) Color.Gray else MjGold, fontSize = 8.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -1651,7 +1833,7 @@ fun KOnRummikubContent() {
                             val sel = (myChar == ch)
                             Column(modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (sel) MjRed.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.08f))
                                 .border(if (sel) 1.5.dp else 0.dp, if (sel) MjGold else Color.Transparent, RoundedCornerShape(8.dp))
-                                .clickable { rmk.setCharacter(ch); manager.playMascotVoice(ch) }.padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                .clickable { rmk.setCharacter(ch); manager.gameRoomAudio.playSfx(GameRoomSfx.UI_CLICK) }.padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 allFrames[ch.charId]?.let { bmp -> Image(bitmap = bmp.asImageBitmap(), contentDescription = null, modifier = Modifier.size(30.dp)) }
                                 Text(ch.displayName(lang), color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                             }
@@ -2643,11 +2825,28 @@ fun KOnRummikubContent() {
 }
 
 private class HttDeductionJsBridge(
+    private val context: Context,
     private val manager: AudioPlayerManager,
     private val lanRelay: com.tomy.httnavicompanion.audio.DeductionLanRelayServer,
+    private val webViewHolder: Array<android.webkit.WebView?>,
     private val onClose: () -> Unit
 ) {
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun pushQQCoinStateToWeb() {
+        val obj = org.json.JSONObject().apply {
+            put("bound", QQCoinBinder.isBound)
+            put("coins", QQCoinBinder.coins.value)
+            put("uid", QQCoinBinder.qqUid.value)
+        }
+        val js = "window.__httQQCoinState && window.__httQQCoinState(${obj});"
+        mainHandler.post {
+            val wv = webViewHolder[0]
+            if (wv != null && wv.isAttachedToWindow) {
+                runCatching { wv.evaluateJavascript(js, null) }
+            }
+        }
+    }
 
     @android.webkit.JavascriptInterface
     fun closeGame() {
@@ -2682,22 +2881,30 @@ private class HttDeductionJsBridge(
 
     @android.webkit.JavascriptInterface
     fun playVoice(charKey: String?, event: String?) {
-        val cf = when (charKey?.lowercase()) {
-            "mio" -> CharacterFilter.MIO
-            "ritsu" -> CharacterFilter.RITSU
-            "mugi" -> CharacterFilter.MUGI
-            "azusa" -> CharacterFilter.AZUSA
-            else -> CharacterFilter.YUI
+        // Character voice lines are intentionally disabled in Game Room games so K-ON! BGM & crisp SFX shine cleanly.
+    }
+
+    @android.webkit.JavascriptInterface
+    fun setBgmSettings(enabled: Boolean, volume: Float) {
+        manager.gameRoomAudio.setBgmFromWeb(enabled, volume.coerceIn(0f, 1f))
+    }
+
+    @android.webkit.JavascriptInterface
+    fun refreshQQCoins() {
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            QQCoinBinder.init(context)
+            QQCoinBinder.refreshCoins(context, manual = false)
+            pushQQCoinStateToWeb()
         }
-        val voiceKey = when (event) {
-            "start" -> "start_trip"
-            "task" -> "go_straight"
-            "meeting" -> "pedestrian_cross"
-            "win" -> "arrive"
-            else -> "speed_warn"
-        }
-        mainHandler.post {
-            manager.playVoicePackEvent(key = voiceKey, character = cf, fallbackToMascot = true)
+    }
+
+    @android.webkit.JavascriptInterface
+    fun submitCoinResult(payloadJson: String?) {
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            QQCoinBinder.init(context)
+            kotlinx.coroutines.delay(900)
+            QQCoinBinder.refreshCoins(context, manual = false)
+            pushQQCoinStateToWeb()
         }
     }
 }
@@ -2709,6 +2916,12 @@ fun KOnSakuragaokaDeductionAndroidView(
     onExitGame: () -> Unit
 ) {
     val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        QQCoinBinder.init(context)
+        QQCoinBinder.refreshCoins(context, manual = false)
+    }
+    val qqCoinsVal by QQCoinBinder.coins.collectAsState()
+    val qqUidVal by QQCoinBinder.qqUid.collectAsState()
     val nick = remember {
         java.net.URLEncoder.encode(
             context.getSharedPreferences("kon_ddz_prefs", Context.MODE_PRIVATE)
@@ -2724,6 +2937,19 @@ fun KOnSakuragaokaDeductionAndroidView(
         java.net.URLEncoder.encode(raw, "UTF-8")
     }
     val webViewHolder = remember { arrayOfNulls<android.webkit.WebView>(1) }
+    LaunchedEffect(qqCoinsVal, qqUidVal) {
+        val wv = webViewHolder[0]
+        if (wv != null && wv.isAttachedToWindow) {
+            val obj = org.json.JSONObject().apply {
+                put("bound", QQCoinBinder.isBound)
+                put("coins", qqCoinsVal)
+                put("uid", qqUidVal)
+            }
+            runCatching {
+                wv.evaluateJavascript("window.__httQQCoinState && window.__httQQCoinState($obj);", null)
+            }
+        }
+    }
     val lanRelay = remember {
         val mainH = android.os.Handler(android.os.Looper.getMainLooper())
         com.tomy.httnavicompanion.audio.DeductionLanRelayServer(context) { roomsJson ->
@@ -2768,7 +2994,7 @@ fun KOnSakuragaokaDeductionAndroidView(
                     allowUniversalAccessFromFileURLs = true
                     mediaPlaybackRequiresUserGesture = false
                 }
-                addJavascriptInterface(HttDeductionJsBridge(manager, lanRelay, onExitGame), "HttDeductionBridge")
+                addJavascriptInterface(HttDeductionJsBridge(ctx.applicationContext, manager, lanRelay, webViewHolder, onExitGame), "HttDeductionBridge")
                 webChromeClient = android.webkit.WebChromeClient()
                 webViewClient = object : android.webkit.WebViewClient() {
                     override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
@@ -2810,7 +3036,12 @@ fun KOnSakuragaokaDeductionAndroidView(
                         }
                     }
                 }
-                loadUrl("file:///android_asset/deduction/sakuragaoka_deduction.html?plat=android&nick=$nick&charKey=$charKey&ws=$wsUrl")
+                val qBound = if (QQCoinBinder.isBound) "1" else "0"
+                val qCoins = QQCoinBinder.coins.value
+                val qUid = java.net.URLEncoder.encode(QQCoinBinder.qqUid.value, "UTF-8")
+                val bgmOn = if (manager.gameRoomAudio.bgmEnabled.value) "1" else "0"
+                val bgmVol = String.format(java.util.Locale.US, "%.2f", manager.gameRoomAudio.bgmVolume.value)
+                loadUrl("file:///android_asset/deduction/sakuragaoka_deduction.html?plat=android&nick=$nick&charKey=$charKey&ws=$wsUrl&qqBound=$qBound&qqCoins=$qCoins&qqUid=$qUid&bgmOn=$bgmOn&bgmVol=$bgmVol")
             }
         },
         update = { wv ->

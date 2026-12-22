@@ -95,6 +95,9 @@ struct MahjongSeat: Identifiable, Codable {
     var score: Int
     var isDealer: Bool
     var lastActionText: String
+    var qqCoins: Int? = nil
+    var sessionCoinDelta: Int? = nil
+    var lastRoundCoinDelta: Int? = nil
 }
 
 enum MahjongGamePhase: String, Codable {
@@ -156,6 +159,7 @@ struct MahjongNetPacket: Codable {
     var actionType: String? = nil // "hu", "kong", "pong", "pass", "selfHu", "selfKong"
     var qqToken: String? = nil
     var coinAnte: Int? = nil
+    var senderQQCoins: Int? = nil
 }
 
 enum MahjongEvaluator {
@@ -1051,7 +1055,7 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
 
         rebuildLobbySeats()
         statusBanner = "🀄 麻将房间 [\(code)] 已创建！最多4人同桌，不足自动由轻音AI补位"
-        AudioPlayerManager.shared.playMascotVoice(for: myCharacter)
+        KOnGameRoomAudioEngine.shared.playSfx(.uiClick)
     }
 
     func startScanningFaceToFaceRooms() {
@@ -1152,8 +1156,29 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
         wsPingTimer = t
     }
 
+    var isRemoteOnlineServer: Bool {
+        let hostTrim = customServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isLanBridge = hostTrim.contains("://192.168.") || hostTrim.contains("://10.") || hostTrim.contains("://172.") || hostTrim.contains("://127.") || hostTrim.contains("://localhost")
+        return isOnlineConnected && !isLanBridge
+    }
+
+    var humanSeatsCount: Int {
+        let seatHumans = seats.filter { !$0.isAI }.count
+        let peerHumans = max(1, orderedRoomPeers.count)
+        return phase == .lobby ? max(seatHumans, peerHumans) : seatHumans
+    }
+
+    /// 仅在通过远程在线服务器联机且真人数量 > 1（至少 2 名真人）时启用 QQ 群金币显示与真人专属结算
+    var isOnlineMultiHumanCoinMatch: Bool {
+        return isRemoteOnlineServer && humanSeatsCount > 1
+    }
+
+    private var peerQQCoins: [String: Int] = [:]
+    @Published var syncedCoinAnte: Int = KOnQQCoinBinder.shared.coinAnte
+
     func sendJoinRequestToRoom() {
-        let pkt = MahjongNetPacket(kind: .joinRequest, roomCode: wireRoomCode(), senderPeerName: myPeerID.displayName, senderCharId: myCharacter.charId, maxPlayers: 4, gameType: "mahjong", qqToken: isOnlineConnected ? KOnQQCoinBinder.shared.onlineTokenOrNil : nil)
+        let qb = KOnQQCoinBinder.shared
+        let pkt = MahjongNetPacket(kind: .joinRequest, roomCode: wireRoomCode(), senderPeerName: myPeerID.displayName, senderCharId: myCharacter.charId, maxPlayers: 4, gameType: "mahjong", qqToken: isOnlineConnected ? qb.onlineTokenOrNil : nil, senderQQCoins: (isOnlineConnected && qb.isBound) ? qb.coins : nil)
         sendPacketToPeers(pkt)
     }
 
@@ -1256,7 +1281,13 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
         let lang = AudioPlayerManager.shared.language
         let aiPool: [AudioPlayerManager.CharacterFilter] = [.mio, .ritsu, .mugi, .azusa, .yui].filter { $0 != myCharacter }
         var prevScores: [String: Int] = [:]
-        for s in seats { prevScores[s.peerDisplayName] = s.score }
+        var prevSessionDeltas: [String: Int] = [:]
+        var prevQQCoins: [String: Int] = [:]
+        for s in seats {
+            prevScores[s.peerDisplayName] = s.score
+            if let sd = s.sessionCoinDelta { prevSessionDeltas[s.peerDisplayName] = sd }
+            if let qc = s.qqCoins { prevQQCoins[s.peerDisplayName] = qc }
+        }
         var roster = orderedRoomPeers
         if roster.isEmpty {
             let key = myPeerID?.displayName ?? makePeerKey()
@@ -1272,6 +1303,9 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
                 let role = slot == 0 ? "👑房主" : "🎮\(slot + 1)号"
                 let disp = cleanPeerLabel(rp.displayName ?? rp.name)
                 if isMe { mySeatIndex = slot }
+                let realCoins: Int? = isMe
+                    ? (KOnQQCoinBinder.shared.isBound ? KOnQQCoinBinder.shared.coins : nil)
+                    : (peerQQCoins[rp.name] ?? prevQQCoins[rp.name])
                 built.append(MahjongSeat(
                     id: slot,
                     name: "\(role) \(disp)",
@@ -1283,7 +1317,10 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
                     discards: [],
                     score: prevScores[rp.name] ?? (seats.count > slot ? seats[slot].score : 1000),
                     isDealer: slot == 0,
-                    lastActionText: "\(windLabels[slot])家"
+                    lastActionText: "\(windLabels[slot])家",
+                    qqCoins: realCoins,
+                    sessionCoinDelta: prevSessionDeltas[rp.name] ?? 0,
+                    lastRoundCoinDelta: 0
                 ))
             } else {
                 let aiCh = aiPool[slot % aiPool.count]
@@ -1299,7 +1336,10 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
                     discards: [],
                     score: prevScores[aiKey] ?? (seats.count > slot ? seats[slot].score : 1000),
                     isDealer: slot == 0,
-                    lastActionText: "\(windLabels[slot])家"
+                    lastActionText: "\(windLabels[slot])家",
+                    qqCoins: nil,
+                    sessionCoinDelta: 0,
+                    lastRoundCoinDelta: 0
                 ))
             }
         }
@@ -1321,7 +1361,11 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
         if phase == .roundOver {
             if totalRounds > 0 && currentRound >= totalRounds {
                 currentRound = 1
-                for i in 0..<seats.count { seats[i].score = 1000 }
+                for i in 0..<seats.count {
+                    seats[i].score = 1000
+                    seats[i].sessionCoinDelta = 0
+                    seats[i].lastRoundCoinDelta = 0
+                }
             } else {
                 currentRound += 1
             }
@@ -1377,7 +1421,7 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
         phase = .playing
         currentTurnSeat = dealerIdx
         statusBanner = "🀄 第 \(currentRound) 局开始！[\(seats[dealerIdx].name)] 坐庄先出牌 (红中为赖子)"
-        AudioPlayerManager.shared.playMascotVoice(for: characterFilter(for: seats[dealerIdx].characterId))
+        KOnGameRoomAudioEngine.shared.playSfx(.mjDraw)
         startTurnTimer()
         broadcastFullState()
         scheduleAIActionIfNeeded()
@@ -1490,8 +1534,10 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
             seats[actor].melds.append(MahjongMeld(id: UUID().uuidString, kind: .concealedKong, tile: tile))
             seats[actor].lastActionText = "暗杠 \(tile.fullName)"
             triggerClaimEvent(seatIdx: actor, actionLabel: "暗杠", tile: tile)
-            for i in 0..<4 {
-                seats[i].score += (i == actor) ? (baseScore * 3) : (-baseScore)
+            if !isOnlineMultiHumanCoinMatch {
+                for i in 0..<4 {
+                    seats[i].score += (i == actor) ? (baseScore * 3) : (-baseScore)
+                }
             }
         } else if let mIdx = seats[actor].melds.firstIndex(where: { $0.kind == .pong && $0.tile.suit == tile.suit && $0.tile.rank == tile.rank }),
                   let handIdx = seats[actor].hand.firstIndex(where: { $0.suit == tile.suit && $0.rank == tile.rank }) {
@@ -1499,11 +1545,13 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
             seats[actor].melds[mIdx] = MahjongMeld(id: seats[actor].melds[mIdx].id, kind: .exposedKong, tile: tile)
             seats[actor].lastActionText = "补杠 \(tile.fullName)"
             triggerClaimEvent(seatIdx: actor, actionLabel: "补杠", tile: tile)
-            for i in 0..<4 {
-                seats[i].score += (i == actor) ? (baseScore * 3) : (-baseScore)
+            if !isOnlineMultiHumanCoinMatch {
+                for i in 0..<4 {
+                    seats[i].score += (i == actor) ? (baseScore * 3) : (-baseScore)
+                }
             }
         }
-        AudioPlayerManager.shared.playMascotVoice(for: characterFilter(for: seats[actor].characterId))
+        KOnGameRoomAudioEngine.shared.playSfx(.mjKong)
         drawTileForSeat(actor, bannerPrefix: "🎉 [\(seats[actor].name)] 杠牌并补摸一张")
     }
 
@@ -1516,7 +1564,7 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
         seats[actor].lastActionText = "打出 \(tile.fullName)"
         drawnTileId = nil
         triggerDiscardFlight(seatIdx: actor, tile: tile)
-        AudioPlayerManager.shared.playMascotVoice(for: characterFilter(for: seats[actor].characterId))
+        KOnGameRoomAudioEngine.shared.playSfx(.mjDiscard)
 
         // Check claims from the other 3 seats (NO Chow in Guangdong Mahjong; Hongzhong cannot be ponged/konged/claimed)
         let huSeats: [Int] = []
@@ -1563,11 +1611,13 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
             seats[seatIdx].melds.append(MahjongMeld(id: UUID().uuidString, kind: .exposedKong, tile: claim.tile))
             seats[seatIdx].lastActionText = "明杠 \(claim.tile.fullName)"
             triggerClaimEvent(seatIdx: seatIdx, actionLabel: "明杠", tile: claim.tile)
-            seats[seatIdx].score += baseScore * 3
-            seats[claim.discarderSeat].score -= baseScore * 3
+            if !isOnlineMultiHumanCoinMatch {
+                seats[seatIdx].score += baseScore * 3
+                seats[claim.discarderSeat].score -= baseScore * 3
+            }
             pendingClaim = nil
             phase = .playing
-            AudioPlayerManager.shared.playMascotVoice(for: characterFilter(for: seats[seatIdx].characterId))
+            KOnGameRoomAudioEngine.shared.playSfx(.mjKong)
             drawTileForSeat(seatIdx, bannerPrefix: "🔥 [\(seats[seatIdx].name)] 明杠 \(claim.tile.fullName) 补牌")
             return
         }
@@ -1593,7 +1643,7 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
             currentTurnSeat = seatIdx
             turnRemainingSeconds = turnTimeLimit > 0 ? turnTimeLimit : 20
             statusBanner = "💥 [\(seats[seatIdx].name)] 碰了 \(claim.tile.fullName)！请出牌"
-            AudioPlayerManager.shared.playVoicePackEvent("mj_peng", character: characterFilter(for: seats[seatIdx].characterId), bubbleText: "碰！")
+            KOnGameRoomAudioEngine.shared.playSfx(.mjPong)
             broadcastFullState()
             scheduleAIActionIfNeeded()
             return
@@ -1626,6 +1676,8 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
             winnerSeat = nil
             winReason = "荒庄流局（牌墙已摸完）"
             statusBanner = "🌊 本局流局，无人胡牌！"
+            for i in 0..<seats.count { seats[i].lastRoundCoinDelta = 0 }
+            KOnGameRoomAudioEngine.shared.playSfx(.mjDrawGame)
             broadcastFullState()
             return
         }
@@ -1633,6 +1685,9 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
         wallCount = wall.count
         seats[seatIdx].hand.append(drawn)
         drawnTileId = drawn.id
+        if seatIdx == mySeatIndex {
+            KOnGameRoomAudioEngine.shared.playSfx(.mjDraw)
+        }
         phase = .playing
         currentTurnSeat = seatIdx
         turnRemainingSeconds = turnTimeLimit > 0 ? turnTimeLimit : 20
@@ -1673,9 +1728,43 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
 
         let mult = (2 + horseHits) * (laiziCount >= 4 ? 2 : (hasRedDragon ? 1 : 2))
         let pts = baseScore * mult
-        lastWinScoreDelta = pts * 3
-        for i in 0..<4 {
-            seats[i].score += (i == winner) ? (pts * 3) : (-pts)
+        let isOnlineCoins = isOnlineMultiHumanCoinMatch
+        if isOnlineCoins {
+            // 真人专属 QQ 群金币结算：AI 不扣也不领金币，仅在真人之间按底注零和结算
+            let stake = max(1, syncedCoinAnte > 0 ? syncedCoinAnte : KOnQQCoinBinder.shared.coinAnte)
+            for i in 0..<seats.count {
+                seats[i].lastRoundCoinDelta = 0
+                if seats[i].isAI {
+                    seats[i].qqCoins = nil
+                    seats[i].sessionCoinDelta = 0
+                }
+            }
+            if !seats[winner].isAI {
+                let otherHumans = seats.indices.filter { !seats[$0].isAI && $0 != winner }
+                let totalGain = stake * otherHumans.count
+                seats[winner].lastRoundCoinDelta = totalGain
+                for oh in otherHumans {
+                    seats[oh].lastRoundCoinDelta = -stake
+                }
+                for i in 0..<seats.count where !seats[i].isAI {
+                    let d = seats[i].lastRoundCoinDelta ?? 0
+                    seats[i].sessionCoinDelta = (seats[i].sessionCoinDelta ?? 0) + d
+                    if let cur = seats[i].qqCoins {
+                        seats[i].qqCoins = max(0, cur + d)
+                    }
+                }
+                lastWinScoreDelta = totalGain
+            } else {
+                lastWinScoreDelta = 0
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                KOnQQCoinBinder.shared.refreshCoins()
+            }
+        } else {
+            lastWinScoreDelta = pts * 3
+            for i in 0..<4 {
+                seats[i].score += (i == winner) ? (pts * 3) : (-pts)
+            }
         }
         pendingClaim = nil
         winnerSeat = winner
@@ -1685,10 +1774,12 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
         phase = .roundOver
         seats[winner].lastActionText = "🎉 自摸胡!"
         statusBanner = "🎉 恭喜 [\(seats[winner].name)] \(winReason)！"
-        if !AudioPlayerManager.shared.playVoicePackEvent("mj_hu", character: characterFilter(for: seats[winner].characterId), bubbleText: winReason, fallbackToMascot: false) {
-            AudioPlayerManager.shared.triggerBirthdaySpecialVoice()
-        }
-        KOnLocalLLMManager.shared.recordGameOutcome(gameName: "广东红中麻将", didWin: winner == mySeatIndex, detail: "\(winReason)，+\(pts * 3)分")
+        KOnGameRoomAudioEngine.shared.playSfx(isSelfDrawn ? .mjZimo : .mjHu)
+        let myCoinDelta = (mySeatIndex < seats.count) ? (seats[mySeatIndex].lastRoundCoinDelta ?? 0) : 0
+        let recDetail = isOnlineCoins
+            ? "\(winReason)，真人 QQ 金币 \(myCoinDelta >= 0 ? "+" : "")\(myCoinDelta)"
+            : "\(winReason)，+\(pts * 3)分"
+        KOnLocalLLMManager.shared.recordGameOutcome(gameName: "广东红中麻将", didWin: winner == mySeatIndex, detail: recDetail)
         broadcastFullState()
     }
 
@@ -1882,6 +1973,7 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
                     return
                 }
                 peerCharIds[pName] = pkt.senderCharId
+                if let qc = pkt.senderQQCoins { peerQQCoins[pName] = qc }
                 if !already { orderedRoomPeers.append(DoudizhuRoomPeer(name: pName, charId: pkt.senderCharId, displayName: cleanPeerLabel(pName))) }
                 if !connectedPeerNames.contains(pName) { connectedPeerNames.append(pName) }
                 rebuildLobbySeats()
@@ -1901,11 +1993,16 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
                 isRoomAuthority = false
             }
             if !isRoomAuthority { aiWorkItem?.cancel(); aiWorkItem = nil }
+            if let ca = pkt.coinAnte, ca > 0 { syncedCoinAnte = ca }
+            let prevPhase = phase
             if let s = pkt.seats {
                 // Detect if any seat just discarded a new tile to trigger discard flight animation on guest devices
                 for idx in 0..<min(seats.count, s.count) {
                     if s[idx].discards.count > seats[idx].discards.count, let newDisc = s[idx].discards.last {
                         DispatchQueue.main.async { self.triggerDiscardFlight(seatIdx: idx, tile: newDisc) }
+                        KOnGameRoomAudioEngine.shared.playSfx(.mjDiscard)
+                    } else if s[idx].melds.count > seats[idx].melds.count, let lastMeld = s[idx].melds.last {
+                        KOnGameRoomAudioEngine.shared.playSfx(lastMeld.kind == .pong ? .mjPong : .mjKong)
                     }
                 }
                 seats = s
@@ -1919,6 +2016,14 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
             if let p = pkt.phase {
                 phase = p
                 if p == .playing || p == .claimWindow { startTurnTimer() }
+                if p == .roundOver && prevPhase != .roundOver {
+                    KOnGameRoomAudioEngine.shared.playSfx(pkt.winnerSeat != nil ? .mjHu : .mjDrawGame)
+                    if isOnlineMultiHumanCoinMatch {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                            KOnQQCoinBinder.shared.refreshCoins()
+                        }
+                    }
+                }
             }
             if let ct = pkt.currentTurnSeat { currentTurnSeat = ct }
             drawnTileId = pkt.drawnTileId

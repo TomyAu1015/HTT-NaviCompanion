@@ -9063,6 +9063,7 @@ struct KOnDoudizhuSheetView: View {
     @ObservedObject var manager: AudioPlayerManager
     var embeddedInGameRoom: Bool = false
     @ObservedObject private var ddz = KOnDoudizhuManager.shared
+    @ObservedObject private var qqBinder = KOnQQCoinBinder.shared
     @Environment(\.dismiss) private var dismiss
     @State private var showServerConfig: Bool = false
     @State private var dealtVisibleCount: Int = 99
@@ -9083,6 +9084,30 @@ struct KOnDoudizhuSheetView: View {
         case .zhHant: return hant
         case .en: return en
         }
+    }
+
+    private func ddzDeltaText(_ delta: Int) -> String {
+        if delta > 0 { return "+\(delta) " + tr("金币", "金幣", "coins") }
+        if delta < 0 { return "\(delta) " + tr("金币", "金幣", "coins") }
+        return "0 " + tr("金币", "金幣", "coins")
+    }
+
+    private func ddzSeatCoinLabel(_ seat: DoudizhuPlayerSeat) -> String {
+        if ddz.isOnlineMultiHumanCoinMatch {
+            if seat.isAI {
+                return tr("AI（不计金币）", "AI（不計金幣）", "AI (No Coins)")
+            }
+            let bal = (seat.id == ddz.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : seat.qqCoins
+            let delta = seat.sessionCoinDelta ?? 0
+            let deltaStr = delta == 0 ? "" : " (\(delta > 0 ? "+\(delta)" : "\(delta)"))"
+            if let b = bal {
+                return "🪙 \(b) " + tr("金币", "金幣", "coins") + deltaStr
+            }
+            return delta == 0 ? tr("🪙 QQ金币", "🪙 QQ金幣", "🪙 QQ Coins") : "🪙 " + ddzDeltaText(delta)
+        }
+        return seat.isAI
+            ? tr("AI · 练习局", "AI · 練習局", "AI · Practice")
+            : tr("练习局(不扣不加)", "練習局(不扣不加)", "Practice (No Coins)")
     }
     
     var body: some View {
@@ -9251,7 +9276,7 @@ struct KOnDoudizhuSheetView: View {
                         Button(action: {
                             ddz.myCharacter = char
                             ddz.rebuildLobbySeats()
-                            manager.playMascotVoice(for: char)
+                            KOnGameRoomAudioEngine.shared.playSfx(.uiClick)
                         }) {
                             VStack(spacing: 2) {
                                 if let frame = manager.allMemberFrames[char.charId] {
@@ -9528,9 +9553,9 @@ struct KOnDoudizhuSheetView: View {
                             Text(seat.isAI ? tr("🤖 轻音AI补位", "🤖 輕音AI補位", "HTT AI") : (seat.id == 0 ? tr("👑 1号房主", "👑 1號房主", "Host") : tr("📱 真机玩家", "📱 真機玩家", "Player")))
                                 .font(.system(size: 9, weight: .bold))
                                 .foregroundColor(seat.isAI ? httGold : .green)
-                            Text(tr("金币: \(seat.score)", "金幣: \(seat.score)", "Coins: \(seat.score)"))
+                            Text(ddzSeatCoinLabel(seat))
                                 .font(.system(size: 9, weight: .medium, design: .monospaced))
-                                .foregroundColor(httCream.opacity(0.85))
+                                .foregroundColor(seat.isAI && ddz.isOnlineMultiHumanCoinMatch ? Color.gray : httCream.opacity(0.9))
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 5)
@@ -9742,20 +9767,49 @@ struct KOnDoudizhuSheetView: View {
                         // Big Glowing Action / Win Callout VFX (王炸 / 炸弹 / 飞机 / 胜利)
                         if ddz.phase == .roundOver, let wIdx = ddz.winnerSeat, wIdx < ddz.seats.count {
                             let isSeriesDone = (ddz.totalRounds > 0 && ddz.currentRound >= ddz.totalRounds)
-                            let ranked = ddz.seats.sorted { $0.score > $1.score }
+                            let isOnlineCoins = ddz.isOnlineMultiHumanCoinMatch
+                            let humanRanked = ddz.seats.filter { !$0.isAI }.sorted { ($0.sessionCoinDelta ?? 0) > ($1.sessionCoinDelta ?? 0) }
                             VStack(spacing: 3) {
-                                Text(isSeriesDone ? "🏆 整场金币排名 (共\(ddz.totalRounds)局)" : (ddz.seats[wIdx].isLandlord ? "🎉 地主胜利!" : "🎉 农民胜利!"))
-                                    .font(.system(size: isSeriesDone ? 14 : 18, weight: .black))
-                                    .foregroundColor(.white)
-                                if isSeriesDone {
-                                    ForEach(Array(ranked.enumerated()), id: \.element.id) { idx, rs in
-                                        Text("\(idx == 0 ? "🥇" : (idx == 1 ? "🥈" : "🥉")) \(rs.name): \(rs.score)分")
-                                            .font(.system(size: 10, weight: .bold)).foregroundColor(.yellow)
+                                if isOnlineCoins {
+                                    Text(isSeriesDone
+                                         ? tr("🏆 真人 QQ 金币结算 (共\(ddz.totalRounds)局)", "🏆 真人 QQ 金幣結算 (共\(ddz.totalRounds)局)", "🏆 Real-Player QQ Coins (\(ddz.totalRounds)R)")
+                                         : (ddz.seats[wIdx].isLandlord
+                                            ? tr("🎉 地主胜利 · 真人 QQ 金币结算", "🎉 地主勝利 · 真人 QQ 金幣結算", "🎉 Landlord Wins · QQ Coins")
+                                            : tr("🎉 农民胜利 · 真人 QQ 金币结算", "🎉 農民勝利 · 真人 QQ 金幣結算", "🎉 Peasants Win · QQ Coins")))
+                                        .font(.system(size: 13, weight: .black))
+                                        .foregroundColor(.white)
+                                    ForEach(Array(humanRanked.enumerated()), id: \.element.id) { idx, rs in
+                                        let rDelta = rs.lastRoundCoinDelta ?? 0
+                                        let sDelta = rs.sessionCoinDelta ?? 0
+                                        let bal = (rs.id == ddz.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : rs.qqCoins
+                                        let balPart = bal != nil ? " · 🪙\(bal!)" : ""
+                                        let shownDelta = isSeriesDone ? sDelta : rDelta
+                                        Text("\(idx == 0 ? "🥇" : (idx == 1 ? "🥈" : "🥉")) \(rs.name): \(ddzDeltaText(shownDelta))\(balPart)")
+                                            .font(.system(size: 10, weight: .bold))
+                                            .foregroundColor(shownDelta > 0 ? Color.green : (shownDelta < 0 ? Color(red: 1.0, green: 0.65, blue: 0.65) : .yellow))
+                                    }
+                                    if ddz.seats.contains(where: { $0.isAI }) {
+                                        Text(tr("AI 玩家不计金币、不参与排名", "AI 玩家不計金幣、不參與排名", "AI excluded from coins & ranking"))
+                                            .font(.system(size: 8.5, weight: .bold))
+                                            .foregroundColor(httCream.opacity(0.75))
+                                    }
+                                } else {
+                                    Text(isSeriesDone
+                                         ? tr("🏆 练习局结束 (共\(ddz.totalRounds)局 · 不扣不加)", "🏆 練習局結束 (共\(ddz.totalRounds)局 · 不扣不加)", "🏆 Practice Finished (No Coins)")
+                                         : (ddz.seats[wIdx].isLandlord
+                                            ? tr("🎉 地主胜利! · 练习局(不扣不加)", "🎉 地主勝利! · 練習局(不扣不加)", "🎉 Landlord Wins! (Practice)")
+                                            : tr("🎉 农民胜利! · 练习局(不扣不加)", "🎉 農民勝利! · 練習局(不扣不加)", "🎉 Peasants Win! (Practice)")))
+                                        .font(.system(size: 14, weight: .black))
+                                        .foregroundColor(.white)
+                                    if qqBinder.isBound {
+                                        Text(tr("🪙 当前 QQ 群金币：\(qqBinder.coins)（本局练习不增减）", "🪙 當前 QQ 群金幣：\(qqBinder.coins)（本局練習不增減）", "🪙 QQ Coins: \(qqBinder.coins) (Practice)"))
+                                            .font(.system(size: 9.5, weight: .bold))
+                                            .foregroundColor(.yellow)
                                     }
                                 }
                             }
                             .padding(.horizontal, 14).padding(.vertical, 6)
-                            .background(LinearGradient(colors: [httCrimson, Color.black.opacity(0.8)], startPoint: .leading, endPoint: .trailing))
+                            .background(LinearGradient(colors: [httCrimson, Color.black.opacity(0.84)], startPoint: .leading, endPoint: .trailing))
                             .cornerRadius(12)
                             .shadow(color: httGold.opacity(0.8), radius: 10)
                             .transition(.scale(scale: 0.5).combined(with: .opacity))
@@ -9834,7 +9888,7 @@ struct KOnDoudizhuSheetView: View {
                                                 .cornerRadius(3)
                                         }
                                     }
-                                    Text(tr("手牌:\(me.hand.count) · 金币:\(me.score)", "手牌:\(me.hand.count) · 金幣:\(me.score)", "Cards:\(me.hand.count) · Coins:\(me.score)"))
+                                    Text(tr("手牌:\(me.hand.count) · ", "手牌:\(me.hand.count) · ", "Cards:\(me.hand.count) · ") + ddzSeatCoinLabel(me))
                                         .font(.system(size: 9, weight: .bold, design: .monospaced))
                                         .foregroundColor(httGold)
                                 }
@@ -10192,9 +10246,10 @@ struct KOnDoudizhuSheetView: View {
                         .font(.system(size: 11, weight: .black))
                         .foregroundColor(.white)
                         .lineLimit(1)
-                    Text(tr("金币: \(seat.score)", "金幣: \(seat.score)", "Coins: \(seat.score)"))
+                    Text(ddzSeatCoinLabel(seat))
                         .font(.system(size: 9, weight: .bold))
-                        .foregroundColor(httCream.opacity(0.8))
+                        .foregroundColor(seat.isAI && ddz.isOnlineMultiHumanCoinMatch ? Color.gray : httCream.opacity(0.88))
+                        .lineLimit(1)
                 }
             }
 
@@ -10391,6 +10446,7 @@ struct KOnMahjongSheetView: View {
     @ObservedObject var manager: AudioPlayerManager
     var embeddedInGameRoom: Bool = false
     @ObservedObject private var mj = KOnMahjongManager.shared
+    @ObservedObject private var qqBinder = KOnQQCoinBinder.shared
     @Environment(\.dismiss) private var dismiss
     @State private var showTingPopup: Bool = false
     @State private var lastMjDealtRound: Int = -1
@@ -10415,6 +10471,30 @@ struct KOnMahjongSheetView: View {
 
     private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
         mjTr(hans, hant, en)
+    }
+
+    private func mjDeltaText(_ delta: Int) -> String {
+        if delta > 0 { return "+\(delta) " + mjTr("金币", "金幣", "coins") }
+        if delta < 0 { return "\(delta) " + mjTr("金币", "金幣", "coins") }
+        return "0 " + mjTr("金币", "金幣", "coins")
+    }
+
+    private func mjSeatCoinLabel(_ seat: MahjongSeat) -> String {
+        if mj.isOnlineMultiHumanCoinMatch {
+            if seat.isAI {
+                return mjTr("AI（不计金币）", "AI（不計金幣）", "AI (No Coins)")
+            }
+            let bal = (seat.id == mj.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : seat.qqCoins
+            let delta = seat.sessionCoinDelta ?? 0
+            let deltaStr = delta == 0 ? "" : " (\(delta > 0 ? "+\(delta)" : "\(delta)"))"
+            if let b = bal {
+                return "🪙 \(b) " + mjTr("金币", "金幣", "coins") + deltaStr
+            }
+            return delta == 0 ? mjTr("🪙 QQ金币", "🪙 QQ金幣", "🪙 QQ Coins") : "🪙 " + mjDeltaText(delta)
+        }
+        return seat.isAI
+            ? mjTr("AI · 练习局", "AI · 練習局", "AI · Practice")
+            : mjTr("练习局(不扣不加)", "練習局(不扣不加)", "Practice")
     }
 
     var body: some View {
@@ -10701,7 +10781,7 @@ struct KOnMahjongSheetView: View {
                                     }
                                     Text(HTTGameRoomLocalizer.localize(seat.name, manager.language)).font(.system(size: 9, weight: .black)).foregroundColor(.white).lineLimit(1)
                                     Text(seat.isAI ? "🤖 AI" : mjTr("📱 真人", "📱 真人", "📱 Player")).font(.system(size: 8, weight: .bold)).foregroundColor(seat.isAI ? httGold : .green)
-                                    Text("\(seat.score)分").font(.system(size: 8, design: .monospaced)).foregroundColor(httCream)
+                                    Text(mjSeatCoinLabel(seat)).font(.system(size: 8, design: .monospaced)).foregroundColor(seat.isAI && mj.isOnlineMultiHumanCoinMatch ? Color.gray : httCream).lineLimit(1)
                                 }
                                 .frame(maxWidth: .infinity).padding(.vertical, 4)
                                 .background(Color.white.opacity(0.10)).cornerRadius(7)
@@ -10824,20 +10904,34 @@ struct KOnMahjongSheetView: View {
                                 .animation(.spring(response: 0.28, dampingFraction: 0.70), value: cl.tile.id)
                             } else if mj.phase == .roundOver {
                                 let isSeriesDone = (mj.totalRounds > 0 && mj.currentRound >= mj.totalRounds)
-                                let ranked = mj.seats.sorted { $0.score > $1.score }
+                                let isOnlineCoins = mj.isOnlineMultiHumanCoinMatch
+                                let humanRanked = mj.seats.filter { !$0.isAI }.sorted { ($0.sessionCoinDelta ?? 0) > ($1.sessionCoinDelta ?? 0) }
                                 VStack(spacing: 2) {
-                                    Text(isSeriesDone ? mjTr("🏆 整场金币排名", "🏆 整場金幣排名", "🏆 Final Standings") : (mj.winnerSeat != nil ? mjTr("🀄 胡!", "🀄 糊!", "🀄 Win!") : mjTr("🌊 流局", "🌊 流局", "🌊 Draw")))
-                                        .font(.system(size: isSeriesDone ? 13 : 20, weight: .black))
-                                        .foregroundColor(.yellow)
-                                        .shadow(color: httCrimson, radius: 6)
-                                    if isSeriesDone {
-                                        ForEach(Array(ranked.enumerated()), id: \.element.id) { idx, rs in
-                                            Text("\(idx == 0 ? "🥇" : (idx == 1 ? "🥈" : (idx == 2 ? "🥉" : "4."))) \(rs.name): \(rs.score)分")
-                                                .font(.system(size: 9.5, weight: .bold)).foregroundColor(.white).lineLimit(1)
+                                    if isOnlineCoins {
+                                        Text(isSeriesDone
+                                             ? mjTr("🏆 真人 QQ 金币结算", "🏆 真人 QQ 金幣結算", "🏆 Real-Player QQ Coins")
+                                             : (mj.winnerSeat != nil ? mjTr("🀄 胡! · QQ金币结算", "🀄 糊! · QQ金幣結算", "🀄 Win! · QQ Coins") : mjTr("🌊 流局 · 不扣金币", "🌊 流局 · 不扣金幣", "🌊 Draw")))
+                                            .font(.system(size: isSeriesDone ? 12 : 16, weight: .black))
+                                            .foregroundColor(.yellow)
+                                            .shadow(color: httCrimson, radius: 6)
+                                        ForEach(Array(humanRanked.enumerated()), id: \.element.id) { idx, rs in
+                                            let d = isSeriesDone ? (rs.sessionCoinDelta ?? 0) : (rs.lastRoundCoinDelta ?? 0)
+                                            let bal = (rs.id == mj.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : rs.qqCoins
+                                            let balTxt = bal != nil ? " · 🪙\(bal!)" : ""
+                                            Text("\(idx == 0 ? "🥇" : (idx == 1 ? "🥈" : (idx == 2 ? "🥉" : "4."))) \(rs.name): \(mjDeltaText(d))\(balTxt)")
+                                                .font(.system(size: 9, weight: .bold)).foregroundColor(.white).lineLimit(1)
                                         }
-                                    } else if let w = mj.winnerSeat, w < mj.seats.count {
-                                        Text("\(mj.seats[w].name) · \(mj.winReason)")
-                                            .font(.system(size: 9.5, weight: .bold)).foregroundColor(.white).multilineTextAlignment(.center)
+                                    } else {
+                                        Text(isSeriesDone
+                                             ? mjTr("🏆 练习局结束(不扣不加)", "🏆 練習局結束(不扣不加)", "🏆 Practice Finished")
+                                             : (mj.winnerSeat != nil ? mjTr("🀄 胡! · 练习局", "🀄 糊! · 練習局", "🀄 Win! · Practice") : mjTr("🌊 流局", "🌊 流局", "🌊 Draw")))
+                                            .font(.system(size: isSeriesDone ? 12 : 18, weight: .black))
+                                            .foregroundColor(.yellow)
+                                            .shadow(color: httCrimson, radius: 6)
+                                        if let w = mj.winnerSeat, w < mj.seats.count {
+                                            Text("\(mj.seats[w].name) · \(mj.winReason)")
+                                                .font(.system(size: 9.5, weight: .bold)).foregroundColor(.white).multilineTextAlignment(.center)
+                                        }
                                     }
                                 }
                                 .transition(.scale(scale: 0.5).combined(with: .opacity))
@@ -10932,7 +11026,7 @@ struct KOnMahjongSheetView: View {
                             if let sprite = manager.allMemberFrames[me.characterId] {
                                 Image(uiImage: sprite).interpolation(.none).resizable().scaledToFit().frame(width: 24, height: 28)
                             }
-                            Text(HTTGameRoomLocalizer.localize("\(me.name) · \(me.score)分", manager.language)).font(.system(size: 11, weight: .black)).foregroundColor(.white).lineLimit(1)
+                            Text(HTTGameRoomLocalizer.localize(me.name, manager.language) + " · " + mjSeatCoinLabel(me)).font(.system(size: 11, weight: .black)).foregroundColor(.white).lineLimit(1)
                             if me.isDealer {
                                 Text(mjTr("庄", "莊", "D")).font(.system(size: 9, weight: .black)).padding(.horizontal, 4).padding(.vertical, 1).background(httCrimson).foregroundColor(.white).cornerRadius(3)
                             }
@@ -11174,7 +11268,7 @@ struct KOnMahjongSheetView: View {
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text(HTTGameRoomLocalizer.localize(seat.name, manager.language)).font(.system(size: 9, weight: .black)).foregroundColor(.white).lineLimit(1)
-                Text(mjTr("\(seat.score)分 · \(seat.hand.count)张", "\(seat.score)分 · \(seat.hand.count)張", "\(seat.score)pts · \(seat.hand.count)")).font(.system(size: 8, design: .monospaced)).foregroundColor(httGold)
+                Text(mjSeatCoinLabel(seat) + mjTr(" · \(seat.hand.count)张", " · \(seat.hand.count)張", " · \(seat.hand.count)")).font(.system(size: 8, design: .monospaced)).foregroundColor(seat.isAI && mj.isOnlineMultiHumanCoinMatch ? Color.gray : httGold).lineLimit(1)
             }
         }
         .padding(.horizontal, 6).padding(.vertical, 4)
@@ -11365,12 +11459,24 @@ struct KOnMahjongSheetView: View {
                                     .font(.system(size: 17, weight: .black))
                                     .foregroundColor(.yellow)
                                     .shadow(color: httCrimson, radius: 4)
-                                Text("+\(max(mj.baseScore * 2, mj.lastWinScoreDelta)) " + mjTr("分", "分", "pts"))
-                                    .font(.system(size: 13, weight: .black, design: .monospaced))
-                                    .padding(.horizontal, 8).padding(.vertical, 2)
-                                    .background(Color.green.opacity(0.88))
-                                    .foregroundColor(.white)
-                                    .cornerRadius(6)
+                                if mj.isOnlineMultiHumanCoinMatch {
+                                    let wDelta = winner.lastRoundCoinDelta ?? 0
+                                    Text(winner.isAI
+                                         ? mjTr("AI 获胜 · 真人不扣金币", "AI 獲勝 · 真人不扣金幣", "AI Win · No Coin Loss")
+                                         : mjDeltaText(wDelta))
+                                        .font(.system(size: 12, weight: .black, design: .monospaced))
+                                        .padding(.horizontal, 8).padding(.vertical, 2)
+                                        .background(winner.isAI ? Color.gray.opacity(0.8) : Color.green.opacity(0.88))
+                                        .foregroundColor(.white)
+                                        .cornerRadius(6)
+                                } else {
+                                    Text(mjTr("练习局 · 不扣不加金币", "練習局 · 不扣不加金幣", "Practice · No Coins"))
+                                        .font(.system(size: 11, weight: .black))
+                                        .padding(.horizontal, 8).padding(.vertical, 2)
+                                        .background(Color.blue.opacity(0.75))
+                                        .foregroundColor(.white)
+                                        .cornerRadius(6)
+                                }
                             }
                             Text(HTTGameRoomLocalizer.localize(winner.name, manager.language))
                                 .font(.system(size: 14, weight: .heavy))
@@ -11450,6 +11556,51 @@ struct KOnMahjongSheetView: View {
                         .background(Color.black.opacity(0.42))
                         .cornerRadius(10)
                         .overlay(RoundedRectangle(cornerRadius: 10).stroke(httGold.opacity(0.6), lineWidth: 1))
+                    }
+
+                    // Online Multi-Human QQ Coin Settlement Summary (Human-Only, AI Excluded)
+                    if mj.isOnlineMultiHumanCoinMatch {
+                        let humanRanked = mj.seats.filter { !$0.isAI }.sorted { ($0.sessionCoinDelta ?? 0) > ($1.sessionCoinDelta ?? 0) }
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text(mjTr("🏆 真人 QQ 金币结算", "🏆 真人 QQ 金幣結算", "🏆 Real-Player QQ Coins"))
+                                    .font(.system(size: 11, weight: .black))
+                                    .foregroundColor(httGold)
+                                Spacer()
+                                if mj.seats.contains(where: { $0.isAI }) {
+                                    Text(mjTr("AI 除外", "AI 除外", "AI Excluded"))
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundColor(httCream.opacity(0.75))
+                                }
+                            }
+                            ForEach(Array(humanRanked.enumerated()), id: \.element.id) { idx, hs in
+                                let rDelta = hs.lastRoundCoinDelta ?? 0
+                                let bal = (hs.id == mj.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : hs.qqCoins
+                                HStack {
+                                    Text("\(idx == 0 ? "🥇" : (idx == 1 ? "🥈" : (idx == 2 ? "🥉" : "4."))) \(hs.name)")
+                                        .font(.system(size: 10.5, weight: .bold))
+                                        .foregroundColor(.white)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Text(mjDeltaText(rDelta))
+                                        .font(.system(size: 10.5, weight: .black, design: .monospaced))
+                                        .foregroundColor(rDelta > 0 ? Color.green : (rDelta < 0 ? Color(red: 1.0, green: 0.65, blue: 0.65) : httGold))
+                                    if let b = bal {
+                                        Text("🪙 \(b)")
+                                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                            .foregroundColor(httGold)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(Color.black.opacity(0.45))
+                        .cornerRadius(9)
+                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(httGold.opacity(0.55), lineWidth: 1))
+                    } else if qqBinder.isBound {
+                        Text(mjTr("🪙 当前真实 QQ 群金币：\(qqBinder.coins)（练习局不扣不加）", "🪙 當前真實 QQ 群金幣：\(qqBinder.coins)（練習局不扣不加）", "🪙 Real QQ Coins: \(qqBinder.coins) (Practice)"))
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(httGold)
                     }
 
                     // Bottom Action Buttons inside Settlement Card
@@ -11601,10 +11752,12 @@ struct KOnGameRoomSheetView: View {
     @ObservedObject private var ddz = KOnDoudizhuManager.shared
     @ObservedObject private var mj = KOnMahjongManager.shared
     @ObservedObject private var rmk = RummikubEngine.shared
+    @ObservedObject private var grAudio = KOnGameRoomAudioEngine.shared
     @Environment(\.dismiss) private var dismiss
     @State private var selectedGame: Int = 0
     @ObservedObject private var qqBinder = KOnQQCoinBinder.shared
     @State private var showQQBindSheet: Bool = false
+    @State private var showAudioSettings: Bool = false
     @State private var qqInputText: String = KOnQQCoinBinder.shared.qqUid
     @State private var qqCodeText: String = ""  // 0 = 放课后斗地主(3人), 1 = 广东红中麻将(4人), 2 = 拉密数字牌(2-4人)
 
@@ -11678,6 +11831,21 @@ struct KOnGameRoomSheetView: View {
                     if isInLobby {
                         HStack(spacing: 6) {
                             Button(action: {
+                                grAudio.playSfx(.uiClick)
+                                showAudioSettings = true
+                            }) {
+                                Text(grAudio.bgmEnabled ? "🎵" : "🔇")
+                                    .font(.system(size: 12, weight: .black))
+                                    .foregroundColor(httGold)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .background(Color.black.opacity(0.48))
+                                    .cornerRadius(12)
+                                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(httGold.opacity(0.55), lineWidth: 1))
+                            }
+                            .buttonStyle(PlainButtonStyle())
+
+                            Button(action: {
                                 qqInputText = qqBinder.qqUid
                                 qqBinder.refreshCoins(manual: true)
                                 showQQBindSheet = true
@@ -11748,6 +11916,7 @@ struct KOnGameRoomSheetView: View {
                             ddz.leaveCurrentRoomAndReset()
                             mj.leaveCurrentRoomAndReset()
                             rmk.leaveCurrentRoomAndReset()
+                            grAudio.exitGameRoom()
                             dismiss()
                         }) {
                             HStack(spacing: 3) {
@@ -11765,7 +11934,23 @@ struct KOnGameRoomSheetView: View {
                         .buttonStyle(PlainButtonStyle())
                         }
                     } else {
-                        Color.clear.frame(width: 72, height: 28)
+                        Button(action: {
+                            grAudio.playSfx(.uiClick)
+                            showAudioSettings = true
+                        }) {
+                            HStack(spacing: 3) {
+                                Text(grAudio.bgmEnabled ? "🎵" : "🔇")
+                                Text(tr("音效", "音效", "Audio"))
+                                    .font(.system(size: 11, weight: .black))
+                            }
+                            .foregroundColor(httGold)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(Color.black.opacity(0.48))
+                            .cornerRadius(12)
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(httGold.opacity(0.55), lineWidth: 1))
+                        }
+                        .buttonStyle(PlainButtonStyle())
                     }
                 }
                 .frame(height: 30)
@@ -11922,7 +12107,50 @@ struct KOnGameRoomSheetView: View {
             AppDelegate.setOrientation(inGame ? .landscape : .all, preferred: inGame ? .landscapeRight : .portrait)
         }
         .httDefersSystemGestures()
+        .sheet(isPresented: $showAudioSettings) {
+            VStack(spacing: 14) {
+                Text(tr("🎵 放课后棋牌室音频设置", "🎵 放課後棋牌室音頻設置", "🎵 Game Room Audio Settings"))
+                    .font(.title3.bold())
+                Text(tr("棋牌室已关闭角色语音播报，播放《轻音少女》BGM 与牌桌音效。", "棋牌室已關閉角色語音播報，播放《輕音少女》BGM 與牌桌音效。", "Character voices are disabled in Game Room; playing K-ON! BGM & table SFX."))
+                    .font(.caption).foregroundColor(.secondary).multilineTextAlignment(.center)
+                Toggle(tr("《轻音少女》背景音乐 (BGM)", "《輕音少女》背景音樂 (BGM)", "K-ON! Background Music"), isOn: $grAudio.bgmEnabled)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(tr("BGM 音量", "BGM 音量", "BGM Volume")).font(.subheadline.bold())
+                        Spacer()
+                        Text("\(Int(round(grAudio.bgmVolume * 100)))%").font(.caption.monospacedDigit()).foregroundColor(.secondary)
+                    }
+                    Slider(value: $grAudio.bgmVolume, in: 0...1)
+                }
+                HStack {
+                    Text(grAudio.currentTrackTitle.isEmpty ? tr("当前曲目：轻音少女 BGM", "當前曲目：輕音少女 BGM", "Track: K-ON! BGM") : grAudio.currentTrackTitle)
+                        .font(.caption.bold()).foregroundColor(.orange).lineLimit(1)
+                    Spacer()
+                    Button(tr("下一首 ⏭", "下一首 ⏭", "Next ⏭")) {
+                        grAudio.nextTrack()
+                    }
+                    .buttonStyle(.bordered)
+                }
+                Divider()
+                Toggle(tr("牌桌游戏音效 (SFX)", "牌桌遊戲音效 (SFX)", "Table Sound Effects (SFX)"), isOn: $grAudio.sfxEnabled)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(tr("音效音量", "音效音量", "SFX Volume")).font(.subheadline.bold())
+                        Spacer()
+                        Text("\(Int(round(grAudio.sfxVolume * 100)))%").font(.caption.monospacedDigit()).foregroundColor(.secondary)
+                    }
+                    Slider(value: $grAudio.sfxVolume, in: 0...1)
+                }
+                Button(tr("完成", "完成", "Done")) { showAudioSettings = false }
+                    .buttonStyle(.borderedProminent)
+            }
+            .padding(20)
+        }
+        .onAppear {
+            grAudio.enterGameRoom()
+        }
         .onDisappear {
+            grAudio.exitGameRoom()
             AppDelegate.setOrientation(.all, preferred: .portrait)
         }
     }
@@ -12143,7 +12371,7 @@ struct KOnRummikubSheetView: View {
                         }
                         HStack(spacing: 6) {
                             ForEach(AudioPlayerManager.CharacterFilter.fiveIndividuals, id: \.self) { char in
-                                Button(action: { rmk.myCharacter = char; manager.playMascotVoice(for: char) }) {
+                                Button(action: { rmk.myCharacter = char; KOnGameRoomAudioEngine.shared.playSfx(.uiClick) }) {
                                     VStack(spacing: 2) {
                                         if let sprite = manager.allMemberFrames[char.charId] {
                                             Image(uiImage: sprite).interpolation(.none).resizable().scaledToFit().frame(width: 30, height: 34)

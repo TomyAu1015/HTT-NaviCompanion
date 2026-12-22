@@ -94,8 +94,30 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
     val multiplier by engine.multiplier.collectAsState()
     val lastValidHand by engine.lastValidHand.collectAsState()
     val lastPlaySeat by engine.lastPlaySeat.collectAsState()
+    val winnerSeat by engine.winnerSeat.collectAsState()
     val statusBanner by engine.statusBanner.collectAsState()
     val playedHistory by engine.playedCardsHistory.collectAsState()
+    val qqCoins by QQCoinBinder.coins.collectAsState()
+    val qqUid by QQCoinBinder.qqUid.collectAsState()
+    val qqBound = qqUid.isNotEmpty() && QQCoinBinder.isBound
+    val isOnlineCoins = engine.isOnlineMultiHumanCoinMatch
+
+    fun ddzDeltaText(delta: Int): String = when {
+        delta > 0 -> "+$delta 金币"
+        delta < 0 -> "$delta 金币"
+        else -> "0 金币"
+    }
+
+    fun ddzSeatCoinLabel(seat: DoudizhuPlayerSeat): String {
+        if (isOnlineCoins) {
+            if (seat.isAI) return "AI（不计金币）"
+            val bal = if (seat.seatIndex == mySeatIdx && qqBound) qqCoins else seat.qqCoins
+            val delta = seat.sessionCoinDelta
+            val dTxt = if (delta == 0) "" else " (${if (delta > 0) "+$delta" else "$delta"})"
+            return if (bal != null) "🪙 ${bal} 金币$dTxt" else if (delta != 0) "🪙 ${ddzDeltaText(delta)}" else "🪙 QQ金币"
+        }
+        return if (seat.isAI) "AI · 练习局" else "练习局(不扣不加)"
+    }
 
     var showCardCounter by remember { mutableStateOf(true) }
 
@@ -576,7 +598,13 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                                         }
                                         Text(seat.name, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(if (seat.isAI) "🤖 轻音AI补位" else "📱 真机玩家", color = if (seat.isAI) Color(0xFF64B5F6) else Color(0xFF00E676), fontSize = 9.sp)
-                                        Text("金币: ${seat.score}", color = Color.LightGray, fontSize = 9.sp)
+                                        Text(
+                                            ddzSeatCoinLabel(seat),
+                                            color = if (seat.isAI && isOnlineCoins) Color.Gray else Color.LightGray,
+                                            fontSize = 8.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                             }
@@ -721,12 +749,67 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                                 isTurn = (currentTurn == prevIdx && phase != DoudizhuGamePhase.FINISHED),
                                 phase = phase,
                                 spriteBmp = allMemberFrames[leftSeat.character.charId],
+                                coinLabel = ddzSeatCoinLabel(leftSeat),
+                                isAiMuted = leftSeat.isAI && isOnlineCoins,
                                 app = app
                             )
 
                             // Wide Center Stage: Single-Row 3-Zone Horizontal Arena (上家 | 我方 | 下家) matching iOS 1:1 — zero vertical clipping!
                             val mySeatNow = seats.getOrNull(mySeatIdx)
-                            Row(
+                            if (phase == DoudizhuGamePhase.FINISHED) {
+                                val wSeat = winnerSeat?.let { seats.getOrNull(it) }
+                                val isSeriesDone = (totalRounds > 0 && currentRound >= totalRounds)
+                                val humanRanked = seats.filter { !it.isAI }.sortedByDescending { it.sessionCoinDelta }
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .padding(horizontal = 4.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xFF2B1214).copy(alpha = 0.92f))
+                                        .border(1.5.dp, DdzGold, RoundedCornerShape(10.dp))
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    if (isOnlineCoins) {
+                                        val titleTxt = when {
+                                            isSeriesDone -> "🏆 真人 QQ 金币结算 (共${totalRounds}局)"
+                                            wSeat?.isLandlord == true -> "🎉 地主胜利 · 真人 QQ 金币结算"
+                                            else -> "🎉 农民胜利 · 真人 QQ 金币结算"
+                                        }
+                                        Text(titleTxt, color = Color.Yellow, fontSize = 12.sp, fontWeight = FontWeight.Black, maxLines = 1)
+                                        Spacer(Modifier.height(3.dp))
+                                        humanRanked.forEachIndexed { idx, hs ->
+                                            val shownDelta = if (isSeriesDone) hs.sessionCoinDelta else hs.lastRoundCoinDelta
+                                            val bal = if (hs.seatIndex == mySeatIdx && qqBound) qqCoins else hs.qqCoins
+                                            val balStr = if (bal != null) " · 🪙$bal" else ""
+                                            val medal = when (idx) { 0 -> "🥇"; 1 -> "🥈"; else -> "🥉" }
+                                            Text(
+                                                "$medal ${hs.name}: ${ddzDeltaText(shownDelta)}$balStr",
+                                                color = when { shownDelta > 0 -> Color(0xFF00E676); shownDelta < 0 -> Color(0xFFFF8A80); else -> DdzGold },
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1
+                                            )
+                                        }
+                                        if (seats.any { it.isAI }) {
+                                            Text("AI 玩家不计金币、不参与排名", color = Color.LightGray, fontSize = 8.5.sp)
+                                        }
+                                    } else {
+                                        val titleTxt = when {
+                                            isSeriesDone -> "🏆 练习局结束 (共${totalRounds}局 · 不扣不加)"
+                                            wSeat?.isLandlord == true -> "🎉 地主胜利! · 练习局(不扣不加)"
+                                            else -> "🎉 农民胜利! · 练习局(不扣不加)"
+                                        }
+                                        Text(titleTxt, color = Color.Yellow, fontSize = 12.5.sp, fontWeight = FontWeight.Black, maxLines = 1)
+                                        if (qqBound) {
+                                            Spacer(Modifier.height(3.dp))
+                                            Text("🪙 当前 QQ 群金币：$qqCoins（本局练习不增减）", color = DdzCream, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            } else Row(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
@@ -804,6 +887,8 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                                 isTurn = (currentTurn == nextIdx && phase != DoudizhuGamePhase.FINISHED),
                                 phase = phase,
                                 spriteBmp = allMemberFrames[rightSeat.character.charId],
+                                coinLabel = ddzSeatCoinLabel(rightSeat),
+                                isAiMuted = rightSeat.isAI && isOnlineCoins,
                                 app = app
                             )
                         }
@@ -838,7 +923,7 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                                 }
                                 val roleTag = if (phase == DoudizhuGamePhase.BIDDING) "" else if (mySeat.isLandlord) " 🎩地主" else " 🌾农民"
                                 Text(
-                                    "${mySeat.name}$roleTag · 余${mySeat.hand.size} · ${mySeat.score}分",
+                                    "${mySeat.name}$roleTag · 余${mySeat.hand.size} · ${ddzSeatCoinLabel(mySeat)}",
                                     color = Color.White,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Black,
@@ -1351,6 +1436,8 @@ private fun OpponentSeatBox(
     isTurn: Boolean,
     phase: DoudizhuGamePhase,
     spriteBmp: android.graphics.Bitmap?,
+    coinLabel: String,
+    isAiMuted: Boolean,
     app: HTTNaviApp
 ) {
     val backBmp = app.assetDecryptor.getDoudizhuCardBitmap("back")
@@ -1391,7 +1478,13 @@ private fun OpponentSeatBox(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text("金币:${seat.score}", color = Color.LightGray, fontSize = 9.sp)
+                Text(
+                    coinLabel,
+                    color = if (isAiMuted) Color.Gray else Color.LightGray,
+                    fontSize = 8.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
         Row(

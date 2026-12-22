@@ -326,6 +326,9 @@ struct DoudizhuPlayerSeat: Identifiable, Codable, Equatable {
     var lastActionText: String
     var lastPlayedCards: [DoudizhuCard]
     var score: Int
+    var qqCoins: Int? = nil
+    var sessionCoinDelta: Int? = nil
+    var lastRoundCoinDelta: Int? = nil
 }
 
 struct DoudizhuDiscoveredRoom: Identifiable, Equatable {
@@ -515,6 +518,7 @@ struct DoudizhuNetPacket: Codable {
     var aiDifficulty: String?
     var qqToken: String? = nil
     var coinAnte: Int? = nil
+    var senderQQCoins: Int? = nil
 }
 
 // Abstract Transport Protocol: Supports Face-to-Face P2P Now & Online WebSocket Server Later!
@@ -838,7 +842,7 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         
         rebuildLobbySeats()
         statusBanner = "📡 房间 [\(roomCode)] 已创建！附近好友点击「加入房间」即可面对面秒连（不足3人自动由轻音AI补位）"
-        AudioPlayerManager.shared.playMascotVoice(for: myCharacter)
+        KOnGameRoomAudioEngine.shared.playSfx(.uiClick)
     }
     
     func startScanningFaceToFaceRooms() {
@@ -952,13 +956,35 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         wsPingTimer = t
     }
     
+    var isRemoteOnlineServer: Bool {
+        let hostTrim = customServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isLanBridge = hostTrim.contains("://192.168.") || hostTrim.contains("://10.") || hostTrim.contains("://172.") || hostTrim.contains("://127.") || hostTrim.contains("://localhost")
+        return isOnlineConnected && !isLanBridge
+    }
+
+    var humanSeatsCount: Int {
+        let seatHumans = seats.filter { !$0.isAI }.count
+        let peerHumans = max(1, orderedRoomPeers.count)
+        return phase == .lobby ? max(seatHumans, peerHumans) : seatHumans
+    }
+
+    /// 仅在通过远程在线服务器联机且真人数量 > 1（至少 2 名真人）时启用 QQ 群金币显示与真人专属结算
+    var isOnlineMultiHumanCoinMatch: Bool {
+        return isRemoteOnlineServer && humanSeatsCount > 1
+    }
+
+    private var peerQQCoins: [String: Int] = [:]
+    @Published var syncedCoinAnte: Int = KOnQQCoinBinder.shared.coinAnte
+
     func sendJoinRequestToRoom() {
+        let qb = KOnQQCoinBinder.shared
         let pkt = DoudizhuNetPacket(
             kind: .joinRequest,
             roomCode: roomCode,
             senderPeerName: myPeerID.displayName,
             senderCharId: myCharacter.charId,
-            qqToken: isOnlineConnected ? KOnQQCoinBinder.shared.onlineTokenOrNil : nil
+            qqToken: isOnlineConnected ? qb.onlineTokenOrNil : nil,
+            senderQQCoins: (isOnlineConnected && qb.isBound) ? qb.coins : nil
         )
         sendPacketToPeers(pkt)
         statusBanner = "✅ 已连接在线服务器，房间号：\(roomCode)（等待同房好友或直接开始）"
@@ -1077,8 +1103,12 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         var newSeats: [DoudizhuPlayerSeat] = []
         
         var prevScoresByPeer: [String: Int] = [:]
+        var prevSessionDeltaByPeer: [String: Int] = [:]
+        var prevQQCoinsByPeer: [String: Int] = [:]
         for s in seats {
             prevScoresByPeer[s.peerDisplayName] = s.score
+            if let sd = s.sessionCoinDelta { prevSessionDeltaByPeer[s.peerDisplayName] = sd }
+            if let qc = s.qqCoins { prevQQCoinsByPeer[s.peerDisplayName] = qc }
         }
         
         var roster = orderedRoomPeers
@@ -1100,6 +1130,9 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                     mySeatIndex = slot
                 }
                 let savedScore = prevScoresByPeer[rp.name] ?? (seats.count > slot ? seats[slot].score : 1000)
+                let realCoins: Int? = isMe
+                    ? (KOnQQCoinBinder.shared.isBound ? KOnQQCoinBinder.shared.coins : nil)
+                    : (peerQQCoins[rp.name] ?? prevQQCoinsByPeer[rp.name])
                 newSeats.append(DoudizhuPlayerSeat(
                     id: slot,
                     name: "\(roleTag) \(disp) (\(ch.displayName(lang)))",
@@ -1110,7 +1143,10 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                     isLandlord: false,
                     lastActionText: slot == 0 ? "房主" : "已准备",
                     lastPlayedCards: [],
-                    score: savedScore
+                    score: savedScore,
+                    qqCoins: realCoins,
+                    sessionCoinDelta: prevSessionDeltaByPeer[rp.name] ?? 0,
+                    lastRoundCoinDelta: 0
                 ))
             } else {
                 let aiChar = aiCandidates[slot % aiCandidates.count]
@@ -1126,7 +1162,10 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                     isLandlord: false,
                     lastActionText: "AI陪打",
                     lastPlayedCards: [],
-                    score: savedScore
+                    score: savedScore,
+                    qqCoins: nil,
+                    sessionCoinDelta: 0,
+                    lastRoundCoinDelta: 0
                 ))
             }
         }
@@ -1148,7 +1187,11 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         if phase == .roundOver {
             if totalRounds > 0 && currentRound >= totalRounds {
                 currentRound = 1
-                for i in 0..<seats.count { seats[i].score = 1000 }
+                for i in 0..<seats.count {
+                    seats[i].score = 1000
+                    seats[i].sessionCoinDelta = 0
+                    seats[i].lastRoundCoinDelta = 0
+                }
             } else {
                 currentRound += 1
             }
@@ -1197,7 +1240,7 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         hintIndex = 0
         
         statusBanner = "🃏 发牌完成！轮到 [\(seats[currentTurnSeat].name)] 叫地主"
-        AudioPlayerManager.shared.playMascotVoice(for: characterFilter(for: seats[currentTurnSeat].characterId))
+        KOnGameRoomAudioEngine.shared.playSfx(.ddzPlay)
         
         startTurnCountdownTimer()
         broadcastFullState()
@@ -1298,7 +1341,7 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         }
         bidsCount += 1
         
-        AudioPlayerManager.shared.playMascotVoice(for: characterFilter(for: seats[actor].characterId))
+        KOnGameRoomAudioEngine.shared.playSfx(score > 0 ? .ddzBid : .ddzPass)
         
         if score == 3 || bidsCount >= 3 {
             let landlordIdx = highestBidderSeat >= 0 ? highestBidderSeat : 0
@@ -1417,6 +1460,7 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         
         seats[actor].lastActionText = "不出"
         seats[actor].lastPlayedCards = []
+        KOnGameRoomAudioEngine.shared.playSfx(.ddzPass)
         currentTurnSeat = (currentTurnSeat + 1) % 3
         turnRemainingSeconds = turnTimeLimit
         if currentTurnSeat == lastPlaySeat {
@@ -1443,11 +1487,17 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         lastPlaySeat = actor
         hintIndex = 0
         
-        let actorChar = characterFilter(for: seats[actor].characterId)
-        if eval.category == .bomb || eval.category == .rocket {
-            AudioPlayerManager.shared.playVoicePackEvent("ddz_bomb", character: actorChar, bubbleText: "💥 炸弹！")
-        } else {
-            AudioPlayerManager.shared.playVoicePackEvent("ddz_your_turn", character: actorChar)
+        switch eval.category {
+        case .rocket:
+            KOnGameRoomAudioEngine.shared.playSfx(.ddzRocket)
+        case .bomb:
+            KOnGameRoomAudioEngine.shared.playSfx(.ddzBomb)
+        case .airplane:
+            KOnGameRoomAudioEngine.shared.playSfx(.ddzAirplane)
+        case .straight, .doubleStraight:
+            KOnGameRoomAudioEngine.shared.playSfx(.ddzStraight)
+        default:
+            KOnGameRoomAudioEngine.shared.playSfx(.ddzPlay)
         }
         
         // Check win condition
@@ -1456,19 +1506,62 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
             phase = .roundOver
             let landlordWon = seats[actor].isLandlord
             let delta = baseScore * multiplier
-            for i in 0..<3 {
-                if seats[i].isLandlord {
-                    seats[i].score += landlordWon ? (delta * 2) : (-delta * 2)
-                } else {
-                    seats[i].score += landlordWon ? (-delta) : delta
+            let isOnlineCoins = isOnlineMultiHumanCoinMatch
+            if isOnlineCoins {
+                // 真人专属 QQ 群金币结算：严格排除 AI，仅在真人之间按底注零和结算
+                let stake = max(1, syncedCoinAnte > 0 ? syncedCoinAnte : KOnQQCoinBinder.shared.coinAnte)
+                let winHumans = seats.indices.filter { !seats[$0].isAI && seats[$0].isLandlord == landlordWon }
+                let loseHumans = seats.indices.filter { !seats[$0].isAI && seats[$0].isLandlord != landlordWon }
+                for i in 0..<seats.count {
+                    seats[i].lastRoundCoinDelta = 0
+                    if seats[i].isAI {
+                        seats[i].qqCoins = nil
+                        seats[i].sessionCoinDelta = 0
+                    }
+                }
+                if !winHumans.isEmpty && !loseHumans.isEmpty {
+                    if loseHumans.count == 1 && winHumans.count == 2 {
+                        seats[loseHumans[0]].lastRoundCoinDelta = -(stake * 2)
+                        for w in winHumans { seats[w].lastRoundCoinDelta = stake }
+                    } else if winHumans.count == 1 && loseHumans.count == 2 {
+                        seats[winHumans[0]].lastRoundCoinDelta = stake * 2
+                        for l in loseHumans { seats[l].lastRoundCoinDelta = -stake }
+                    } else {
+                        seats[winHumans[0]].lastRoundCoinDelta = stake
+                        seats[loseHumans[0]].lastRoundCoinDelta = -stake
+                    }
+                    for i in 0..<seats.count where !seats[i].isAI {
+                        let d = seats[i].lastRoundCoinDelta ?? 0
+                        seats[i].sessionCoinDelta = (seats[i].sessionCoinDelta ?? 0) + d
+                        if let cur = seats[i].qqCoins {
+                            seats[i].qqCoins = max(0, cur + d)
+                        }
+                    }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    KOnQQCoinBinder.shared.refreshCoins()
+                }
+            } else {
+                for i in 0..<3 {
+                    if seats[i].isLandlord {
+                        seats[i].score += landlordWon ? (delta * 2) : (-delta * 2)
+                    } else {
+                        seats[i].score += landlordWon ? (-delta) : delta
+                    }
                 }
             }
             let roleTitle = landlordWon ? "🎩 地主获胜！" : "🌾 农民联手获胜！"
-            statusBanner = "🎉 牌局结束：[\(seats[actor].name)] 出完手牌，\(roleTitle) (倍数 x\(multiplier))"
             let mySideWon = (mySeatIndex < seats.count) ? (seats[mySeatIndex].isLandlord == landlordWon) : (actor == mySeatIndex)
+            let myCoinDelta = (mySeatIndex < seats.count) ? (seats[mySeatIndex].lastRoundCoinDelta ?? 0) : 0
+            statusBanner = isOnlineCoins
+                ? "🎉 牌局结束：[\(seats[actor].name)] \(roleTitle) · 真人 QQ 金币 \(myCoinDelta > 0 ? "+\(myCoinDelta)" : "\(myCoinDelta)")"
+                : "🎉 牌局结束：[\(seats[actor].name)] 出完手牌，\(roleTitle) (倍数 x\(multiplier))"
+            KOnGameRoomAudioEngine.shared.playSfx(mySideWon ? .ddzWin : .ddzLose)
             let myDelta = (mySeatIndex < seats.count && seats[mySeatIndex].isLandlord) ? (delta * 2) : delta
-            AudioPlayerManager.shared.playVoicePackEvent(mySideWon ? "ddz_win" : "ddz_lose", character: myCharacter, bubbleText: roleTitle)
-            KOnLocalLLMManager.shared.recordGameOutcome(gameName: "放课后斗地主", didWin: mySideWon, detail: "\(roleTitle) 倍数 x\(multiplier)，\(mySideWon ? "+" : "-")\(myDelta)分")
+            let recDetail = isOnlineCoins
+                ? "\(roleTitle) 真人 QQ 金币 \(myCoinDelta >= 0 ? "+\(myCoinDelta)" : "\(myCoinDelta)")"
+                : "\(roleTitle) 倍数 x\(multiplier)，\(mySideWon ? "+" : "-")\(myDelta)分"
+            KOnLocalLLMManager.shared.recordGameOutcome(gameName: "放课后斗地主", didWin: mySideWon, detail: recDetail)
             broadcastFullState()
             return
         }
@@ -1712,6 +1805,7 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                     return
                 }
                 peerCharIds[pName] = pkt.senderCharId
+                if let qc = pkt.senderQQCoins { peerQQCoins[pName] = qc }
                 if !alreadyIn {
                     orderedRoomPeers.append(DoudizhuRoomPeer(name: pName, charId: pkt.senderCharId, displayName: pName))
                 }
@@ -1766,6 +1860,9 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
             if let ttl = pkt.turnTimeLimit { self.turnTimeLimit = ttl }
             if let acc = pkt.allowCardCounter { self.allowCardCounter = acc }
             if let aid = pkt.aiDifficulty { self.aiDifficulty = aid }
+            if let ca = pkt.coinAnte, ca > 0 { self.syncedCoinAnte = ca }
+            let prevPhase = self.phase
+            let prevLastHand = self.lastValidHand
             if let p = pkt.phase {
                 if p == .bidding && self.phase != .bidding {
                     self.selectedCardIds.removeAll()
@@ -1774,6 +1871,26 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                 self.phase = p
                 if p == .bidding || p == .playing {
                     self.startTurnCountdownTimer()
+                }
+                if p == .roundOver && prevPhase != .roundOver {
+                    let wSeat = pkt.winnerSeat ?? -1
+                    let landlordWon = (wSeat >= 0 && wSeat < self.seats.count) ? self.seats[wSeat].isLandlord : false
+                    let myWon = (self.mySeatIndex < self.seats.count) ? (self.seats[self.mySeatIndex].isLandlord == landlordWon) : false
+                    KOnGameRoomAudioEngine.shared.playSfx(myWon ? .ddzWin : .ddzLose)
+                    if self.isOnlineMultiHumanCoinMatch {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                            KOnQQCoinBinder.shared.refreshCoins()
+                        }
+                    }
+                }
+            }
+            if let lv = pkt.lastValidHand, lv != prevLastHand {
+                switch lv.category {
+                case .rocket: KOnGameRoomAudioEngine.shared.playSfx(.ddzRocket)
+                case .bomb: KOnGameRoomAudioEngine.shared.playSfx(.ddzBomb)
+                case .airplane: KOnGameRoomAudioEngine.shared.playSfx(.ddzAirplane)
+                case .straight, .doubleStraight: KOnGameRoomAudioEngine.shared.playSfx(.ddzStraight)
+                default: KOnGameRoomAudioEngine.shared.playSfx(.ddzPlay)
                 }
             }
             if let t = pkt.currentTurnSeat {

@@ -946,6 +946,7 @@ class AudioPlayerManager(
     val doudizhuEngine: DoudizhuEngine by lazy { DoudizhuEngine(context, this) }
     val mahjongEngine: MahjongEngine by lazy { MahjongEngine(context, this) }
     val rummikubEngine: RummikubEngine by lazy { RummikubEngine(context, this) }
+    val gameRoomAudio: GameRoomAudioEngine by lazy { GameRoomAudioEngine(context, this) }
 
     @Volatile var isAppInForeground: Boolean = true
     private var lastBgNotifStep: String = ""
@@ -953,6 +954,11 @@ class AudioPlayerManager(
 
     fun onAppForegroundChanged(inForeground: Boolean) {
         isAppInForeground = inForeground
+        if (inForeground) {
+            gameRoomAudio.onHostResume()
+        } else {
+            gameRoomAudio.onHostPause()
+        }
         val ctx = HTTNaviApp.instance
         if (inForeground) {
             cancelBackgroundNavNotification()

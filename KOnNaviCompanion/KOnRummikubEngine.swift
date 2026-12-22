@@ -1262,7 +1262,7 @@ final class RummikubEngine: NSObject, ObservableObject {
         self.advertiser = adv
         rebuildLobbySeats()
         statusBanner = "🔢 面对面拉密房间 [\(code)] 已创建 (\(roomPlayerCount)人局 · 仅限 iOS 设备近距离直连)"
-        AudioPlayerManager.shared.playMascotVoice(for: myCharacter)
+        KOnGameRoomAudioEngine.shared.playSfx(.uiClick)
     }
 
     func startScanningFaceToFaceRooms() {
@@ -2196,11 +2196,12 @@ final class RummikubEngine: NSObject, ObservableObject {
         seats[seatIdx].hand.removeAll { playedHandIds.contains($0.id) }
         seats[seatIdx].hasBrokenIce = true
         isEditingTable = false
-        let rmkChar = AudioPlayerManager.shared.selectedCharacter
         if wasUnbroken {
-            AudioPlayerManager.shared.playVoicePackEvent("rmk_ice_break", character: rmkChar, bubbleText: "破冰成功！")
+            KOnGameRoomAudioEngine.shared.playSfx(.ddzStraight)
         } else if usedJoker {
-            AudioPlayerManager.shared.playVoicePackEvent("rmk_joker", character: rmkChar, bubbleText: "百搭出牌！")
+            KOnGameRoomAudioEngine.shared.playSfx(.mjKong)
+        } else {
+            KOnGameRoomAudioEngine.shared.playSfx(.rmkTile)
         }
 
         if seats[seatIdx].hand.isEmpty {

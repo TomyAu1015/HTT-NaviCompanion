@@ -170,7 +170,10 @@ data class DoudizhuPlayerSeat(
     val lastPlayed: List<DoudizhuCard> = emptyList(),
     val lastActionText: String = "",
     val passedLast: Boolean = false,
-    val score: Int = 1000
+    val score: Int = 1000,
+    val qqCoins: Int? = null,
+    val sessionCoinDelta: Int = 0,
+    val lastRoundCoinDelta: Int = 0
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", seatIndex)
@@ -181,6 +184,9 @@ data class DoudizhuPlayerSeat(
         put("isLandlord", isLandlord)
         put("lastActionText", lastActionText)
         put("score", score)
+        if (qqCoins != null) put("qqCoins", qqCoins)
+        put("sessionCoinDelta", sessionCoinDelta)
+        put("lastRoundCoinDelta", lastRoundCoinDelta)
         put("hand", JSONArray().apply { hand.forEach { put(it.toJson()) } })
         put("lastPlayedCards", JSONArray().apply { lastPlayed.forEach { put(it.toJson()) } })
     }
@@ -196,11 +202,14 @@ data class DoudizhuPlayerSeat(
             val isL = obj.optBoolean("isLandlord", false)
             val lastAct = obj.optString("lastActionText", "")
             val score = obj.optInt("score", 1000)
+            val qqCoins = if (obj.has("qqCoins") && !obj.isNull("qqCoins")) obj.optInt("qqCoins") else null
+            val sessionCoinDelta = obj.optInt("sessionCoinDelta", 0)
+            val lastRoundCoinDelta = obj.optInt("lastRoundCoinDelta", 0)
             val hArr = obj.optJSONArray("hand") ?: JSONArray()
             val hand = (0 until hArr.length()).map { DoudizhuCard.fromJson(hArr.getJSONObject(it)) }
             val lpArr = obj.optJSONArray("lastPlayedCards") ?: JSONArray()
             val lastPlayed = (0 until lpArr.length()).map { DoudizhuCard.fromJson(lpArr.getJSONObject(it)) }
-            return DoudizhuPlayerSeat(sid, name, ch, isAI, peer, isL, hand, lastPlayed, lastAct, lastAct == "不出", score)
+            return DoudizhuPlayerSeat(sid, name, ch, isAI, peer, isL, hand, lastPlayed, lastAct, lastAct == "不出", score, qqCoins, sessionCoinDelta, lastRoundCoinDelta)
         }
     }
 }
@@ -541,12 +550,43 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
         }
     }
 
+    private val peerQQCoins = ConcurrentHashMap<String, Int>()
+    private var syncedCoinAnte: Int = QQCoinBinder.coinAnte.value
+
+    val isRemoteOnlineServer: Boolean
+        get() {
+            val u = _serverUrl.value.trim().lowercase()
+            val isLan = u.contains("://192.168.") || u.contains("://10.") || u.contains("://172.") || u.contains("://127.") || u.contains("://localhost")
+            return _isServerConnected.value && !isLan
+        }
+
+    val humanSeatsCount: Int
+        get() {
+            val seatHumans = _seats.value.count { !it.isAI }
+            val peerHumans = maxOf(1, orderedRoomPeers.size)
+            return if (_phase.value == DoudizhuGamePhase.LOBBY) maxOf(seatHumans, peerHumans) else seatHumans
+        }
+
+    /** 仅在通过远程在线服务器联机且真人数量 > 1（至少 2 名真人）时启用 QQ 群金币显示与真人专属结算 */
+    val isOnlineMultiHumanCoinMatch: Boolean
+        get() = isRemoteOnlineServer && humanSeatsCount > 1
+
+    private fun refreshQQCoinsAsync() {
+        mainHandler.postDelayed({
+            Thread {
+                runCatching { kotlinx.coroutines.runBlocking { QQCoinBinder.refreshCoins(context) } }
+            }.start()
+        }, 1500L)
+    }
+
     private fun rebuildLobbySeats(forceRebuild: Boolean = false) {
         if (!forceRebuild && _phase.value != DoudizhuGamePhase.LOBBY && _phase.value != DoudizhuGamePhase.FINISHED) return
         val lang = currentLang()
         val myKey = myPeerKey()
         val aiPool = CharacterFilter.fiveIndividuals.filter { it != _myChar.value }
         val prevScores = _seats.value.associate { it.peerDisplayName to it.score }
+        val prevSessionDeltas = _seats.value.associate { it.peerDisplayName to it.sessionCoinDelta }
+        val prevQQCoins = _seats.value.mapNotNull { s -> s.qqCoins?.let { s.peerDisplayName to it } }.toMap()
 
         if (hasUnmodifiedIosWsPeer) {
             val iosChar = aiPool.firstOrNull() ?: CharacterFilter.MIO
@@ -578,13 +618,21 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
                 val disp = cleanPeerLabel(rp.first)
                 if (isMe) _mySeatIndex.value = slot
                 val savedScore = prevScores[rp.first] ?: (_seats.value.getOrNull(slot)?.score ?: 1000)
+                val realCoins = if (isMe) {
+                    if (QQCoinBinder.isBound) QQCoinBinder.coins.value else null
+                } else {
+                    peerQQCoins[rp.first] ?: prevQQCoins[rp.first]
+                }
                 DoudizhuPlayerSeat(
                     seatIndex = slot,
                     name = "$roleTag $disp (${ch.displayName(lang)})",
                     character = ch,
                     isAI = false,
                     peerDisplayName = rp.first,
-                    score = savedScore
+                    score = savedScore,
+                    qqCoins = realCoins,
+                    sessionCoinDelta = prevSessionDeltas[rp.first] ?: 0,
+                    lastRoundCoinDelta = 0
                 )
             } else {
                 val aiChar = aiPool[slot % aiPool.size]
@@ -596,7 +644,10 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
                     character = aiChar,
                     isAI = true,
                     peerDisplayName = aiKey,
-                    score = savedScore
+                    score = savedScore,
+                    qqCoins = null,
+                    sessionCoinDelta = 0,
+                    lastRoundCoinDelta = 0
                 )
             }
         }
@@ -732,7 +783,7 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
         startBleGattServerAndAdvertising()
 
         _statusBanner.value = "📡 房间 [${_roomCode.value}] 已创建！本机IP: $ip | iOS免重装联机可填 ws://$ip:$wsPort"
-        audioMgr.playMascotVoice(_myChar.value)
+        audioMgr.gameRoomAudio.playSfx(GameRoomSfx.UI_CLICK)
     }
 
     @SuppressLint("MissingPermission")
@@ -1473,6 +1524,7 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
     private fun sendJoinRequestPacket() {
         val pkt = JSONObject().apply {
             put("kind", "joinRequest"); if (QQCoinBinder.token.isNotEmpty()) put("qqToken", QQCoinBinder.token)
+            if (_isServerConnected.value && QQCoinBinder.isBound) put("senderQQCoins", QQCoinBinder.coins.value)
             put("roomCode", _roomCode.value)
             put("senderPeerName", myPeerKey())
             put("senderCharId", _myChar.value.charId)
@@ -1687,6 +1739,9 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
                         }
                         val ch = CharacterFilter.fiveIndividuals.firstOrNull { it.charId == senderCid } ?: CharacterFilter.MIO
                         peerCharMap[senderName] = ch
+                        if (obj.has("senderQQCoins") && !obj.isNull("senderQQCoins")) {
+                            peerQQCoins[senderName] = obj.optInt("senderQQCoins")
+                        }
                         if (!alreadyIn) {
                             orderedRoomPeers.add(senderName to senderCid)
                         } else {
@@ -1749,7 +1804,14 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
                     _highestBid.value = obj.optInt("highestBid", 0)
                     _highestBidderSeat.value = obj.optInt("highestBidderSeat", -1)
                     _multiplier.value = obj.optInt("multiplier", 1)
-                    _lastValidHand.value = EvaluatedDoudizhuHand.fromJson(obj.optJSONObject("lastValidHand"))
+                    if (obj.has("coinAnte")) {
+                        val ca = obj.optInt("coinAnte", syncedCoinAnte)
+                        if (ca > 0) syncedCoinAnte = ca
+                    }
+                    val prevPhase = _phase.value
+                    val prevHand = _lastValidHand.value
+                    val newHand = EvaluatedDoudizhuHand.fromJson(obj.optJSONObject("lastValidHand"))
+                    _lastValidHand.value = newHand
                     _lastPlaySeat.value = obj.optInt("lastPlaySeat", -1)
                     _winnerSeat.value = if (obj.has("winnerSeat") && !obj.isNull("winnerSeat")) obj.optInt("winnerSeat") else null
                     _statusBanner.value = obj.optString("statusBanner", _statusBanner.value)
@@ -1785,10 +1847,28 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
                             if (fallbackIdx >= 0) _mySeatIndex.value = fallbackIdx
                         }
                     }
-                    if (newPhase == DoudizhuGamePhase.BIDDING && _phase.value != DoudizhuGamePhase.BIDDING) {
+                    if (newPhase == DoudizhuGamePhase.BIDDING && prevPhase != DoudizhuGamePhase.BIDDING) {
                         _selectedCardIds.value = emptySet()
                         _playedCardsHistory.value = emptyList()
                         hintIndex = 0
+                    }
+                    if (newHand != null && newHand != prevHand) {
+                        val sfx = when (newHand.type) {
+                            DoudizhuHandType.ROCKET -> GameRoomSfx.DDZ_ROCKET
+                            DoudizhuHandType.BOMB -> GameRoomSfx.DDZ_BOMB
+                            DoudizhuHandType.AIRPLANE -> GameRoomSfx.DDZ_AIRPLANE
+                            DoudizhuHandType.STRAIGHT, DoudizhuHandType.DOUBLE_STRAIGHT -> GameRoomSfx.DDZ_STRAIGHT
+                            else -> GameRoomSfx.DDZ_PLAY
+                        }
+                        audioMgr.gameRoomAudio.playSfx(sfx)
+                    }
+                    if (newPhase == DoudizhuGamePhase.FINISHED && prevPhase != DoudizhuGamePhase.FINISHED) {
+                        val wIdx = _winnerSeat.value ?: -1
+                        val wSeat = _seats.value.getOrNull(wIdx)
+                        val mySeat = _seats.value.getOrNull(_mySeatIndex.value)
+                        val myWon = wSeat != null && mySeat != null && mySeat.isLandlord == wSeat.isLandlord
+                        audioMgr.gameRoomAudio.playSfx(if (myWon) GameRoomSfx.DDZ_WIN else GameRoomSfx.DDZ_LOSE)
+                        if (isOnlineMultiHumanCoinMatch) refreshQQCoinsAsync()
                     }
                     _phase.value = newPhase
                     _currentTurnSeat.value = newTurn
@@ -1860,7 +1940,7 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
         if (_phase.value == DoudizhuGamePhase.FINISHED) {
             if (_totalRounds.value > 0 && _currentRound.value >= _totalRounds.value) {
                 _currentRound.value = 1
-                _seats.value = _seats.value.map { it.copy(score = 1000) }
+                _seats.value = _seats.value.map { it.copy(score = 1000, sessionCoinDelta = 0, lastRoundCoinDelta = 0) }
             } else {
                 _currentRound.value += 1
             }
@@ -1899,6 +1979,7 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
         _turnRemainingSeconds.value = _turnTimeLimit.value
         _phase.value = DoudizhuGamePhase.BIDDING
         _statusBanner.value = "🃏 发牌完成！轮到 [${_seats.value[_currentTurnSeat.value].name}] 叫地主"
+        audioMgr.gameRoomAudio.playSfx(GameRoomSfx.DDZ_PLAY)
         broadcastFullStateSync()
         val firstSeat = _seats.value.getOrNull(_currentTurnSeat.value)
         if (firstSeat != null && firstSeat.isAI) {
@@ -1937,6 +2018,7 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
             _multiplier.value = maxOf(1, bid)
         }
         _bidsCount.value += 1
+        audioMgr.gameRoomAudio.playSfx(if (bid > 0) GameRoomSfx.DDZ_BID else GameRoomSfx.DDZ_PASS)
 
         if (_highestBid.value == 3 || _bidsCount.value >= 3) {
             val landlord = if (_highestBidderSeat.value >= 0) _highestBidderSeat.value else 0
@@ -2086,42 +2168,76 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
         _seats.value = updated
         if (seatIdx == _mySeatIndex.value) _selectedCardIds.value = emptySet()
 
-        if (eval.type == DoudizhuHandType.BOMB || eval.type == DoudizhuHandType.ROCKET) {
-            audioMgr.playVoicePackEvent("ddz_bomb", updated[seatIdx].character, "💥 ${updated[seatIdx].name} 打出${eval.type.label}！")
-        } else {
-            audioMgr.playMascotVoice(updated[seatIdx].character)
+        val playSfx = when (eval.type) {
+            DoudizhuHandType.ROCKET -> GameRoomSfx.DDZ_ROCKET
+            DoudizhuHandType.BOMB -> GameRoomSfx.DDZ_BOMB
+            DoudizhuHandType.AIRPLANE -> GameRoomSfx.DDZ_AIRPLANE
+            DoudizhuHandType.STRAIGHT, DoudizhuHandType.DOUBLE_STRAIGHT -> GameRoomSfx.DDZ_STRAIGHT
+            else -> GameRoomSfx.DDZ_PLAY
         }
+        audioMgr.gameRoomAudio.playSfx(playSfx)
 
         val winner = updated[seatIdx]
         if (winner.hand.isEmpty()) {
             _winnerSeat.value = seatIdx
             _phase.value = DoudizhuGamePhase.FINISHED
             val winPts = _baseScore.value * _multiplier.value
-            val settled = updated.map { s ->
-                val isWinSide = (s.isLandlord == winner.isLandlord)
-                val delta = if (s.isLandlord) winPts * 2 else winPts
-                s.copy(score = s.score + if (isWinSide) delta else -delta)
+            val isOnlineCoins = isOnlineMultiHumanCoinMatch
+            val settled = if (isOnlineCoins) {
+                val stake = maxOf(1, if (syncedCoinAnte > 0) syncedCoinAnte else QQCoinBinder.coinAnte.value)
+                val winHumans = updated.filter { !it.isAI && it.isLandlord == winner.isLandlord }.map { it.seatIndex }
+                val loseHumans = updated.filter { !it.isAI && it.isLandlord != winner.isLandlord }.map { it.seatIndex }
+                val deltas = HashMap<Int, Int>()
+                if (winHumans.isNotEmpty() && loseHumans.isNotEmpty()) {
+                    if (loseHumans.size == 1 && winHumans.size == 2) {
+                        deltas[loseHumans[0]] = -(stake * 2)
+                        winHumans.forEach { deltas[it] = stake }
+                    } else if (winHumans.size == 1 && loseHumans.size == 2) {
+                        deltas[winHumans[0]] = stake * 2
+                        loseHumans.forEach { deltas[it] = -stake }
+                    } else {
+                        deltas[winHumans[0]] = stake
+                        deltas[loseHumans[0]] = -stake
+                    }
+                }
+                updated.map { s ->
+                    if (s.isAI) {
+                        s.copy(qqCoins = null, sessionCoinDelta = 0, lastRoundCoinDelta = 0)
+                    } else {
+                        val d = deltas[s.seatIndex] ?: 0
+                        s.copy(
+                            qqCoins = s.qqCoins?.let { maxOf(0, it + d) },
+                            sessionCoinDelta = s.sessionCoinDelta + d,
+                            lastRoundCoinDelta = d
+                        )
+                    }
+                }
+            } else {
+                updated.map { s ->
+                    val isWinSide = (s.isLandlord == winner.isLandlord)
+                    val delta = if (s.isLandlord) winPts * 2 else winPts
+                    s.copy(score = s.score + if (isWinSide) delta else -delta)
+                }
             }
             _seats.value = settled
-            _statusBanner.value = "🎉 本局结束！[${winner.name}] (${if (winner.isLandlord) "🎩 地主" else "🌾 农民"}) 获胜！(倍数 x${_multiplier.value})"
-            val mySeatForVoice = settled.getOrNull(_mySeatIndex.value)
-            val myWonVoice = mySeatForVoice != null && mySeatForVoice.isLandlord == winner.isLandlord
-            if (!audioMgr.playVoicePackEvent(
-                    if (myWonVoice) "ddz_win" else "ddz_lose",
-                    mySeatForVoice?.character ?: winner.character,
-                    _statusBanner.value,
-                    fallbackToMascot = false
-                )
-            ) {
-                audioMgr.triggerBirthdaySpecialVoice()
+            val mySeat = settled.getOrNull(_mySeatIndex.value)
+            val myWon = mySeat != null && mySeat.isLandlord == winner.isLandlord
+            val myCoinDelta = mySeat?.lastRoundCoinDelta ?: 0
+            _statusBanner.value = if (isOnlineCoins) {
+                "🎉 本局结束！[${winner.name}] (${if (winner.isLandlord) "🎩 地主" else "🌾 农民"}) 获胜 · 真人 QQ 金币 ${if (myCoinDelta >= 0) "+$myCoinDelta" else "$myCoinDelta"}"
+            } else {
+                "🎉 本局结束！[${winner.name}] (${if (winner.isLandlord) "🎩 地主" else "🌾 农民"}) 获胜！(倍数 x${_multiplier.value})"
             }
+            audioMgr.gameRoomAudio.playSfx(if (myWon) GameRoomSfx.DDZ_WIN else GameRoomSfx.DDZ_LOSE)
+            if (isOnlineCoins) refreshQQCoinsAsync()
             runCatching {
-                val mySeat = settled.getOrNull(_mySeatIndex.value)
-                val myWon = mySeat != null && mySeat.isLandlord == winner.isLandlord
                 val myDelta = if (mySeat?.isLandlord == true) winPts * 2 else winPts
-                com.tomy.httnavicompanion.HTTNaviApp.instance.localLLMManager.recordGameOutcome(
-                    "放课后斗地主", myWon, "倍数 x${_multiplier.value}，${if (myWon) "+" else "-"}${myDelta}分"
-                )
+                val detail = if (isOnlineCoins) {
+                    "真人 QQ 金币 ${if (myCoinDelta >= 0) "+$myCoinDelta" else "$myCoinDelta"}"
+                } else {
+                    "倍数 x${_multiplier.value}，${if (myWon) "+" else "-"}${myDelta}分"
+                }
+                com.tomy.httnavicompanion.HTTNaviApp.instance.localLLMManager.recordGameOutcome("放课后斗地主", myWon, detail)
             }
             broadcastFullStateSync()
             return
@@ -2131,14 +2247,12 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
         _currentTurnSeat.value = next
         _turnRemainingSeconds.value = _turnTimeLimit.value
         _statusBanner.value = "[${updated[seatIdx].name}] 打出 ${eval.type.label}，轮到 [${updated[next].name}]"
-        if (next == _mySeatIndex.value && eval.type != DoudizhuHandType.BOMB && eval.type != DoudizhuHandType.ROCKET) {
-            audioMgr.playVoicePackEvent("ddz_your_turn", updated[next].character, "🃏 轮到你出牌啦！", fallbackToMascot = false)
-        }
         broadcastFullStateSync()
         runAITurnsIfNeeded()
     }
 
     private fun executePass(seatIdx: Int) {
+        audioMgr.gameRoomAudio.playSfx(GameRoomSfx.DDZ_PASS)
         val updated = _seats.value.map { s ->
             if (s.seatIndex == seatIdx) s.copy(lastPlayed = emptyList(), lastActionText = "不出", passedLast = true) else s
         }

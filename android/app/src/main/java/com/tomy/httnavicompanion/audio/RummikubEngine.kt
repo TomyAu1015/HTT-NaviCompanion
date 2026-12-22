@@ -1201,7 +1201,7 @@ class RummikubEngine(
         }.start()
 
         _statusBanner.value = "🔢 面对面拉密房间 [$code] 已创建！本机IP: $ip (${_roomPlayerCount.value}人局 · 仅限安卓直连)"
-        audioManager.playMascotVoice(_myCharacter.value)
+        audioManager.gameRoomAudio.playSfx(GameRoomSfx.UI_CLICK)
     }
 
     fun startScanningFaceToFaceRooms() {
@@ -1616,10 +1616,11 @@ class RummikubEngine(
                 val t = myDealt.getOrNull(step - 1)
                 if (t?.isJoker == true) {
                     RmkSoundFX.playJokerAcquired()
+                    audioManager.gameRoomAudio.playSfx(GameRoomSfx.MJ_KONG)
                     _statusBanner.value = "🌟 恭喜拿到梓喵【百搭牌 (JOKER)】！百搭牌可替代任意颜色与数字"
-                    audioManager.playVoicePackEvent("rmk_joker", _myCharacter.value, _statusBanner.value, fallbackToMascot = false)
                 } else if (step % 2 == 1) {
                     RmkSoundFX.playTileClick()
+                    audioManager.gameRoomAudio.playSfx(GameRoomSfx.RMK_TILE)
                 }
                 if (step == 14) {
                     _dealingVisibleCount.value = 99
@@ -2255,8 +2256,9 @@ class RummikubEngine(
         _seats.value = list
         _isEditingTable.value = false
         if (wasFirstIceBreak) {
-            val spk = CharacterFilter.fiveIndividuals.firstOrNull { it.charId == list[seatIdx].characterId } ?: _myCharacter.value
-            audioManager.playVoicePackEvent("rmk_ice_break", spk, "🧊 [${list[seatIdx].name}] 首次破冰成功！", fallbackToMascot = false)
+            audioManager.gameRoomAudio.playSfx(GameRoomSfx.DDZ_STRAIGHT)
+        } else {
+            audioManager.gameRoomAudio.playSfx(GameRoomSfx.RMK_TILE)
         }
 
         if (remHand.isEmpty()) {
@@ -2411,9 +2413,7 @@ class RummikubEngine(
                 _opponentPlayingSeatIndex.value = seatIdx
                 _opponentPlayingTile.value = step.tile
                 _opponentPlayingTargetMeldId.value = step.targetMeldId
-                CharacterFilter.fiveIndividuals.firstOrNull { it.charId == _seats.value[seatIdx].characterId }?.let {
-                    audioManager.playMascotVoice(it)
-                }
+                audioManager.gameRoomAudio.playSfx(GameRoomSfx.RMK_TILE)
 
                 mainHandler.postDelayed({
                     if (_phase.value != RmkGamePhase.PLAYING || _currentTurnSeat.value != seatIdx) return@postDelayed
