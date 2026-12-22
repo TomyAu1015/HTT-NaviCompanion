@@ -128,8 +128,11 @@ class GameRoomAudioEngine(
             isInGameRoom = true
             isHostResumed = true
             // Gracefully pause main music player if active so audio streams never collide
-            if (audioMgr.musicManager.isPlaying.value) {
-                audioMgr.musicManager.togglePlayPause()
+            runCatching {
+                val mm = com.tomy.httnavicompanion.HTTNaviApp.instance.musicManager
+                if (mm.isPlaying.value) {
+                    mm.togglePlayPause()
+                }
             }
             ensureSfxPoolInitialized()
             loadBgmTracksIfNeeded()

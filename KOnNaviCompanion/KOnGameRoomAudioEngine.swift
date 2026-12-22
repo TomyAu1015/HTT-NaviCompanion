@@ -146,7 +146,7 @@ final class KOnGameRoomAudioEngine: NSObject, ObservableObject, AVAudioPlayerDel
 
             // Pause main K-ON! music library player cleanly so audio streams never fight
             if KOnMusicManager.shared.isPlaying {
-                KOnMusicManager.shared.togglePlayPause()
+                KOnMusicManager.shared.playOrPause()
                 self.pausedMainMusicOnEnter = true
             } else {
                 self.pausedMainMusicOnEnter = false

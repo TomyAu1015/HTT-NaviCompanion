@@ -1494,7 +1494,7 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
             KOnGameRoomAudioEngine.shared.playSfx(.ddzBomb)
         case .airplane:
             KOnGameRoomAudioEngine.shared.playSfx(.ddzAirplane)
-        case .straight, .doubleStraight:
+        case .straight, .consecutivePairs:
             KOnGameRoomAudioEngine.shared.playSfx(.ddzStraight)
         default:
             KOnGameRoomAudioEngine.shared.playSfx(.ddzPlay)
@@ -1889,7 +1889,7 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                 case .rocket: KOnGameRoomAudioEngine.shared.playSfx(.ddzRocket)
                 case .bomb: KOnGameRoomAudioEngine.shared.playSfx(.ddzBomb)
                 case .airplane: KOnGameRoomAudioEngine.shared.playSfx(.ddzAirplane)
-                case .straight, .doubleStraight: KOnGameRoomAudioEngine.shared.playSfx(.ddzStraight)
+                case .straight, .consecutivePairs: KOnGameRoomAudioEngine.shared.playSfx(.ddzStraight)
                 default: KOnGameRoomAudioEngine.shared.playSfx(.ddzPlay)
                 }
             }
