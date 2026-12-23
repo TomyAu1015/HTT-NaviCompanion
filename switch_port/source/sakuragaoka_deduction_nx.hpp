@@ -254,24 +254,6 @@ static int sXp = 415;
 static int sLastCoinReward = 0;
 static int sLevel = 8;
 
-inline int countRealHumansInGd() {
-    int cnt = 0;
-    for (const auto& kv : sPlayers) if (!kv.second.isBot) cnt++;
-    return cnt;
-}
-
-inline bool isActiveMultiHumanGdMatch() {
-    return (sPhase == PHASE_PLAYING || sPhase == PHASE_MEETING) && countRealHumansInGd() > 1;
-}
-
-inline void forfeitMultiHumanGdIfNeeded() {
-    if (!isActiveMultiHumanGdMatch()) return;
-    int penalty = std::max(5, gCoinAnte);
-    applyMyCoinDelta(-penalty);
-    sendGdWs("gd_forfeit", "\"penalty\":" + std::to_string(penalty) + ",\"name\":\"" + MiniJson::esc(sMyName) + "\"");
-    showToast("[强退结算] 真人对局中途退出判负，已扣除 " + std::to_string(penalty) + " 金币！");
-}
-
 // Toast & Chat
 static std::string sToastText;
 static uint32_t sToastUntil = 0;
@@ -343,6 +325,24 @@ inline void sendGdWs(const std::string& kind, const std::string& extraJson = "")
     if (!extraJson.empty()) pkt += "," + extraJson;
     pkt += "}";
     sGdWs.sendText(pkt);
+}
+
+inline int countRealHumansInGd() {
+    int cnt = 0;
+    for (const auto& kv : sPlayers) if (!kv.second.isBot) cnt++;
+    return cnt;
+}
+
+inline bool isActiveMultiHumanGdMatch() {
+    return (sPhase == PHASE_PLAYING || sPhase == PHASE_MEETING) && countRealHumansInGd() > 1;
+}
+
+inline void forfeitMultiHumanGdIfNeeded() {
+    if (!isActiveMultiHumanGdMatch()) return;
+    int penalty = std::max(5, gCoinAnte);
+    applyMyCoinDelta(-penalty);
+    sendGdWs("gd_forfeit", "\"penalty\":" + std::to_string(penalty) + ",\"name\":\"" + MiniJson::esc(sMyName) + "\"");
+    showToast("[强退结算] 真人对局中途退出判负，已扣除 " + std::to_string(penalty) + " 金币！");
 }
 
 inline GdPlayer makePlayer(const std::string& id, const std::string& name, const std::string& charKey, const std::string& swatchHex, bool isBot) {
