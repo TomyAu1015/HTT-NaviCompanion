@@ -501,6 +501,7 @@ struct DoudizhuNetPacket: Codable {
         case playCardsAction
         case passAction
         case chatVoiceAction
+        case forfeitAction
     }
     var kind: PacketKind
     var roomCode: String
@@ -531,6 +532,8 @@ struct DoudizhuNetPacket: Codable {
     var qqToken: String? = nil
     var coinAnte: Int? = nil
     var senderQQCoins: Int? = nil
+    var forfeit: Bool? = nil
+    var forfeitSeat: Int? = nil
 }
 
 // Abstract Transport Protocol: Supports Face-to-Face P2P Now & Online WebSocket Server Later!
@@ -990,6 +993,7 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
     }
 
     private var peerQQCoins: [String: Int] = [:]
+    private var roundSettled: Bool = false
     @Published var syncedCoinAnte: Int = KOnQQCoinBinder.shared.coinAnte
 
     func sendJoinRequestToRoom() {
@@ -1056,8 +1060,93 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         }
     }
     
+    /// 强退/逃跑认负结算（仅对 >1 真人对局生效，AI 永不参与金币结算）
+    private func settleForfeit(quitterSeatIdx: Int, quitterName: String, broadcast: Bool) {
+        guard !roundSettled, (phase == .bidding || phase == .playing) else { return }
+        guard quitterSeatIdx >= 0 && quitterSeatIdx < seats.count, !seats[quitterSeatIdx].isAI else { return }
+        let remainingHumans = seats.indices.filter { !seats[$0].isAI && $0 != quitterSeatIdx }
+        guard !remainingHumans.isEmpty else { return }
+
+        roundSettled = true
+        aiTurnWorkItem?.cancel()
+        aiTurnWorkItem = nil
+        turnCountdownTimer?.invalidate()
+        turnCountdownTimer = nil
+
+        let stake = max(1, syncedCoinAnte > 0 ? syncedCoinAnte : KOnQQCoinBinder.shared.coinAnte)
+        let penalty = stake * remainingHumans.count
+        for i in 0..<seats.count {
+            seats[i].lastRoundCoinDelta = 0
+            if seats[i].isAI {
+                seats[i].qqCoins = 1000
+                seats[i].sessionCoinDelta = 0
+            }
+        }
+        seats[quitterSeatIdx].lastRoundCoinDelta = -penalty
+        seats[quitterSeatIdx].lastActionText = "🚨 逃跑认负"
+        for h in remainingHumans {
+            seats[h].lastRoundCoinDelta = stake
+        }
+        for i in 0..<seats.count where !seats[i].isAI {
+            let d = seats[i].lastRoundCoinDelta ?? 0
+            seats[i].sessionCoinDelta = (seats[i].sessionCoinDelta ?? 0) + d
+            let baseBal = seats[i].qqCoins ?? ((i == mySeatIndex && KOnQQCoinBinder.shared.isBound) ? KOnQQCoinBinder.shared.coins : 1000)
+            seats[i].qqCoins = max(0, baseBal + d)
+        }
+        if isOnlineMultiHumanCoinMatch && mySeatIndex == quitterSeatIdx && KOnQQCoinBinder.shared.isBound {
+            KOnQQCoinBinder.shared.coins = max(0, KOnQQCoinBinder.shared.coins - penalty)
+            KOnQQCoinBinder.shared.save()
+        }
+        winnerSeat = remainingHumans.first
+        phase = .roundOver
+        statusBanner = "🚨 玩家 [\(quitterName)] 中途强退逃跑！已判定认负并扣罚 \(penalty) 金币结算给剩余真人"
+        KOnGameRoomAudioEngine.shared.playSfx(mySeatIndex == quitterSeatIdx ? .ddzLose : .ddzWin)
+        if isOnlineMultiHumanCoinMatch {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                KOnQQCoinBinder.shared.refreshCoins()
+            }
+        }
+        if broadcast {
+            broadcastFullState(forfeit: true, forfeitSeat: quitterSeatIdx)
+        }
+    }
+
     func leaveCurrentRoomAndReset() {
-        stopNetworking()
+        let isActiveMultiHuman = (phase == .bidding || phase == .playing) && seats.filter({ !$0.isAI }).count > 1 && !roundSettled
+        if isActiveMultiHuman, mySeatIndex >= 0, mySeatIndex < seats.count, !seats[mySeatIndex].isAI {
+            let myNick = cleanNickname()
+            let stake = max(1, syncedCoinAnte > 0 ? syncedCoinAnte : KOnQQCoinBinder.shared.coinAnte)
+            let otherHumans = seats.indices.filter { !seats[$0].isAI && $0 != mySeatIndex }
+            let penalty = stake * max(1, otherHumans.count)
+            if isRoomAuthority {
+                settleForfeit(quitterSeatIdx: mySeatIndex, quitterName: myNick, broadcast: true)
+            } else {
+                roundSettled = true
+                if isOnlineMultiHumanCoinMatch && KOnQQCoinBinder.shared.isBound {
+                    KOnQQCoinBinder.shared.coins = max(0, KOnQQCoinBinder.shared.coins - penalty)
+                    KOnQQCoinBinder.shared.save()
+                }
+            }
+            if !activeConnectedRoomCode.isEmpty {
+                let fPkt = DoudizhuNetPacket(
+                    kind: .forfeitAction,
+                    roomCode: activeConnectedRoomCode,
+                    senderPeerName: myPeerID.displayName,
+                    senderCharId: myCharacter.charId,
+                    qqToken: isOnlineConnected ? KOnQQCoinBinder.shared.onlineTokenOrNil : nil,
+                    coinAnte: stake,
+                    forfeit: true,
+                    forfeitSeat: mySeatIndex
+                )
+                sendPacketToPeers(fPkt)
+            }
+            if isOnlineMultiHumanCoinMatch {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    KOnQQCoinBinder.shared.refreshCoins()
+                }
+            }
+        }
+        stopNetworking(forfeited: isActiveMultiHuman)
         phase = .lobby
         currentRound = 1
         mySeatIndex = 0
@@ -1065,29 +1154,38 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         lastValidHand = nil
         lastPlaySeat = -1
         winnerSeat = nil
+        roundSettled = false
         selectedCardIds.removeAll()
         rebuildLobbySeats()
-        statusBanner = "✨ 已退出当前房间，座位已重置为单人+AI补位"
+        statusBanner = isActiveMultiHuman
+            ? "🚨 您在中途强退，已按逃跑认负结算金币"
+            : "✨ 已退出当前房间，座位已重置为单人+AI补位"
     }
 
-    func stopNetworking() {
+    func stopNetworking(forfeited: Bool = false) {
         aiTurnWorkItem?.cancel()
+        aiTurnWorkItem = nil
         turnCountdownTimer?.invalidate()
         turnCountdownTimer = nil
         wsPingTimer?.invalidate()
         wsPingTimer = nil
+        let closingWs = webSocketTask
+        let closingSession = mcSession
         if !activeConnectedRoomCode.isEmpty && (isHostingRoom || isOnlineConnected || !connectedPeerNames.isEmpty) {
             let leavePkt = DoudizhuNetPacket(
                 kind: .leaveRoom,
                 roomCode: activeConnectedRoomCode,
                 senderPeerName: myPeerID.displayName,
-                senderCharId: myCharacter.charId
+                senderCharId: myCharacter.charId,
+                qqToken: isOnlineConnected ? KOnQQCoinBinder.shared.onlineTokenOrNil : nil,
+                forfeit: forfeited ? true : nil,
+                forfeitSeat: forfeited ? mySeatIndex : nil
             )
             if let data = try? JSONEncoder().encode(leavePkt) {
-                if let session = mcSession, !session.connectedPeers.isEmpty {
+                if let session = closingSession, !session.connectedPeers.isEmpty {
                     try? session.send(data, toPeers: session.connectedPeers, with: .reliable)
                 }
-                if let ws = webSocketTask {
+                if let ws = closingWs {
                     ws.send(.data(data)) { _ in }
                 }
             }
@@ -1097,8 +1195,15 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         orderedRoomPeers.removeAll()
         advertiser?.stopAdvertisingPeer()
         browser?.stopBrowsingForPeers()
-        mcSession?.disconnect()
-        webSocketTask?.cancel(with: .goingAway, reason: nil)
+        if forfeited {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                closingSession?.disconnect()
+                closingWs?.cancel(with: .goingAway, reason: nil)
+            }
+        } else {
+            closingSession?.disconnect()
+            closingWs?.cancel(with: .goingAway, reason: nil)
+        }
         advertiser = nil
         browser = nil
         mcSession = nil
@@ -1147,8 +1252,8 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                 }
                 let savedScore = prevScoresByPeer[rp.name] ?? (seats.count > slot ? seats[slot].score : 1000)
                 let realCoins: Int? = isMe
-                    ? (KOnQQCoinBinder.shared.isBound ? KOnQQCoinBinder.shared.coins : nil)
-                    : (peerQQCoins[rp.name] ?? prevQQCoinsByPeer[rp.name])
+                    ? (KOnQQCoinBinder.shared.isBound ? KOnQQCoinBinder.shared.coins : 1000)
+                    : (peerQQCoins[rp.name] ?? prevQQCoinsByPeer[rp.name] ?? 1000)
                 newSeats.append(DoudizhuPlayerSeat(
                     id: slot,
                     name: "\(roleTag) \(disp) (\(ch.displayName(lang)))",
@@ -1167,7 +1272,6 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
             } else {
                 let aiChar = aiCandidates[slot % aiCandidates.count]
                 let aiPeerKey = "AI_\(slot)"
-                let savedScore = prevScoresByPeer[aiPeerKey] ?? (seats.count > slot ? seats[slot].score : 1000)
                 newSeats.append(DoudizhuPlayerSeat(
                     id: slot,
                     name: "\(aiChar.displayName(lang)) (AI)",
@@ -1178,8 +1282,8 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                     isLandlord: false,
                     lastActionText: "AI陪打",
                     lastPlayedCards: [],
-                    score: savedScore,
-                    qqCoins: nil,
+                    score: 1000,
+                    qqCoins: 1000,
                     sessionCoinDelta: 0,
                     lastRoundCoinDelta: 0
                 ))
@@ -1253,6 +1357,7 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         lastValidHand = nil
         lastPlaySeat = -1
         winnerSeat = nil
+        roundSettled = false
         hintIndex = 0
         
         statusBanner = "🃏 发牌完成！轮到 [\(seats[currentTurnSeat].name)] 叫地主"
@@ -1518,23 +1623,28 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         
         // Check win condition
         if seats[actor].hand.isEmpty {
+            guard !roundSettled else { return }
+            roundSettled = true
+            turnCountdownTimer?.invalidate()
+            turnCountdownTimer = nil
             winnerSeat = actor
             phase = .roundOver
             let landlordWon = seats[actor].isLandlord
-            let delta = baseScore * multiplier
+            let isMultiHuman = seats.filter({ !$0.isAI }).count > 1
             let isOnlineCoins = isOnlineMultiHumanCoinMatch
-            if isOnlineCoins {
-                // 真人专属 QQ 群金币结算：严格排除 AI，仅在真人之间按底注零和结算
-                let stake = max(1, syncedCoinAnte > 0 ? syncedCoinAnte : KOnQQCoinBinder.shared.coinAnte)
+            let stake = max(1, syncedCoinAnte > 0 ? syncedCoinAnte : KOnQQCoinBinder.shared.coinAnte)
+            for i in 0..<seats.count {
+                seats[i].lastRoundCoinDelta = 0
+                if seats[i].isAI {
+                    seats[i].qqCoins = 1000
+                    seats[i].sessionCoinDelta = 0
+                    seats[i].score = 1000
+                }
+            }
+            if isMultiHuman {
+                // 真人专属金币结算：严格排除 AI（AI 保持默认 1000 金币，不扣不加），仅在真人之间零和结算
                 let winHumans = seats.indices.filter { !seats[$0].isAI && seats[$0].isLandlord == landlordWon }
                 let loseHumans = seats.indices.filter { !seats[$0].isAI && seats[$0].isLandlord != landlordWon }
-                for i in 0..<seats.count {
-                    seats[i].lastRoundCoinDelta = 0
-                    if seats[i].isAI {
-                        seats[i].qqCoins = nil
-                        seats[i].sessionCoinDelta = 0
-                    }
-                }
                 if !winHumans.isEmpty && !loseHumans.isEmpty {
                     if loseHumans.count == 1 && winHumans.count == 2 {
                         seats[loseHumans[0]].lastRoundCoinDelta = -(stake * 2)
@@ -1549,34 +1659,26 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                     for i in 0..<seats.count where !seats[i].isAI {
                         let d = seats[i].lastRoundCoinDelta ?? 0
                         seats[i].sessionCoinDelta = (seats[i].sessionCoinDelta ?? 0) + d
-                        if let cur = seats[i].qqCoins {
-                            seats[i].qqCoins = max(0, cur + d)
-                        }
+                        let baseBal = seats[i].qqCoins ?? ((i == mySeatIndex && KOnQQCoinBinder.shared.isBound) ? KOnQQCoinBinder.shared.coins : 1000)
+                        seats[i].qqCoins = max(0, baseBal + d)
                     }
                 }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                    KOnQQCoinBinder.shared.refreshCoins()
-                }
-            } else {
-                for i in 0..<3 {
-                    if seats[i].isLandlord {
-                        seats[i].score += landlordWon ? (delta * 2) : (-delta * 2)
-                    } else {
-                        seats[i].score += landlordWon ? (-delta) : delta
+                if isOnlineCoins {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                        KOnQQCoinBinder.shared.refreshCoins()
                     }
                 }
             }
             let roleTitle = landlordWon ? "🎩 地主获胜！" : "🌾 农民联手获胜！"
             let mySideWon = (mySeatIndex < seats.count) ? (seats[mySeatIndex].isLandlord == landlordWon) : (actor == mySeatIndex)
             let myCoinDelta = (mySeatIndex < seats.count) ? (seats[mySeatIndex].lastRoundCoinDelta ?? 0) : 0
-            statusBanner = isOnlineCoins
-                ? "🎉 牌局结束：[\(seats[actor].name)] \(roleTitle) · 真人 QQ 金币 \(myCoinDelta > 0 ? "+\(myCoinDelta)" : "\(myCoinDelta)")"
-                : "🎉 牌局结束：[\(seats[actor].name)] 出完手牌，\(roleTitle) (倍数 x\(multiplier))"
+            statusBanner = isMultiHuman
+                ? "🎉 牌局结束：[\(seats[actor].name)] \(roleTitle) · 真人金币 \(myCoinDelta >= 0 ? "+\(myCoinDelta)" : "\(myCoinDelta)")"
+                : "🎉 牌局结束：[\(seats[actor].name)] 出完手牌，\(roleTitle) (倍数 x\(multiplier) · 金币不变)"
             KOnGameRoomAudioEngine.shared.playSfx(mySideWon ? .ddzWin : .ddzLose)
-            let myDelta = (mySeatIndex < seats.count && seats[mySeatIndex].isLandlord) ? (delta * 2) : delta
-            let recDetail = isOnlineCoins
-                ? "\(roleTitle) 真人 QQ 金币 \(myCoinDelta >= 0 ? "+\(myCoinDelta)" : "\(myCoinDelta)")"
-                : "\(roleTitle) 倍数 x\(multiplier)，\(mySideWon ? "+" : "-")\(myDelta)分"
+            let recDetail = isMultiHuman
+                ? "\(roleTitle) 真人金币 \(myCoinDelta >= 0 ? "+\(myCoinDelta)" : "\(myCoinDelta)")"
+                : "\(roleTitle) 倍数 x\(multiplier)"
             KOnLocalLLMManager.shared.recordGameOutcome(gameName: "放课后斗地主", didWin: mySideWon, detail: recDetail)
             broadcastFullState()
             return
@@ -1660,7 +1762,7 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
     }
     
     // MARK: - Network Packet Sync
-    private func broadcastFullState() {
+    private func broadcastFullState(forfeit: Bool? = nil, forfeitSeat: Int? = nil) {
         guard isRoomAuthority else { return }
         let pkt = DoudizhuNetPacket(
             kind: .stateSync,
@@ -1687,7 +1789,9 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
             turnTimeLimit: turnTimeLimit,
             allowCardCounter: allowCardCounter,
             aiDifficulty: aiDifficulty,
-            coinAnte: isOnlineConnected ? KOnQQCoinBinder.shared.coinAnte : nil
+            coinAnte: isOnlineConnected ? KOnQQCoinBinder.shared.coinAnte : nil,
+            forfeit: forfeit,
+            forfeitSeat: forfeitSeat
         )
         sendPacketToPeers(pkt)
     }
@@ -1763,9 +1867,27 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                 }
             } else {
                 let activeNames = Set(peers.map { $0.name })
+                let vanishedHumans = seats.indices.filter { !seats[$0].isAI && !activeNames.contains(seats[$0].peerDisplayName) }
+                let hadMultiHuman = seats.filter({ !$0.isAI }).count > 1
+                if hadMultiHuman && !vanishedHumans.isEmpty && !roundSettled && (phase == .bidding || phase == .playing) {
+                    if let firstPeer = orderedRoomPeers.first {
+                        isRoomAuthority = (firstPeer.name == myPeerID.displayName)
+                    } else {
+                        isRoomAuthority = true
+                    }
+                    let qIdx = vanishedHumans[0]
+                    let qName = cleanPeerLabel(seats[qIdx].peerDisplayName)
+                    if isRoomAuthority {
+                        settleForfeit(quitterSeatIdx: qIdx, quitterName: qName, broadcast: true)
+                    } else {
+                        statusBanner = "🚨 玩家 [\(qName)] 中途断线逃跑，正在结算认负金币..."
+                    }
+                    return
+                }
                 var anyTurnedAI = false
-                for i in 0..<seats.count where !seats[i].isAI && !activeNames.contains(seats[i].peerDisplayName) {
+                for i in vanishedHumans {
                     seats[i].isAI = true
+                    seats[i].qqCoins = 1000
                     seats[i].name = "\(characterFilter(for: seats[i].characterId).displayName(AudioPlayerManager.shared.language)) (AI接管)"
                     anyTurnedAI = true
                 }
@@ -1774,9 +1896,33 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                 }
             }
             
+        case .forfeitAction:
+            let pName = pkt.senderPeerName
+            guard pName != myPeerID.displayName else { return }
+            let cleanLeft = cleanPeerLabel(pName)
+            let leftIdx = pkt.forfeitSeat ?? seats.firstIndex(where: { $0.peerDisplayName == pName })
+            connectedPeerNames.removeAll { $0 == pName }
+            orderedRoomPeers.removeAll { $0.name == pName }
+            peerCharIds.removeValue(forKey: pName)
+            if let firstPeer = orderedRoomPeers.first {
+                isRoomAuthority = (firstPeer.name == myPeerID.displayName)
+            } else {
+                isRoomAuthority = true
+            }
+            if let qIdx = leftIdx, (phase == .bidding || phase == .playing), seats.filter({ !$0.isAI }).count > 1, !roundSettled {
+                if isRoomAuthority {
+                    settleForfeit(quitterSeatIdx: qIdx, quitterName: cleanLeft, broadcast: true)
+                } else {
+                    statusBanner = "🚨 玩家 [\(cleanLeft)] 中途强退逃跑，正在结算认负金币..."
+                }
+            }
+
         case .leaveRoom:
             let pName = pkt.senderPeerName
+            guard pName != myPeerID.displayName else { return }
             let cleanLeft = cleanPeerLabel(pName)
+            let hadMultiHuman = seats.filter({ !$0.isAI }).count > 1
+            let leftIdx = pkt.forfeitSeat ?? seats.firstIndex(where: { $0.peerDisplayName == pName && !$0.isAI })
             connectedPeerNames.removeAll { $0 == pName }
             orderedRoomPeers.removeAll { $0.name == pName }
             peerCharIds.removeValue(forKey: pName)
@@ -1786,22 +1932,27 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                     rebuildLobbySeats()
                 }
                 statusBanner = "ℹ️ 玩家 [\(cleanLeft)] 已离开房间 \(myCode)\(isRoomAuthority ? "，您当前为房主" : "")"
+            } else if hadMultiHuman, let qIdx = leftIdx, !roundSettled {
+                if let firstPeer = orderedRoomPeers.first {
+                    isRoomAuthority = (firstPeer.name == myPeerID.displayName)
+                } else {
+                    isRoomAuthority = true
+                }
+                if isRoomAuthority {
+                    settleForfeit(quitterSeatIdx: qIdx, quitterName: cleanLeft, broadcast: true)
+                } else {
+                    statusBanner = "🚨 玩家 [\(cleanLeft)] 中途强退逃跑，正在结算认负金币..."
+                }
             } else {
                 for i in 0..<seats.count where seats[i].peerDisplayName == pName {
                     seats[i].isAI = true
+                    seats[i].qqCoins = 1000
                     let orig = cleanPeerLabel(seats[i].name)
                     if !orig.contains("AI接管") { seats[i].name = "\(orig) (AI接管)" }
                     seats[i].lastActionText = "🤖 AI接管"
                 }
-                statusBanner = "🤖 [\(cleanLeft)] 已退出，由 AI 自动接管出牌！"
-                promoteAuthorityIfNeededAndResumeAI()
-                if isRoomAuthority {
-                    broadcastFullState()
-                    scheduleAITurnIfNeeded()
-                }
                 promoteAuthorityIfNeededAndResumeAI()
                 statusBanner = "ℹ️ 玩家 [\(cleanLeft)] 已离开，由轻音AI自动接管\(isRoomAuthority ? "（您已接任房主）" : "")"
-                promoteAuthorityIfNeededAndResumeAI()
             }
             
         case .joinRequest:
@@ -1883,15 +2034,23 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                 if p == .bidding && self.phase != .bidding {
                     self.selectedCardIds.removeAll()
                     self.hintIndex = 0
+                    self.roundSettled = false
                 }
                 self.phase = p
                 if p == .bidding || p == .playing {
                     self.startTurnCountdownTimer()
+                } else {
+                    self.turnCountdownTimer?.invalidate()
+                    self.turnCountdownTimer = nil
                 }
                 if p == .roundOver && prevPhase != .roundOver {
+                    self.roundSettled = true
                     let wSeat = pkt.winnerSeat ?? -1
+                    let isForfeit = pkt.forfeit == true
                     let landlordWon = (wSeat >= 0 && wSeat < self.seats.count) ? self.seats[wSeat].isLandlord : false
-                    let myWon = (self.mySeatIndex < self.seats.count) ? (self.seats[self.mySeatIndex].isLandlord == landlordWon) : false
+                    let myWon = isForfeit
+                        ? (pkt.forfeitSeat != self.mySeatIndex)
+                        : ((self.mySeatIndex < self.seats.count) ? (self.seats[self.mySeatIndex].isLandlord == landlordWon) : false)
                     KOnGameRoomAudioEngine.shared.playSfx(myWon ? .ddzWin : .ddzLose)
                     if self.isOnlineMultiHumanCoinMatch {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
@@ -1983,6 +2142,14 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                     self.rebuildLobbySeats()
                     self.statusBanner = "ℹ️ 与 [\(peerID.displayName)] 的连接已断开"
                 } else {
+                    let quitterIdx = self.seats.firstIndex(where: { $0.peerDisplayName == peerID.displayName && !$0.isAI })
+                    if (self.phase == .bidding || self.phase == .playing), let qIdx = quitterIdx, self.humanSeatsCount > 1, !self.roundSettled {
+                        self.promoteAuthorityIfNeededAndResumeAI()
+                        if self.isRoomAuthority {
+                            self.settleForfeit(quitterSeatIndex: qIdx, reason: "中途断线/强退")
+                            return
+                        }
+                    }
                     for i in 0..<self.seats.count where self.seats[i].peerDisplayName == peerID.displayName {
                         self.seats[i].isAI = true
                         self.seats[i].name = "\(self.characterFilter(for: self.seats[i].characterId).displayName(AudioPlayerManager.shared.language)) (AI接管)"

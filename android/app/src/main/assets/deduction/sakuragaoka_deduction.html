@@ -197,6 +197,20 @@
     border-radius: 10px; padding: 5px 10px; font-size: 11px; font-weight: 900;
     color: #bae6fd; cursor: pointer; white-space: nowrap; touch-action: manipulation;
   }
+  .lobby-coin-pill {
+    pointer-events: auto;
+    display: inline-flex; align-items: center; gap: 4px;
+    background: linear-gradient(180deg, rgba(250, 204, 21, 0.24), rgba(161, 98, 7, 0.34));
+    border: 2px solid #facc15;
+    border-radius: 10px; padding: 4px 9px; font-size: 11.5px; font-weight: 900;
+    color: #fef08a; white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,0.45);
+  }
+  #game-coin-pill {
+    margin-top: 3px; pointer-events: none;
+    background: rgba(18, 12, 32, 0.84); border: 1.5px solid #facc15;
+    border-radius: 8px; padding: 2px 7px; font-size: 10.5px; font-weight: 900;
+    color: #fde047; white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,0.45);
+  }
   .lobby-ai-pill {
     pointer-events: auto;
     display: inline-flex; align-items: center; gap: 4px;
@@ -737,6 +751,7 @@
           <button type="button" id="btn-ai-plus" class="ai-step-btn" onclick="HTT_GD.onAdjustAiCount(1)" aria-label="增加AI人数">+</button>
         </div>
         <button type="button" id="lobby-net-badge" class="lobby-net-pill" onclick="HTT_GD.onOpenMultiplayerModal()">🌐 在线 / 局域网联机</button>
+        <span id="lobby-coin-pill" class="lobby-coin-pill" title="当前金币余额（AI默认1000金币不参与多人结算）">🪙 1000 金币</span>
       </div>
     </div>
     <div style="display:flex;gap:8px;pointer-events:auto">
@@ -786,6 +801,7 @@
       <button class="tr-chat-btn" onclick="event.stopPropagation();HTT_GD.onToggleFloatChat()" title="聊天">💬</button>
     </div>
     <div id="hud-room-name">桌球室</div>
+    <div id="game-coin-pill">🪙 1000 金币</div>
   </div>
 
   <div class="hud-br-arc">

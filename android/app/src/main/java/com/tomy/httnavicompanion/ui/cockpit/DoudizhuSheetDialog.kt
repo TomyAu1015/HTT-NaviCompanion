@@ -109,14 +109,13 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
     }
 
     fun ddzSeatCoinLabel(seat: DoudizhuPlayerSeat): String {
-        if (isOnlineCoins) {
-            if (seat.isAI) return "AI（不计金币）"
-            val bal = if (seat.seatIndex == mySeatIdx && qqBound) qqCoins else seat.qqCoins
-            val delta = seat.sessionCoinDelta
-            val dTxt = if (delta == 0) "" else " (${if (delta > 0) "+$delta" else "$delta"})"
-            return if (bal != null) "🪙 ${bal} 金币$dTxt" else if (delta != 0) "🪙 ${ddzDeltaText(delta)}" else "🪙 QQ金币"
+        if (seat.isAI) {
+            return "🪙 1000 金币"
         }
-        return if (seat.isAI) "AI · 练习局" else "练习局(不扣不加)"
+        val bal = if (seat.seatIndex == mySeatIdx && qqBound) qqCoins else (seat.qqCoins ?: 1000)
+        val delta = if (seats.count { !it.isAI } > 1) seat.sessionCoinDelta else 0
+        val dTxt = if (delta == 0) "" else " (${if (delta > 0) "+$delta" else "$delta"})"
+        return "🪙 $bal 金币$dTxt"
     }
 
     var showCardCounter by remember { mutableStateOf(true) }
@@ -133,7 +132,7 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
     }
 
     val contentBody: @Composable () -> Unit = {
-            Column(modifier = Modifier.fillMaxSize().padding(8.dp)) {
+            Column(modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 2.dp)) {
                 if (!embeddedInGameRoom) {
                 // Top Bar (matches iOS 1:1)
                 Row(
@@ -186,21 +185,21 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                 }
                 }
 
-                Spacer(Modifier.height(5.dp))
+                Spacer(Modifier.height(2.dp))
 
-                // Status Banner
+                // Status Banner (compact 1-line matching iOS 1:1)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(DdzCardGreen)
-                        .border(1.dp, DdzGold.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.Black.copy(alpha = 0.50f))
+                        .border(1.dp, DdzGold.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 3.dp)
                 ) {
-                    Text(HTTGameRoomLocalizer.localize(statusBanner, lang), color = DdzCream, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 2)
+                    Text("✨ " + HTTGameRoomLocalizer.localize(statusBanner, lang), color = DdzCream, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
 
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(3.dp))
 
                 if (phase == DoudizhuGamePhase.LOBBY) {
                     // =====================================================
@@ -634,15 +633,22 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                     // =====================================================
                     // ACTIVE GAME TABLE VIEW (1:1 match with iOS ContentView.swift)
                     // =====================================================
-                    // Top Hole Cards + Multiplier + Round + Timer + Card Counter Toggle
+                    // Top Hole Cards + Multiplier + Timer + Round + Card Counter Toggle (NO reset button!)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        // 3 Hole Cards with top-left rank & suit index badge
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("底牌", color = DdzGold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        // 3 Hole Cards in dark pill matching iOS 1:1
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.Black.copy(alpha = 0.45f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("底牌:", color = DdzCream, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
                             val showHole = phase != DoudizhuGamePhase.BIDDING
                             holeCards.forEach { card ->
                                 MiniPokerCardView(card = card, faceUp = showHole, app = app)
@@ -653,65 +659,56 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(DdzRed)
-                                .padding(horizontal = 7.dp, vertical = 4.dp)
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
-                            Text("倍数 x$multiplier", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                            Text("x$multiplier", color = DdzGold, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Black)
                         }
 
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(DdzCardGreen)
+                                .background(Color.Black.copy(alpha = 0.45f))
                                 .padding(horizontal = 7.dp, vertical = 4.dp)
                         ) {
-                            Text("第$currentRound/${if (totalRounds == 0) "∞" else totalRounds}局", color = DdzCream, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                if (turnLimit == 0) "⏱∞" else "⏱${turnRem}s",
+                                color = if (turnLimit > 0 && turnRem <= 5) Color(0xFFFF5252) else DdzGold,
+                                fontSize = 10.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
 
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(DdzCardGreen)
+                                .background(Color.Black.copy(alpha = 0.45f))
                                 .padding(horizontal = 7.dp, vertical = 4.dp)
                         ) {
-                            Text(if (turnLimit == 0) "⏱ ∞" else "⏱ ${turnRem}s", color = DdzGold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text("第$currentRound/${if (totalRounds == 0) "∞" else totalRounds}局", color = DdzCream, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                         }
+
+                        Spacer(Modifier.weight(1f))
 
                         if (allowCounter) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (showCardCounter) DdzGold else DdzCardGreen)
-                                        .clickable { showCardCounter = !showCardCounter }
-                                        .padding(horizontal = 7.dp, vertical = 4.dp)
-                                ) {
-                                    Text("记牌器", color = if (showCardCounter) Color.Black else Color.White, fontSize = 10.sp, fontWeight = FontWeight.Black)
-                                }
-                                if (isRoomAuthority || (!isHosting && !isServerConn && connectedPeers.isEmpty())) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(DdzGold)
-                                            .clickable { engine.startNewGame() }
-                                            .padding(horizontal = 7.dp, vertical = 4.dp)
-                                    ) {
-                                        Text("↻", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Black)
-                                    }
-                                }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (showCardCounter) DdzGold else Color.Black.copy(alpha = 0.45f))
+                                    .clickable { showCardCounter = !showCardCounter }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text("# 记牌器", color = if (showCardCounter) Color.Black else DdzCream, fontSize = 10.5.sp, fontWeight = FontWeight.Black)
                             }
                         }
                     }
 
-                    // Card Counter Strip (ultra-compact in landscape so played cards are NEVER clipped!)
+                    // Card Counter Strip (15 crisp rounded dark cells matching iOS 1:1!)
                     if (allowCounter && showCardCounter) {
                         Spacer(Modifier.height(2.dp))
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color.Black.copy(alpha = 0.42f))
-                                .padding(horizontal = 4.dp, vertical = 1.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             (17 downTo 3).forEach { r ->
                                 val otherHandsCount = seats.filterIndexed { idx, _ -> idx != mySeatIdx }.sumOf { s -> s.hand.count { it.rank == r } }
@@ -722,9 +719,27 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                                     16 -> if (lang == AppLanguage.EN) "SM" else "小王"
                                     15 -> "2"; 14 -> "A"; 13 -> "K"; 12 -> "Q"; 11 -> "J"; else -> r.toString()
                                 }
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(lbl, color = if (r >= 15) DdzGold else Color.LightGray, fontSize = 7.5.sp, fontWeight = FontWeight.Bold, lineHeight = 8.sp)
-                                    Text("$rem", color = if (rem > 0) Color.White else Color.Gray.copy(alpha = 0.4f), fontSize = 9.sp, fontWeight = FontWeight.Black, lineHeight = 10.sp)
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Color.Black.copy(alpha = 0.45f))
+                                        .padding(vertical = 1.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(lbl, color = if (r >= 15) DdzGold else Color.White, fontSize = 7.5.sp, fontWeight = FontWeight.Black, lineHeight = 8.5.sp, maxLines = 1)
+                                    Text(
+                                        "$rem",
+                                        color = when {
+                                            rem == 0 -> Color.Gray.copy(alpha = 0.4f)
+                                            rem == 4 -> Color(0xFFFFA726)
+                                            else -> DdzCream
+                                        },
+                                        fontSize = 9.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Black,
+                                        lineHeight = 10.sp
+                                    )
                                 }
                             }
                         }
@@ -738,11 +753,12 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                         val nextIdx = (mySeatIdx + 1) % 3
                         val leftSeat = seats[prevIdx]
                         val rightSeat = seats[nextIdx]
+                        val isMultiHumanNow = seats.count { !it.isAI } > 1
 
                         Row(
                             modifier = Modifier.fillMaxWidth().weight(1f),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.Top
                         ) {
                             OpponentSeatBox(
                                 seat = leftSeat,
@@ -750,11 +766,11 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                                 phase = phase,
                                 spriteBmp = allMemberFrames[leftSeat.character.charId],
                                 coinLabel = ddzSeatCoinLabel(leftSeat),
-                                isAiMuted = leftSeat.isAI && isOnlineCoins,
+                                isAiMuted = false,
                                 app = app
                             )
 
-                            // Wide Center Stage: Single-Row 3-Zone Horizontal Arena (上家 | 我方 | 下家) matching iOS 1:1 — zero vertical clipping!
+                            // Open Center Green Felt: 3-Zone Horizontal Arena (上家 | 我方 | 下家) matching iOS 1:1
                             val mySeatNow = seats.getOrNull(mySeatIdx)
                             if (phase == DoudizhuGamePhase.FINISHED) {
                                 val wSeat = winnerSeat?.let { seats.getOrNull(it) }
@@ -764,29 +780,27 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxHeight()
-                                        .padding(horizontal = 4.dp)
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(RoundedCornerShape(12.dp))
                                         .background(Color(0xFF2B1214).copy(alpha = 0.92f))
-                                        .border(1.5.dp, DdzGold, RoundedCornerShape(10.dp))
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        .border(1.5.dp, DdzGold, RoundedCornerShape(12.dp))
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.Center
                                 ) {
-                                    if (isOnlineCoins) {
+                                    if (isMultiHumanNow) {
                                         val titleTxt = when {
-                                            isSeriesDone -> "🏆 真人 QQ 金币结算 (共${totalRounds}局)"
-                                            wSeat?.isLandlord == true -> "🎉 地主胜利 · 真人 QQ 金币结算"
-                                            else -> "🎉 农民胜利 · 真人 QQ 金币结算"
+                                            isSeriesDone -> "🏆 真人金币结算 (共${totalRounds}局)"
+                                            wSeat?.isLandlord == true -> "🎉 地主胜利 · 真人金币结算"
+                                            else -> "🎉 农民胜利 · 真人金币结算"
                                         }
                                         Text(titleTxt, color = Color.Yellow, fontSize = 12.sp, fontWeight = FontWeight.Black, maxLines = 1)
-                                        Spacer(Modifier.height(3.dp))
+                                        Spacer(Modifier.height(2.dp))
                                         humanRanked.forEachIndexed { idx, hs ->
                                             val shownDelta = if (isSeriesDone) hs.sessionCoinDelta else hs.lastRoundCoinDelta
-                                            val bal = if (hs.seatIndex == mySeatIdx && qqBound) qqCoins else hs.qqCoins
-                                            val balStr = if (bal != null) " · 🪙$bal" else ""
+                                            val bal = if (hs.seatIndex == mySeatIdx && qqBound) qqCoins else (hs.qqCoins ?: 1000)
                                             val medal = when (idx) { 0 -> "🥇"; 1 -> "🥈"; else -> "🥉" }
                                             Text(
-                                                "$medal ${hs.name}: ${ddzDeltaText(shownDelta)}$balStr",
+                                                "$medal ${hs.name}: ${ddzDeltaText(shownDelta)} · 🪙$bal 金币",
                                                 color = when { shownDelta > 0 -> Color(0xFF00E676); shownDelta < 0 -> Color(0xFFFF8A80); else -> DdzGold },
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
@@ -794,30 +808,25 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                                             )
                                         }
                                         if (seats.any { it.isAI }) {
-                                            Text("AI 玩家不计金币、不参与排名", color = Color.LightGray, fontSize = 8.5.sp)
+                                            Text("🤖 AI 默认 1000 金币 · 不参与真人金币结算", color = Color.LightGray, fontSize = 8.5.sp)
                                         }
                                     } else {
                                         val titleTxt = when {
-                                            isSeriesDone -> "🏆 练习局结束 (共${totalRounds}局 · 不扣不加)"
-                                            wSeat?.isLandlord == true -> "🎉 地主胜利! · 练习局(不扣不加)"
-                                            else -> "🎉 农民胜利! · 练习局(不扣不加)"
+                                            isSeriesDone -> "🏆 对局结束 (共${totalRounds}局)"
+                                            wSeat?.isLandlord == true -> "🎉 地主胜利!"
+                                            else -> "🎉 农民胜利!"
                                         }
                                         Text(titleTxt, color = Color.Yellow, fontSize = 12.5.sp, fontWeight = FontWeight.Black, maxLines = 1)
-                                        if (qqBound) {
-                                            Spacer(Modifier.height(3.dp))
-                                            Text("🪙 当前 QQ 群金币：$qqCoins（本局练习不增减）", color = DdzCream, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
-                                        }
+                                        Spacer(Modifier.height(2.dp))
+                                        val myBal = if (qqBound) qqCoins else (mySeatNow?.qqCoins ?: 1000)
+                                        Text("🪙 当前金币：$myBal 金币（单人 AI 陪打不扣不加）", color = DdzCream, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             } else Row(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
-                                    .padding(horizontal = 4.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color.Black.copy(alpha = 0.20f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
-                                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                                    .padding(horizontal = 2.dp, vertical = 2.dp),
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -832,8 +841,8 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                                     ) { _ ->
                                         if (leftSeat.lastPlayed.isNotEmpty()) {
                                             FittedTablePlayedCardsView(cards = leftSeat.lastPlayed, app = app, compact = true)
-                                        } else {
-                                            ActionBadge(HTTGameRoomLocalizer.localize("⬅ 上家", lang), HTTGameRoomLocalizer.localize(leftSeat.lastActionText.ifBlank { "等待" }, lang))
+                                        } else if (leftSeat.lastActionText.isNotEmpty()) {
+                                            ActionBadge(HTTGameRoomLocalizer.localize("上家:", lang), HTTGameRoomLocalizer.localize(leftSeat.lastActionText, lang))
                                         }
                                     }
                                 }
@@ -850,15 +859,15 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                                         if (mySeatNow != null && mySeatNow.lastPlayed.isNotEmpty()) {
                                             FittedTablePlayedCardsView(cards = mySeatNow.lastPlayed, app = app, compact = true)
                                         } else if (phase == DoudizhuGamePhase.BIDDING) {
-                                            Text("📢 叫地主阶段", color = Color.White.copy(alpha = 0.72f), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            Text("正在叫地主阶段...", color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                         } else if (mySeatNow != null && mySeatNow.lastActionText.isNotEmpty()) {
                                             Box(
                                                 modifier = Modifier
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .background(Color.Black.copy(alpha = 0.45f))
-                                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(Color.Black.copy(alpha = 0.50f))
+                                                    .padding(horizontal = 8.dp, vertical = 2.dp)
                                             ) {
-                                                Text(HTTGameRoomLocalizer.localize("我方: ${mySeatNow.lastActionText}", lang), color = DdzGold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                                Text(HTTGameRoomLocalizer.localize("我方: ${mySeatNow.lastActionText}", lang), color = DdzGold, fontSize = 10.5.sp, fontWeight = FontWeight.Black)
                                             }
                                         }
                                     }
@@ -875,8 +884,8 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                                     ) { _ ->
                                         if (rightSeat.lastPlayed.isNotEmpty()) {
                                             FittedTablePlayedCardsView(cards = rightSeat.lastPlayed, app = app, compact = true)
-                                        } else {
-                                            ActionBadge(HTTGameRoomLocalizer.localize("下家 ➡", lang), HTTGameRoomLocalizer.localize(rightSeat.lastActionText.ifBlank { "等待" }, lang))
+                                        } else if (rightSeat.lastActionText.isNotEmpty()) {
+                                            ActionBadge(HTTGameRoomLocalizer.localize("下家:", lang), HTTGameRoomLocalizer.localize(rightSeat.lastActionText, lang))
                                         }
                                     }
                                 }
@@ -888,15 +897,15 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                                 phase = phase,
                                 spriteBmp = allMemberFrames[rightSeat.character.charId],
                                 coinLabel = ddzSeatCoinLabel(rightSeat),
-                                isAiMuted = rightSeat.isAI && isOnlineCoins,
+                                isAiMuted = false,
                                 app = app
                             )
                         }
                     }
 
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(3.dp))
 
-                    // Compact Single-Row My Info Badge + Action Buttons, followed by Full-Height Hand Cards
+                    // Compact Single-Row My Info Badge + Action Buttons (iOS 1:1 order: 不出 | 重选 | 💡提示 | 👆出牌)
                     val mySeat = seats.getOrNull(mySeatIdx)
                     if (mySeat != null) {
                         Row(
@@ -907,8 +916,8 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(DdzCardGreen)
-                                    .border(1.dp, DdzGold.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                                    .background(Color.Black.copy(alpha = 0.58f))
+                                    .border(1.dp, if (currentTurn == mySeatIdx) DdzGold else Color.White.opacityCompat(0.22f), RoundedCornerShape(8.dp))
                                     .padding(horizontal = 8.dp, vertical = 3.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -918,17 +927,41 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                                         bitmap = bmp.asImageBitmap(),
                                         contentDescription = null,
                                         filterQuality = FilterQuality.None,
-                                        modifier = Modifier.size(22.dp)
+                                        modifier = Modifier.size(22.dp, 26.dp)
                                     )
                                 }
-                                val roleTag = if (phase == DoudizhuGamePhase.BIDDING) "" else if (mySeat.isLandlord) " 🎩地主" else " 🌾农民"
-                                Text(
-                                    "${mySeat.name}$roleTag · 余${mySeat.hand.size} · ${ddzSeatCoinLabel(mySeat)}",
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Black,
-                                    maxLines = 1
-                                )
+                                Column {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            mySeat.name,
+                                            color = Color.White,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Black,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (phase != DoudizhuGamePhase.BIDDING) {
+                                            Text(
+                                                if (mySeat.isLandlord) "🎩地主" else "🌾农民",
+                                                color = if (mySeat.isLandlord) Color.Black else Color.White,
+                                                fontSize = 8.5.sp,
+                                                fontWeight = FontWeight.Black,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(3.dp))
+                                                    .background(if (mySeat.isLandlord) DdzGold else Color(0xFF2E7D32))
+                                                    .padding(horizontal = 4.dp, vertical = 0.5.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        "手牌:${mySeat.hand.size} · ${ddzSeatCoinLabel(mySeat)}",
+                                        color = DdzGold,
+                                        fontSize = 9.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                }
                             }
 
                             Row(
@@ -946,21 +979,21 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                                                     enabled = enabled,
                                                     colors = ButtonDefaults.buttonColors(
                                                         containerColor = when (b) {
-                                                            0 -> Color(0xFF424242)
-                                                            3 -> DdzRed
-                                                            else -> Color(0xFFD99426)
-                                                        }
+                                                            0 -> Color(0xFF616161)
+                                                            else -> DdzRed
+                                                        },
+                                                        disabledContainerColor = Color.White.copy(alpha = 0.12f)
                                                     ),
-                                                    shape = RoundedCornerShape(8.dp),
-                                                    contentPadding = PaddingValues(vertical = 4.dp),
+                                                    shape = RoundedCornerShape(9.dp),
+                                                    contentPadding = PaddingValues(vertical = 3.dp),
                                                     modifier = Modifier.weight(1f).height(32.dp)
                                                 ) {
-                                                    Text(lbl, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                                                    Text(lbl, color = if (enabled) Color.White else Color.Gray, fontSize = 11.5.sp, fontWeight = FontWeight.Black)
                                                 }
                                             }
                                         } else {
                                             Text(
-                                                "⏳ 等待 [${seats.getOrNull(currentTurn)?.name ?: "其他玩家"}] 叫分...",
+                                                "等待 [${seats.getOrNull(currentTurn)?.name ?: "其他玩家"}] 叫地主...",
                                                 color = DdzGold,
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold
@@ -973,36 +1006,41 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                                             if (canPass) {
                                                 Button(
                                                     onClick = { engine.passTurn() },
-                                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF424242)),
-                                                    shape = RoundedCornerShape(8.dp),
-                                                    contentPadding = PaddingValues(vertical = 4.dp),
-                                                    modifier = Modifier.weight(1f).height(32.dp)
-                                                ) { Text("不出", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF757575)),
+                                                    shape = RoundedCornerShape(9.dp),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 3.dp),
+                                                    modifier = Modifier.height(32.dp)
+                                                ) { Text("不出", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Black) }
                                             }
+                                            Button(
+                                                onClick = { engine.clearSelection() },
+                                                colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.20f)),
+                                                shape = RoundedCornerShape(9.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 3.dp),
+                                                modifier = Modifier.height(32.dp)
+                                            ) { Text("重选", color = DdzCream, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                                             Button(
                                                 onClick = { engine.hintCards() },
                                                 colors = ButtonDefaults.buttonColors(containerColor = DdzBlue),
-                                                shape = RoundedCornerShape(8.dp),
-                                                contentPadding = PaddingValues(vertical = 4.dp),
-                                                modifier = Modifier.weight(1f).height(32.dp)
-                                            ) { Text("提示", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                                            Button(
-                                                onClick = { engine.clearSelection() },
-                                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF455A64)),
-                                                shape = RoundedCornerShape(8.dp),
-                                                contentPadding = PaddingValues(vertical = 4.dp),
-                                                modifier = Modifier.weight(1f).height(32.dp)
-                                            ) { Text("重选", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                                shape = RoundedCornerShape(9.dp),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 3.dp),
+                                                modifier = Modifier
+                                                    .height(32.dp)
+                                                    .border(1.dp, DdzGold.copy(alpha = 0.7f), RoundedCornerShape(9.dp))
+                                            ) { Text("💡 提示", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black) }
                                             Button(
                                                 onClick = { engine.playSelectedCards() },
-                                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
-                                                shape = RoundedCornerShape(8.dp),
-                                                contentPadding = PaddingValues(vertical = 4.dp),
-                                                modifier = Modifier.weight(1.3f).height(32.dp)
-                                            ) { Text("出牌 (${selectedIds.size})", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black) }
+                                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF33C759)),
+                                                shape = RoundedCornerShape(9.dp),
+                                                contentPadding = PaddingValues(vertical = 3.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(32.dp)
+                                                    .border(1.5.dp, DdzGold, RoundedCornerShape(9.dp))
+                                            ) { Text("👆 出牌" + if (selectedIds.isNotEmpty()) " (${selectedIds.size})" else "", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black) }
                                         } else {
                                             Text(
-                                                "⏳ 等待 [${seats.getOrNull(currentTurn)?.name ?: "对手"}] 出牌...",
+                                                "等待 [${seats.getOrNull(currentTurn)?.name ?: "对手"}] 出牌...",
                                                 color = DdzGold,
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold
@@ -1016,12 +1054,12 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                                             onClick = { if (!isGuestWaiting) engine.startNewGame() },
                                             enabled = !isGuestWaiting,
                                             colors = ButtonDefaults.buttonColors(containerColor = if (isGuestWaiting) Color.DarkGray else DdzRed),
-                                            shape = RoundedCornerShape(8.dp),
-                                            contentPadding = PaddingValues(vertical = 4.dp),
-                                            modifier = Modifier.weight(1f).height(32.dp)
+                                            shape = RoundedCornerShape(9.dp),
+                                            contentPadding = PaddingValues(vertical = 3.dp),
+                                            modifier = Modifier.weight(1f).height(34.dp).border(1.2.dp, DdzGold, RoundedCornerShape(9.dp))
                                         ) {
                                             Text(
-                                                if (isGuestWaiting) "⏳ 等待房主..." else "▶ 再来一局",
+                                                if (isGuestWaiting) "⏳ 等待1号房主开启下一局..." else "▶ 再来一局",
                                                 color = Color.White,
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Black
@@ -1030,19 +1068,11 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                                         if (inRoom && isRoomAuthority) {
                                             Button(
                                                 onClick = { engine.returnRoomToLobby() },
-                                                colors = ButtonDefaults.buttonColors(containerColor = DdzCardGreen),
-                                                shape = RoundedCornerShape(8.dp),
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                                modifier = Modifier.height(32.dp)
+                                                colors = ButtonDefaults.buttonColors(containerColor = Color.Black.copy(alpha = 0.55f)),
+                                                shape = RoundedCornerShape(9.dp),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 3.dp),
+                                                modifier = Modifier.height(34.dp).border(1.dp, DdzGold.copy(alpha = 0.6f), RoundedCornerShape(9.dp))
                                             ) { Text("房间设置", color = DdzGold, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                                        } else {
-                                            Button(
-                                                onClick = { engine.leaveRoomAndResetLobby() },
-                                                colors = ButtonDefaults.buttonColors(containerColor = DdzCardGreen),
-                                                shape = RoundedCornerShape(8.dp),
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                                modifier = Modifier.height(32.dp)
-                                            ) { Text("退出房间", color = DdzGold, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                                         }
                                     }
                                     else -> {}
@@ -1050,7 +1080,7 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                             }
                         }
 
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(3.dp))
 
                         var ddzDealtCount by remember(currentRound) { mutableIntStateOf(mySeat.hand.size) }
                         var ddzDealingOrder by remember(currentRound) { mutableStateOf<List<DoudizhuCard>>(emptyList()) }
@@ -1137,24 +1167,24 @@ private fun FittedHandCardRow(
 ) {
     val count = cards.size
     if (count == 0) return
-    val cardW = if (count > 14) ((usableWidth / (count * 0.54f + 0.46f)).coerceIn(32.dp, 46.dp)) else 48.dp
-    val cardH = (cardW * 1.38f).coerceIn(48.dp, 68.dp)
+    val cardH = 56.dp
+    val cardW = (cardH * 0.72f) // ~40.3dp matching iOS 1:1
 
-    val rawStep = if (count > 1) (usableWidth - cardW) / (count - 1) else 0.dp
-    val step = if (count > 1) rawStep.coerceIn(16.dp, 32.dp) else 0.dp
+    val rawStep = if (count > 1) (usableWidth - cardW - 4.dp) / (count - 1) else 36.dp
+    val step = if (count > 1) rawStep.coerceIn(20.dp, 36.dp) else 0.dp
     val totalRowWidth = if (count > 1) cardW + step * (count - 1) else cardW
 
     Box(
         modifier = Modifier
             .width(totalRowWidth)
-            .height(cardH + 10.dp),
+            .height(cardH + 14.dp),
         contentAlignment = Alignment.TopStart
     ) {
         cards.forEachIndexed { idx, card ->
             val isSel = selectedIds.contains(card.id)
             Box(
                 modifier = Modifier
-                    .offset(x = step * idx, y = if (isSel) 0.dp else 10.dp)
+                    .offset(x = step * idx, y = if (isSel) 0.dp else 14.dp)
                     .zIndex(idx.toFloat())
             ) {
                 HandPokerCardView(
@@ -1367,22 +1397,22 @@ private fun MiniPokerCardView(
 
     Column(
         modifier = Modifier
-            .size(32.dp, 44.dp)
+            .size(26.dp, 36.dp)
             .clip(RoundedCornerShape(4.dp))
             .background(Color.White)
             .border(1.dp, DdzGold, RoundedCornerShape(4.dp))
     ) {
         if (faceUp) {
             Row(
-                modifier = Modifier.fillMaxWidth().height(11.dp).background(Color.White).padding(horizontal = 2.dp),
+                modifier = Modifier.fillMaxWidth().height(10.dp).background(Color.White).padding(horizontal = 1.5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = if (card.rank >= 16) card.rankLabel else "${card.rankLabel}${card.suit.symbol}",
                     color = indexColor,
-                    fontSize = if (card.rank >= 16) 6.sp else 7.sp,
+                    fontSize = if (card.rank >= 16) 5.5.sp else 6.5.sp,
                     fontWeight = FontWeight.Black,
-                    lineHeight = 9.sp
+                    lineHeight = 8.sp
                 )
             }
         }
@@ -1441,20 +1471,21 @@ private fun OpponentSeatBox(
     app: HTTNaviApp
 ) {
     val backBmp = app.assetDecryptor.getDoudizhuCardBitmap("back")
-    val stackCount = minOf(6, maxOf(1, (seat.hand.size + 2) / 3))
+    val stackCount = minOf(5, maxOf(1, (seat.hand.size + 3) / 4))
     Column(
         modifier = Modifier
-            .width(114.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .width(116.dp)
+            .clip(RoundedCornerShape(11.dp))
             .background(Color.Black.copy(alpha = 0.52f))
-            .border(if (isTurn) 2.dp else 1.dp, if (isTurn) Color(0xFF00E676) else Color.White.copy(alpha = 0.22f), RoundedCornerShape(12.dp))
-            .padding(6.dp),
+            .border(if (isTurn) 2.dp else 1.dp, if (isTurn) Color(0xFF00E676) else Color.White.copy(alpha = 0.20f), RoundedCornerShape(11.dp))
+            .padding(horizontal = 6.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Box(contentAlignment = Alignment.TopEnd) {
                 if (spriteBmp != null) {
@@ -1462,14 +1493,14 @@ private fun OpponentSeatBox(
                         bitmap = spriteBmp.asImageBitmap(),
                         contentDescription = null,
                         filterQuality = FilterQuality.None,
-                        modifier = Modifier.size(32.dp, 36.dp)
+                        modifier = Modifier.size(28.dp, 32.dp)
                     )
                 }
                 if (phase != DoudizhuGamePhase.BIDDING) {
-                    Text(if (seat.isLandlord) "🎩" else "🌾", fontSize = 12.sp)
+                    Text(if (seat.isLandlord) "🎩" else "🌾", fontSize = 11.sp)
                 }
             }
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     seat.name,
                     color = Color.White,
@@ -1480,8 +1511,9 @@ private fun OpponentSeatBox(
                 )
                 Text(
                     coinLabel,
-                    color = if (isAiMuted) Color.Gray else Color.LightGray,
+                    color = if (isAiMuted) Color.Gray else DdzCream.copy(alpha = 0.90f),
                     fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1489,10 +1521,10 @@ private fun OpponentSeatBox(
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             if (seat.hand.isNotEmpty()) {
-                Box(modifier = Modifier.width((16 + (stackCount - 1) * 5).dp).height(23.dp)) {
+                Box(modifier = Modifier.width((15 + (stackCount - 1) * 4).dp).height(22.dp)) {
                     for (idx in 0 until stackCount) {
                         if (backBmp != null) {
                             Image(
@@ -1500,19 +1532,19 @@ private fun OpponentSeatBox(
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
-                                    .offset(x = (idx * 5).dp)
-                                    .size(20.dp, 29.dp)
+                                    .offset(x = (idx * 4).dp)
+                                    .size(15.dp, 22.dp)
                                     .clip(RoundedCornerShape(3.dp))
-                                    .border(0.9.dp, DdzGold, RoundedCornerShape(3.dp))
+                                    .border(0.8.dp, DdzGold, RoundedCornerShape(3.dp))
                             )
                         } else {
                             Box(
                                 modifier = Modifier
-                                    .offset(x = (idx * 6).dp)
-                                    .size(20.dp, 29.dp)
+                                    .offset(x = (idx * 4).dp)
+                                    .size(15.dp, 22.dp)
                                     .clip(RoundedCornerShape(3.dp))
                                     .background(DdzRed)
-                                    .border(0.9.dp, DdzGold, RoundedCornerShape(3.dp))
+                                    .border(0.8.dp, DdzGold, RoundedCornerShape(3.dp))
                             )
                         }
                     }
@@ -1522,7 +1554,7 @@ private fun OpponentSeatBox(
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
                     .background(if (seat.hand.size <= 2) Color(0xFFD32F2F) else Color.Black.copy(alpha = 0.65f))
-                    .border(0.8.dp, DdzGold.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+                    .border(0.8.dp, DdzGold.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
                     .padding(horizontal = 5.dp, vertical = 2.dp)
             ) {
                 Text(
@@ -1536,8 +1568,27 @@ private fun OpponentSeatBox(
                 )
             }
         }
+        if (seat.lastActionText.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color.Black.copy(alpha = 0.62f))
+                    .padding(horizontal = 6.dp, vertical = 1.dp)
+            ) {
+                Text(
+                    seat.lastActionText,
+                    color = DdzGold,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Black,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
     }
 }
+
+private fun Color.opacityCompat(alpha: Float): Color = this.copy(alpha = alpha)
 
 @Composable
 private fun ActionBadge(direction: String, action: String) {

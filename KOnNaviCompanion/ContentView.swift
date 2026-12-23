@@ -9134,21 +9134,14 @@ struct KOnDoudizhuSheetView: View {
     }
 
     private func ddzSeatCoinLabel(_ seat: DoudizhuPlayerSeat) -> String {
-        if ddz.isOnlineMultiHumanCoinMatch {
-            if seat.isAI {
-                return tr("AI（不计金币）", "AI（不計金幣）", "AI (No Coins)")
-            }
-            let bal = (seat.id == ddz.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : seat.qqCoins
-            let delta = seat.sessionCoinDelta ?? 0
-            let deltaStr = delta == 0 ? "" : " (\(delta > 0 ? "+\(delta)" : "\(delta)"))"
-            if let b = bal {
-                return "🪙 \(b) " + tr("金币", "金幣", "coins") + deltaStr
-            }
-            return delta == 0 ? tr("🪙 QQ金币", "🪙 QQ金幣", "🪙 QQ Coins") : "🪙 " + ddzDeltaText(delta)
+        if seat.isAI {
+            return "🪙 1000 " + tr("金币", "金幣", "coins")
         }
-        return seat.isAI
-            ? tr("AI · 练习局", "AI · 練習局", "AI · Practice")
-            : tr("练习局(不扣不加)", "練習局(不扣不加)", "Practice (No Coins)")
+        let bal = (seat.id == ddz.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : (seat.qqCoins ?? 1000)
+        let isMultiHuman = ddz.seats.filter { !$0.isAI }.count > 1
+        let delta = isMultiHuman ? (seat.sessionCoinDelta ?? 0) : 0
+        let deltaStr = delta == 0 ? "" : " (\(delta > 0 ? "+\(delta)" : "\(delta)"))"
+        return "🪙 \(bal) " + tr("金币", "金幣", "coins") + deltaStr
     }
     
     var body: some View {
@@ -9740,17 +9733,6 @@ struct KOnDoudizhuSheetView: View {
                         }
                         .buttonStyle(PlainButtonStyle())
                     }
-                    
-                    if ddz.isRoomAuthority {
-                        Button(action: {
-                            ddz.startNewRound()
-                        }) {
-                            Image(systemName: "arrow.clockwise.circle.fill")
-                                .font(.system(size: isCompact ? 18 : 20))
-                                .foregroundColor(httGold)
-                        }
-                        .buttonStyle(PlainButtonStyle())
-                    }
                 }
                 .padding(.horizontal, hPad)
                 
@@ -9808,45 +9790,43 @@ struct KOnDoudizhuSheetView: View {
                         // Big Glowing Action / Win Callout VFX (王炸 / 炸弹 / 飞机 / 胜利)
                         if ddz.phase == .roundOver, let wIdx = ddz.winnerSeat, wIdx < ddz.seats.count {
                             let isSeriesDone = (ddz.totalRounds > 0 && ddz.currentRound >= ddz.totalRounds)
-                            let isOnlineCoins = ddz.isOnlineMultiHumanCoinMatch
+                            let isMultiHuman = ddz.seats.filter { !$0.isAI }.count > 1
                             let humanRanked = ddz.seats.filter { !$0.isAI }.sorted { ($0.sessionCoinDelta ?? 0) > ($1.sessionCoinDelta ?? 0) }
                             VStack(spacing: 3) {
-                                if isOnlineCoins {
+                                if isMultiHuman {
                                     Text(isSeriesDone
-                                         ? tr("🏆 真人 QQ 金币结算 (共\(ddz.totalRounds)局)", "🏆 真人 QQ 金幣結算 (共\(ddz.totalRounds)局)", "🏆 Real-Player QQ Coins (\(ddz.totalRounds)R)")
+                                         ? tr("🏆 整场金币排名 (共\(ddz.totalRounds)局)", "🏆 整場金幣排名 (共\(ddz.totalRounds)局)", "🏆 Coins Ranking (\(ddz.totalRounds)R)")
                                          : (ddz.seats[wIdx].isLandlord
-                                            ? tr("🎉 地主胜利 · 真人 QQ 金币结算", "🎉 地主勝利 · 真人 QQ 金幣結算", "🎉 Landlord Wins · QQ Coins")
-                                            : tr("🎉 农民胜利 · 真人 QQ 金币结算", "🎉 農民勝利 · 真人 QQ 金幣結算", "🎉 Peasants Win · QQ Coins")))
+                                            ? tr("🎉 地主胜利 · 真人金币结算", "🎉 地主勝利 · 真人金幣結算", "🎉 Landlord Wins · Coins")
+                                            : tr("🎉 农民胜利 · 真人金币结算", "🎉 農民勝利 · 真人金幣結算", "🎉 Peasants Win · Coins")))
                                         .font(.system(size: 13, weight: .black))
                                         .foregroundColor(.white)
                                     ForEach(Array(humanRanked.enumerated()), id: \.element.id) { idx, rs in
                                         let rDelta = rs.lastRoundCoinDelta ?? 0
                                         let sDelta = rs.sessionCoinDelta ?? 0
-                                        let bal = (rs.id == ddz.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : rs.qqCoins
-                                        let balPart = bal != nil ? " · 🪙\(bal!)" : ""
+                                        let bal = (rs.id == ddz.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : (rs.qqCoins ?? 1000)
                                         let shownDelta = isSeriesDone ? sDelta : rDelta
-                                        Text("\(idx == 0 ? "🥇" : (idx == 1 ? "🥈" : "🥉")) \(rs.name): \(ddzDeltaText(shownDelta))\(balPart)")
+                                        Text("\(idx == 0 ? "🥇" : (idx == 1 ? "🥈" : "🥉")) \(rs.name): \(ddzDeltaText(shownDelta)) · 🪙\(bal) " + tr("金币", "金幣", "coins"))
                                             .font(.system(size: 10, weight: .bold))
                                             .foregroundColor(shownDelta > 0 ? Color.green : (shownDelta < 0 ? Color(red: 1.0, green: 0.65, blue: 0.65) : .yellow))
                                     }
                                     if ddz.seats.contains(where: { $0.isAI }) {
-                                        Text(tr("AI 玩家不计金币、不参与排名", "AI 玩家不計金幣、不參與排名", "AI excluded from coins & ranking"))
+                                        Text(tr("AI 玩家默认 1000 金币 · 多人对局不参与金币结算", "AI 玩家默認 1000 金幣 · 多人對局不參與金幣結算", "AI stays at 1000 coins · excluded from settlement"))
                                             .font(.system(size: 8.5, weight: .bold))
                                             .foregroundColor(httCream.opacity(0.75))
                                     }
                                 } else {
+                                    let myCoins = qqBinder.isBound ? qqBinder.coins : (ddz.mySeatIndex < ddz.seats.count ? (ddz.seats[ddz.mySeatIndex].qqCoins ?? 1000) : 1000)
                                     Text(isSeriesDone
-                                         ? tr("🏆 练习局结束 (共\(ddz.totalRounds)局 · 不扣不加)", "🏆 練習局結束 (共\(ddz.totalRounds)局 · 不扣不加)", "🏆 Practice Finished (No Coins)")
+                                         ? tr("🏆 整场金币战绩 (共\(ddz.totalRounds)局)", "🏆 整場金幣戰績 (共\(ddz.totalRounds)局)", "🏆 Match Complete (\(ddz.totalRounds)R)")
                                          : (ddz.seats[wIdx].isLandlord
-                                            ? tr("🎉 地主胜利! · 练习局(不扣不加)", "🎉 地主勝利! · 練習局(不扣不加)", "🎉 Landlord Wins! (Practice)")
-                                            : tr("🎉 农民胜利! · 练习局(不扣不加)", "🎉 農民勝利! · 練習局(不扣不加)", "🎉 Peasants Win! (Practice)")))
+                                            ? tr("🎉 地主胜利!", "🎉 地主勝利!", "🎉 Landlord Wins!")
+                                            : tr("🎉 农民胜利!", "🎉 農民勝利!", "🎉 Peasants Win!")))
                                         .font(.system(size: 14, weight: .black))
                                         .foregroundColor(.white)
-                                    if qqBinder.isBound {
-                                        Text(tr("🪙 当前 QQ 群金币：\(qqBinder.coins)（本局练习不增减）", "🪙 當前 QQ 群金幣：\(qqBinder.coins)（本局練習不增減）", "🪙 QQ Coins: \(qqBinder.coins) (Practice)"))
-                                            .font(.system(size: 9.5, weight: .bold))
-                                            .foregroundColor(.yellow)
-                                    }
+                                    Text(tr("🪙 当前金币：\(myCoins) 金币 · AI 默认 1000 金币", "🪙 當前金幣：\(myCoins) 金幣 · AI 默認 1000 金幣", "🪙 Coins: \(myCoins) · AI 1000 coins"))
+                                        .font(.system(size: 9.5, weight: .bold))
+                                        .foregroundColor(.yellow)
                                 }
                             }
                             .padding(.horizontal, 14).padding(.vertical, 6)
@@ -10041,7 +10021,7 @@ struct KOnDoudizhuSheetView: View {
             .padding(.bottom, 2)
         } else {
             fittedCardRowView(cards: hand, usableWidth: usableWidth, cardW: cardW, cardH: cardH)
-                .padding(.top, isLandscape ? 4 : (isCompact ? 10 : 14))
+                .padding(.top, isLandscape ? 12 : (isCompact ? 10 : 14))
                 .padding(.bottom, 2)
         }
     }
@@ -10265,20 +10245,20 @@ struct KOnDoudizhuSheetView: View {
 
     private func opponentSeatPanel(seat: DoudizhuPlayerSeat, isLeft: Bool, isCompact: Bool = false) -> some View {
         let isTurn = (ddz.currentTurnSeat == seat.id && ddz.phase != .roundOver)
-        let stackCount = min(6, max(1, (seat.hand.count + 2) / 3))
+        let stackCount = min(5, max(1, (seat.hand.count + 3) / 4))
         return VStack(spacing: 4) {
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 ZStack(alignment: .topTrailing) {
                     if let sprite = manager.allMemberFrames[seat.characterId] {
                         Image(uiImage: sprite)
                             .interpolation(.none)
                             .resizable()
                             .scaledToFit()
-                            .frame(width: isCompact ? 30 : 34, height: isCompact ? 34 : 38)
+                            .frame(width: isCompact ? 28 : 32, height: isCompact ? 32 : 36)
                     }
                     if ddz.phase != .bidding {
                         Text(seat.isLandlord ? "🎩" : "🌾")
-                            .font(.system(size: 13))
+                            .font(.system(size: 12))
                             .offset(x: 4, y: -4)
                     }
                 }
@@ -10288,14 +10268,15 @@ struct KOnDoudizhuSheetView: View {
                         .foregroundColor(.white)
                         .lineLimit(1)
                     Text(ddzSeatCoinLabel(seat))
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundColor(seat.isAI && ddz.isOnlineMultiHumanCoinMatch ? Color.gray : httCream.opacity(0.88))
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundColor(httGold)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                 }
             }
 
-            // Fanned K-ON! Card Back Stack + Exact Remaining Count
-            HStack(spacing: 6) {
+            // Fanned K-ON! Card Back Stack + Exact Remaining Count (Single-line, never truncated!)
+            HStack(spacing: 5) {
                 if seat.hand.count > 0 {
                     ZStack(alignment: .leading) {
                         ForEach(0..<stackCount, id: \.self) { idx in
@@ -10307,22 +10288,24 @@ struct KOnDoudizhuSheetView: View {
                                 } else {
                                     RoundedRectangle(cornerRadius: 4)
                                         .fill(LinearGradient(colors: [httCrimson, Color(red: 0.45, green: 0.08, blue: 0.12)], startPoint: .top, endPoint: .bottom))
-                                        .overlay(Text("♪").font(.system(size: 9, weight: .black)).foregroundColor(httGold))
+                                        .overlay(Text("♪").font(.system(size: 8, weight: .black)).foregroundColor(httGold))
                                 }
                             }
-                            .frame(width: 17, height: 24)
+                            .frame(width: 15, height: 22)
                             .clipShape(RoundedRectangle(cornerRadius: 3))
-                            .overlay(RoundedRectangle(cornerRadius: 3).stroke(httGold, lineWidth: 1))
-                            .offset(x: CGFloat(idx) * 5)
+                            .overlay(RoundedRectangle(cornerRadius: 3).stroke(httGold, lineWidth: 0.9))
+                            .offset(x: CGFloat(idx) * 4)
                         }
                     }
-                    .frame(width: CGFloat(17 + (stackCount - 1) * 5), height: 25, alignment: .leading)
+                    .frame(width: CGFloat(15 + (stackCount - 1) * 4), height: 23, alignment: .leading)
                 }
 
-                Text(tr("余\(seat.hand.count)张", "餘\(seat.hand.count)張", "\(seat.hand.count) left"))
-                    .font(.system(size: 11, weight: .black, design: .monospaced))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
+                Text(tr("余\(seat.hand.count)张", "餘\(seat.hand.count)張", "\(seat.hand.count)"))
+                    .font(.system(size: 10.5, weight: .black, design: .monospaced))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2.5)
                     .background(seat.hand.count <= 2 ? Color.red.opacity(0.85) : Color.black.opacity(0.65))
                     .foregroundColor(seat.hand.count <= 2 ? .white : httGold)
                     .cornerRadius(6)
@@ -10332,6 +10315,7 @@ struct KOnDoudizhuSheetView: View {
             if !seat.lastActionText.isEmpty {
                 Text(HTTGameRoomLocalizer.localize(seat.lastActionText, manager.language))
                     .font(.system(size: 10, weight: .heavy))
+                    .lineLimit(1)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(Color.black.opacity(0.65))
@@ -10339,7 +10323,7 @@ struct KOnDoudizhuSheetView: View {
                     .cornerRadius(4)
             }
         }
-        .frame(width: isCompact ? 76 : 98)
+        .frame(width: isCompact ? 94 : 114)
         .padding(isCompact ? 4 : 5)
         .background(Color.black.opacity(0.50))
         .cornerRadius(12)
@@ -10521,21 +10505,14 @@ struct KOnMahjongSheetView: View {
     }
 
     private func mjSeatCoinLabel(_ seat: MahjongSeat) -> String {
-        if mj.isOnlineMultiHumanCoinMatch {
-            if seat.isAI {
-                return mjTr("AI（不计金币）", "AI（不計金幣）", "AI (No Coins)")
-            }
-            let bal = (seat.id == mj.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : seat.qqCoins
-            let delta = seat.sessionCoinDelta ?? 0
-            let deltaStr = delta == 0 ? "" : " (\(delta > 0 ? "+\(delta)" : "\(delta)"))"
-            if let b = bal {
-                return "🪙 \(b) " + mjTr("金币", "金幣", "coins") + deltaStr
-            }
-            return delta == 0 ? mjTr("🪙 QQ金币", "🪙 QQ金幣", "🪙 QQ Coins") : "🪙 " + mjDeltaText(delta)
+        if seat.isAI {
+            return "🪙 1000 " + mjTr("金币", "金幣", "coins")
         }
-        return seat.isAI
-            ? mjTr("AI · 练习局", "AI · 練習局", "AI · Practice")
-            : mjTr("练习局(不扣不加)", "練習局(不扣不加)", "Practice")
+        let bal = (seat.id == mj.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : (seat.qqCoins ?? 1000)
+        let isMultiHuman = mj.seats.filter { !$0.isAI }.count > 1
+        let delta = isMultiHuman ? (seat.sessionCoinDelta ?? 0) : 0
+        let deltaStr = delta == 0 ? "" : " (\(delta > 0 ? "+\(delta)" : "\(delta)"))"
+        return "🪙 \(bal) " + mjTr("金币", "金幣", "coins") + deltaStr
     }
 
     var body: some View {
@@ -10892,11 +10869,6 @@ struct KOnMahjongSheetView: View {
                     }
                     .padding(.horizontal, 10).padding(.vertical, 4)
                     .background(Color.black.opacity(0.5)).cornerRadius(8)
-                    if mj.isRoomAuthority {
-                        Button(action: { mj.startNewRound() }) {
-                            Image(systemName: "arrow.clockwise.circle.fill").font(.system(size: 20)).foregroundColor(httGold)
-                        }.buttonStyle(PlainButtonStyle())
-                    }
                 }
                 .padding(.horizontal, 8)
 
@@ -10945,27 +10917,27 @@ struct KOnMahjongSheetView: View {
                                 .animation(.spring(response: 0.28, dampingFraction: 0.70), value: cl.tile.id)
                             } else if mj.phase == .roundOver {
                                 let isSeriesDone = (mj.totalRounds > 0 && mj.currentRound >= mj.totalRounds)
-                                let isOnlineCoins = mj.isOnlineMultiHumanCoinMatch
+                                let isMultiHuman = mj.seats.filter { !$0.isAI }.count > 1
                                 let humanRanked = mj.seats.filter { !$0.isAI }.sorted { ($0.sessionCoinDelta ?? 0) > ($1.sessionCoinDelta ?? 0) }
                                 VStack(spacing: 2) {
-                                    if isOnlineCoins {
+                                    if isMultiHuman {
                                         Text(isSeriesDone
-                                             ? mjTr("🏆 真人 QQ 金币结算", "🏆 真人 QQ 金幣結算", "🏆 Real-Player QQ Coins")
-                                             : (mj.winnerSeat != nil ? mjTr("🀄 胡! · QQ金币结算", "🀄 糊! · QQ金幣結算", "🀄 Win! · QQ Coins") : mjTr("🌊 流局 · 不扣金币", "🌊 流局 · 不扣金幣", "🌊 Draw")))
+                                             ? mjTr("🏆 整场金币排名", "🏆 整場金幣排名", "🏆 Coins Ranking")
+                                             : (mj.winnerSeat != nil ? mjTr("🀄 胡! · 真人金币结算", "🀄 糊! · 真人金幣結算", "🀄 Win! · Coins") : mjTr("🌊 流局 · 不扣金币", "🌊 流局 · 不扣金幣", "🌊 Draw")))
                                             .font(.system(size: isSeriesDone ? 12 : 16, weight: .black))
                                             .foregroundColor(.yellow)
                                             .shadow(color: httCrimson, radius: 6)
                                         ForEach(Array(humanRanked.enumerated()), id: \.element.id) { idx, rs in
                                             let d = isSeriesDone ? (rs.sessionCoinDelta ?? 0) : (rs.lastRoundCoinDelta ?? 0)
-                                            let bal = (rs.id == mj.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : rs.qqCoins
-                                            let balTxt = bal != nil ? " · 🪙\(bal!)" : ""
-                                            Text("\(idx == 0 ? "🥇" : (idx == 1 ? "🥈" : (idx == 2 ? "🥉" : "4."))) \(rs.name): \(mjDeltaText(d))\(balTxt)")
+                                            let bal = (rs.id == mj.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : (rs.qqCoins ?? 1000)
+                                            Text("\(idx == 0 ? "🥇" : (idx == 1 ? "🥈" : (idx == 2 ? "🥉" : "4."))) \(rs.name): \(mjDeltaText(d)) · 🪙\(bal)")
                                                 .font(.system(size: 9, weight: .bold)).foregroundColor(.white).lineLimit(1)
                                         }
                                     } else {
+                                        let myBal = qqBinder.isBound ? qqBinder.coins : (mj.mySeatIndex < mj.seats.count ? (mj.seats[mj.mySeatIndex].qqCoins ?? 1000) : 1000)
                                         Text(isSeriesDone
-                                             ? mjTr("🏆 练习局结束(不扣不加)", "🏆 練習局結束(不扣不加)", "🏆 Practice Finished")
-                                             : (mj.winnerSeat != nil ? mjTr("🀄 胡! · 练习局", "🀄 糊! · 練習局", "🀄 Win! · Practice") : mjTr("🌊 流局", "🌊 流局", "🌊 Draw")))
+                                             ? mjTr("🏆 整场结束 · 🪙\(myBal)金币", "🏆 整場結束 · 🪙\(myBal)金幣", "🏆 Finished · 🪙\(myBal)")
+                                             : (mj.winnerSeat != nil ? mjTr("🀄 胡牌!", "🀄 糊牌!", "🀄 Win!") : mjTr("🌊 流局", "🌊 流局", "🌊 Draw")))
                                             .font(.system(size: isSeriesDone ? 12 : 18, weight: .black))
                                             .foregroundColor(.yellow)
                                             .shadow(color: httCrimson, radius: 6)
@@ -11500,10 +11472,11 @@ struct KOnMahjongSheetView: View {
                                     .font(.system(size: 17, weight: .black))
                                     .foregroundColor(.yellow)
                                     .shadow(color: httCrimson, radius: 4)
-                                if mj.isOnlineMultiHumanCoinMatch {
+                                let isMultiHuman = mj.seats.filter { !$0.isAI }.count > 1
+                                if isMultiHuman {
                                     let wDelta = winner.lastRoundCoinDelta ?? 0
                                     Text(winner.isAI
-                                         ? mjTr("AI 获胜 · 真人不扣金币", "AI 獲勝 · 真人不扣金幣", "AI Win · No Coin Loss")
+                                         ? mjTr("AI 默认 1000 金币 · 不参与结算", "AI 默認 1000 金幣 · 不參與結算", "AI 1000 coins · Excluded")
                                          : mjDeltaText(wDelta))
                                         .font(.system(size: 12, weight: .black, design: .monospaced))
                                         .padding(.horizontal, 8).padding(.vertical, 2)
@@ -11511,8 +11484,9 @@ struct KOnMahjongSheetView: View {
                                         .foregroundColor(.white)
                                         .cornerRadius(6)
                                 } else {
-                                    Text(mjTr("练习局 · 不扣不加金币", "練習局 · 不扣不加金幣", "Practice · No Coins"))
-                                        .font(.system(size: 11, weight: .black))
+                                    let myCoins = qqBinder.isBound ? qqBinder.coins : (mj.mySeatIndex < mj.seats.count ? (mj.seats[mj.mySeatIndex].qqCoins ?? 1000) : 1000)
+                                    Text("🪙 \(myCoins) " + mjTr("金币", "金幣", "coins"))
+                                        .font(.system(size: 11, weight: .black, design: .monospaced))
                                         .padding(.horizontal, 8).padding(.vertical, 2)
                                         .background(Color.blue.opacity(0.75))
                                         .foregroundColor(.white)
@@ -11599,24 +11573,25 @@ struct KOnMahjongSheetView: View {
                         .overlay(RoundedRectangle(cornerRadius: 10).stroke(httGold.opacity(0.6), lineWidth: 1))
                     }
 
-                    // Online Multi-Human QQ Coin Settlement Summary (Human-Only, AI Excluded)
-                    if mj.isOnlineMultiHumanCoinMatch {
+                    // Multi-Human Coin Settlement Summary (Human-Only, AI Excluded)
+                    let isMultiHumanCoins = mj.seats.filter { !$0.isAI }.count > 1
+                    if isMultiHumanCoins {
                         let humanRanked = mj.seats.filter { !$0.isAI }.sorted { ($0.sessionCoinDelta ?? 0) > ($1.sessionCoinDelta ?? 0) }
                         VStack(alignment: .leading, spacing: 3) {
                             HStack {
-                                Text(mjTr("🏆 真人 QQ 金币结算", "🏆 真人 QQ 金幣結算", "🏆 Real-Player QQ Coins"))
+                                Text(mjTr("🏆 整场金币排名", "🏆 整場金幣排名", "🏆 Real-Player Coins"))
                                     .font(.system(size: 11, weight: .black))
                                     .foregroundColor(httGold)
                                 Spacer()
                                 if mj.seats.contains(where: { $0.isAI }) {
-                                    Text(mjTr("AI 除外", "AI 除外", "AI Excluded"))
+                                    Text(mjTr("AI 1000金币·不结算", "AI 1000金幣·不結算", "AI Excluded"))
                                         .font(.system(size: 9, weight: .bold))
                                         .foregroundColor(httCream.opacity(0.75))
                                 }
                             }
                             ForEach(Array(humanRanked.enumerated()), id: \.element.id) { idx, hs in
                                 let rDelta = hs.lastRoundCoinDelta ?? 0
-                                let bal = (hs.id == mj.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : hs.qqCoins
+                                let bal = (hs.id == mj.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : (hs.qqCoins ?? 1000)
                                 HStack {
                                     Text("\(idx == 0 ? "🥇" : (idx == 1 ? "🥈" : (idx == 2 ? "🥉" : "4."))) \(hs.name)")
                                         .font(.system(size: 10.5, weight: .bold))
@@ -11626,11 +11601,9 @@ struct KOnMahjongSheetView: View {
                                     Text(mjDeltaText(rDelta))
                                         .font(.system(size: 10.5, weight: .black, design: .monospaced))
                                         .foregroundColor(rDelta > 0 ? Color.green : (rDelta < 0 ? Color(red: 1.0, green: 0.65, blue: 0.65) : httGold))
-                                    if let b = bal {
-                                        Text("🪙 \(b)")
-                                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                            .foregroundColor(httGold)
-                                    }
+                                    Text("🪙 \(bal) " + mjTr("金币", "金幣", "coins"))
+                                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                        .foregroundColor(httGold)
                                 }
                             }
                         }
@@ -11638,8 +11611,9 @@ struct KOnMahjongSheetView: View {
                         .background(Color.black.opacity(0.45))
                         .cornerRadius(9)
                         .overlay(RoundedRectangle(cornerRadius: 9).stroke(httGold.opacity(0.55), lineWidth: 1))
-                    } else if qqBinder.isBound {
-                        Text(mjTr("🪙 当前真实 QQ 群金币：\(qqBinder.coins)（练习局不扣不加）", "🪙 當前真實 QQ 群金幣：\(qqBinder.coins)（練習局不扣不加）", "🪙 Real QQ Coins: \(qqBinder.coins) (Practice)"))
+                    } else {
+                        let myCoins = qqBinder.isBound ? qqBinder.coins : (mj.mySeatIndex < mj.seats.count ? (mj.seats[mj.mySeatIndex].qqCoins ?? 1000) : 1000)
+                        Text(mjTr("🪙 当前金币：\(myCoins) 金币 · AI 默认 1000 金币", "🪙 當前金幣：\(myCoins) 金幣 · AI 默認 1000 金幣", "🪙 Coins: \(myCoins) · AI 1000 coins"))
                             .font(.system(size: 10, weight: .bold))
                             .foregroundColor(httGold)
                     }
@@ -11893,6 +11867,8 @@ struct KOnGameRoomSheetView: View {
                             }) {
                                 Text(qqBinder.isBound ? "🪙 \(qqBinder.coins)" : "🪙 绑定QQ")
                                     .font(.system(size: 11, weight: .black))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
                                     .foregroundColor(.black)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 5)
@@ -12224,6 +12200,7 @@ private struct RmkSeatFramesPrefKey: PreferenceKey {
 struct KOnRummikubSheetView: View {
     @ObservedObject var manager: AudioPlayerManager
     @ObservedObject private var rmk = RummikubEngine.shared
+    @ObservedObject private var qqBinder = KOnQQCoinBinder.shared
 
     private let httGold = Color(red: 0.91, green: 0.72, blue: 0.28)
     private let httCrimson = Color(red: 0.80, green: 0.18, blue: 0.23)
@@ -12234,6 +12211,29 @@ struct KOnRummikubSheetView: View {
         case .zhHant: return hant
         case .en: return en
         }
+    }
+
+    private func rmkDeltaText(_ delta: Int) -> String {
+        if delta > 0 { return "+\(delta) " + rmkTr("金币", "金幣", "coins") }
+        if delta < 0 { return "\(delta) " + rmkTr("金币", "金幣", "coins") }
+        return "0 " + rmkTr("金币", "金幣", "coins")
+    }
+
+    private func rmkSeatCoinBalance(_ seat: RmkSeat) -> Int {
+        if seat.isAI { return 1000 }
+        if seat.id == rmk.mySeatIndex && qqBinder.isBound { return qqBinder.coins }
+        return seat.qqCoins ?? 1000
+    }
+
+    private func rmkSeatCoinLabel(_ seat: RmkSeat) -> String {
+        if seat.isAI {
+            return "🪙 1000 " + rmkTr("金币", "金幣", "coins")
+        }
+        let bal = rmkSeatCoinBalance(seat)
+        let isMultiHuman = rmk.seats.filter { !$0.isAI }.count > 1
+        let delta = isMultiHuman ? (seat.sessionCoinDelta ?? 0) : 0
+        let deltaStr = delta == 0 ? "" : " (\(delta > 0 ? "+\(delta)" : "\(delta)"))"
+        return "🪙 \(bal) " + rmkTr("金币", "金幣", "coins") + deltaStr
     }
 
     private func mjTr(_ hans: String, _ hant: String, _ en: String) -> String {
@@ -12563,7 +12563,7 @@ struct KOnRummikubSheetView: View {
                                     }
                                     Text(HTTGameRoomLocalizer.localize(seat.name, manager.language)).font(.system(size: 9, weight: .black)).foregroundColor(.white).lineLimit(1)
                                     Text(seat.isAI ? rmkTr("🤖 AI补位", "🤖 AI補位", "🤖 AI Bot") : rmkTr("📱 真人玩家", "📱 真人玩家", "📱 Human")).font(.system(size: 8, weight: .bold)).foregroundColor(seat.isAI ? httGold : .green)
-                                    Text(rmkTr("\(seat.score)分", "\(seat.score)分", "\(seat.score) pts")).font(.system(size: 8, design: .monospaced)).foregroundColor(.white.opacity(0.8))
+                                    Text(rmkSeatCoinLabel(seat)).font(.system(size: 8, design: .monospaced)).foregroundColor(httGold).lineLimit(1).minimumScaleFactor(0.75)
                                 }
                                 .frame(maxWidth: .infinity).padding(.vertical, 4).background(Color.white.opacity(0.10)).cornerRadius(7)
                                 .overlay(RoundedRectangle(cornerRadius: 7).stroke(seat.isAI ? Color.white.opacity(0.2) : Color.green, lineWidth: 1))
@@ -12784,6 +12784,10 @@ struct KOnRummikubSheetView: View {
                                 .background(Color.black.opacity(0.45))
                                 .cornerRadius(4)
                             }
+                            Text("🪙 \(rmkSeatCoinBalance(s))")
+                                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                .foregroundColor(httGold)
+                                .lineLimit(1)
                         }
                         .frame(width: 76)
                         .background(
@@ -13314,38 +13318,55 @@ struct KOnRummikubSheetView: View {
             .padding(.bottom, 4)
             .httDefersSystemGestures()
 
-            // End-of-Round Scoreboard Modal Overlay
+            // End-of-Round Coin Settlement Modal Overlay
             if rmk.phase == .roundOver {
+                let isMultiHuman = rmk.seats.filter { !$0.isAI }.count > 1
+                let inRoom = rmk.isOnlineConnected || rmk.isHostingRoom || !rmk.connectedPeerNames.isEmpty
+                let isGuestWaiting = inRoom && !rmk.isRoomAuthority
                 ZStack {
                     Color.black.opacity(0.58).ignoresSafeArea()
-                    VStack(spacing: 12) {
-                        Text(rmkTr("游戏结束", "遊戲結束", "Round Over"))
+                    VStack(spacing: 10) {
+                        Text(isMultiHuman ? rmkTr("🏆 整场金币排名", "🏆 整場金幣排名", "🏆 Coins Ranking") : rmkTr("游戏结束 · 金币战绩", "遊戲結束 · 金幣戰績", "Round Over · Coins"))
                             .font(.system(size: 18, weight: .black))
                             .foregroundColor(.white)
                             .padding(.top, 4)
 
                         let ranked = rmk.seats.sorted { a, b in
                             if a.hand.count != b.hand.count { return a.hand.count < b.hand.count }
-                            return a.score > b.score
+                            return (a.lastRoundCoinDelta ?? 0) > (b.lastRoundCoinDelta ?? 0)
                         }
                         VStack(spacing: 6) {
                             ForEach(Array(ranked.enumerated()), id: \.element.id) { idx, s in
-                                HStack(spacing: 10) {
+                                let bal = rmkSeatCoinBalance(s)
+                                let rDelta = s.lastRoundCoinDelta ?? 0
+                                HStack(spacing: 8) {
                                     Text("\(idx + 1)")
                                         .font(.system(size: 14, weight: .black, design: .monospaced))
                                         .foregroundColor(idx == 0 ? httGold : .white.opacity(0.8))
-                                        .frame(width: 22)
+                                        .frame(width: 20)
                                     if let sprite = manager.allMemberFrames[s.characterId] {
                                         Image(uiImage: sprite).interpolation(.none).resizable().scaledToFit().frame(width: 24, height: 26)
                                     }
                                     Text(HTTGameRoomLocalizer.localize(s.name, manager.language))
-                                        .font(.system(size: 13, weight: .bold))
+                                        .font(.system(size: 12.5, weight: .bold))
                                         .foregroundColor(idx == 0 ? Color.green : .white)
                                         .lineLimit(1)
                                     Spacer()
-                                    Text(rmkTr("\(s.score) 分 (余\(s.hand.count)张)", "\(s.score) 分 (餘\(s.hand.count)張)", "\(s.score) pts (\(s.hand.count) left)"))
-                                        .font(.system(size: 12, weight: .black, design: .monospaced))
-                                        .foregroundColor(idx == 0 ? httGold : .white.opacity(0.85))
+                                    if isMultiHuman {
+                                        if s.isAI {
+                                            Text("🪙 1000 " + rmkTr("金币(不结算)", "金幣(不結算)", "coins(AI)"))
+                                                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                                .foregroundColor(.white.opacity(0.75))
+                                        } else {
+                                            Text("\(rmkDeltaText(rDelta)) · 🪙\(bal)")
+                                                .font(.system(size: 11.5, weight: .black, design: .monospaced))
+                                                .foregroundColor(rDelta > 0 ? Color.green : (rDelta < 0 ? Color(red: 1.0, green: 0.65, blue: 0.65) : httGold))
+                                        }
+                                    } else {
+                                        Text("🪙 \(bal) " + rmkTr("金币 (余\(s.hand.count)张)", "金幣 (餘\(s.hand.count)張)", "coins (\(s.hand.count) left)"))
+                                            .font(.system(size: 11.5, weight: .black, design: .monospaced))
+                                            .foregroundColor(idx == 0 ? httGold : .white.opacity(0.88))
+                                    }
                                 }
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
@@ -13354,22 +13375,31 @@ struct KOnRummikubSheetView: View {
                             }
                         }
 
+                        if isMultiHuman && rmk.seats.contains(where: { $0.isAI }) {
+                            Text(rmkTr("AI 玩家默认 1000 金币 · 多人真人局不增减 AI 金币", "AI 玩家默認 1000 金幣 · 多人真人局不增減 AI 金幣", "AI defaults to 1000 coins & does not settle in multi-human matches"))
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundColor(httGold.opacity(0.85))
+                        }
+
                         HStack(spacing: 16) {
                             Button(action: {
-                                rmk.currentRound += 1
-                                rmk.startNewRound()
+                                if !isGuestWaiting {
+                                    rmk.currentRound += 1
+                                    rmk.startNewRound()
+                                }
                             }) {
-                                Text(rmkTr("再玩一次", "再玩一次", "Play Again"))
+                                Text(isGuestWaiting ? rmkTr("⏳ 等待房主...", "⏳ 等待房主...", "⏳ Host Only") : rmkTr("再玩一次", "再玩一次", "Play Again"))
                                     .font(.system(size: 14, weight: .black))
                                     .foregroundColor(.white)
-                                    .frame(width: 130, height: 38)
+                                    .frame(width: 136, height: 38)
                                     .background(
-                                        LinearGradient(colors: [Color(red: 0.20, green: 0.62, blue: 0.42), Color(red: 0.12, green: 0.42, blue: 0.28)], startPoint: .top, endPoint: .bottom)
+                                        LinearGradient(colors: isGuestWaiting ? [Color.gray, Color.gray.opacity(0.75)] : [Color(red: 0.20, green: 0.62, blue: 0.42), Color(red: 0.12, green: 0.42, blue: 0.28)], startPoint: .top, endPoint: .bottom)
                                     )
                                     .clipShape(Capsule())
-                                    .overlay(Capsule().stroke(Color.green.opacity(0.8), lineWidth: 1.5))
+                                    .overlay(Capsule().stroke(isGuestWaiting ? Color.white.opacity(0.35) : Color.green.opacity(0.8), lineWidth: 1.5))
                             }
                             .buttonStyle(PlainButtonStyle())
+                            .disabled(isGuestWaiting)
 
                             Button(action: {
                                 rmk.leaveCurrentRoomAndReset()
@@ -13389,7 +13419,7 @@ struct KOnRummikubSheetView: View {
                         .padding(.bottom, 4)
                     }
                     .padding(18)
-                    .frame(width: 360)
+                    .frame(width: 390)
                     .background(Color(red: 0.08, green: 0.16, blue: 0.32).opacity(0.96))
                     .cornerRadius(16)
                     .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.35), lineWidth: 1.5))

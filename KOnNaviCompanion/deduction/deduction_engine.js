@@ -297,9 +297,14 @@
     // Native QQ Group Coin Account State (synced from iOS KOnQQCoinBinder / Android QQCoinBinder)
     qqCoin: {
       bound: params.qqBound === "1" || params.qqBound === "true",
-      coins: parseInt(params.qqCoins || "0", 10) || 0,
+      coins: (params.qqBound === "1" || params.qqBound === "true")
+        ? Math.max(0, parseInt(params.qqCoins || "0", 10) || 0)
+        : ((params.qqCoins !== undefined && parseInt(params.qqCoins, 10) > 0) ? parseInt(params.qqCoins, 10) : 1000),
       uid: params.qqUid || ""
     },
+    matchWasOnlineServer: false,
+    matchSettled: false,
+    lastWinInfo: null,
 
     // Live Match Entities
     players: {},
@@ -380,6 +385,92 @@
     }));
   }
 
+  function getDisplayMyCoins() {
+    if (state.qqCoin.bound) return Math.max(0, Math.floor(Number(state.qqCoin.coins) || 0));
+    return Math.max(0, Math.floor(Number(state.qqCoin.coins) || 1000));
+  }
+
+  function isActiveMultiHumanMatch() {
+    var activePhase = (state.phase === "playing" || state.phase === "meeting" || state.phase === "reveal" || state.phase === "eject");
+    return activePhase && getHumanCount() > 1 && !state.matchSettled;
+  }
+
+  function buildForfeitCoinSettlement(quitterId, quitterName) {
+    var allPlayers = Object.keys(state.players).map(function (k) { return state.players[k]; });
+    var humanPlayers = allPlayers.filter(function (p) { return p && !p.isBot; });
+    var aiCount = allPlayers.length - humanPlayers.length;
+    if (humanPlayers.length < 2) return null;
+    var remainingHumans = humanPlayers.filter(function (p) { return p.id !== quitterId; });
+    var penalty = Math.max(1, remainingHumans.length);
+    var share = Math.floor(penalty / Math.max(1, remainingHumans.length));
+    var rem = penalty - share * remainingHumans.length;
+    var humanRows = humanPlayers.map(function (p) {
+      var isQuitter = (p.id === quitterId);
+      var rIdx = remainingHumans.indexOf(p);
+      var bonus = (!isQuitter && rIdx >= 0 && rIdx < rem) ? 1 : 0;
+      var payout = isQuitter ? 0 : (share + bonus);
+      var delta = isQuitter ? -penalty : payout;
+      return {
+        id: p.id,
+        name: p.name || (isQuitter ? (quitterName || "逃跑玩家") : "玩家"),
+        charKey: p.charKey || "yui",
+        role: p.role || "goose",
+        won: !isQuitter,
+        paid: isQuitter ? penalty : 0,
+        payout: payout,
+        delta: delta,
+        remainderBonus: bonus
+      };
+    });
+    var myRow = humanRows.find(function (r) { return r.id === state.myId; }) || { delta: 0, payout: 0, paid: 0 };
+    return {
+      eligible: true,
+      forfeit: true,
+      quitterId: quitterId,
+      quitterName: quitterName || "逃跑玩家",
+      mode: "forfeit_settlement",
+      entryFee: penalty,
+      pool: penalty,
+      humanCount: humanPlayers.length,
+      aiCount: aiCount,
+      winnerHumanCount: remainingHumans.length,
+      baseShare: share,
+      remainder: rem,
+      headline: "🚨 " + (quitterName || "玩家") + " 中途逃跑认负 · 已强制扣除 " + penalty + " 金币结算给其余真人",
+      ruleNote: "多人真人对局中途强退/离开视为逃跑认负，立即结算金币；AI 默认 1000 金币不参与结算。",
+      humanRows: humanRows,
+      myDelta: myRow.delta,
+      myPayout: myRow.payout,
+      myPaid: myRow.paid
+    };
+  }
+
+  function enforceMidGameForfeit(quitterId, quitterName, isLocalSelf) {
+    if (state.matchSettled) return null;
+    var st = buildForfeitCoinSettlement(quitterId, quitterName);
+    if (!st) return null;
+    state.matchSettled = true;
+    state.qqCoin.coins = Math.max(0, getDisplayMyCoins() + st.myDelta);
+    if (state.players[state.myId]) state.players[state.myId].coins = state.qqCoin.coins;
+    if (state.players[quitterId] && !state.players[quitterId].isBot) {
+      state.players[quitterId].coins = Math.max(0, (state.players[quitterId].coins || 1000) - st.entryFee);
+    }
+    var isOnlineSrv = !!state.matchWasOnlineServer || (state.netMode === "online" && state.wsConnected && isRemoteOnlineServerUrl(state.serverUrl));
+    if (isOnlineSrv) {
+      submitNativeCoinSettlement(st);
+    }
+    if (isLocalSelf) {
+      sendWs("gd_forfeit", {
+        quitterId: state.myId,
+        quitterName: state.myName,
+        penalty: st.entryFee,
+        settlement: st
+      });
+    }
+    updateLobbyHud();
+    return st;
+  }
+
   // ── Pure QQ Group Coin Settlement Calculator (AI Excluded · 1 Coin Entry · Winners Split Pool) ──
   function isRemoteOnlineServerUrl(url) {
     var u = String(url || "").trim().toLowerCase();
@@ -402,10 +493,10 @@
     winnersList.forEach(function (w) { if (w && w.id) winnerIds[w.id] = true; });
 
     var humanCount = humanPlayers.length;
-    var eligible = isOnlineServer && humanCount >= 2;
+    var eligible = humanCount >= 2;
 
     if (!eligible) {
-      var mode = (!isOnlineServer && humanCount >= 2) ? "lan_practice" : "ai_practice";
+      var mode = "ai_practice";
       var practiceRows = humanPlayers.map(function (p) {
         return {
           id: p.id,
@@ -429,10 +520,8 @@
         winnerHumanCount: humanPlayers.filter(function (p) { return !!winnerIds[p.id]; }).length,
         baseShare: 0,
         remainder: 0,
-        headline: mode === "lan_practice"
-          ? "面对面局域网局 · 不扣除也不增加 QQ 群金币"
-          : "AI 练习局 · 不扣除也不增加 QQ 群金币",
-        ruleNote: "仅在线服务器联机且真人 ≥ 2 人时结算 QQ 群金币（每人 1 金币，赢家真人平分，AI 不计金币）。",
+        headline: "单人 AI 局 · 当前金币 " + getDisplayMyCoins() + " 金币（AI 默认 1000 金币）",
+        ruleNote: "≥2 名真人同局时按金币结算（每人 1 金币，赢家真人平分；AI 默认 1000 金币且不参与金币增减）。",
         humanRows: practiceRows,
         myDelta: 0,
         myPayout: 0,
@@ -821,7 +910,7 @@
         if (state.ws !== ws) return;
         state.wsConnected = true;
         state.wsRetryCount = 0;
-        sendWs("gd_hello", { name: state.myName, charKey: state.myChar, swatch: state.mySwatch, ready: state.myReady });
+        sendWs("gd_hello", { name: state.myName, charKey: state.myChar, swatch: state.mySwatch, ready: state.myReady, coins: getDisplayMyCoins() });
         sendWs("convoy_ping", { t: Date.now() });
         pushChat("系统", "✅ 已连接" + (state.netMode === "local" ? "面对面局域网" : "在线跨端房") + " #" + state.roomNum, true);
         showToast("✅ 已连接房间 #" + state.roomNum);
@@ -900,9 +989,16 @@
     if (typeof info === "string") { try { info = JSON.parse(info); } catch (e) { return; } }
     if (!info) return;
     if (info.bound !== undefined) state.qqCoin.bound = !!info.bound;
-    if (info.coins !== undefined && !isNaN(Number(info.coins))) state.qqCoin.coins = Math.max(0, Math.floor(Number(info.coins)));
+    if (info.coins !== undefined && !isNaN(Number(info.coins))) {
+      var nc = Math.max(0, Math.floor(Number(info.coins)));
+      if (state.qqCoin.bound || nc > 0) state.qqCoin.coins = nc;
+    }
     if (info.uid !== undefined) state.qqCoin.uid = String(info.uid || "");
+    if (state.players[state.myId]) state.players[state.myId].coins = getDisplayMyCoins();
+    updateLobbyHud();
+    if (state.phase === "playing") updateInGameHud();
     if (currentModalKind === "coin_settlement") renderCoinSettlementModal(true);
+    if (currentModalKind === "multiplayer") renderMultiplayerModal();
   };
   window.__httBgmState = function (info) {
     if (typeof info === "string") { try { info = JSON.parse(info); } catch (e) { return; } }
@@ -919,6 +1015,9 @@
     resetJoyVisual();
   };
   window.addEventListener("beforeunload", function () {
+    if (isActiveMultiHumanMatch()) {
+      enforceMidGameForfeit(state.myId, state.myName, true);
+    }
     disconnectWs(true);
     stopNativeLan();
   });
@@ -930,6 +1029,7 @@
     if (obj.kind === "gd_hello") {
       if (!state.players[pid]) {
         state.players[pid] = makePlayer(pid, obj.name || "轻音玩家", obj.charKey || "mio", obj.swatch || "#38bdf8", false);
+        state.players[pid].coins = (typeof obj.coins === "number" && !isNaN(obj.coins)) ? Math.max(0, Math.floor(obj.coins)) : 1000;
         pushChat("系统", obj.name + " 加入游戏！", true);
         ensureLobbyPlayers();
       } else {
@@ -937,8 +1037,9 @@
         state.players[pid].charKey = obj.charKey || state.players[pid].charKey;
         state.players[pid].swatch = obj.swatch || state.players[pid].swatch;
         state.players[pid].ready = !!obj.ready;
+        if (typeof obj.coins === "number" && !isNaN(obj.coins)) state.players[pid].coins = Math.max(0, Math.floor(obj.coins));
       }
-      var ackPayload = { name: state.myName, charKey: state.myChar, swatch: state.mySwatch, ready: state.myReady };
+      var ackPayload = { name: state.myName, charKey: state.myChar, swatch: state.mySwatch, ready: state.myReady, coins: getDisplayMyCoins() };
       if (isHost()) {
         ackPayload.roomCfg = {
           aiCount: state.rules.aiCount,
@@ -952,22 +1053,54 @@
     } else if (obj.kind === "gd_hello_ack") {
       if (!state.players[pid]) {
         state.players[pid] = makePlayer(pid, obj.name || "轻音玩家", obj.charKey || "mio", obj.swatch || "#38bdf8", false);
+        state.players[pid].coins = (typeof obj.coins === "number" && !isNaN(obj.coins)) ? Math.max(0, Math.floor(obj.coins)) : 1000;
         ensureLobbyPlayers();
       } else {
         state.players[pid].name = obj.name || state.players[pid].name;
         state.players[pid].charKey = obj.charKey || state.players[pid].charKey;
         state.players[pid].swatch = obj.swatch || state.players[pid].swatch;
+        if (typeof obj.coins === "number" && !isNaN(obj.coins)) state.players[pid].coins = Math.max(0, Math.floor(obj.coins));
       }
       state.players[pid].ready = !!obj.ready;
       if (obj.roomCfg && !isHost()) applyRemoteRoomCfg(obj.roomCfg);
       updateLobbyHud();
     } else if (obj.kind === "gd_room_cfg") {
       if (!isHost()) applyRemoteRoomCfg(obj);
+    } else if (obj.kind === "gd_forfeit") {
+      var qId = obj.quitterId || pid;
+      var qName = obj.quitterName || (state.players[qId] ? state.players[qId].name : "玩家");
+      if (isActiveMultiHumanMatch()) {
+        var fSt = enforceMidGameForfeit(qId, qName, false);
+        pushChat("系统", "🚨 " + qName + " 中途强退逃跑，已按认负扣除金币结算给其余真人！", true);
+        showToast("🚨 " + qName + " 中途逃跑认负，金币已结算！", 3800);
+        if (fSt) {
+          var remainingWinPlayers = Object.keys(state.players).map(function (k) { return state.players[k]; }).filter(function (p) { return p && !p.isBot && p.id !== qId; });
+          triggerVictory("goose", "逃跑判负 · 金币结算", qName + " 中途强退逃跑，已强制扣除金币赔付给其余真人玩家！", remainingWinPlayers);
+          state.lastWinInfo.settlement = fSt;
+          state.lastWinInfo.submitted = true;
+        }
+      }
+      if (state.players[qId]) { delete state.players[qId]; }
     } else if (obj.kind === "gd_leave") {
       if (state.players[pid]) {
-        pushChat("系统", state.players[pid].name + " 离开游戏！", true);
-        delete state.players[pid];
-        ensureLobbyPlayers();
+        var leftName = state.players[pid].name;
+        var leftIsHuman = !state.players[pid].isBot;
+        if (leftIsHuman && isActiveMultiHumanMatch()) {
+          var lSt = enforceMidGameForfeit(pid, leftName, false);
+          pushChat("系统", "🚨 " + leftName + " 中途强退逃跑，已按认负扣除金币结算给其余真人！", true);
+          showToast("🚨 " + leftName + " 中途逃跑认负，金币已结算！", 3800);
+          if (lSt) {
+            var remHumans = Object.keys(state.players).map(function (k) { return state.players[k]; }).filter(function (p) { return p && !p.isBot && p.id !== pid; });
+            triggerVictory("goose", "逃跑判负 · 金币结算", leftName + " 中途强退逃跑，已强制扣除金币赔付给其余真人玩家！", remHumans);
+            state.lastWinInfo.settlement = lSt;
+            state.lastWinInfo.submitted = true;
+          }
+          delete state.players[pid];
+        } else {
+          pushChat("系统", leftName + " 离开游戏！", true);
+          delete state.players[pid];
+          ensureLobbyPlayers();
+        }
       }
     } else if (obj.kind === "gd_pos" && state.players[pid]) {
       var p = state.players[pid];
@@ -1107,6 +1240,7 @@
     state.meetingGen++;
     var myMatchGen = state.matchGen;
     state.matchWasOnlineServer = (state.netMode === "online" && state.wsConnected && isRemoteOnlineServerUrl(state.serverUrl));
+    state.matchSettled = false;
     closeModal();
     resetJoyVisual();
     state.keys = {};
@@ -1460,6 +1594,7 @@
     document.getElementById("game-hud").classList.remove("show");
     state.meeting = null;
     state.phase = "victory";
+    state.matchSettled = true;
     syncJoystickVisibility();
     var winArr = (winners || []).slice();
     state.lastWinInfo = {
@@ -1843,6 +1978,14 @@
         ? (state.netMode === "local" ? "📡 局域网已连" : "🌐 在线已连")
         : "🌐 在线 / 局域网联机";
     }
+    var coinEl = document.getElementById("lobby-coin-pill");
+    if (coinEl) {
+      coinEl.textContent = "🪙 " + getDisplayMyCoins() + " 金币";
+    }
+    var gameCoinEl = document.getElementById("game-coin-pill");
+    if (gameCoinEl) {
+      gameCoinEl.textContent = "🪙 " + getDisplayMyCoins() + " 金币";
+    }
     var rBtn = document.getElementById("btn-lobby-ready");
     if (rBtn) {
       if (count < 3) {
@@ -1887,9 +2030,11 @@
     }
     document.getElementById("duties-list").innerHTML = listHtml;
 
-    // Room name below minimap
+    // Room name + coins below minimap
     var curRoom = MAP.getRoomAt(me.x, me.y, false);
     document.getElementById("hud-room-name").textContent = curRoom ? curRoom.name : "宅邸";
+    var gCoinEl = document.getElementById("game-coin-pill");
+    if (gCoinEl) gCoinEl.textContent = "🪙 " + getDisplayMyCoins() + " 金币";
 
     // Sabotage alarm banner
     var sabEl = document.getElementById("sab-banner");
@@ -2351,9 +2496,11 @@
     pHtml += '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px">';
     for (var k in state.players) {
       var p = state.players[k];
+      var pCoins = p.isBot ? 1000 : (p.id === state.myId ? getDisplayMyCoins() : (typeof p.coins === "number" ? p.coins : 1000));
       pHtml += '<div style="display:flex;align-items:center;gap:7px;background:#2e2450;padding:5px 8px;border-radius:9px">' +
         '<img src="' + getAvatarUrl(p.charKey) + '" style="width:28px;height:28px" />' +
-        '<div style="flex:1;font-size:12px;font-weight:900">' + escHtml(p.name) + (p.isBot ? ' <span style="color:#94a3b8;font-size:10px">[AI]</span>' : ' <span style="color:#4ade80;font-size:10px">[真人]</span>') + '</div>' +
+        '<div style="flex:1;min-width:0"><div style="font-size:12px;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + escHtml(p.name) + (p.isBot ? ' <span style="color:#94a3b8;font-size:10px">[AI]</span>' : ' <span style="color:#4ade80;font-size:10px">[真人]</span>') + '</div>' +
+        '<div style="font-size:10px;color:#fde047;font-weight:800">🪙 ' + pCoins + ' 金币' + (p.isBot ? ' · 不结算' : '') + '</div></div>' +
         '<span style="font-size:11px;color:' + (p.ready ? '#4ade80' : '#fde047') + '">' + (p.ready ? '✓ 已准备' : '等待中') + '</span></div>';
     }
     pHtml += '</div>';
@@ -2377,18 +2524,20 @@
       '<span>🕹️ 自适应浮动摇杆（点击左下区域动态跟随拇指）</span>' +
       '<button class="ggd-btn ' + (state.settings.floatingJoy ? 'green' : 'slate') + '" style="padding:3px 10px;font-size:11px" onclick="HTT_GD.onToggleFloatJoy()">' + (state.settings.floatingJoy ? '已开启' : '固定位置') + '</button></div>' +
       '<div style="display:flex;justify-content:center;gap:10px">' +
-      (state.phase !== "lobby" ? '<button class="ggd-btn gold" style="padding:5px 14px;font-size:12px" onclick="HTT_GD.onReturnToLobby()">回到准备房间</button>' : '') +
+      (state.phase !== "lobby" ? '<button class="ggd-btn gold" style="padding:5px 14px;font-size:12px" onclick="HTT_GD.onReturnToLobby()">' + (isActiveMultiHumanMatch() ? '认负回到大厅 (扣金币)' : '回到准备房间') + '</button>' : '') +
       '<button class="ggd-btn red" style="padding:5px 14px;font-size:12px" onclick="HTT_GD.onConfirmExit()">离开小游戏</button></div>';
   }
 
   function renderExitConfirmModal() {
-    openModal("exit_confirm", "离开？", 360);
+    var willForfeit = isActiveMultiHumanMatch();
+    openModal("exit_confirm", willForfeit ? "⚠️ 确认中途逃跑认负？" : "离开？", 390);
     document.getElementById("modal-body").innerHTML =
       '<div style="text-align:center;padding:10px 6px">' +
-      '<div style="font-size:15px;font-weight:900;margin-bottom:14px">你将回到主菜单。</div>' +
+      '<div style="font-size:15px;font-weight:900;margin-bottom:8px">你将回到主菜单。</div>' +
+      (willForfeit ? '<div style="font-size:12px;font-weight:900;color:#fca5a5;background:rgba(127,29,29,0.55);border:1.5px solid #ef4444;border-radius:9px;padding:7px 10px;margin-bottom:12px">⚠️ 多人真人对局进行中！现在退出将判定逃跑认负并立即扣除金币结算给其他真人玩家。</div>' : '') +
       '<div style="display:flex;flex-direction:column;gap:8px;align-items:center">' +
-      '<button class="ggd-btn green" style="width:170px" onclick="HTT_GD.onExitApp()">继续</button>' +
-      '<button class="ggd-btn" style="width:170px" onclick="HTT_GD.onCloseModal()">取消</button>' +
+      '<button class="ggd-btn ' + (willForfeit ? 'red' : 'green') + '" style="width:190px" onclick="HTT_GD.onExitApp()">' + (willForfeit ? '确认认负退出 (扣金币)' : '继续') + '</button>' +
+      '<button class="ggd-btn" style="width:190px" onclick="HTT_GD.onCloseModal()">取消</button>' +
       '</div></div>';
   }
 
@@ -2415,10 +2564,12 @@
     var st = winInfo.settlement;
     if (!winInfo.submitted && st.eligible) {
       winInfo.submitted = true;
-      if (state.qqCoin.bound) {
-        state.qqCoin.coins = Math.max(0, state.qqCoin.coins + st.myDelta);
+      state.qqCoin.coins = Math.max(0, getDisplayMyCoins() + st.myDelta);
+      if (state.players[state.myId]) state.players[state.myId].coins = state.qqCoin.coins;
+      if (isOnlineSrv) {
+        submitNativeCoinSettlement(st);
       }
-      submitNativeCoinSettlement(st);
+      updateLobbyHud();
     }
     if (!isRefreshOnly) {
       openModal("coin_settlement", "💰 QQ 群金币结算", 560);
@@ -2449,11 +2600,9 @@
     });
 
     var aiNote = st.aiCount > 0
-      ? '<div style="font-size:10.5px;color:#94a3b8;text-align:center">🤖 本局 ' + st.aiCount + ' 名 AI 玩家不扣也不发 QQ 群金币，不计入真人结算。</div>'
+      ? '<div style="font-size:10.5px;color:#94a3b8;text-align:center">🤖 本局 ' + st.aiCount + ' 名 AI 玩家默认显示 1000 金币，不扣除也不增加金币。</div>'
       : '';
-    var balText = state.qqCoin.bound
-      ? ('当前 QQ 群金币：<span class="qq-coin-icon">¥</span><b style="color:#fde047">' + state.qqCoin.coins + ' 金币</b>')
-      : ('<span style="color:#cbd5e1">未绑定 QQ 账号（可在棋牌室右上角绑定同步群金币）</span>');
+    var balText = '当前金币：<span class="qq-coin-icon">🪙</span><b style="color:#fde047">' + getDisplayMyCoins() + ' 金币</b>' + (state.qqCoin.bound ? ' <span style="color:#86efac;font-size:10px">(QQ已绑定)</span>' : '');
 
     document.getElementById("modal-body").innerHTML =
       '<div id="coin-modal-body">' +
@@ -3499,6 +3648,11 @@
     onOpenEggReward: function () { playSfx("click"); renderCoinSettlementModal(false); },
 
     onReturnToLobby: function () {
+      if (isActiveMultiHumanMatch()) {
+        enforceMidGameForfeit(state.myId, state.myName, true);
+        showToast("🚨 你中途退回大厅，已按逃跑认负扣除金币！", 3200);
+      }
+      state.matchSettled = false;
       state.matchGen++;
       state.meetingGen++;
       closeModal();
@@ -3574,20 +3728,32 @@
     },
 
     onExitApp: function () {
-      disconnectWs(true);
-      stopNativeLan();
-      try {
-        if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.httDeduction) {
-          window.webkit.messageHandlers.httDeduction.postMessage({ action: "exit" });
-          return;
-        }
-        if (window.HttDeductionBridge && window.HttDeductionBridge.closeGame) {
-          window.HttDeductionBridge.closeGame();
-          return;
-        }
-      } catch (e) {}
-      closeModal();
-      showToast("🚪 已触发退出（在原生 iOS/Android App 中会返回主菜单）");
+      var didForfeit = false;
+      if (isActiveMultiHumanMatch()) {
+        enforceMidGameForfeit(state.myId, state.myName, true);
+        didForfeit = true;
+      }
+      var finishExit = function () {
+        disconnectWs(true);
+        stopNativeLan();
+        try {
+          if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.httDeduction) {
+            window.webkit.messageHandlers.httDeduction.postMessage({ action: "exit" });
+            return;
+          }
+          if (window.HttDeductionBridge && window.HttDeductionBridge.closeGame) {
+            window.HttDeductionBridge.closeGame();
+            return;
+          }
+        } catch (e) {}
+        closeModal();
+        showToast(didForfeit ? "🚨 已按逃跑认负结算金币并退出" : "🚪 已触发退出（在原生 iOS/Android App 中会返回主菜单）");
+      };
+      if (didForfeit) {
+        setTimeout(finishExit, 150);
+      } else {
+        finishExit();
+      }
     },
 
     onSetNick: function (v) {

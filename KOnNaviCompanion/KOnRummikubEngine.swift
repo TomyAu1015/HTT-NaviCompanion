@@ -62,6 +62,9 @@ struct RmkSeat: Identifiable, Codable, Equatable {
     var hand: [RmkTile]
     var hasBrokenIce: Bool
     var score: Int
+    var qqCoins: Int? = 1000
+    var sessionCoinDelta: Int? = 0
+    var lastRoundCoinDelta: Int? = 0
 }
 
 enum RmkPhase: String, Codable {
@@ -73,9 +76,12 @@ enum RmkPhase: String, Codable {
 struct RmkNetPacket: Codable {
     var qqToken: String? = nil
     var coinAnte: Int? = nil
+    var senderQQCoins: Int? = nil
+    var forfeit: Bool? = nil
+    var forfeitSeat: Int? = nil
     enum Kind: String, Codable {
         case joinRequest, leaveRoom, roomRoster, roomFull, stateSync
-        case commitTurnAction, drawTileAction
+        case commitTurnAction, drawTileAction, forfeitAction
     }
     var kind: Kind
     var roomCode: String
@@ -1208,6 +1214,26 @@ final class RummikubEngine: NSObject, ObservableObject {
         organizeRack(preferRuns: !sortByColor)
     }
 
+    private var peerQQCoins: [String: Int] = [:]
+    private var roundSettled: Bool = false
+    @Published var syncedCoinAnte: Int = KOnQQCoinBinder.shared.coinAnte
+
+    var isRemoteOnlineServer: Bool {
+        let hostTrim = customServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isLanBridge = hostTrim.contains("://192.168.") || hostTrim.contains("://10.") || hostTrim.contains("://172.") || hostTrim.contains("://127.") || hostTrim.contains("://localhost")
+        return isOnlineConnected && !isLanBridge
+    }
+
+    var humanSeatsCount: Int {
+        let seatHumans = seats.filter { !$0.isAI }.count
+        let peerHumans = max(1, orderedRoomPeers.count)
+        return phase == .lobby ? max(seatHumans, peerHumans) : seatHumans
+    }
+
+    var isOnlineMultiHumanCoinMatch: Bool {
+        return isRemoteOnlineServer && humanSeatsCount > 1
+    }
+
     func rebuildLobbySeats() {
         let cap = max(2, min(4, roomPlayerCount))
         if orderedRoomPeers.isEmpty {
@@ -1216,21 +1242,30 @@ final class RummikubEngine: NSObject, ObservableObject {
             orderedRoomPeers[idx] = DoudizhuRoomPeer(name: myPeerName, charId: myCharacter.charId, displayName: cleanNick())
         }
         isRoomAuthority = (orderedRoomPeers.first?.name == myPeerName)
+        var prevSessionDeltas: [String: Int] = [:]
+        var prevQQCoins: [String: Int] = [:]
+        for s in seats {
+            if let sd = s.sessionCoinDelta { prevSessionDeltas[s.peerDisplayName] = sd }
+            if let qc = s.qqCoins { prevQQCoins[s.peerDisplayName] = qc }
+        }
         var used = Set<Int>()
         var newSeats: [RmkSeat] = []
         for i in 0..<cap {
-            let prevScore = (i < seats.count) ? seats[i].score : 1000
             if i < orderedRoomPeers.count {
                 let rp = orderedRoomPeers[i]
-                if rp.name == myPeerName { mySeatIndex = i }
+                let isMe = (rp.name == myPeerName)
+                if isMe { mySeatIndex = i }
                 used.insert(rp.charId)
                 let tag = (i == 0) ? "👑房主 " : "\(i + 1)号 "
-                newSeats.append(RmkSeat(id: i, name: tag + cleanPeer(rp.displayName ?? rp.name), characterId: rp.charId, isAI: false, peerDisplayName: rp.name, hand: [], hasBrokenIce: false, score: prevScore))
+                let realCoins = isMe
+                    ? (KOnQQCoinBinder.shared.isBound ? KOnQQCoinBinder.shared.coins : 1000)
+                    : (peerQQCoins[rp.name] ?? prevQQCoins[rp.name] ?? 1000)
+                newSeats.append(RmkSeat(id: i, name: tag + cleanPeer(rp.displayName ?? rp.name), characterId: rp.charId, isAI: false, peerDisplayName: rp.name, hand: [], hasBrokenIce: false, score: 1000, qqCoins: realCoins, sessionCoinDelta: prevSessionDeltas[rp.name] ?? 0, lastRoundCoinDelta: 0))
             } else {
                 let aiChar = AudioPlayerManager.CharacterFilter.fiveIndividuals.first(where: { !used.contains($0.charId) })?.charId ?? ((i % 5) + 1)
                 used.insert(aiChar)
                 let aiName = AudioPlayerManager.CharacterFilter.fiveIndividuals.first(where: { $0.charId == aiChar })?.displayName(AudioPlayerManager.shared.language) ?? "轻音AI"
-                newSeats.append(RmkSeat(id: i, name: "\(aiName) (AI)", characterId: aiChar, isAI: true, peerDisplayName: "AI_\(i)", hand: [], hasBrokenIce: false, score: prevScore))
+                newSeats.append(RmkSeat(id: i, name: "\(aiName) (AI)", characterId: aiChar, isAI: true, peerDisplayName: "AI_\(i)", hand: [], hasBrokenIce: false, score: 1000, qqCoins: 1000, sessionCoinDelta: 0, lastRoundCoinDelta: 0))
             }
         }
         seats = newSeats
@@ -1355,8 +1390,56 @@ final class RummikubEngine: NSObject, ObservableObject {
 
     private func sendJoinRequest() {
         guard !wireRoomCode().isEmpty else { return }
-        sendPacket(RmkNetPacket(qqToken: isOnlineConnected ? KOnQQCoinBinder.shared.onlineTokenOrNil : nil, kind: .joinRequest, roomCode: wireRoomCode(), senderPeerName: myPeerName, senderCharId: myCharacter.charId, maxPlayers: roomPlayerCount))
+        let qb = KOnQQCoinBinder.shared
+        sendPacket(RmkNetPacket(qqToken: isOnlineConnected ? qb.onlineTokenOrNil : nil, senderQQCoins: (isOnlineConnected && qb.isBound) ? qb.coins : nil, kind: .joinRequest, roomCode: wireRoomCode(), senderPeerName: myPeerName, senderCharId: myCharacter.charId, maxPlayers: roomPlayerCount))
         statusBanner = "✅ 已连接拉密数字牌房间 [\(roomCode)] (\(roomPlayerCount)人局 · 真人进房自动替换AI)"
+    }
+
+    private func settleForfeit(quitterSeatIdx: Int, quitterName: String, broadcast: Bool) {
+        guard !roundSettled, phase == .playing else { return }
+        guard quitterSeatIdx >= 0 && quitterSeatIdx < seats.count, !seats[quitterSeatIdx].isAI else { return }
+        let remainingHumans = seats.indices.filter { !seats[$0].isAI && $0 != quitterSeatIdx }
+        guard !remainingHumans.isEmpty else { return }
+
+        roundSettled = true
+        aiWorkItem?.cancel(); aiWorkItem = nil
+        turnTimer?.invalidate(); turnTimer = nil
+
+        let stake = max(1, syncedCoinAnte > 0 ? syncedCoinAnte : KOnQQCoinBinder.shared.coinAnte)
+        let penalty = stake * remainingHumans.count
+        for i in 0..<seats.count {
+            seats[i].lastRoundCoinDelta = 0
+            if seats[i].isAI {
+                seats[i].qqCoins = 1000
+                seats[i].sessionCoinDelta = 0
+            }
+        }
+        seats[quitterSeatIdx].lastRoundCoinDelta = -penalty
+        for h in remainingHumans {
+            seats[h].lastRoundCoinDelta = stake
+        }
+        for i in 0..<seats.count where !seats[i].isAI {
+            let d = seats[i].lastRoundCoinDelta ?? 0
+            seats[i].sessionCoinDelta = (seats[i].sessionCoinDelta ?? 0) + d
+            let baseBal = seats[i].qqCoins ?? ((i == mySeatIndex && KOnQQCoinBinder.shared.isBound) ? KOnQQCoinBinder.shared.coins : 1000)
+            seats[i].qqCoins = max(0, baseBal + d)
+        }
+        if isOnlineMultiHumanCoinMatch && mySeatIndex == quitterSeatIdx && KOnQQCoinBinder.shared.isBound {
+            KOnQQCoinBinder.shared.coins = max(0, KOnQQCoinBinder.shared.coins - penalty)
+            KOnQQCoinBinder.shared.save()
+        }
+        winnerSeat = remainingHumans.first
+        phase = .roundOver
+        statusBanner = "🚨 玩家 [\(quitterName)] 中途强退逃跑！已判定认负并扣罚 \(penalty) 金币结算给剩余真人"
+        KOnGameRoomAudioEngine.shared.playSfx(mySeatIndex == quitterSeatIdx ? .ddzLose : .ddzWin)
+        if isOnlineMultiHumanCoinMatch {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                KOnQQCoinBinder.shared.refreshCoins()
+            }
+        }
+        if broadcast {
+            broadcastFullState(forfeit: true, forfeitSeat: quitterSeatIdx)
+        }
     }
 
     func leaveCurrentRoomAndReset() {
@@ -1366,22 +1449,57 @@ final class RummikubEngine: NSObject, ObservableObject {
         turnTimer = nil
         dealAnimTimer?.invalidate()
         dealAnimTimer = nil
-        if (isOnlineConnected || isHostingRoom || !connectedPeerNames.isEmpty), !wireRoomCode().isEmpty {
-            sendPacket(RmkNetPacket(kind: .leaveRoom, roomCode: wireRoomCode(), senderPeerName: myPeerName, senderCharId: myCharacter.charId))
+        let isActiveMultiHuman = (phase == .playing) && seats.filter({ !$0.isAI }).count > 1 && !roundSettled
+        if isActiveMultiHuman, mySeatIndex >= 0, mySeatIndex < seats.count, !seats[mySeatIndex].isAI {
+            let stake = max(1, syncedCoinAnte > 0 ? syncedCoinAnte : KOnQQCoinBinder.shared.coinAnte)
+            let otherHumans = seats.indices.filter { !seats[$0].isAI && $0 != mySeatIndex }
+            let penalty = stake * max(1, otherHumans.count)
+            if isRoomAuthority {
+                settleForfeit(quitterSeatIdx: mySeatIndex, quitterName: cleanNick(), broadcast: true)
+            } else {
+                roundSettled = true
+                if isOnlineMultiHumanCoinMatch && KOnQQCoinBinder.shared.isBound {
+                    KOnQQCoinBinder.shared.coins = max(0, KOnQQCoinBinder.shared.coins - penalty)
+                    KOnQQCoinBinder.shared.save()
+                }
+            }
+            if !wireRoomCode().isEmpty {
+                sendPacket(RmkNetPacket(qqToken: isOnlineConnected ? KOnQQCoinBinder.shared.onlineTokenOrNil : nil, coinAnte: stake, forfeit: true, forfeitSeat: mySeatIndex, kind: .forfeitAction, roomCode: wireRoomCode(), senderPeerName: myPeerName, senderCharId: myCharacter.charId))
+            }
+            if isOnlineMultiHumanCoinMatch {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    KOnQQCoinBinder.shared.refreshCoins()
+                }
+            }
         }
-        stopNetworking()
+        if (isOnlineConnected || isHostingRoom || !connectedPeerNames.isEmpty), !wireRoomCode().isEmpty {
+            sendPacket(RmkNetPacket(qqToken: isOnlineConnected ? KOnQQCoinBinder.shared.onlineTokenOrNil : nil, forfeit: isActiveMultiHuman ? true : nil, forfeitSeat: isActiveMultiHuman ? mySeatIndex : nil, kind: .leaveRoom, roomCode: wireRoomCode(), senderPeerName: myPeerName, senderCharId: myCharacter.charId))
+        }
+        stopNetworking(forfeited: isActiveMultiHuman)
         phase = .lobby
         currentRound = 1
+        roundSettled = false
         rebuildLobbySeats()
-        statusBanner = "已退出拉密数字牌房间"
+        statusBanner = isActiveMultiHuman ? "🚨 您在中途强退，已按逃跑认负结算金币" : "已退出拉密数字牌房间"
     }
 
-    private func stopNetworking() {
+    private func stopNetworking(forfeited: Bool = false) {
         wsPingTimer?.invalidate(); wsPingTimer = nil
-        webSocketTask?.cancel(with: .goingAway, reason: nil); webSocketTask = nil
+        let closingWs = webSocketTask
+        let closingSession = mcSession
+        if forfeited {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                closingWs?.cancel(with: .goingAway, reason: nil)
+                closingSession?.disconnect()
+            }
+        } else {
+            closingWs?.cancel(with: .goingAway, reason: nil)
+            closingSession?.disconnect()
+        }
+        webSocketTask = nil
         advertiser?.stopAdvertisingPeer(); advertiser = nil
         browser?.stopBrowsingForPeers(); browser = nil
-        mcSession?.disconnect(); mcSession = nil
+        mcSession = nil
         discoveredRooms.removeAll()
         isOnlineConnected = false; isHostingRoom = false; isBrowsingRooms = false
         connectedPeerNames = []; orderedRoomPeers = []
@@ -1428,10 +1546,12 @@ final class RummikubEngine: NSObject, ObservableObject {
         }
     }
 
-    private func broadcastFullState() {
+    private func broadcastFullState(forfeit: Bool? = nil, forfeitSeat: Int? = nil) {
         let inRoom = isOnlineConnected || isHostingRoom || !connectedPeerNames.isEmpty
         guard inRoom, isRoomAuthority, !wireRoomCode().isEmpty else { return }
         sendPacket(RmkNetPacket(
+            coinAnte: isOnlineConnected ? KOnQQCoinBinder.shared.coinAnte : nil,
+            forfeit: forfeit, forfeitSeat: forfeitSeat,
             kind: .stateSync, roomCode: wireRoomCode(), senderPeerName: myPeerName, senderCharId: myCharacter.charId,
             maxPlayers: roomPlayerCount, hostPeerName: myPeerName, roomPeers: orderedRoomPeers, seats: seats, tableMelds: tableMelds,
             poolCount: poolCount, phase: phase, currentTurnSeat: currentTurnSeat, winnerSeat: winnerSeat,
@@ -1452,29 +1572,68 @@ final class RummikubEngine: NSObject, ObservableObject {
                 orderedRoomPeers = rp
                 connectedPeerNames = rp.map { $0.name }.filter { $0 != myPeerName }
                 isRoomAuthority = (rp.first?.name == myPeerName)
-                if phase == .lobby { rebuildLobbySeats() }
+                if phase == .lobby {
+                    rebuildLobbySeats()
+                } else if phase == .playing && !roundSettled {
+                    let activeSet = Set(rp.map { $0.name })
+                    let vanishedHumans = seats.indices.filter { !seats[$0].isAI && !activeSet.contains(seats[$0].peerDisplayName) }
+                    if seats.filter({ !$0.isAI }).count > 1 && !vanishedHumans.isEmpty {
+                        let qIdx = vanishedHumans[0]
+                        let qName = cleanPeer(seats[qIdx].peerDisplayName)
+                        if isRoomAuthority {
+                            settleForfeit(quitterSeatIdx: qIdx, quitterName: qName, broadcast: true)
+                        } else {
+                            statusBanner = "🚨 玩家 [\(qName)] 中途断线逃跑，正在结算认负金币..."
+                        }
+                    }
+                }
             }
         case .joinRequest:
             guard pkt.senderPeerName != myPeerName else { return }
             let cap = max(2, min(4, roomPlayerCount))
             if isRoomAuthority && !orderedRoomPeers.contains(where: { $0.name == pkt.senderPeerName }) && orderedRoomPeers.count < cap {
+                if let qc = pkt.senderQQCoins { peerQQCoins[pkt.senderPeerName] = qc }
                 orderedRoomPeers.append(DoudizhuRoomPeer(name: pkt.senderPeerName, charId: pkt.senderCharId, displayName: cleanPeer(pkt.senderPeerName)))
                 rebuildLobbySeats()
                 statusBanner = "🎉 跨平台玩家 [\(cleanPeer(pkt.senderPeerName))] 加入房间 (已自动替换 AI 座位)"
                 sendPacket(RmkNetPacket(kind: .roomRoster, roomCode: wireRoomCode(), senderPeerName: myPeerName, senderCharId: myCharacter.charId, maxPlayers: cap, hostPeerName: myPeerName, roomPeers: orderedRoomPeers))
                 broadcastFullState()
             }
-        case .leaveRoom:
+        case .forfeitAction:
+            guard pkt.senderPeerName != myPeerName else { return }
             let leftNick = cleanPeer(pkt.senderPeerName)
+            let leftIdx = pkt.forfeitSeat ?? seats.firstIndex(where: { $0.peerDisplayName == pkt.senderPeerName && !$0.isAI })
             orderedRoomPeers.removeAll { $0.name == pkt.senderPeerName }
             connectedPeerNames.removeAll { $0 == pkt.senderPeerName }
             isRoomAuthority = (orderedRoomPeers.first?.name == myPeerName) || orderedRoomPeers.isEmpty
-            if phase == .lobby {
-                rebuildLobbySeats()
+            if let qIdx = leftIdx, phase == .playing, seats.filter({ !$0.isAI }).count > 1, !roundSettled {
+                if isRoomAuthority {
+                    settleForfeit(quitterSeatIdx: qIdx, quitterName: leftNick, broadcast: true)
+                } else {
+                    statusBanner = "🚨 玩家 [\(leftNick)] 中途强退逃跑，正在结算认负金币..."
+                }
+            }
+        case .leaveRoom:
+            guard pkt.senderPeerName != myPeerName else { return }
+            let leftNick = cleanPeer(pkt.senderPeerName)
+            let hadMultiHuman = seats.filter({ !$0.isAI }).count > 1
+            let leftIdx = pkt.forfeitSeat ?? seats.firstIndex(where: { $0.peerDisplayName == pkt.senderPeerName && !$0.isAI })
+            orderedRoomPeers.removeAll { $0.name == pkt.senderPeerName }
+            connectedPeerNames.removeAll { $0 == pkt.senderPeerName }
+            isRoomAuthority = (orderedRoomPeers.first?.name == myPeerName) || orderedRoomPeers.isEmpty
+            if phase == .lobby || phase == .roundOver {
+                if phase == .lobby { rebuildLobbySeats() }
                 statusBanner = "玩家 [\(leftNick)] 已离开拉密房间"
+            } else if hadMultiHuman, let qIdx = leftIdx, !roundSettled {
+                if isRoomAuthority {
+                    settleForfeit(quitterSeatIdx: qIdx, quitterName: leftNick, broadcast: true)
+                } else {
+                    statusBanner = "🚨 玩家 [\(leftNick)] 中途强退逃跑，正在结算认负金币..."
+                }
             } else {
                 for i in 0..<seats.count where seats[i].peerDisplayName == pkt.senderPeerName {
                     seats[i].isAI = true
+                    seats[i].qqCoins = 1000
                     let orig = cleanPeer(seats[i].name)
                     if !orig.contains("AI接管") { seats[i].name = "\(orig) (AI接管)" }
                 }
@@ -1488,6 +1647,7 @@ final class RummikubEngine: NSObject, ObservableObject {
             guard pkt.senderPeerName != myPeerName else { return }
             if let mp = pkt.maxPlayers, (2...4).contains(mp), mp != roomPlayerCount { roomPlayerCount = mp }
             if let rp = pkt.roomPeers, !rp.isEmpty { orderedRoomPeers = rp; connectedPeerNames = rp.map { $0.name }.filter { $0 != myPeerName } }
+            if let ca = pkt.coinAnte, ca > 0 { syncedCoinAnte = ca }
             isRoomAuthority = (pkt.hostPeerName == myPeerName)
             if let s = pkt.seats {
                 if (2...4).contains(s.count) && s.count != roomPlayerCount { roomPlayerCount = s.count }
@@ -1496,12 +1656,23 @@ final class RummikubEngine: NSObject, ObservableObject {
             }
             if let tm = pkt.tableMelds { tableMelds = tm }
             if let pc = pkt.poolCount { poolCount = pc }
+            let prevPhase = phase
             if let p = pkt.phase {
-                let wasLobby = (phase == .lobby)
                 phase = p
-                if wasLobby && p == .playing {
+                if (prevPhase == .lobby || prevPhase == .roundOver) && p == .playing {
+                    roundSettled = false
                     resetWorkspaceForNewTurn(preserveRackLayout: false)
                     trigger15sInitialDealAnimation()
+                }
+                if p == .roundOver && prevPhase != .roundOver {
+                    roundSettled = true
+                    let isForfeit = pkt.forfeit == true
+                    KOnGameRoomAudioEngine.shared.playSfx(isForfeit && pkt.forfeitSeat == mySeatIndex ? .ddzLose : .ddzWin)
+                    if isOnlineMultiHumanCoinMatch {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                            KOnQQCoinBinder.shared.refreshCoins()
+                        }
+                    }
                 }
             }
             if let ct = pkt.currentTurnSeat {
@@ -1526,6 +1697,7 @@ final class RummikubEngine: NSObject, ObservableObject {
 
     func startNewRound() {
         if (isOnlineConnected || !connectedPeerNames.isEmpty) && !isRoomAuthority { return }
+        roundSettled = false
         rebuildLobbySeats()
         let pCnt = max(2, min(4, seats.count))
         pool = RummikubEngine.build106Deck()
@@ -2242,7 +2414,40 @@ final class RummikubEngine: NSObject, ObservableObject {
         scheduleAIIfNeeded()
     }
 
+    private func applyRmkRoundCoinSettlement(winner: Int) {
+        let isMultiHuman = seats.filter({ !$0.isAI }).count > 1
+        let stake = max(1, syncedCoinAnte > 0 ? syncedCoinAnte : KOnQQCoinBinder.shared.coinAnte)
+        for i in 0..<seats.count {
+            seats[i].lastRoundCoinDelta = 0
+            if seats[i].isAI {
+                seats[i].qqCoins = 1000
+                seats[i].score = 1000
+                seats[i].sessionCoinDelta = 0
+            }
+        }
+        if isMultiHuman && winner >= 0 && winner < seats.count && !seats[winner].isAI {
+            let otherHumans = seats.indices.filter { !seats[$0].isAI && $0 != winner }
+            seats[winner].lastRoundCoinDelta = stake * otherHumans.count
+            for oh in otherHumans {
+                seats[oh].lastRoundCoinDelta = -stake
+            }
+            for i in 0..<seats.count where !seats[i].isAI {
+                let d = seats[i].lastRoundCoinDelta ?? 0
+                seats[i].sessionCoinDelta = (seats[i].sessionCoinDelta ?? 0) + d
+                let baseBal = seats[i].qqCoins ?? ((i == mySeatIndex && KOnQQCoinBinder.shared.isBound) ? KOnQQCoinBinder.shared.coins : 1000)
+                seats[i].qqCoins = max(0, baseBal + d)
+            }
+            if isOnlineMultiHumanCoinMatch {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    KOnQQCoinBinder.shared.refreshCoins()
+                }
+            }
+        }
+    }
+
     private func finishRoundByFewestTiles() {
+        guard !roundSettled else { return }
+        roundSettled = true
         let pCnt = max(2, seats.count)
         var bestIdx = 0
         var bestCount = Int.max
@@ -2259,35 +2464,31 @@ final class RummikubEngine: NSObject, ObservableObject {
         phase = .roundOver
         winnerSeat = bestIdx
         turnTimer?.invalidate()
-        var totalGain = 0
-        for i in 0..<pCnt where i != bestIdx {
-            let pen = seats[i].hand.reduce(0) { $0 + ($1.isJoker ? 30 : $1.number) }
-            let diff = max(0, pen - bestPts)
-            seats[i].score -= diff
-            totalGain += diff
-        }
-        seats[bestIdx].score += totalGain
+        applyRmkRoundCoinSettlement(winner: bestIdx)
         RmkSoundFX.shared.playRoundWin()
-        statusBanner = "🏆 牌堆已摸空！[\(seats[bestIdx].name)] 剩余手牌最少 (\(bestCount)张) 获胜！(赢得 +\(totalGain) 分)"
-        KOnLocalLLMManager.shared.recordGameOutcome(gameName: "拉密数字牌", didWin: bestIdx == mySeatIndex, detail: "摸空比手牌最少(\(bestCount)张)，+\(totalGain)分")
+        let isMultiHuman = seats.filter({ !$0.isAI }).count > 1
+        let myDelta = (mySeatIndex < seats.count) ? (seats[mySeatIndex].lastRoundCoinDelta ?? 0) : 0
+        statusBanner = isMultiHuman
+            ? "🏆 牌堆已摸空！[\(seats[bestIdx].name)] 剩余手牌最少 (\(bestCount)张) 获胜 · 真人金币 \(myDelta >= 0 ? "+\(myDelta)" : "\(myDelta)")"
+            : "🏆 牌堆已摸空！[\(seats[bestIdx].name)] 剩余手牌最少 (\(bestCount)张) 获胜！"
+        KOnLocalLLMManager.shared.recordGameOutcome(gameName: "拉密数字牌", didWin: bestIdx == mySeatIndex, detail: "摸空比手牌最少(\(bestCount)张)")
         broadcastFullState()
     }
 
     private func finishRound(winner: Int) {
-        let pCnt = max(2, seats.count)
+        guard !roundSettled else { return }
+        roundSettled = true
         phase = .roundOver
         winnerSeat = winner
         turnTimer?.invalidate()
-        var totalGain = 0
-        for i in 0..<pCnt where i != winner {
-            let pen = seats[i].hand.reduce(0) { $0 + ($1.isJoker ? 30 : $1.number) }
-            seats[i].score -= pen
-            totalGain += pen
-        }
-        seats[winner].score += totalGain
+        applyRmkRoundCoinSettlement(winner: winner)
         RmkSoundFX.shared.playRoundWin()
-        statusBanner = "🏆 [\(seats[winner].name)] 清空牌架获胜！(赢得 +\(totalGain) 分)"
-        KOnLocalLLMManager.shared.recordGameOutcome(gameName: "拉密数字牌", didWin: winner == mySeatIndex, detail: "清空牌架获胜，+\(totalGain)分")
+        let isMultiHuman = seats.filter({ !$0.isAI }).count > 1
+        let myDelta = (mySeatIndex < seats.count) ? (seats[mySeatIndex].lastRoundCoinDelta ?? 0) : 0
+        statusBanner = isMultiHuman
+            ? "🏆 [\(seats[winner].name)] 清空牌架获胜 · 真人金币 \(myDelta >= 0 ? "+\(myDelta)" : "\(myDelta)")"
+            : "🏆 [\(seats[winner].name)] 清空牌架获胜！"
+        KOnLocalLLMManager.shared.recordGameOutcome(gameName: "拉密数字牌", didWin: winner == mySeatIndex, detail: "清空牌架获胜")
         broadcastFullState()
     }
 
@@ -2399,7 +2600,7 @@ extension RummikubEngine: MCSessionDelegate, MCNearbyServiceAdvertiserDelegate, 
             if state == .connected && !self.isRoomAuthority {
                 self.isBrowsingRooms = false
                 self.browser?.stopBrowsingForPeers()
-                self.sendPacket(RmkNetPacket(kind: .joinRequest, roomCode: self.wireRoomCode(), senderPeerName: self.myPeerName, senderCharId: self.myCharacter.charId, maxPlayers: self.roomPlayerCount))
+                self.sendPacket(RmkNetPacket(kind: .joinRequest, roomCode: self.wireRoomCode(), senderPeerName: self.myPeerName, senderCharId: self.myCharacter.charId, senderQQCoins: KOnQQCoinBinder.shared.isBound ? KOnQQCoinBinder.shared.coins : 1000, maxPlayers: self.roomPlayerCount))
             } else if state == .notConnected {
                 let leftNick = self.cleanPeer(peerID.displayName)
                 self.orderedRoomPeers.removeAll { $0.name == peerID.displayName }
@@ -2407,6 +2608,13 @@ extension RummikubEngine: MCSessionDelegate, MCNearbyServiceAdvertiserDelegate, 
                 if self.phase == .lobby {
                     self.rebuildLobbySeats()
                 } else {
+                    let quitterIdx = self.seats.firstIndex(where: { $0.peerDisplayName == peerID.displayName && !$0.isAI })
+                    if self.phase == .playing, let qIdx = quitterIdx, self.humanSeatsCount > 1, !self.roundSettled {
+                        if self.isRoomAuthority {
+                            self.settleForfeit(quitterSeatIndex: qIdx, reason: "中途断线/强退")
+                            return
+                        }
+                    }
                     for i in 0..<self.seats.count where self.seats[i].peerDisplayName == peerID.displayName {
                         self.seats[i].isAI = true
                         let orig = self.cleanPeer(self.seats[i].name)

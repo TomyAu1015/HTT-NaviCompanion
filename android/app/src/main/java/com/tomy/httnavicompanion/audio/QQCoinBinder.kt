@@ -55,6 +55,12 @@ object QQCoinBinder {
         save(context)
     }
 
+    fun applyLocalCoinDelta(context: Context, delta: Int) {
+        if (!isBound || delta == 0) return
+        _coins.value = (_coins.value + delta).coerceAtLeast(0)
+        save(context)
+    }
+
     fun unbind(context: Context) {
         _qqUid.value = ""
         _qqToken.value = ""

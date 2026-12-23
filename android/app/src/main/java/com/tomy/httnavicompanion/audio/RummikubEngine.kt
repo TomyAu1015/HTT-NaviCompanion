@@ -30,6 +30,7 @@ import java.net.Socket
 import java.net.SocketTimeoutException
 import java.util.Collections
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.zip.ZipInputStream
 import kotlin.random.Random
@@ -69,7 +70,10 @@ data class RmkSeat(
     val peerDisplayName: String,
     val hand: List<RmkTile> = emptyList(),
     val hasBrokenIce: Boolean = false,
-    val score: Int = 1000
+    val score: Int = 1000,
+    val qqCoins: Int? = 1000,
+    val sessionCoinDelta: Int = 0,
+    val lastRoundCoinDelta: Int = 0
 )
 
 enum class RmkGamePhase { LOBBY, PLAYING, ROUND_OVER }
@@ -1067,6 +1071,36 @@ class RummikubEngine(
         organizeRack(!_sortByColor.value)
     }
 
+    private val peerQQCoins = ConcurrentHashMap<String, Int>()
+    private var syncedCoinAnte: Int = QQCoinBinder.coinAnte.value
+    @Volatile private var roundSettled: Boolean = false
+    @Volatile private var aiStepToken: Int = 0
+
+    val isRemoteOnlineServer: Boolean
+        get() {
+            val u = _serverUrl.value.trim().lowercase()
+            val isLan = u.contains("://192.168.") || u.contains("://10.") || u.contains("://172.") || u.contains("://127.") || u.contains("://localhost")
+            return _isServerConnected.value && !isLan
+        }
+
+    val humanSeatsCount: Int
+        get() {
+            val seatHumans = _seats.value.count { !it.isAI }
+            val peerHumans = maxOf(1, orderedRoomPeers.size)
+            return if (_phase.value == RmkGamePhase.LOBBY) maxOf(seatHumans, peerHumans) else seatHumans
+        }
+
+    val isOnlineMultiHumanCoinMatch: Boolean
+        get() = isRemoteOnlineServer && humanSeatsCount > 1
+
+    private fun refreshQQCoinsAsync() {
+        mainHandler.postDelayed({
+            Thread {
+                runCatching { kotlinx.coroutines.runBlocking { QQCoinBinder.refreshCoins(context) } }
+            }.start()
+        }, 1500L)
+    }
+
     fun rebuildLobbySeats() {
         val cap = _roomPlayerCount.value.coerceIn(2, 4)
         if (orderedRoomPeers.isEmpty()) orderedRoomPeers.add(Triple(myPeerName, _myCharacter.value.charId, cleanNick()))
@@ -1075,22 +1109,28 @@ class RummikubEngine(
             if (idx >= 0) orderedRoomPeers[idx] = Triple(myPeerName, _myCharacter.value.charId, cleanNick())
         }
         _isRoomAuthority.value = (orderedRoomPeers.first().first == myPeerName)
+        val prevSessionDeltas = _seats.value.associate { it.peerDisplayName to it.sessionCoinDelta }
+        val prevQQCoins = _seats.value.mapNotNull { s -> s.qqCoins?.let { s.peerDisplayName to it } }.toMap()
         val used = HashSet<Int>()
         val list = ArrayList<RmkSeat>(cap)
-        val old = _seats.value
         for (i in 0 until cap) {
-            val ps = old.getOrNull(i)?.score ?: 1000
             if (i < orderedRoomPeers.size) {
                 val rp = orderedRoomPeers[i]
-                if (rp.first == myPeerName) _mySeatIndex.value = i
+                val isMe = (rp.first == myPeerName)
+                if (isMe) _mySeatIndex.value = i
                 used.add(rp.second)
                 val tag = if (i == 0) "👑房主 " else "${i + 1}号 "
-                list.add(RmkSeat(i, tag + cleanPeer(rp.third), rp.second, false, rp.first, emptyList(), false, ps))
+                val realCoins = if (isMe) {
+                    if (QQCoinBinder.isBound) QQCoinBinder.coins.value else 1000
+                } else {
+                    peerQQCoins[rp.first] ?: prevQQCoins[rp.first] ?: 1000
+                }
+                list.add(RmkSeat(i, tag + cleanPeer(rp.third), rp.second, false, rp.first, emptyList(), false, 1000, realCoins, prevSessionDeltas[rp.first] ?: 0, 0))
             } else {
                 val ac = CharacterFilter.fiveIndividuals.firstOrNull { !used.contains(it.charId) }?.charId ?: ((i % 5) + 1)
                 used.add(ac)
                 val an = CharacterFilter.fiveIndividuals.firstOrNull { it.charId == ac }?.displayName(audioManager.language.value) ?: "轻音AI"
-                list.add(RmkSeat(i, "$an (AI)", ac, true, "AI_$i", emptyList(), false, ps))
+                list.add(RmkSeat(i, "$an (AI)", ac, true, "AI_$i", emptyList(), false, 1000, 1000, 0, 0))
             }
         }
         _seats.value = list
@@ -1326,7 +1366,9 @@ class RummikubEngine(
         val wc = wireRoomCode()
         if (wc.isEmpty()) return
         sendPacketText(JSONObject().apply {
-            put("kind", "joinRequest"); if (QQCoinBinder.token.isNotEmpty()) put("qqToken", QQCoinBinder.token); put("roomCode", wc)
+            put("kind", "joinRequest"); if (QQCoinBinder.token.isNotEmpty()) put("qqToken", QQCoinBinder.token)
+            if (_isServerConnected.value && QQCoinBinder.isBound) put("senderQQCoins", QQCoinBinder.coins.value)
+            put("roomCode", wc)
             put("senderPeerName", myPeerName); put("senderCharId", _myCharacter.value.charId)
             put("maxPlayers", _roomPlayerCount.value); put("gameType", "rummikub")
         }.toString())
@@ -1346,27 +1388,107 @@ class RummikubEngine(
         }.toString())
     }
 
+    private fun settleForfeit(quitterSeatIdx: Int, quitterName: String, broadcast: Boolean) {
+        if (roundSettled || _phase.value != RmkGamePhase.PLAYING) return
+        val cur = _seats.value
+        val quitter = cur.getOrNull(quitterSeatIdx) ?: return
+        if (quitter.isAI) return
+        val remainingHumans = cur.filter { !it.isAI && it.id != quitterSeatIdx }.map { it.id }
+        if (remainingHumans.isEmpty()) return
+
+        roundSettled = true
+        aiStepToken += 1
+        aiRunnable?.let { mainHandler.removeCallbacks(it) }; aiRunnable = null
+        timerRunnable?.let { mainHandler.removeCallbacks(it) }; timerRunnable = null
+
+        val stake = maxOf(1, if (syncedCoinAnte > 0) syncedCoinAnte else QQCoinBinder.coinAnte.value)
+        val penalty = stake * remainingHumans.size
+        val settled = cur.map { s ->
+            if (s.isAI) {
+                s.copy(qqCoins = 1000, score = 1000, sessionCoinDelta = 0, lastRoundCoinDelta = 0)
+            } else {
+                val d = if (s.id == quitterSeatIdx) -penalty else stake
+                val baseBal = s.qqCoins ?: (if (s.id == _mySeatIndex.value && QQCoinBinder.isBound) QQCoinBinder.coins.value else 1000)
+                s.copy(
+                    qqCoins = maxOf(0, baseBal + d),
+                    sessionCoinDelta = s.sessionCoinDelta + d,
+                    lastRoundCoinDelta = d
+                )
+            }
+        }
+        _seats.value = settled
+        _phase.value = RmkGamePhase.ROUND_OVER
+        _statusBanner.value = "🚨 玩家 [$quitterName] 中途强退逃跑！已判定认负并扣罚 $penalty 金币结算给剩余真人"
+        audioManager.gameRoomAudio.playSfx(if (_mySeatIndex.value == quitterSeatIdx) GameRoomSfx.DDZ_LOSE else GameRoomSfx.DDZ_WIN)
+        if (isOnlineMultiHumanCoinMatch) {
+            if (_mySeatIndex.value == quitterSeatIdx) {
+                QQCoinBinder.applyLocalCoinDelta(context, -penalty)
+            }
+            refreshQQCoinsAsync()
+        }
+        if (broadcast) {
+            broadcastFullState(forfeit = true, forfeitSeat = quitterSeatIdx, winnerSeatOverride = remainingHumans.first())
+        }
+    }
+
     fun leaveRoomAndResetLobby() {
         dealAnimToken += 1
+        aiStepToken += 1
         _isDealingAnimation.value = false
-        aiRunnable?.let { mainHandler.removeCallbacks(it) }
-        timerRunnable?.let { mainHandler.removeCallbacks(it) }
+        aiRunnable?.let { mainHandler.removeCallbacks(it) }; aiRunnable = null
+        timerRunnable?.let { mainHandler.removeCallbacks(it) }; timerRunnable = null
         val wc = wireRoomCode()
+        val isActiveMultiHuman = (_phase.value == RmkGamePhase.PLAYING) && _seats.value.count { !it.isAI } > 1 && !roundSettled
+        val myIdx = _mySeatIndex.value
+        val mySeat = _seats.value.getOrNull(myIdx)
+        if (isActiveMultiHuman && mySeat != null && !mySeat.isAI) {
+            val stake = maxOf(1, if (syncedCoinAnte > 0) syncedCoinAnte else QQCoinBinder.coinAnte.value)
+            val otherHumans = _seats.value.count { !it.isAI && it.id != myIdx }.coerceAtLeast(1)
+            val penalty = stake * otherHumans
+            if (_isRoomAuthority.value) {
+                settleForfeit(myIdx, cleanNick(), broadcast = true)
+            } else {
+                roundSettled = true
+                if (isOnlineMultiHumanCoinMatch) {
+                    QQCoinBinder.applyLocalCoinDelta(context, -penalty)
+                }
+            }
+            if (wc.isNotEmpty()) {
+                sendPacketText(JSONObject().apply {
+                    put("kind", "forfeitAction"); put("roomCode", wc)
+                    put("senderPeerName", myPeerName); put("senderCharId", _myCharacter.value.charId)
+                    if (QQCoinBinder.token.isNotEmpty()) put("qqToken", QQCoinBinder.token)
+                    put("coinAnte", stake); put("forfeit", true); put("forfeitSeat", myIdx)
+                }.toString())
+            }
+            if (isOnlineMultiHumanCoinMatch) refreshQQCoinsAsync()
+        }
         if ((_isServerConnected.value || _isHostingRoom.value || lanWriters.isNotEmpty()) && wc.isNotEmpty()) {
             sendPacketText(JSONObject().apply {
                 put("kind", "leaveRoom"); put("roomCode", wc)
                 put("senderPeerName", myPeerName); put("senderCharId", _myCharacter.value.charId)
+                if (QQCoinBinder.token.isNotEmpty()) put("qqToken", QQCoinBinder.token)
+                if (isActiveMultiHuman) {
+                    put("forfeit", true); put("forfeitSeat", myIdx)
+                }
             }.toString())
         }
-        stopNetworking()
+        stopNetworking(forfeited = isActiveMultiHuman)
         _phase.value = RmkGamePhase.LOBBY
         _currentRound.value = 1
+        roundSettled = false
         rebuildLobbySeats()
-        _statusBanner.value = "已退出拉密数字牌房间"
+        _statusBanner.value = if (isActiveMultiHuman) "🚨 您在中途强退，已按逃跑认负结算金币" else "已退出拉密数字牌房间"
     }
 
-    private fun stopNetworking() {
-        webSocket?.close(1000, "leave"); webSocket = null
+    private fun stopNetworking(forfeited: Boolean = false) {
+        val closingWs = webSocket
+        webSocket = null
+        if (forfeited) {
+            mainHandler.postDelayed({ try { closingWs?.close(1000, "Forfeit") } catch (_: Exception) {} }, 180L)
+        } else {
+            try { closingWs?.close(1000, "leave") } catch (_: Exception) {}
+        }
         try { tcpServerSocket?.close() } catch (_: Exception) {}; tcpServerSocket = null
         try { udpSocket?.close() } catch (_: Exception) {}; udpSocket = null
         lanWriters.clear()
@@ -1377,7 +1499,7 @@ class RummikubEngine(
     private fun tileToJson(t: RmkTile) = JSONObject().apply { put("id", t.id); put("color", t.color.code); put("number", t.number) }
     private fun tileFromJson(o: JSONObject) = RmkTile(o.optString("id"), RmkColor.fromCode(o.optString("color", "R")), o.optInt("number", 1))
 
-    private fun broadcastFullState() {
+    private fun broadcastFullState(forfeit: Boolean = false, forfeitSeat: Int = -1, winnerSeatOverride: Int? = null) {
         if ((!_isServerConnected.value && !_isHostingRoom.value && lanWriters.isEmpty()) || !_isRoomAuthority.value || wireRoomCode().isEmpty()) return
         val peersArr = JSONArray()
         orderedRoomPeers.forEach { rp -> peersArr.put(JSONObject().apply { put("name", rp.first); put("charId", rp.second); put("displayName", rp.third) }) }
@@ -1388,6 +1510,9 @@ class RummikubEngine(
             seatsArr.put(JSONObject().apply {
                 put("id", s.id); put("name", s.name); put("characterId", s.characterId); put("isAI", s.isAI)
                 put("peerDisplayName", s.peerDisplayName); put("hand", hArr); put("hasBrokenIce", s.hasBrokenIce); put("score", s.score)
+                s.qqCoins?.let { put("qqCoins", it) }
+                put("sessionCoinDelta", s.sessionCoinDelta)
+                put("lastRoundCoinDelta", s.lastRoundCoinDelta)
             })
         }
         val meldsArr = JSONArray()
@@ -1404,6 +1529,11 @@ class RummikubEngine(
             put("poolCount", _poolCount.value)
             put("phase", when (_phase.value) { RmkGamePhase.LOBBY -> "lobby"; RmkGamePhase.PLAYING -> "playing"; RmkGamePhase.ROUND_OVER -> "roundOver" })
             put("currentTurnSeat", _currentTurnSeat.value); put("currentRound", _currentRound.value); put("statusBanner", _statusBanner.value)
+            if (winnerSeatOverride != null) put("winnerSeat", winnerSeatOverride)
+            if (forfeit) {
+                put("forfeit", true)
+                if (forfeitSeat >= 0) put("forfeitSeat", forfeitSeat)
+            }
         }.toString())
     }
 
@@ -1415,24 +1545,51 @@ class RummikubEngine(
             val sender = obj.optString("senderPeerName")
             val sChar = obj.optInt("senderCharId", 1)
             when (kind) {
-                "leaveRoom" -> {
+                "forfeitAction" -> {
                     val leftPeer = obj.optString("senderPeerName", "")
                     if (leftPeer.isBlank() || leftPeer == myPeerName) return
                     val cleanLeft = cleanPeer(leftPeer)
+                    val explicitSeat = if (obj.has("forfeitSeat") && !obj.isNull("forfeitSeat")) obj.optInt("forfeitSeat", -1) else -1
+                    val leftIdx = if (explicitSeat in _seats.value.indices && !_seats.value[explicitSeat].isAI) explicitSeat else _seats.value.indexOfFirst { !it.isAI && it.peerDisplayName == leftPeer }
                     orderedRoomPeers.removeAll { it.first == leftPeer }
                     _connectedPeerNames.value = orderedRoomPeers.map { it.first }.filter { it != myPeerName }
                     val newAuth = orderedRoomPeers.isEmpty() || orderedRoomPeers.first().first == myPeerName
                     _isRoomAuthority.value = newAuth
-                    if (_phase.value == RmkGamePhase.LOBBY) {
-                        rebuildLobbySeats()
+                    if (leftIdx >= 0 && _phase.value == RmkGamePhase.PLAYING && _seats.value.count { !it.isAI } > 1 && !roundSettled) {
+                        if (newAuth) {
+                            settleForfeit(leftIdx, cleanLeft, broadcast = true)
+                        } else {
+                            _statusBanner.value = "🚨 玩家 [$cleanLeft] 中途强退逃跑，正在结算认负金币..."
+                        }
+                    }
+                }
+                "leaveRoom" -> {
+                    val leftPeer = obj.optString("senderPeerName", "")
+                    if (leftPeer.isBlank() || leftPeer == myPeerName) return
+                    val cleanLeft = cleanPeer(leftPeer)
+                    val hadMultiHuman = _seats.value.count { !it.isAI } > 1
+                    val explicitSeat = if (obj.has("forfeitSeat") && !obj.isNull("forfeitSeat")) obj.optInt("forfeitSeat", -1) else -1
+                    val leftIdx = if (explicitSeat in _seats.value.indices && !_seats.value[explicitSeat].isAI) explicitSeat else _seats.value.indexOfFirst { !it.isAI && it.peerDisplayName == leftPeer }
+                    orderedRoomPeers.removeAll { it.first == leftPeer }
+                    _connectedPeerNames.value = orderedRoomPeers.map { it.first }.filter { it != myPeerName }
+                    val newAuth = orderedRoomPeers.isEmpty() || orderedRoomPeers.first().first == myPeerName
+                    _isRoomAuthority.value = newAuth
+                    if (_phase.value == RmkGamePhase.LOBBY || _phase.value == RmkGamePhase.ROUND_OVER) {
+                        if (_phase.value == RmkGamePhase.LOBBY) rebuildLobbySeats()
                         _statusBanner.value = "玩家 [$cleanLeft] 已离开拉密房间"
+                    } else if (hadMultiHuman && leftIdx >= 0 && !roundSettled) {
+                        if (newAuth) {
+                            settleForfeit(leftIdx, cleanLeft, broadcast = true)
+                        } else {
+                            _statusBanner.value = "🚨 玩家 [$cleanLeft] 中途强退逃跑，正在结算认负金币..."
+                        }
                     } else {
                         val list = _seats.value.toMutableList()
                         for (i in list.indices) {
                             if (list[i].peerDisplayName == leftPeer) {
                                 val orig = cleanPeer(list[i].name)
                                 val aiLabel = if (orig.contains("AI接管")) orig else "$orig (AI接管)"
-                                list[i] = list[i].copy(isAI = true, name = aiLabel)
+                                list[i] = list[i].copy(isAI = true, qqCoins = 1000, name = aiLabel)
                             }
                         }
                         _seats.value = list
@@ -1454,14 +1611,32 @@ class RummikubEngine(
                     }
                     if (list.isNotEmpty()) {
                         orderedRoomPeers = list; _connectedPeerNames.value = list.map { it.first }.filter { it != myPeerName }
-                        _isRoomAuthority.value = (list.first().first == myPeerName)
-                        if (_phase.value == RmkGamePhase.LOBBY) rebuildLobbySeats()
+                        val newAuth = (list.first().first == myPeerName)
+                        _isRoomAuthority.value = newAuth
+                        if (_phase.value == RmkGamePhase.LOBBY) {
+                            rebuildLobbySeats()
+                        } else if (_phase.value == RmkGamePhase.PLAYING && !roundSettled) {
+                            val activeSet = list.map { it.first }.toSet()
+                            val vanishedHumans = _seats.value.filter { !it.isAI && !activeSet.contains(it.peerDisplayName) }
+                            if (_seats.value.count { !it.isAI } > 1 && vanishedHumans.isNotEmpty()) {
+                                val q = vanishedHumans.first()
+                                val qName = cleanPeer(q.peerDisplayName)
+                                if (newAuth) {
+                                    settleForfeit(q.id, qName, broadcast = true)
+                                } else {
+                                    _statusBanner.value = "🚨 玩家 [$qName] 中途断线逃跑，正在结算认负金币..."
+                                }
+                            }
+                        }
                     }
                 }
                 "joinRequest" -> {
                     if (sender == myPeerName) return
                     val cap = _roomPlayerCount.value.coerceIn(2, 4)
                     if (_isRoomAuthority.value && orderedRoomPeers.none { it.first == sender } && orderedRoomPeers.size < cap) {
+                        if (obj.has("senderQQCoins") && !obj.isNull("senderQQCoins")) {
+                            peerQQCoins[sender] = obj.optInt("senderQQCoins")
+                        }
                         orderedRoomPeers.add(Triple(sender, sChar, cleanPeer(sender)))
                         rebuildLobbySeats()
                         _statusBanner.value = "🎉 跨平台玩家 [${cleanPeer(sender)}] 加入房间 (已自动替换 AI 座位)"
@@ -1469,16 +1644,14 @@ class RummikubEngine(
                         broadcastFullState()
                     }
                 }
-                "leaveRoom" -> {
-                    orderedRoomPeers.removeAll { it.first == sender }
-                    _connectedPeerNames.value = orderedRoomPeers.map { it.first }.filter { it != myPeerName }
-                    _isRoomAuthority.value = orderedRoomPeers.isEmpty() || orderedRoomPeers.first().first == myPeerName
-                    if (_phase.value == RmkGamePhase.LOBBY) rebuildLobbySeats()
-                }
                 "stateSync" -> {
                     if (sender == myPeerName) return
                     val mp = obj.optInt("maxPlayers", 0)
                     if (mp in 2..4) _roomPlayerCount.value = mp
+                    if (obj.has("coinAnte")) {
+                        val ca = obj.optInt("coinAnte", syncedCoinAnte)
+                        if (ca > 0) syncedCoinAnte = ca
+                    }
                     _isRoomAuthority.value = (obj.optString("hostPeerName") == myPeerName)
                     val sArr = obj.optJSONArray("seats")
                     if (sArr != null) {
@@ -1491,7 +1664,9 @@ class RummikubEngine(
                             if (hArr != null) for (k in 0 until hArr.length()) hand.add(tileFromJson(hArr.getJSONObject(k)))
                             val pd = so.optString("peerDisplayName", "")
                             if (pd == myPeerName) _mySeatIndex.value = i
-                            list.add(RmkSeat(so.optInt("id", i), so.optString("name", ""), so.optInt("characterId", 1), so.optBoolean("isAI", false), pd, hand, so.optBoolean("hasBrokenIce", false), so.optInt("score", 1000)))
+                            val isAi = so.optBoolean("isAI", false)
+                            val qc = if (isAi) 1000 else if (so.has("qqCoins") && !so.isNull("qqCoins")) so.optInt("qqCoins", 1000) else 1000
+                            list.add(RmkSeat(so.optInt("id", i), so.optString("name", ""), so.optInt("characterId", 1), isAi, pd, hand, so.optBoolean("hasBrokenIce", false), so.optInt("score", 1000), qc, so.optInt("sessionCoinDelta", 0), so.optInt("lastRoundCoinDelta", 0)))
                         }
                         _seats.value = list
                     }
@@ -1508,16 +1683,28 @@ class RummikubEngine(
                         _tableMelds.value = ms
                     }
                     _poolCount.value = obj.optInt("poolCount", _poolCount.value)
-                    _phase.value = when (obj.optString("phase")) {
+                    val prevPhase = _phase.value
+                    val newPhase = when (obj.optString("phase")) {
                         "playing" -> RmkGamePhase.PLAYING
                         "roundOver" -> RmkGamePhase.ROUND_OVER
                         else -> RmkGamePhase.LOBBY
                     }
+                    if (newPhase == RmkGamePhase.PLAYING && (prevPhase == RmkGamePhase.LOBBY || prevPhase == RmkGamePhase.ROUND_OVER)) {
+                        roundSettled = false
+                    }
+                    _phase.value = newPhase
                     val ct = obj.optInt("currentTurnSeat", _currentTurnSeat.value)
                     if (ct != _currentTurnSeat.value) resetWorkspaceForNewTurn()
                     _currentTurnSeat.value = ct
                     _currentRound.value = obj.optInt("currentRound", _currentRound.value)
                     obj.optString("statusBanner", "").takeIf { it.isNotEmpty() }?.let { _statusBanner.value = it }
+                    if (newPhase == RmkGamePhase.ROUND_OVER && prevPhase != RmkGamePhase.ROUND_OVER) {
+                        roundSettled = true
+                        val isForfeit = obj.optBoolean("forfeit", false)
+                        val fSeat = obj.optInt("forfeitSeat", -1)
+                        audioManager.gameRoomAudio.playSfx(if (isForfeit && fSeat == _mySeatIndex.value) GameRoomSfx.DDZ_LOSE else GameRoomSfx.DDZ_WIN)
+                        if (isOnlineMultiHumanCoinMatch) refreshQQCoinsAsync()
+                    }
                     if (_phase.value == RmkGamePhase.PLAYING) startTurnTimer()
                 }
                 "drawTileAction" -> {
@@ -1552,6 +1739,8 @@ class RummikubEngine(
 
     fun startNewRound() {
         if ((_isServerConnected.value || _connectedPeerNames.value.isNotEmpty() || lanWriters.isNotEmpty()) && !_isRoomAuthority.value) return
+        roundSettled = false
+        aiStepToken += 1
         rebuildLobbySeats()
         val pCnt = _seats.value.size.coerceIn(2, 4)
         pool.clear()
@@ -1588,13 +1777,19 @@ class RummikubEngine(
         _turnRemainingSeconds.value = 60
         val r = object : Runnable {
             override fun run() {
-                if (_phase.value != RmkGamePhase.PLAYING) return
+                if (_phase.value != RmkGamePhase.PLAYING || timerRunnable !== this) return
                 if (_turnRemainingSeconds.value > 0) {
                     _turnRemainingSeconds.value -= 1
                     mainHandler.postDelayed(this, 1000L)
-                } else if (!_isServerConnected.value || _isRoomAuthority.value) {
-                    restoreWorkspaceSnapshot()
-                    executeDrawAndAdvance(_currentTurnSeat.value, "⏰ 60秒超时复原桌面并罚抽1张")
+                } else {
+                    if (!_isServerConnected.value || _isRoomAuthority.value) {
+                        restoreWorkspaceSnapshot()
+                        executeDrawAndAdvance(_currentTurnSeat.value, "⏰ 60秒超时复原桌面并罚抽1张")
+                    }
+                    if (_phase.value == RmkGamePhase.PLAYING && timerRunnable === this) {
+                        _turnRemainingSeconds.value = 60
+                        mainHandler.postDelayed(this, 1000L)
+                    }
                 }
             }
         }
@@ -2310,15 +2505,41 @@ class RummikubEngine(
         scheduleAiTurnIfNeeded()
     }
 
+    private fun applyRmkRoundCoinSettlement(winner: Int): List<RmkSeat> {
+        val cur = _seats.value
+        val isMultiHuman = cur.count { !it.isAI } > 1
+        val stake = maxOf(1, if (syncedCoinAnte > 0) syncedCoinAnte else QQCoinBinder.coinAnte.value)
+        val winnerIsHuman = cur.getOrNull(winner)?.isAI == false
+        val otherHumanCount = cur.count { !it.isAI && it.id != winner }
+        return cur.map { s ->
+            if (s.isAI) {
+                s.copy(qqCoins = 1000, score = 1000, sessionCoinDelta = 0, lastRoundCoinDelta = 0)
+            } else if (isMultiHuman && winnerIsHuman) {
+                val d = if (s.id == winner) stake * otherHumanCount else -stake
+                val baseBal = s.qqCoins ?: (if (s.id == _mySeatIndex.value && QQCoinBinder.isBound) QQCoinBinder.coins.value else 1000)
+                s.copy(
+                    qqCoins = maxOf(0, baseBal + d),
+                    sessionCoinDelta = s.sessionCoinDelta + d,
+                    lastRoundCoinDelta = d
+                )
+            } else {
+                s.copy(lastRoundCoinDelta = 0)
+            }
+        }
+    }
+
     private fun finishRoundByFewestTiles() {
+        if (roundSettled) return
+        roundSettled = true
+        aiStepToken += 1
         val pCnt = _seats.value.size.coerceAtLeast(2)
         var bestIdx = 0
         var bestCount = Int.MAX_VALUE
         var bestPts = Int.MAX_VALUE
-        val list = _seats.value.toMutableList()
+        val cur = _seats.value
         for (i in 0 until pCnt) {
-            val cnt = list[i].hand.size
-            val pts = list[i].hand.sumOf { if (it.isJoker) 30 else it.number }
+            val cnt = cur[i].hand.size
+            val pts = cur[i].hand.sumOf { if (it.isJoker) 30 else it.number }
             if (cnt < bestCount || (cnt == bestCount && pts < bestPts)) {
                 bestCount = cnt
                 bestPts = pts
@@ -2326,40 +2547,43 @@ class RummikubEngine(
             }
         }
         _phase.value = RmkGamePhase.ROUND_OVER
-        timerRunnable?.let { mainHandler.removeCallbacks(it) }
-        var gain = 0
-        for (i in 0 until pCnt) {
-            if (i == bestIdx) continue
-            val pen = list[i].hand.sumOf { if (it.isJoker) 30 else it.number }
-            val diff = (pen - bestPts).coerceAtLeast(0)
-            list[i] = list[i].copy(score = list[i].score - diff)
-            gain += diff
-        }
-        list[bestIdx] = list[bestIdx].copy(score = list[bestIdx].score + gain)
-        _seats.value = list
+        timerRunnable?.let { mainHandler.removeCallbacks(it) }; timerRunnable = null
+        val settled = applyRmkRoundCoinSettlement(bestIdx)
+        _seats.value = settled
         RmkSoundFX.playRoundWin()
-        _statusBanner.value = "🏆 牌堆已摸空！[${list[bestIdx].name}] 剩余手牌最少 (${bestCount}张) 获胜！(赢得 +$gain 分)"
-        runCatching { com.tomy.httnavicompanion.HTTNaviApp.instance.localLLMManager.recordGameOutcome("拉密数字牌", bestIdx == _mySeatIndex.value, "摸空比手牌最少(${bestCount}张)，+${gain}分") }
-        broadcastFullState()
+        audioManager.gameRoomAudio.playSfx(if (bestIdx == _mySeatIndex.value) GameRoomSfx.DDZ_WIN else GameRoomSfx.DDZ_LOSE)
+        if (isOnlineMultiHumanCoinMatch) refreshQQCoinsAsync()
+        val isMultiHuman = settled.count { !it.isAI } > 1
+        val myDelta = settled.getOrNull(_mySeatIndex.value)?.lastRoundCoinDelta ?: 0
+        _statusBanner.value = if (isMultiHuman) {
+            "🏆 牌堆已摸空！[${settled[bestIdx].name}] 剩余手牌最少 (${bestCount}张) 获胜 · 真人金币 ${if (myDelta >= 0) "+$myDelta" else "$myDelta"}"
+        } else {
+            "🏆 牌堆已摸空！[${settled[bestIdx].name}] 剩余手牌最少 (${bestCount}张) 获胜！"
+        }
+        runCatching { com.tomy.httnavicompanion.HTTNaviApp.instance.localLLMManager.recordGameOutcome("拉密数字牌", bestIdx == _mySeatIndex.value, "摸空比手牌最少(${bestCount}张)") }
+        broadcastFullState(winnerSeatOverride = bestIdx)
     }
 
     private fun finishRound(winner: Int) {
-        val pCnt = _seats.value.size.coerceAtLeast(2)
+        if (roundSettled) return
+        roundSettled = true
+        aiStepToken += 1
         _phase.value = RmkGamePhase.ROUND_OVER
-        timerRunnable?.let { mainHandler.removeCallbacks(it) }
-        val list = _seats.value.toMutableList()
-        var gain = 0
-        for (i in 0 until pCnt) {
-            if (i == winner) continue
-            val pen = list[i].hand.sumOf { if (it.isJoker) 30 else it.number }
-            list[i] = list[i].copy(score = list[i].score - pen)
-            gain += pen
+        timerRunnable?.let { mainHandler.removeCallbacks(it) }; timerRunnable = null
+        val settled = applyRmkRoundCoinSettlement(winner)
+        _seats.value = settled
+        RmkSoundFX.playRoundWin()
+        audioManager.gameRoomAudio.playSfx(if (winner == _mySeatIndex.value) GameRoomSfx.DDZ_WIN else GameRoomSfx.DDZ_LOSE)
+        if (isOnlineMultiHumanCoinMatch) refreshQQCoinsAsync()
+        val isMultiHuman = settled.count { !it.isAI } > 1
+        val myDelta = settled.getOrNull(_mySeatIndex.value)?.lastRoundCoinDelta ?: 0
+        _statusBanner.value = if (isMultiHuman) {
+            "🏆 [${settled[winner].name}] 清空牌架获胜 · 真人金币 ${if (myDelta >= 0) "+$myDelta" else "$myDelta"}"
+        } else {
+            "🏆 [${settled[winner].name}] 清空牌架获胜！"
         }
-        list[winner] = list[winner].copy(score = list[winner].score + gain)
-        _seats.value = list
-        _statusBanner.value = "🏆 [${list[winner].name}] 清空牌架获胜！(赢得 +$gain 分)"
-        runCatching { com.tomy.httnavicompanion.HTTNaviApp.instance.localLLMManager.recordGameOutcome("拉密数字牌", winner == _mySeatIndex.value, "清空牌架获胜，+${gain}分") }
-        broadcastFullState()
+        runCatching { com.tomy.httnavicompanion.HTTNaviApp.instance.localLLMManager.recordGameOutcome("拉密数字牌", winner == _mySeatIndex.value, "清空牌架获胜") }
+        broadcastFullState(winnerSeatOverride = winner)
     }
 
     private fun scheduleAiTurnIfNeeded() {
@@ -2403,20 +2627,21 @@ class RummikubEngine(
             return
         }
 
+        val myToken = ++aiStepToken
         val initialHand = _seats.value[seatIdx].hand
         val revealedIds = HashSet<String>()
         val stepIntervalMs = 580L
 
         for ((idx, step) in steps.withIndex()) {
             mainHandler.postDelayed({
-                if (_phase.value != RmkGamePhase.PLAYING || _currentTurnSeat.value != seatIdx) return@postDelayed
+                if (myToken != aiStepToken || _phase.value != RmkGamePhase.PLAYING || _currentTurnSeat.value != seatIdx) return@postDelayed
                 _opponentPlayingSeatIndex.value = seatIdx
                 _opponentPlayingTile.value = step.tile
                 _opponentPlayingTargetMeldId.value = step.targetMeldId
                 audioManager.gameRoomAudio.playSfx(GameRoomSfx.RMK_TILE)
 
                 mainHandler.postDelayed({
-                    if (_phase.value != RmkGamePhase.PLAYING || _currentTurnSeat.value != seatIdx) return@postDelayed
+                    if (myToken != aiStepToken || _phase.value != RmkGamePhase.PLAYING || _currentTurnSeat.value != seatIdx) return@postDelayed
                     revealedIds.add(step.tile.id)
                     _opponentPlayingTile.value = null
                     _opponentPlayingSeatIndex.value = null
@@ -2442,7 +2667,7 @@ class RummikubEngine(
 
         val totalDelayMs = steps.size * stepIntervalMs + 180L
         mainHandler.postDelayed({
-            if (_phase.value != RmkGamePhase.PLAYING || _currentTurnSeat.value != seatIdx) return@postDelayed
+            if (myToken != aiStepToken || _phase.value != RmkGamePhase.PLAYING || _currentTurnSeat.value != seatIdx) return@postDelayed
             _opponentPlayingTile.value = null
             _opponentPlayingSeatIndex.value = null
             _opponentPlayingTargetMeldId.value = null

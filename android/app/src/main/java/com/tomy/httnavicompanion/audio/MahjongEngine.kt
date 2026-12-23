@@ -577,6 +577,13 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
     private var nsdDiscListener: NsdManager.DiscoveryListener? = null
     private var webSocket: WebSocket? = null
     private val okHttpClient = OkHttpClient.Builder().pingInterval(15, TimeUnit.SECONDS).build()
+    private var aiRunnable: Runnable? = null
+    @Volatile private var roundSettled: Boolean = false
+
+    private fun cancelPendingAI() {
+        aiRunnable?.let { mainHandler.removeCallbacks(it) }
+        aiRunnable = null
+    }
 
     init {
         refreshLocalIpAddress()
@@ -723,15 +730,15 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
                 val role = if (slot == 0) "👑房主" else "🎮${slot + 1}号"
                 if (isMe) _mySeatIndex.value = slot
                 val realCoins = if (isMe) {
-                    if (QQCoinBinder.isBound) QQCoinBinder.coins.value else null
+                    if (QQCoinBinder.isBound) QQCoinBinder.coins.value else 1000
                 } else {
-                    peerQQCoins[rp.first] ?: prevQQCoins[rp.first]
+                    peerQQCoins[rp.first] ?: prevQQCoins[rp.first] ?: 1000
                 }
                 MahjongSeat(slot, "$role ${cleanPeerLabel(rp.first)}", ch, false, rp.first, score = prevScores[rp.first] ?: 1000, isDealer = slot == 0, lastActionText = "${winds[slot]}家", qqCoins = realCoins, sessionCoinDelta = prevSessionDeltas[rp.first] ?: 0, lastRoundCoinDelta = 0)
             } else {
                 val aiCh = aiPool[slot % aiPool.size]
                 val aiKey = "MJ_AI_$slot"
-                MahjongSeat(slot, "${aiCh.displayName(lang)}(AI)", aiCh, true, aiKey, score = prevScores[aiKey] ?: 1000, isDealer = slot == 0, lastActionText = "${winds[slot]}家", qqCoins = null, sessionCoinDelta = 0, lastRoundCoinDelta = 0)
+                MahjongSeat(slot, "${aiCh.displayName(lang)}(AI)", aiCh, true, aiKey, score = 1000, isDealer = slot == 0, lastActionText = "${winds[slot]}家", qqCoins = 1000, sessionCoinDelta = 0, lastRoundCoinDelta = 0)
             }
         }
         _seats.value = built
@@ -962,8 +969,83 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
         } else leaveRoomAndResetLobby()
     }
 
+    /** 强退/逃跑认负结算（仅对 >1 真人对局生效，AI 保持 1000 金币永不参与结算） */
+    private fun settleForfeit(quitterSeatIdx: Int, quitterName: String, broadcast: Boolean) {
+        if (roundSettled) return
+        if (_phase.value != MahjongGamePhase.PLAYING && _phase.value != MahjongGamePhase.CLAIM_WINDOW) return
+        val cur = _seats.value
+        val quitter = cur.getOrNull(quitterSeatIdx) ?: return
+        if (quitter.isAI) return
+        val remainingHumans = cur.filter { !it.isAI && it.id != quitterSeatIdx }.map { it.id }
+        if (remainingHumans.isEmpty()) return
+
+        roundSettled = true
+        cancelPendingAI()
+        val stake = maxOf(1, if (syncedCoinAnte > 0) syncedCoinAnte else QQCoinBinder.coinAnte.value)
+        val penalty = stake * remainingHumans.size
+        val settled = cur.map { s ->
+            if (s.isAI) {
+                s.copy(qqCoins = 1000, score = 1000, sessionCoinDelta = 0, lastRoundCoinDelta = 0)
+            } else {
+                val d = if (s.id == quitterSeatIdx) -penalty else stake
+                val baseBal = s.qqCoins ?: (if (s.id == _mySeatIndex.value && QQCoinBinder.isBound) QQCoinBinder.coins.value else 1000)
+                s.copy(
+                    qqCoins = maxOf(0, baseBal + d),
+                    sessionCoinDelta = s.sessionCoinDelta + d,
+                    lastRoundCoinDelta = d,
+                    lastActionText = if (s.id == quitterSeatIdx) "🚨 逃跑认负" else s.lastActionText
+                )
+            }
+        }
+        _seats.value = settled
+        _pendingClaim.value = null
+        _winnerSeat.value = remainingHumans.first()
+        _lastWinScoreDelta.value = stake
+        _winReason.value = "逃跑认负结算（扣罚 $penalty 金币）"
+        _phase.value = MahjongGamePhase.ROUND_OVER
+        _statusBanner.value = "🚨 玩家 [$quitterName] 中途强退逃跑！已判定认负并扣罚 $penalty 金币结算给剩余真人"
+        audioMgr.gameRoomAudio.playSfx(if (_mySeatIndex.value == quitterSeatIdx) GameRoomSfx.DDZ_LOSE else GameRoomSfx.MJ_HU)
+        if (isOnlineMultiHumanCoinMatch) {
+            if (_mySeatIndex.value == quitterSeatIdx) {
+                QQCoinBinder.applyLocalCoinDelta(context, -penalty)
+            }
+            refreshQQCoinsAsync()
+        }
+        if (broadcast) {
+            broadcastFullStateSync(forfeit = true, forfeitSeat = quitterSeatIdx)
+        }
+    }
+
     fun leaveRoomAndResetLobby() {
-        stopNetworking()
+        val isActiveMultiHuman = (_phase.value == MahjongGamePhase.PLAYING || _phase.value == MahjongGamePhase.CLAIM_WINDOW) &&
+            _seats.value.count { !it.isAI } > 1 && !roundSettled
+        val myIdx = _mySeatIndex.value
+        val mySeat = _seats.value.getOrNull(myIdx)
+        if (isActiveMultiHuman && mySeat != null && !mySeat.isAI) {
+            val stake = maxOf(1, if (syncedCoinAnte > 0) syncedCoinAnte else QQCoinBinder.coinAnte.value)
+            val otherHumans = _seats.value.count { !it.isAI && it.id != myIdx }.coerceAtLeast(1)
+            val penalty = stake * otherHumans
+            if (isRoomAuthorityVal) {
+                settleForfeit(myIdx, cleanNickname(), broadcast = true)
+            } else {
+                roundSettled = true
+                if (isOnlineMultiHumanCoinMatch) {
+                    QQCoinBinder.applyLocalCoinDelta(context, -penalty)
+                }
+            }
+            if (activeConnectedRoomCode.isNotEmpty()) {
+                val fRaw = JSONObject().apply {
+                    put("kind", "forfeitAction"); put("roomCode", "MJ_$activeConnectedRoomCode")
+                    put("senderPeerName", myPeerKey()); put("senderCharId", _myChar.value.charId)
+                    if (QQCoinBinder.token.isNotEmpty()) put("qqToken", QQCoinBinder.token)
+                    put("coinAnte", stake); put("forfeit", true); put("forfeitSeat", myIdx)
+                }.toString()
+                try { webSocket?.send(fRaw) } catch (_: Exception) {}
+                Thread { activeChannels.forEach { try { it.sendJson(fRaw) } catch (_: Exception) {} } }.start()
+            }
+            if (isOnlineMultiHumanCoinMatch) refreshQQCoinsAsync()
+        }
+        stopNetworking(forfeited = isActiveMultiHuman, forfeitedSeat = myIdx)
         _phase.value = MahjongGamePhase.LOBBY
         _currentRound.value = 1
         _mySeatIndex.value = 0
@@ -973,19 +1055,32 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
         _winnerSeat.value = null
         _winReason.value = ""
         _wallCount.value = 0
+        roundSettled = false
         rebuildLobbySeats(forceRebuild = true)
-        _statusBanner.value = "✨ 已退出麻将房间，返回大厅"
+        _statusBanner.value = if (isActiveMultiHuman) {
+            "🚨 您在中途强退，已按逃跑认负结算金币"
+        } else {
+            "✨ 已退出麻将房间，返回大厅"
+        }
     }
 
     @SuppressLint("MissingPermission")
-    fun stopNetworking() {
+    fun stopNetworking(forfeited: Boolean = false, forfeitedSeat: Int = -1) {
+        cancelPendingAI()
+        val closingWs = webSocket
+        val closingChannels = activeChannels.toList()
         if (activeConnectedRoomCode.isNotEmpty() && (_isHostingRoom.value || _isServerConnected.value || _connectedPeerNames.value.isNotEmpty())) {
             val raw = JSONObject().apply {
                 put("kind", "leaveRoom"); put("roomCode", "MJ_$activeConnectedRoomCode")
                 put("senderPeerName", myPeerKey()); put("senderCharId", _myChar.value.charId)
+                if (QQCoinBinder.token.isNotEmpty()) put("qqToken", QQCoinBinder.token)
+                if (forfeited) {
+                    put("forfeit", true)
+                    if (forfeitedSeat >= 0) put("forfeitSeat", forfeitedSeat)
+                }
             }.toString()
-            try { webSocket?.send(raw) } catch (_: Exception) {}
-            Thread { activeChannels.forEach { try { it.sendJson(raw) } catch (_: Exception) {} } }.start()
+            try { closingWs?.send(raw) } catch (_: Exception) {}
+            Thread { closingChannels.forEach { try { it.sendJson(raw) } catch (_: Exception) {} } }.start()
         }
         activeConnectedRoomCode = ""
         peerCharMap.clear()
@@ -999,9 +1094,16 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
         try { tcpServerSocket?.close() } catch (_: Exception) {}
         try { clientSocket?.close() } catch (_: Exception) {}
         try { udpSocket?.close() } catch (_: Exception) {}
-        try { webSocket?.close(1000, "Leave") } catch (_: Exception) {}
+        if (forfeited) {
+            mainHandler.postDelayed({
+                try { closingWs?.close(1000, "Forfeit") } catch (_: Exception) {}
+                closingChannels.forEach { try { it.close() } catch (_: Exception) {} }
+            }, 180L)
+        } else {
+            try { closingWs?.close(1000, "Leave") } catch (_: Exception) {}
+            closingChannels.forEach { try { it.close() } catch (_: Exception) {} }
+        }
         webSocket = null
-        activeChannels.forEach { try { it.close() } catch (_: Exception) {} }
         activeChannels.clear()
         try { nsdRegListener?.let { nsdManager?.unregisterService(it) } } catch (_: Exception) {}
         try { nsdDiscListener?.let { nsdManager?.stopServiceDiscovery(it) } } catch (_: Exception) {}
@@ -1032,11 +1134,15 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
         })
     }
 
-    private fun broadcastFullStateSync() {
+    private fun broadcastFullStateSync(forfeit: Boolean = false, forfeitSeat: Int = -1) {
         if (!isRoomAuthorityVal) return
         val myKey = myPeerKey()
         val pkt = JSONObject().apply {
             put("kind", "stateSync"); put("coinAnte", QQCoinBinder.coinAnte.value)
+            if (forfeit) {
+                put("forfeit", true)
+                if (forfeitSeat >= 0) put("forfeitSeat", forfeitSeat)
+            }
             put("roomCode", wireRoomCode())
             put("senderPeerName", myKey)
             put("senderCharId", _myChar.value.charId)
@@ -1099,17 +1205,49 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
             val myKey = myPeerKey()
 
             when (kind) {
-                "leaveRoom" -> {
+                "forfeitAction" -> {
                     val leftPeer = obj.optString("senderPeerName", "")
                     if (leftPeer.isBlank() || leftPeer == myPeerKey() || leftPeer == _myNickname.value) return
                     val cleanLeft = cleanPeerLabel(leftPeer)
+                    val explicitSeat = if (obj.has("forfeitSeat") && !obj.isNull("forfeitSeat")) obj.optInt("forfeitSeat", -1) else -1
+                    val leftIdx = if (explicitSeat in _seats.value.indices && !_seats.value[explicitSeat].isAI) explicitSeat else _seats.value.indexOfFirst {
+                        !it.isAI && (it.peerDisplayName == leftPeer || cleanPeerLabel(it.peerDisplayName) == cleanLeft)
+                    }
                     orderedRoomPeers.removeAll { it.first == leftPeer || cleanPeerLabel(it.first) == cleanLeft }
                     _connectedPeerNames.value = orderedRoomPeers.map { it.first }.filter { it != myPeerKey() && it != _myNickname.value }
                     val newAuth = orderedRoomPeers.isEmpty() || orderedRoomPeers.first().first == myPeerKey() || orderedRoomPeers.first().first == _myNickname.value
                     _isRoomAuthority.value = newAuth
-                    if (_phase.value == MahjongGamePhase.LOBBY) {
-                        rebuildLobbySeats(forceRebuild = true)
+                    if (leftIdx >= 0 && (_phase.value == MahjongGamePhase.PLAYING || _phase.value == MahjongGamePhase.CLAIM_WINDOW) && _seats.value.count { !it.isAI } > 1 && !roundSettled) {
+                        if (newAuth) {
+                            settleForfeit(leftIdx, cleanLeft, broadcast = true)
+                        } else {
+                            _statusBanner.value = "🚨 玩家 [$cleanLeft] 中途强退逃跑，正在结算认负金币..."
+                        }
+                    }
+                }
+                "leaveRoom" -> {
+                    val leftPeer = obj.optString("senderPeerName", "")
+                    if (leftPeer.isBlank() || leftPeer == myPeerKey() || leftPeer == _myNickname.value) return
+                    val cleanLeft = cleanPeerLabel(leftPeer)
+                    val hadMultiHuman = _seats.value.count { !it.isAI } > 1
+                    val explicitSeat = if (obj.has("forfeitSeat") && !obj.isNull("forfeitSeat")) obj.optInt("forfeitSeat", -1) else -1
+                    val leftIdx = if (explicitSeat in _seats.value.indices && !_seats.value[explicitSeat].isAI) explicitSeat else _seats.value.indexOfFirst {
+                        !it.isAI && (it.peerDisplayName == leftPeer || cleanPeerLabel(it.peerDisplayName) == cleanLeft)
+                    }
+                    orderedRoomPeers.removeAll { it.first == leftPeer || cleanPeerLabel(it.first) == cleanLeft }
+                    _connectedPeerNames.value = orderedRoomPeers.map { it.first }.filter { it != myPeerKey() && it != _myNickname.value }
+                    val newAuth = orderedRoomPeers.isEmpty() || orderedRoomPeers.first().first == myPeerKey() || orderedRoomPeers.first().first == _myNickname.value
+                    _isRoomAuthority.value = newAuth
+                    if (_phase.value == MahjongGamePhase.LOBBY || _phase.value == MahjongGamePhase.ROUND_OVER) {
+                        if (_phase.value == MahjongGamePhase.LOBBY) rebuildLobbySeats(forceRebuild = true)
+                        promoteAuthorityIfNeeded()
                         _statusBanner.value = "玩家 [$cleanLeft] 已离开麻将房间"
+                    } else if (hadMultiHuman && leftIdx >= 0 && !roundSettled) {
+                        if (newAuth) {
+                            settleForfeit(leftIdx, cleanLeft, broadcast = true)
+                        } else {
+                            _statusBanner.value = "🚨 玩家 [$cleanLeft] 中途强退逃跑，正在结算认负金币..."
+                        }
                     } else {
                         val list = _seats.value.toMutableList()
                         var leftSeatIdx: Int? = null
@@ -1117,7 +1255,7 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
                             if (list[i].peerDisplayName == leftPeer || cleanPeerLabel(list[i].peerDisplayName) == cleanLeft) {
                                 val orig = cleanPeerLabel(list[i].name)
                                 val aiLabel = if (orig.contains("AI接管")) orig else "$orig (AI接管)"
-                                list[i] = list[i].copy(isAI = true, name = aiLabel)
+                                list[i] = list[i].copy(isAI = true, qqCoins = 1000, name = aiLabel)
                                 leftSeatIdx = i
                             }
                         }
@@ -1161,26 +1299,25 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
                         if (newAuth && (!prev || orderedRoomPeers.size > 1)) broadcastFullStateSync()
                     } else {
                         val activeSet = orderedRoomPeers.map { it.first }.toSet()
+                        val vanishedHumans = _seats.value.filter { !it.isAI && !activeSet.contains(it.peerDisplayName) }
+                        val hadMultiHuman = _seats.value.count { !it.isAI } > 1
+                        if (hadMultiHuman && vanishedHumans.isNotEmpty() && !roundSettled) {
+                            val q = vanishedHumans.first()
+                            val qName = cleanPeerLabel(q.peerDisplayName)
+                            if (newAuth) {
+                                settleForfeit(q.id, qName, broadcast = true)
+                            } else {
+                                _statusBanner.value = "🚨 玩家 [$qName] 中途断线逃跑，正在结算认负金币..."
+                            }
+                            return
+                        }
                         var changed = false
                         _seats.value = _seats.value.map { s ->
                             if (!s.isAI && !activeSet.contains(s.peerDisplayName)) {
-                                changed = true; s.copy(isAI = true, name = "${s.character.displayName(currentLang())}(AI接管)")
+                                changed = true; s.copy(isAI = true, qqCoins = 1000, name = "${s.character.displayName(currentLang())}(AI接管)")
                             } else s
                         }
                         if (changed || (!prev && newAuth)) promoteAuthorityIfNeeded()
-                    }
-                }
-                "leaveRoom" -> {
-                    orderedRoomPeers.removeAll { it.first == senderName }
-                    _connectedPeerNames.value = _connectedPeerNames.value.filter { it != senderName }
-                    if (_phase.value == MahjongGamePhase.LOBBY || _phase.value == MahjongGamePhase.ROUND_OVER) {
-                        promoteAuthorityIfNeeded()
-                        if (_phase.value == MahjongGamePhase.LOBBY) rebuildLobbySeats(forceRebuild = true)
-                    } else {
-                        _seats.value = _seats.value.map { s ->
-                            if (s.peerDisplayName == senderName) s.copy(isAI = true, name = "${s.character.displayName(currentLang())}(AI接管)") else s
-                        }
-                        promoteAuthorityIfNeeded()
                     }
                 }
                 "joinRequest" -> {
@@ -1247,15 +1384,21 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
                     }
                     _wallCount.value = obj.optInt("wallCount", _wallCount.value)
                     val newPhase = MahjongGamePhase.values().firstOrNull { it.wire == obj.optString("phase") } ?: _phase.value
+                    if (newPhase == MahjongGamePhase.PLAYING && (prevPhase == MahjongGamePhase.LOBBY || prevPhase == MahjongGamePhase.ROUND_OVER)) {
+                        roundSettled = false
+                    }
                     _phase.value = newPhase
                     _currentTurnSeat.value = obj.optInt("currentTurnSeat", _currentTurnSeat.value)
-                    _drawnTileId.value = if (obj.has("drawnTileId")) obj.optString("drawnTileId") else null
+                    _drawnTileId.value = if (obj.has("drawnTileId") && !obj.isNull("drawnTileId")) obj.optString("drawnTileId").takeIf { it.isNotEmpty() && it != "null" } else null
                     _pendingClaim.value = MahjongPendingClaim.fromJson(obj.optJSONObject("pendingClaim"))
                     _winnerSeat.value = if (obj.has("winnerSeat") && !obj.isNull("winnerSeat")) obj.optInt("winnerSeat") else null
                     _winReason.value = obj.optString("winReason", _winReason.value)
                     _statusBanner.value = obj.optString("statusBanner", _statusBanner.value)
                     if (newPhase == MahjongGamePhase.ROUND_OVER && prevPhase != MahjongGamePhase.ROUND_OVER) {
-                        audioMgr.gameRoomAudio.playSfx(if (_winnerSeat.value != null) GameRoomSfx.MJ_HU else GameRoomSfx.MJ_DRAW_GAME)
+                        roundSettled = true
+                        val isForfeit = obj.optBoolean("forfeit", false)
+                        val fSeat = obj.optInt("forfeitSeat", -1)
+                        audioMgr.gameRoomAudio.playSfx(if (isForfeit && fSeat == _mySeatIndex.value) GameRoomSfx.DDZ_LOSE else if (_winnerSeat.value != null) GameRoomSfx.MJ_HU else GameRoomSfx.MJ_DRAW_GAME)
                         if (isOnlineMultiHumanCoinMatch) refreshQQCoinsAsync()
                     }
                     if (obj.has("totalRounds")) _totalRounds.value = obj.optInt("totalRounds")
@@ -1301,6 +1444,8 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
     fun startNewGame() {
         val inRoom = _isHostingRoom.value || _isServerConnected.value || _connectedPeerNames.value.isNotEmpty() || orderedRoomPeers.size > 1
         if (inRoom && !isRoomAuthorityVal) { _statusBanner.value = "⏳ 只有1号房主可以开启下一局"; return }
+        cancelPendingAI()
+        roundSettled = false
         if (!inRoom) { _isRoomAuthority.value = true; _mySeatIndex.value = 0 }
         if (_phase.value == MahjongGamePhase.ROUND_OVER) {
             if (_totalRounds.value > 0 && _currentRound.value >= _totalRounds.value) {
@@ -1600,6 +1745,9 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
     }
 
     private fun executeWin(winner: Int, loser: Int?, winningTile: MahjongTile?, isSelfDrawn: Boolean) {
+        if (roundSettled) return
+        roundSettled = true
+        cancelPendingAI()
         val cur = _seats.value.toMutableList()
         if (winningTile != null) {
             cur[winner] = cur[winner].copy(hand = MahjongEvaluator.sortHand(cur[winner].hand + winningTile))
@@ -1631,9 +1779,9 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
 
         val mult = (2 + horseHits) * (if (laizi >= 4) 2 else if (hasRedDragon) 1 else 2)
         lastHitMaCount = horseHits
-        val pts = _baseScore.value * mult
+        val isMultiHuman = cur.count { !it.isAI } > 1
         val isOnlineCoins = isOnlineMultiHumanCoinMatch
-        val settled = if (isOnlineCoins) {
+        val settled = if (isMultiHuman) {
             val stake = maxOf(1, if (syncedCoinAnte > 0) syncedCoinAnte else QQCoinBinder.coinAnte.value)
             val winnerIsHuman = !cur[winner].isAI
             val otherHumanCount = cur.indices.count { !cur[it].isAI && it != winner }
@@ -1641,15 +1789,17 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
             cur.mapIndexed { idx, s ->
                 if (s.isAI) {
                     s.copy(
-                        qqCoins = null,
+                        qqCoins = 1000,
+                        score = 1000,
                         sessionCoinDelta = 0,
                         lastRoundCoinDelta = 0,
                         lastActionText = if (idx == winner) "🎉 自摸胡!" else s.lastActionText
                     )
                 } else {
                     val d = if (!winnerIsHuman) 0 else if (idx == winner) stake * otherHumanCount else -stake
+                    val baseBal = s.qqCoins ?: (if (s.id == _mySeatIndex.value && QQCoinBinder.isBound) QQCoinBinder.coins.value else 1000)
                     s.copy(
-                        qqCoins = s.qqCoins?.let { maxOf(0, it + d) },
+                        qqCoins = maxOf(0, baseBal + d),
                         sessionCoinDelta = s.sessionCoinDelta + d,
                         lastRoundCoinDelta = d,
                         lastActionText = if (idx == winner) "🎉 自摸胡!" else s.lastActionText
@@ -1657,10 +1807,13 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
                 }
             }
         } else {
-            _lastWinScoreDelta.value = pts * 3
+            _lastWinScoreDelta.value = 0
             cur.mapIndexed { idx, s ->
-                val delta = if (idx == winner) pts * 3 else -pts
-                if (idx == winner) s.copy(score = s.score + delta, lastActionText = "🎉 自摸胡!") else s.copy(score = s.score + delta)
+                if (s.isAI) {
+                    s.copy(qqCoins = 1000, score = 1000, sessionCoinDelta = 0, lastRoundCoinDelta = 0, lastActionText = if (idx == winner) "🎉 自摸胡!" else s.lastActionText)
+                } else {
+                    s.copy(lastRoundCoinDelta = 0, lastActionText = if (idx == winner) "🎉 自摸胡!" else s.lastActionText)
+                }
             }
         }
         _seats.value = settled
@@ -1675,10 +1828,10 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
         if (isOnlineCoins) refreshQQCoinsAsync()
         runCatching {
             val myCoinDelta = settled.getOrNull(_mySeatIndex.value)?.lastRoundCoinDelta ?: 0
-            val detail = if (isOnlineCoins) {
-                "${_winReason.value}，真人 QQ 金币 ${if (myCoinDelta >= 0) "+$myCoinDelta" else "$myCoinDelta"}"
+            val detail = if (isMultiHuman) {
+                "${_winReason.value}，真人金币 ${if (myCoinDelta >= 0) "+$myCoinDelta" else "$myCoinDelta"}"
             } else {
-                "${_winReason.value}，+${pts * 3}分"
+                "${_winReason.value}"
             }
             com.tomy.httnavicompanion.HTTNaviApp.instance.localLLMManager.recordGameOutcome(
                 "广东红中麻将",
@@ -1690,28 +1843,34 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
     }
 
     private fun scheduleAIActionIfNeeded() {
+        cancelPendingAI()
         if (!isRoomAuthorityVal || _phase.value != MahjongGamePhase.PLAYING) return
         val turn = _currentTurnSeat.value
         val s = _seats.value.getOrNull(turn) ?: return
         if (!s.isAI) return
-        mainHandler.postDelayed({
-            if (!isRoomAuthorityVal || _phase.value != MahjongGamePhase.PLAYING || _currentTurnSeat.value != turn) return@postDelayed
-            if (canDeclareSelfHu(turn)) { executeWin(turn, null, null, true); return@postDelayed }
+        val r = Runnable {
+            aiRunnable = null
+            if (!isRoomAuthorityVal || _phase.value != MahjongGamePhase.PLAYING || _currentTurnSeat.value != turn) return@Runnable
+            if (canDeclareSelfHu(turn)) { executeWin(turn, null, null, true); return@Runnable }
             val k = selfKongOptions(turn).firstOrNull()
-            if (k != null) { executeSelfKong(k, turn); return@postDelayed }
+            if (k != null) { executeSelfKong(k, turn); return@Runnable }
             val d = MahjongEvaluator.bestAIDiscard(_seats.value[turn].hand, _seats.value[turn].melds.size, _aiDifficulty.value)
             executeDiscard(d.id, turn)
-        }, 1650L)
+        }
+        aiRunnable = r
+        mainHandler.postDelayed(r, 1650L)
     }
 
     private fun scheduleAIClaimIfNeeded() {
+        cancelPendingAI()
         if (!isRoomAuthorityVal || _phase.value != MahjongGamePhase.CLAIM_WINDOW) return
         val cl = _pendingClaim.value ?: return
         val humanPending = (cl.eligibleHuSeats + cl.eligibleKongSeats + cl.eligiblePongSeats).toSet() - cl.passedSeats.toSet()
         if (humanPending.any { _seats.value.getOrNull(it)?.isAI == false }) return
-        mainHandler.postDelayed({
-            val c = _pendingClaim.value ?: return@postDelayed
-            if (!isRoomAuthorityVal || _phase.value != MahjongGamePhase.CLAIM_WINDOW) return@postDelayed
+        val r = Runnable {
+            aiRunnable = null
+            val c = _pendingClaim.value ?: return@Runnable
+            if (!isRoomAuthorityVal || _phase.value != MahjongGamePhase.CLAIM_WINDOW) return@Runnable
             val hu = c.eligibleHuSeats.firstOrNull { _seats.value.getOrNull(it)?.isAI == true && !c.passedSeats.contains(it) }
             val kong = c.eligibleKongSeats.firstOrNull { _seats.value.getOrNull(it)?.isAI == true && !c.passedSeats.contains(it) }
             val pong = c.eligiblePongSeats.firstOrNull { _seats.value.getOrNull(it)?.isAI == true && !c.passedSeats.contains(it) }
@@ -1721,6 +1880,8 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
                 pong != null -> if (_aiDifficulty.value == MahjongAIDifficulty.CASUAL && (0..2).random() == 0) handleClaimResponse("pass", pong) else handleClaimResponse("pong", pong)
                 else -> resolveClaimAsAllPass()
             }
-        }, 750L)
+        }
+        aiRunnable = r
+        mainHandler.postDelayed(r, 750L)
     }
 }
