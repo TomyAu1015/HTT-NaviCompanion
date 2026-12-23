@@ -328,7 +328,7 @@ struct MiniGameState {
             float vx = std::max(0.0f, std::min(MG_VW, (touchX - MG_BOX_X) / MG_SCALE));
             float vy = std::max(0.0f, std::min(MG_VH, (touchY - MG_BOX_Y) / MG_SCALE));
             onPointerMove(vx, vy, nowMs);
-        } else if (touchActive && touchUp) {
+        } else if (touchActive && (touchUp || !hasTouch)) {
             touchActive = false;
             dragging = false;
             grabRing = -1;
