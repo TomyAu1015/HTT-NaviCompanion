@@ -282,7 +282,14 @@
     settings: {
       masterVol: savedCfg.masterVol !== undefined ? savedCfg.masterVol : 90,
       bgmEnabled: savedCfg.bgmEnabled !== undefined ? savedCfg.bgmEnabled : (params.bgmOn !== "0"),
-      bgmVol: savedCfg.bgmVol !== undefined ? savedCfg.bgmVol : (parseInt(params.bgmVol || "45", 10) || 45),
+      bgmVol: savedCfg.bgmVol !== undefined ? savedCfg.bgmVol : (function () {
+        var raw = parseFloat(params.bgmVol);
+        if (isNaN(raw)) return 45;
+        if ((raw > 0 && raw < 1) || (raw === 1 && String(params.bgmVol).indexOf(".") !== -1)) {
+          return Math.round(raw * 100);
+        }
+        return Math.max(0, Math.min(100, Math.round(raw)));
+      })(),
       sfxVol: savedCfg.sfxVol !== undefined ? savedCfg.sfxVol : 85,
       floatingJoy: savedCfg.floatingJoy !== undefined ? savedCfg.floatingJoy : true
     },
