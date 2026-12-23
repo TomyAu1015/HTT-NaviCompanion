@@ -6,6 +6,28 @@
 (function (global) {
   "use strict";
 
+  // iOS 15 / older WebView polyfill for CanvasRenderingContext2D.prototype.roundRect (Safari 16+)
+  if (global.CanvasRenderingContext2D && !global.CanvasRenderingContext2D.prototype.roundRect) {
+    global.CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, radii) {
+      var r = 0;
+      if (typeof radii === "number") r = radii;
+      else if (Array.isArray(radii) && radii.length > 0) r = Number(radii[0]) || 0;
+      r = Math.max(0, Math.min(r, Math.abs(w) * 0.5, Math.abs(h) * 0.5));
+      var x2 = x + w, y2 = y + h;
+      this.moveTo(x + r, y);
+      this.lineTo(x2 - r, y);
+      this.quadraticCurveTo(x2, y, x2, y + r);
+      this.lineTo(x2, y2 - r);
+      this.quadraticCurveTo(x2, y2, x2 - r, y2);
+      this.lineTo(x + r, y2);
+      this.quadraticCurveTo(x, y2, x, y2 - r);
+      this.lineTo(x, y + r);
+      this.quadraticCurveTo(x, y, x + r, y);
+      this.closePath();
+      return this;
+    };
+  }
+
   var WORLD_W = 2400;
   var WORLD_H = 1600;
   var LOBBY_W = 1100;
@@ -161,9 +183,9 @@
   ];
 
   var PORTALS = [
-    { id: "portal_mirror", kind: "mirror", name: "舞台穿行镜", x: 2130, y: 370, room: "stage",       links: [1, 2] },
-    { id: "portal_obs",    kind: "vent",   name: "观象台密道", x: 320,  y: 205, room: "observatory", links: [0, 2] },
-    { id: "portal_attic",  kind: "vent",   name: "阁楼暗门",   x: 340,  y: 1320, room: "attic",      links: [0, 1] }
+    { id: "portal_mirror", kind: "mirror", name: "舞台穿行镜", x: 2130, y: 370, exitX: 2050, exitY: 370, room: "stage",       links: [1, 2] },
+    { id: "portal_obs",    kind: "vent",   name: "观象台密道", x: 320,  y: 205, exitX: 350,  exitY: 225, room: "observatory", links: [0, 2] },
+    { id: "portal_attic",  kind: "vent",   name: "阁楼暗门",   x: 340,  y: 1320, exitX: 365, exitY: 1320, room: "attic",      links: [0, 1] }
   ];
 
   // ── Emergency Meeting Bell Location ──
@@ -265,11 +287,12 @@
   ];
   var LOBBY_WARDROBE_ZONE = { x: 135, y: 468, w: 205, h: 150 };
 
-  // Strictly verified open-floor spawn & patrol coordinates (0 overlap with desks/walls/top HUD!)
+  // Strictly verified open-floor spawn & patrol coordinates (16 slots, 0 overlap with desks/walls/top HUD!)
   var LOBBY_SPAWNS = [
-    [432, 442], [420, 560], [708, 442], [728, 560], [392, 488],
-    [762, 488], [848, 468], [852, 566], [492, 476], [656, 476],
-    [336, 372], [798, 412]
+    [432, 442], [420, 560], [708, 442], [728, 560],
+    [392, 488], [762, 488], [848, 468], [852, 566],
+    [492, 476], [656, 476], [336, 372], [798, 412],
+    [420, 274], [720, 274], [575, 456], [910, 520]
   ];
   var LOBBY_WAYPOINTS = [
     /* 0  */ { x: 398, y: 350 },
@@ -444,6 +467,10 @@
         }
       }
     }
+    var bMinX = isLobby ? 136 : 165, bMaxX = isLobby ? 964 : 2245;
+    var bMinY = isLobby ? 198 : 130, bMaxY = isLobby ? 614 : 1475;
+    px = Math.max(bMinX, Math.min(bMaxX, px));
+    py = Math.max(bMinY, Math.min(bMaxY, py));
     return { x: px, y: py };
   }
 
@@ -1640,6 +1667,23 @@
       ctx.strokeStyle = "#ffffff";
       ctx.lineWidth = 2.5;
       ctx.beginPath(); ctx.arc(mx, my, isFull ? 7 : 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+
+    // 5b. Last reported corpse pin on Full Map during meetings
+    if (isFull && opts.bodyPin && typeof opts.bodyPin.x === "number" && typeof opts.bodyPin.y === "number") {
+      var bx = opts.bodyPin.x * sc + offX, by = opts.bodyPin.y * sc + offY;
+      markerPts.push({ x: bx, y: by });
+      ctx.fillStyle = "rgba(239, 68, 68, 0.34)";
+      ctx.beginPath(); ctx.arc(bx, by, 16, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#dc2626";
+      ctx.strokeStyle = "#fef08a";
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(bx, by, 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.font = "900 11px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText("✕", bx, by + 0.5);
     }
 
     // 6. All 13 Room Name Labels drawn ON TOP with crisp dark outline & smart anti-dot nudge!
