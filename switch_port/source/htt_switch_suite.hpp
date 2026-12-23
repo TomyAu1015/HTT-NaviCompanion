@@ -647,7 +647,7 @@ inline void updateAndHandleInput(uint64_t kDown, uint64_t kHeld, bool tapped, in
             std::string host = sAdhocIp, port = "443";
             size_t col = sAdhocIp.find(':');
             if (col != std::string::npos) { host = sAdhocIp.substr(0, col); port = sAdhocIp.substr(col + 1); }
-            if (gWs.connectToRelay(host, port, "/ddz")) {
+            if (gWs.connectToRelay(host, port, "/ddz", port == "443")) {
                 sAdhocStatus = "免公网局域网直连已发起 (" + host + ":" + port + ")，返回大厅即可开黑";
                 triggerHdRumble(0.4f, 160.0f, 0.55f, 320.0f, 80);
             } else {

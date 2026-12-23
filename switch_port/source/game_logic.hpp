@@ -184,15 +184,22 @@ struct DdzCard {
         return "romfs:/cards/poker_" + code + "_" + std::to_string(rank) + ".jpg";
     }
 
+    static std::string wireJokerSuit() {
+        // Wire compatibility with iOS DoudizhuSuit.joker without embedding raw emoji in source
+        static const unsigned char kBytes[4] = {0xF0u, 0x9Fu, 0x83u, 0x8Fu};
+        return std::string(reinterpret_cast<const char*>(kBytes), 4);
+    }
+
     std::string toJson() const {
-        return "{\"id\":\"" + MiniJson::esc(id) + "\",\"rank\":" + std::to_string(rank) + ",\"suit\":\"" + MiniJson::esc(suit) + "\"}";
+        std::string wireSuit = (rank >= 16) ? wireJokerSuit() : suit;
+        return "{\"id\":\"" + MiniJson::esc(id) + "\",\"rank\":" + std::to_string(rank) + ",\"suit\":\"" + MiniJson::esc(wireSuit) + "\"}";
     }
 
     static DdzCard fromJson(const std::string& j) {
         DdzCard c;
         c.id = MiniJson::getStr(j, "id");
         c.rank = MiniJson::getInt(j, "rank", 3);
-        c.suit = MiniJson::getStr(j, "suit", "♠");
+        c.suit = (c.rank >= 16) ? "JOKER" : MiniJson::getStr(j, "suit", "♠");
         return c;
     }
 };
@@ -305,6 +312,28 @@ namespace DdzEvaluator {
                 return res;
             }
         }
+        // Four with two singles (6 cards) or two pairs (8 cards) — 1:1 with iOS
+        if (n == 6) {
+            for (auto& kv : freq) {
+                if (kv.second == 4) {
+                    res.category = "fourWithTwo";
+                    res.primaryRank = kv.first;
+                    return res;
+                }
+            }
+        }
+        if (n == 8 && freq.size() == 3) {
+            int r4 = 0, pairCnt = 0;
+            for (auto& kv : freq) {
+                if (kv.second == 4) r4 = kv.first;
+                else if (kv.second == 2) pairCnt++;
+            }
+            if (r4 > 0 && pairCnt == 2) {
+                res.category = "fourWithTwo";
+                res.primaryRank = r4;
+                return res;
+            }
+        }
         // Straight (>= 5, all count==1, max rank <= 14)
         if (n >= 5 && (int)freq.size() == n) {
             int maxR = cards.front().rank;
@@ -327,6 +356,36 @@ namespace DdzEvaluator {
                 return res;
             }
         }
+        // Airplane (2+ consecutive triples <= A, pure / with singles / with pairs) — 1:1 with iOS
+        {
+            std::vector<int> tripleRanks;
+            int pairGroups = 0;
+            for (auto& kv : freq) {
+                if (kv.second >= 3 && kv.first <= 14) tripleRanks.push_back(kv.first);
+                if (kv.second == 2) pairGroups++;
+            }
+            if (tripleRanks.size() >= 2) {
+                int maxConsec = 1, curConsec = 1, bestHigh = tripleRanks.back();
+                for (size_t i = 1; i < tripleRanks.size(); ++i) {
+                    if (tripleRanks[i] == tripleRanks[i - 1] + 1) {
+                        curConsec++;
+                        if (curConsec >= maxConsec) {
+                            maxConsec = curConsec;
+                            bestHigh = tripleRanks[i];
+                        }
+                    } else {
+                        curConsec = 1;
+                    }
+                }
+                if (maxConsec >= 2) {
+                    if (n == maxConsec * 3 || n == maxConsec * 4 || (n == maxConsec * 5 && pairGroups >= maxConsec)) {
+                        res.category = "airplane";
+                        res.primaryRank = bestHigh;
+                        return res;
+                    }
+                }
+            }
+        }
         return res;
     }
 
@@ -336,10 +395,117 @@ namespace DdzEvaluator {
         if (cand.category == "rocket") return true;
         if (target.category == "rocket") return false;
         if (cand.category == "bomb" && target.category != "bomb") return true;
+        if (cand.category != "bomb" && target.category == "bomb") return false;
         if (cand.category == target.category && cand.length == target.length) {
             return cand.primaryRank > target.primaryRank;
         }
         return false;
+    }
+
+    // 1:1 with iOS DoudizhuHandEvaluator.findHints (supports ALL categories + bombs + rocket)
+    inline std::vector<std::vector<DdzCard>> findHints(const std::vector<DdzCard>& hand, const DdzEvalHand& target, bool freeLead) {
+        std::vector<std::vector<DdzCard>> hints;
+        if (hand.empty()) return hints;
+        std::vector<DdzCard> asc = hand;
+        std::sort(asc.begin(), asc.end(), [](const DdzCard& a, const DdzCard& b) { return a.rank < b.rank; });
+        std::map<int, std::vector<DdzCard>> byRank;
+        for (const auto& c : asc) byRank[c.rank].push_back(c);
+        std::vector<int> uniqueRanks;
+        for (const auto& kv : byRank) uniqueRanks.push_back(kv.first);
+
+        if (freeLead || target.category == "invalid" || target.cards.empty()) {
+            for (int r : uniqueRanks) {
+                const auto& arr = byRank[r];
+                if (arr.size() == 1 || arr.size() == 2) {
+                    hints.push_back(arr);
+                } else if (arr.size() == 3) {
+                    int kicker = -1;
+                    for (int kr : uniqueRanks) if (kr != r && !byRank[kr].empty()) { kicker = kr; break; }
+                    if (kicker >= 0) {
+                        auto combo = arr;
+                        combo.push_back(byRank[kicker][0]);
+                        hints.push_back(combo);
+                    } else {
+                        hints.push_back(arr);
+                    }
+                }
+            }
+            if (hints.empty()) hints.push_back({asc[0]});
+            return hints;
+        }
+
+        if (target.category == "rocket") return hints;
+
+        if (target.category == "single") {
+            for (int r : uniqueRanks) if (r > target.primaryRank && !byRank[r].empty()) hints.push_back({byRank[r][0]});
+        } else if (target.category == "pair") {
+            for (int r : uniqueRanks) if (r > target.primaryRank && byRank[r].size() >= 2) hints.push_back({byRank[r][0], byRank[r][1]});
+        } else if (target.category == "triple") {
+            for (int r : uniqueRanks) if (r > target.primaryRank && byRank[r].size() >= 3) hints.push_back({byRank[r][0], byRank[r][1], byRank[r][2]});
+        } else if (target.category == "tripleWithOne") {
+            for (int r : uniqueRanks) {
+                if (r > target.primaryRank && byRank[r].size() >= 3) {
+                    for (int kr : uniqueRanks) {
+                        if (kr != r && !byRank[kr].empty()) {
+                            hints.push_back({byRank[r][0], byRank[r][1], byRank[r][2], byRank[kr][0]});
+                            break;
+                        }
+                    }
+                }
+            }
+        } else if (target.category == "tripleWithPair") {
+            for (int r : uniqueRanks) {
+                if (r > target.primaryRank && byRank[r].size() >= 3) {
+                    for (int kr : uniqueRanks) {
+                        if (kr != r && byRank[kr].size() >= 2) {
+                            hints.push_back({byRank[r][0], byRank[r][1], byRank[r][2], byRank[kr][0], byRank[kr][1]});
+                            break;
+                        }
+                    }
+                }
+            }
+        } else if (target.category == "straight") {
+            int len = target.length;
+            std::vector<int> validR;
+            for (int r : uniqueRanks) if (r <= 14) validR.push_back(r);
+            if ((int)validR.size() >= len) {
+                for (int s = 0; s + len <= (int)validR.size(); ++s) {
+                    if (validR[s + len - 1] - validR[s] == len - 1 && validR[s + len - 1] > target.primaryRank) {
+                        std::vector<DdzCard> combo;
+                        for (int k = 0; k < len; ++k) combo.push_back(byRank[validR[s + k]][0]);
+                        hints.push_back(combo);
+                    }
+                }
+            }
+        } else if (target.category == "consecutivePairs") {
+            int pCnt = target.length / 2;
+            std::vector<int> validR;
+            for (int r : uniqueRanks) if (r <= 14 && byRank[r].size() >= 2) validR.push_back(r);
+            if ((int)validR.size() >= pCnt) {
+                for (int s = 0; s + pCnt <= (int)validR.size(); ++s) {
+                    if (validR[s + pCnt - 1] - validR[s] == pCnt - 1 && validR[s + pCnt - 1] > target.primaryRank) {
+                        std::vector<DdzCard> combo;
+                        for (int k = 0; k < pCnt; ++k) {
+                            combo.push_back(byRank[validR[s + k]][0]);
+                            combo.push_back(byRank[validR[s + k]][1]);
+                        }
+                        hints.push_back(combo);
+                    }
+                }
+            }
+        }
+
+        // Bombs
+        for (int r : uniqueRanks) {
+            if (byRank[r].size() == 4 && (target.category != "bomb" || r > target.primaryRank)) {
+                hints.push_back(byRank[r]);
+            }
+        }
+        // Rocket
+        if (byRank.count(16) && !byRank[16].empty() && byRank.count(17) && !byRank[17].empty()) {
+            hints.push_back({byRank[17][0], byRank[16][0]});
+        }
+        return hints;
     }
 }
 
@@ -354,6 +520,9 @@ struct DdzSeat {
     std::string lastActionText;
     std::vector<DdzCard> lastPlayedCards;
     int score = 1000;
+    int qqCoins = -1;
+    int sessionCoinDelta = 0;
+    int lastRoundCoinDelta = 0;
 
     std::string toJson() const {
         std::string hArr = "[";
@@ -371,7 +540,10 @@ struct DdzSeat {
                ",\"isLandlord\":" + std::string(isLandlord ? "true" : "false") +
                ",\"lastActionText\":\"" + MiniJson::esc(lastActionText) + "\"" +
                ",\"lastPlayedCards\":" + lpArr +
-               ",\"score\":" + std::to_string(score) + "}";
+               ",\"score\":" + std::to_string(score) +
+               (qqCoins >= 0 ? (",\"qqCoins\":" + std::to_string(qqCoins)) : "") +
+               ",\"sessionCoinDelta\":" + std::to_string(sessionCoinDelta) +
+               ",\"lastRoundCoinDelta\":" + std::to_string(lastRoundCoinDelta) + "}";
     }
 };
 
@@ -469,6 +641,9 @@ struct MjSeat {
     int score = 1000;
     bool isDealer = false;
     std::string lastActionText;
+    int qqCoins = -1;
+    int sessionCoinDelta = 0;
+    int lastRoundCoinDelta = 0;
 
     std::string toJson() const {
         std::string hArr = "[";
@@ -490,7 +665,10 @@ struct MjSeat {
                ",\"discards\":" + dArr +
                ",\"score\":" + std::to_string(score) +
                ",\"isDealer\":" + std::string(isDealer ? "true" : "false") +
-               ",\"lastActionText\":\"" + MiniJson::esc(lastActionText) + "\"}";
+               ",\"lastActionText\":\"" + MiniJson::esc(lastActionText) + "\"" +
+               (qqCoins >= 0 ? (",\"qqCoins\":" + std::to_string(qqCoins)) : "") +
+               ",\"sessionCoinDelta\":" + std::to_string(sessionCoinDelta) +
+               ",\"lastRoundCoinDelta\":" + std::to_string(lastRoundCoinDelta) + "}";
     }
 };
 
@@ -559,7 +737,11 @@ namespace MjEvaluator {
         std::vector<int> counts(33, 0);
         for (const auto& t : hand) {
             if (t.isLaizi()) laizi++;
-            else counts[t.typeKey()]++;
+            else {
+                int k = t.typeKey();
+                if (k >= 0 && k < 33) counts[k]++;
+                else return false;
+            }
         }
         if (laizi == 4) return true; // 四红中直接胡
 
@@ -587,7 +769,51 @@ namespace MjEvaluator {
         return false;
     }
 
+    // Ready tiles (听牌列表) when holding 13 - melds*3 tiles — matches iOS MahjongEvaluator.readyTiles
+    inline std::vector<MjTile> readyTiles(const std::vector<MjTile>& hand, int meldsCount) {
+        std::vector<MjTile> res;
+        if ((int)hand.size() + meldsCount * 3 != 13) return res;
+        const char* suits[] = {"W", "T", "D"};
+        std::vector<MjTile> test = hand;
+        test.push_back({});
+        for (int s = 0; s < 3; ++s) {
+            for (int r = 1; r <= 9; ++r) {
+                MjTile cand{"ting_" + std::string(suits[s]) + "_" + std::to_string(r), suits[s], r};
+                test.back() = cand;
+                if (canHu(test, meldsCount)) res.push_back(cand);
+            }
+        }
+        for (int r = 1; r <= 6; ++r) {
+            MjTile cand{"ting_H_" + std::to_string(r), "H", r};
+            test.back() = cand;
+            if (canHu(test, meldsCount)) res.push_back(cand);
+        }
+        return res;
+    }
+
+    // Self-Kong options (暗杠 4-of-a-kind in hand, or 补杠 matching existing 碰 meld)
+    inline std::vector<MjTile> selfKongOptions(const std::vector<MjTile>& hand, const std::vector<MjMeld>& melds) {
+        std::vector<MjTile> opts;
+        std::map<int, std::vector<MjTile>> byKey;
+        for (const auto& t : hand) {
+            if (t.isLaizi()) continue;
+            int k = t.typeKey();
+            if (k >= 0 && k < 33) byKey[k].push_back(t);
+        }
+        for (const auto& kv : byKey) {
+            if (kv.second.size() >= 4) opts.push_back(kv.second.front());
+        }
+        for (const auto& m : melds) {
+            if (m.kind != "碰" || m.tile.isLaizi()) continue;
+            int k = m.tile.typeKey();
+            if (byKey.count(k) && !byKey[k].empty()) opts.push_back(byKey[k].front());
+        }
+        return opts;
+    }
+
     inline MjTile bestAiDiscard(const std::vector<MjTile>& hand, int meldsCount, int difficulty) {
+        (void)meldsCount;
+        if (hand.empty()) return MjTile{"", "W", 1};
         std::vector<MjTile> nonLaizi;
         for (const auto& t : hand) if (!t.isLaizi()) nonLaizi.push_back(t);
         if (nonLaizi.empty()) return hand.back();
@@ -596,42 +822,44 @@ namespace MjEvaluator {
             int k = t.typeKey();
             if (k >= 0 && k < 33) counts[k]++;
         }
+        auto safeCnt = [&](int idx) -> int { return (idx >= 0 && idx < 33) ? counts[idx] : 0; };
         if (difficulty == 0) {
             // Casual AI: discard isolated or terminal tiles simply
             MjTile best = nonLaizi[0];
             int lowest = 999999;
             for (const auto& t : nonLaizi) {
                 int k = t.typeKey();
-                int sc = (counts[k] - 1) * 10 + (rand() % 5);
+                if (k < 0 || k >= 33) return t;
+                int sc = (safeCnt(k) - 1) * 10 + (rand() % 5);
                 if (k < 27) {
                     int pos = k % 9;
-                    if (pos > 0 && counts[k - 1] > 0) sc += 5;
-                    if (pos < 8 && counts[k + 1] > 0) sc += 5;
+                    if (pos > 0 && safeCnt(k - 1) > 0) sc += 5;
+                    if (pos < 8 && safeCnt(k + 1) > 0) sc += 5;
                 }
                 if (sc < lowest) { lowest = sc; best = t; }
             }
             return best;
         }
         if (difficulty >= 2) {
-            // Master AI: evaluate remaining-hand potential + ready-tile count
+            // Master AI: evaluate remaining-hand potential
             int bestIdx = 0;
             int worstTileScore = 999999;
             for (size_t i = 0; i < nonLaizi.size(); ++i) {
                 const auto& t = nonLaizi[i];
                 int k = t.typeKey();
-                int sc = (counts[k] - 1) * 18;
-                if (counts[k] >= 3) sc += 20;
+                if (k < 0 || k >= 33) return t;
+                int sc = (safeCnt(k) - 1) * 18;
+                if (safeCnt(k) >= 3) sc += 20;
                 if (k < 27) {
                     int pos = k % 9;
-                    if (pos > 0 && counts[k - 1] > 0) sc += 10;
-                    if (pos < 8 && counts[k + 1] > 0) sc += 10;
-                    if (pos > 1 && counts[k - 2] > 0) sc += 4;
-                    if (pos < 7 && counts[k + 2] > 0) sc += 4;
+                    if (pos > 0 && safeCnt(k - 1) > 0) sc += 10;
+                    if (pos < 8 && safeCnt(k + 1) > 0) sc += 10;
+                    if (pos > 1 && safeCnt(k - 2) > 0) sc += 4;
+                    if (pos < 7 && safeCnt(k + 2) > 0) sc += 4;
                     if (pos == 0 || pos == 8) sc -= 3;
                 } else {
                     sc -= 5;
                 }
-                // Bonus if discarding this tile leaves us closer to tenpai
                 if (sc < worstTileScore) { worstTileScore = sc; bestIdx = (int)i; }
             }
             return nonLaizi[bestIdx];
@@ -641,13 +869,14 @@ namespace MjEvaluator {
         int lowest = 999999;
         for (const auto& t : nonLaizi) {
             int k = t.typeKey();
-            int sc = (counts[k] - 1) * 14;
+            if (k < 0 || k >= 33) return t;
+            int sc = (safeCnt(k) - 1) * 14;
             if (k < 27) {
                 int pos = k % 9;
-                if (pos > 0 && counts[k - 1] > 0) sc += 7;
-                if (pos < 8 && counts[k + 1] > 0) sc += 7;
-                if (pos > 1 && counts[k - 2] > 0) sc += 3;
-                if (pos < 7 && counts[k + 2] > 0) sc += 3;
+                if (pos > 0 && safeCnt(k - 1) > 0) sc += 7;
+                if (pos < 8 && safeCnt(k + 1) > 0) sc += 7;
+                if (pos > 1 && safeCnt(k - 2) > 0) sc += 3;
+                if (pos < 7 && safeCnt(k + 2) > 0) sc += 3;
                 if (pos == 0 || pos == 8) sc -= 2;
             } else {
                 sc -= 3;
@@ -715,6 +944,9 @@ struct RmkSeat {
     std::vector<RmkTile> hand;
     bool hasBrokenIce = false;
     int score = 1000;
+    int qqCoins = -1;
+    int sessionCoinDelta = 0;
+    int lastRoundCoinDelta = 0;
 };
 
 namespace RmkEvaluator {
@@ -910,7 +1142,7 @@ namespace RmkEvaluator {
             if (uniq.size() >= 3) {
                 int pts = evaluateMeld(uniq);
                 if (pts > bestPts) { bestPts = pts; best = uniq; }
-            } else if (false && uniq.size() == 2 && !jokers.empty()) {
+            } else if (uniq.size() == 2 && !jokers.empty()) {
                 auto cand = uniq; cand.push_back(jokers[0]);
                 int pts = evaluateMeld(cand);
                 if (pts > bestPts) { bestPts = pts; best = cand; }
@@ -928,10 +1160,20 @@ namespace RmkEvaluator {
                 if (cur.empty() || t.number == cur.back().number + 1) cur.push_back(t);
                 else {
                     if (cur.size() >= 3) { int pts = evaluateMeld(cur); if (pts > bestPts) { bestPts = pts; best = cur; } }
+                    else if (cur.size() == 2 && !jokers.empty()) {
+                        auto cand = cur; cand.push_back(jokers[0]);
+                        int pts = evaluateMeld(cand);
+                        if (pts > bestPts) { bestPts = pts; best = cand; }
+                    }
                     cur = {t};
                 }
             }
             if (cur.size() >= 3) { int pts = evaluateMeld(cur); if (pts > bestPts) { bestPts = pts; best = cur; } }
+            else if (cur.size() == 2 && !jokers.empty()) {
+                auto cand = cur; cand.push_back(jokers[0]);
+                int pts = evaluateMeld(cand);
+                if (pts > bestPts) { bestPts = pts; best = cand; }
+            }
         }
         return best;
     }

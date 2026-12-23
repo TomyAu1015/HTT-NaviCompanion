@@ -87,6 +87,27 @@ public:
         outbox_.clear();
     }
 
+    // Waits briefly for queued frames (e.g. forfeitQuit / leaveRoom) to flush before tearing down
+    void flushAndDisconnect(int maxWaitMs = 150) {
+        if (connected_.load() && running_.load()) {
+            int waited = 0;
+            while (waited < maxWaitMs && connected_.load()) {
+                bool empty = false;
+                {
+                    std::lock_guard<std::mutex> lk(mtx_);
+                    empty = outbox_.empty();
+                }
+                if (empty) {
+                    usleep(15000);
+                    break;
+                }
+                usleep(15000);
+                waited += 15;
+            }
+        }
+        disconnect();
+    }
+
     bool isConnected() const { return connected_.load(); }
 
     void sendText(const std::string& jsonStr) {
@@ -157,7 +178,15 @@ private:
             outFrame.push_back(0x80 | 127);
             for (int i = 7; i >= 0; --i) outFrame.push_back((len >> (i * 8)) & 0xFF);
         }
-        uint8_t mask[4] = {0x37, 0xFA, 0x21, 0x3D};
+        static std::atomic<uint32_t> maskSeed{0x37FA213Du};
+        uint32_t m = maskSeed.fetch_add(0x9E3779B9u) ^ (uint32_t)(len * 2654435761u);
+        uint8_t mask[4] = {
+            (uint8_t)(m & 0xFF),
+            (uint8_t)((m >> 8) & 0xFF),
+            (uint8_t)((m >> 16) & 0xFF),
+            (uint8_t)((m >> 24) & 0xFF)
+        };
+        if ((mask[0] | mask[1] | mask[2] | mask[3]) == 0) mask[0] = 0x5A;
         for (int i = 0; i < 4; ++i) outFrame.push_back(mask[i]);
         for (size_t i = 0; i < len; ++i) {
             outFrame.push_back(((uint8_t)payload[i]) ^ mask[i & 3]);
@@ -176,6 +205,7 @@ private:
         mbedtls_ssl_config_init(&conf);
         mbedtls_ctr_drbg_init(&ctr_drbg);
         mbedtls_entropy_init(&entropy);
+        bool sslReady = false;
 
         if (mbedtls_net_connect(&server_fd, host.c_str(), port.c_str(), MBEDTLS_NET_PROTO_TCP) != 0) {
             goto cleanup;
@@ -203,6 +233,7 @@ private:
             if (mbedtls_ssl_setup(&ssl, &conf) != 0) goto cleanup;
             mbedtls_ssl_set_hostname(&ssl, host.c_str());
             mbedtls_ssl_set_bio(&ssl, &server_fd, mbedtls_net_send, mbedtls_net_recv, NULL);
+            sslReady = true;
 
             while (running_) {
                 int ret = mbedtls_ssl_handshake(&ssl);
@@ -279,13 +310,19 @@ private:
                 auto now = std::chrono::steady_clock::now();
                 if (std::chrono::duration_cast<std::chrono::seconds>(now - lastPing).count() >= 15) {
                     uint8_t pingFrame[6] = {0x89, 0x80, 0x11, 0x22, 0x33, 0x44};
-                    ioWrite(useTls, &ssl, &server_fd, pingFrame, sizeof(pingFrame));
+                    int pr = ioWrite(useTls, &ssl, &server_fd, pingFrame, sizeof(pingFrame));
+                    if (pr < 0 && !isTransientTlsRet(pr)) {
+                        running_ = false;
+                        break;
+                    }
                     lastPing = now;
                 }
 
-                // Drain incoming bytes (up to 8 reads per iteration)
+                // Drain incoming bytes (up to 8 reads per iteration, capped rxBuf to avoid OOM)
+                static constexpr size_t kMaxRxBuf = 4 * 1024 * 1024;
                 bool fatalReadErr = false;
                 for (int reads = 0; reads < 8 && running_; ++reads) {
+                    if (rxBuf.size() >= kMaxRxBuf) { fatalReadErr = true; break; }
                     int r = ioRead(useTls, &ssl, &server_fd, tmp, sizeof(tmp));
                     if (r > 0) {
                         rxBuf.insert(rxBuf.end(), tmp, tmp + r);
@@ -299,6 +336,7 @@ private:
                 if (fatalReadErr) break;
 
                 // Parse complete WebSocket frames (Text 0x01, Binary 0x02, and fragmented Continuation 0x00)
+                static constexpr uint64_t kMaxPayloadLen = 2 * 1024 * 1024;
                 while (rxBuf.size() >= 2) {
                     uint8_t b0 = rxBuf[0];
                     uint8_t b1 = rxBuf[1];
@@ -317,15 +355,19 @@ private:
                         for (int i = 0; i < 8; ++i) payloadLen = (payloadLen << 8) | rxBuf[2 + i];
                         headerSize = 10;
                     }
+                    if (payloadLen > kMaxPayloadLen) {
+                        running_ = false;
+                        break;
+                    }
                     if (masked) headerSize += 4;
-                    if (rxBuf.size() < headerSize + payloadLen) break;
+                    if (rxBuf.size() < headerSize || (rxBuf.size() - headerSize) < (size_t)payloadLen) break;
 
                     std::string payload((const char*)(rxBuf.data() + headerSize), (size_t)payloadLen);
                     if (masked) {
                         const uint8_t* m = rxBuf.data() + headerSize - 4;
                         for (size_t i = 0; i < payload.size(); ++i) payload[i] ^= m[i & 3];
                     }
-                    rxBuf.erase(rxBuf.begin(), rxBuf.begin() + headerSize + payloadLen);
+                    rxBuf.erase(rxBuf.begin(), rxBuf.begin() + headerSize + (size_t)payloadLen);
 
                     if (opcode == 0x01 || opcode == 0x02) { // Text or Binary frame (iOS sends Binary 0x02!)
                         if (fin) {
@@ -337,6 +379,12 @@ private:
                         }
                     } else if (opcode == 0x00) { // Continuation frame
                         if (fragOpcode == 0x01 || fragOpcode == 0x02) {
+                            if (fragBuf.size() + payload.size() > kMaxPayloadLen) {
+                                fragBuf.clear();
+                                fragOpcode = 0;
+                                running_ = false;
+                                break;
+                            }
                             fragBuf += payload;
                             if (fin) {
                                 std::lock_guard<std::mutex> lk(mtx_);
@@ -349,8 +397,12 @@ private:
                         running_ = false;
                         break;
                     } else if (opcode == 0x09) { // Ping -> Pong
-                        uint8_t pong[6] = {0x8A, 0x80, 0, 0, 0, 0};
-                        ioWrite(useTls, &ssl, &server_fd, pong, sizeof(pong));
+                        uint8_t pong[6] = {0x8A, 0x80, 0x24, 0x68, 0xAC, 0xEF};
+                        int pr = ioWrite(useTls, &ssl, &server_fd, pong, sizeof(pong));
+                        if (pr < 0 && !isTransientTlsRet(pr)) {
+                            running_ = false;
+                            break;
+                        }
                     }
                 }
 
@@ -359,8 +411,8 @@ private:
         }
 
     cleanup:
+        if (useTls && sslReady && connected_.load()) mbedtls_ssl_close_notify(&ssl);
         connected_ = false;
-        if (useTls) mbedtls_ssl_close_notify(&ssl);
         mbedtls_net_free(&server_fd);
         mbedtls_ssl_free(&ssl);
         mbedtls_ssl_config_free(&conf);
@@ -383,6 +435,7 @@ inline std::string switchHttpsRequest(const std::string& method, const std::stri
     mbedtls_ctr_drbg_init(&ctr_drbg);
     mbedtls_entropy_init(&entropy);
     std::string resp;
+    bool sslReady = false;
     const char* pers = "htt_switch_https";
     if (mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy, (const unsigned char*)pers, strlen(pers)) != 0) goto done;
     if (mbedtls_net_connect(&server_fd, host.c_str(), port.c_str(), MBEDTLS_NET_PROTO_TCP) != 0) goto done;
@@ -393,6 +446,7 @@ inline std::string switchHttpsRequest(const std::string& method, const std::stri
     if (mbedtls_ssl_setup(&ssl, &conf) != 0) goto done;
     mbedtls_ssl_set_hostname(&ssl, host.c_str());
     mbedtls_ssl_set_bio(&ssl, &server_fd, mbedtls_net_send, mbedtls_net_recv, NULL);
+    sslReady = true;
     while (true) {
         int r = mbedtls_ssl_handshake(&ssl);
         if (r == 0) break;
@@ -411,7 +465,7 @@ inline std::string switchHttpsRequest(const std::string& method, const std::stri
             else if (r != MBEDTLS_ERR_SSL_WANT_READ && r != MBEDTLS_ERR_SSL_WANT_WRITE) goto done;
         }
         unsigned char buf[2048];
-        while (true) {
+        while (resp.size() < 262144) {
             int r = mbedtls_ssl_read(&ssl, buf, sizeof(buf));
             if (r > 0) resp.append((const char*)buf, (size_t)r);
             else if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE || r == -0x7880) continue;
@@ -419,7 +473,7 @@ inline std::string switchHttpsRequest(const std::string& method, const std::stri
         }
     }
 done:
-    mbedtls_ssl_close_notify(&ssl);
+    if (sslReady) mbedtls_ssl_close_notify(&ssl);
     mbedtls_net_free(&server_fd);
     mbedtls_ssl_free(&ssl);
     mbedtls_ssl_config_free(&conf);

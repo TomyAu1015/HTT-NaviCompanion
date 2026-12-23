@@ -251,8 +251,26 @@ static std::string sWinTitle;
 static std::string sWinSub;
 static std::vector<std::string> sWinnerIds;
 static int sXp = 415;
-static int sSilver = 936;
+static int sLastCoinReward = 0;
 static int sLevel = 8;
+
+inline int countRealHumansInGd() {
+    int cnt = 0;
+    for (const auto& kv : sPlayers) if (!kv.second.isBot) cnt++;
+    return cnt;
+}
+
+inline bool isActiveMultiHumanGdMatch() {
+    return (sPhase == PHASE_PLAYING || sPhase == PHASE_MEETING) && countRealHumansInGd() > 1;
+}
+
+inline void forfeitMultiHumanGdIfNeeded() {
+    if (!isActiveMultiHumanGdMatch()) return;
+    int penalty = std::max(5, gCoinAnte);
+    applyMyCoinDelta(-penalty);
+    sendGdWs("gd_forfeit", "\"penalty\":" + std::to_string(penalty) + ",\"name\":\"" + MiniJson::esc(sMyName) + "\"");
+    showToast("[强退结算] 真人对局中途退出判负，已扣除 " + std::to_string(penalty) + " 金币！");
+}
 
 // Toast & Chat
 static std::string sToastText;
@@ -1799,7 +1817,12 @@ inline void handleModalInput(u64 kDown, bool tapped, int tx, int ty, uint32_t no
         if (kDown & HidNpadButton_A) {
             if (sModalCursor == 0) sSfxVol = (sSfxVol == 0) ? 80 : 0;
             else if (sModalCursor == 1) sFloatingJoy = !sFloatingJoy;
-            else if (sModalCursor == 2) { if (sPhase != PHASE_LOBBY) returnToLobby(); else sModal = MODAL_NONE; }
+            else if (sModalCursor == 2) {
+                if (sPhase != PHASE_LOBBY) {
+                    if (isActiveMultiHumanGdMatch()) { sModal = MODAL_EXIT_CONFIRM; }
+                    else returnToLobby();
+                } else sModal = MODAL_NONE;
+            }
             else { sModal = MODAL_EXIT_CONFIRM; }
             playGdSfx(0);
         }
@@ -1807,17 +1830,28 @@ inline void handleModalInput(u64 kDown, bool tapped, int tx, int ty, uint32_t no
             if (hitRect(tx, ty, 910, 120, 60, 46)) { sModal = MODAL_NONE; return; }
             if (hitRect(tx, ty, 336, 206, 608, 54)) { sSfxVol = (sSfxVol == 0) ? 80 : 0; playGdSfx(0); }
             if (hitRect(tx, ty, 336, 276, 608, 54)) { sFloatingJoy = !sFloatingJoy; playGdSfx(0); }
-            if (hitRect(tx, ty, 336, 366, 290, 56)) { if (sPhase != PHASE_LOBBY) returnToLobby(); else sModal = MODAL_NONE; }
+            if (hitRect(tx, ty, 336, 366, 290, 56)) {
+                if (sPhase != PHASE_LOBBY) {
+                    if (isActiveMultiHumanGdMatch()) { sModal = MODAL_EXIT_CONFIRM; playGdSfx(0); }
+                    else returnToLobby();
+                } else sModal = MODAL_NONE;
+            }
             if (hitRect(tx, ty, 654, 366, 290, 56)) { sModal = MODAL_EXIT_CONFIRM; playGdSfx(0); }
         }
     } else if (sModal == MODAL_EXIT_CONFIRM) {
         if (kDown & HidNpadButton_A) {
-            disconnectGdNetwork();
+            forfeitMultiHumanGdIfNeeded();
+            sGdWs.flushAndDisconnect(80);
             sModal = MODAL_NONE;
             outExit = true;
         }
         if (tapped) {
-            if (hitRect(tx, ty, 450, 360, 175, 52)) { disconnectGdNetwork(); sModal = MODAL_NONE; outExit = true; }
+            if (hitRect(tx, ty, 450, 360, 175, 52)) {
+                forfeitMultiHumanGdIfNeeded();
+                sGdWs.flushAndDisconnect(80);
+                sModal = MODAL_NONE;
+                outExit = true;
+            }
             if (hitRect(tx, ty, 655, 360, 175, 52)) { sModal = MODAL_NONE; playGdSfx(0); }
         }
     } else if (sModal == MODAL_SABOTAGE) {
@@ -1840,9 +1874,11 @@ inline void handleModalInput(u64 kDown, bool tapped, int tx, int ty, uint32_t no
         std::vector<int> nonDuckRoles;
         for (int i = 0; i < kRoleCount; ++i) if (kRoles[i].faction != FAC_DUCK) nonDuckRoles.push_back(i);
         int n = (int)nonDuckRoles.size();
+        if (n <= 0) { sModal = MODAL_NONE; return; }
+        sModalCursor = ((sModalCursor % n) + n) % n;
         if (kDown & (HidNpadButton_Left | HidNpadButton_StickLLeft))   sModalCursor = (sModalCursor + n - 1) % n;
         if (kDown & (HidNpadButton_Right | HidNpadButton_StickLRight)) sModalCursor = (sModalCursor + 1) % n;
-        if (kDown & (HidNpadButton_Up | HidNpadButton_StickLUp))       sModalCursor = (sModalCursor + n - 4) % n;
+        if (kDown & (HidNpadButton_Up | HidNpadButton_StickLUp))       sModalCursor = ((sModalCursor - 4) % n + n) % n;
         if (kDown & (HidNpadButton_Down | HidNpadButton_StickLDown))   sModalCursor = (sModalCursor + 4) % n;
         auto fireGuess = [&](int roleIdx) {
             sModal = MODAL_NONE;
@@ -2048,8 +2084,16 @@ inline void updateAndHandleInput(u64 kDown, u64 kHeld, const HidAnalogStickState
     }
     if (sPhase == PHASE_VICTORY) {
         if ((kDown & HidNpadButton_A) || (tapped && hitRect(tx, ty, 490, 616, 300, 56))) {
-            sXp += 415; sSilver += 20;
+            sXp += 415;
             if (sXp >= 1000) { sXp -= 1000; sLevel++; }
+            // AI NEVER settles coins; only multi-human rooms settle real coins!
+            sLastCoinReward = 0;
+            if (countRealHumansInGd() > 1) {
+                bool iWon = (std::find(sWinnerIds.begin(), sWinnerIds.end(), sMyId) != sWinnerIds.end());
+                int stake = std::max(5, gCoinAnte);
+                sLastCoinReward = iWon ? stake : -stake;
+                applyMyCoinDelta(sLastCoinReward);
+            }
             sModal = MODAL_EGG_REWARD;
             playGdSfx(1);
         } else if (kDown & HidNpadButton_B) {
@@ -2092,9 +2136,10 @@ inline void updateAndHandleInput(u64 kDown, u64 kHeld, const HidAnalogStickState
         for (const auto& kv : sPlayers) pids.push_back(kv.first);
         int nP = (int)pids.size();
         if (nP > 0) {
+            sMeetCursor = ((sMeetCursor % nP) + nP) % nP;
             if (kDown & (HidNpadButton_Left | HidNpadButton_StickLLeft))   sMeetCursor = (sMeetCursor + nP - 1) % nP;
             if (kDown & (HidNpadButton_Right | HidNpadButton_StickLRight)) sMeetCursor = (sMeetCursor + 1) % nP;
-            if (kDown & (HidNpadButton_Up | HidNpadButton_StickLUp))       sMeetCursor = (sMeetCursor + nP - 3) % nP;
+            if (kDown & (HidNpadButton_Up | HidNpadButton_StickLUp))       sMeetCursor = ((sMeetCursor - 3) % nP + nP) % nP;
             if (kDown & (HidNpadButton_Down | HidNpadButton_StickLDown))   sMeetCursor = (sMeetCursor + 3) % nP;
         }
 
@@ -2306,6 +2351,7 @@ inline void updateAndHandleInput(u64 kDown, u64 kHeld, const HidAnalogStickState
 
         // Bomb pass & detonate
         for (auto& kv : sPlayers) {
+            if (sPhase != PHASE_PLAYING) break;
             auto& bp = kv.second;
             if (!bp.alive || bp.bombUntil == 0) continue;
             if (nowMs >= bp.bombUntil) {
@@ -2313,6 +2359,7 @@ inline void updateAndHandleInput(u64 kDown, u64 kHeld, const HidAnalogStickState
                 GdPlayer& planter = sPlayers.count(bp.bombPlanter) ? sPlayers[bp.bombPlanter] : bp;
                 executeKill(planter, bp, true, true);
                 showToast("[炸弹引爆] 定时炸弹在 " + bp.name + " 身上引爆了！");
+                if (sPhase != PHASE_PLAYING) break;
             } else {
                 for (auto& okv : sPlayers) {
                     auto& op = okv.second;
@@ -2368,6 +2415,7 @@ inline void updateAndHandleInput(u64 kDown, u64 kHeld, const HidAnalogStickState
 
     // 9. Update AI Bots & Study Papers
     for (auto& kv : sPlayers) {
+        if ((isLobby && sPhase != PHASE_LOBBY) || (!isLobby && sPhase != PHASE_PLAYING)) break;
         if (kv.second.isBot) updateBotAI(kv.second, dt, nowMs, isLobby);
     }
     if (!isLobby) {
@@ -2627,7 +2675,8 @@ inline void renderActiveModal(float timeSec) {
             int px = 244 + (idx % 2) * 402, py = 324 + (idx / 2) * 52;
             drawRoundedRectFill(px, py, 390, 44, 10, {34, 26, 62, 255});
             drawPspCell(findCharIndex(kv.second.charKey), 14, px + 6, py + 4, 36, 36, 255);
-            drawCachedText(gFontSmall, 0, kv.second.name + (kv.second.isBot ? " [AI]" : " [真人]"), px + 50, py + 12, {255, 255, 255, 255});
+            std::string coinTag = kv.second.isBot ? " [AI · 1000金币]" : (" [真人 · " + std::to_string(kv.first == sMyId ? myCurrentCoins() : 1000) + "金币]");
+            drawCachedText(gFontSmall, 0, kv.second.name + coinTag, px + 50, py + 12, {255, 255, 255, 255});
             drawCachedText(gFontSmall, 0, kv.second.ready ? "已准备" : "等待中", px + 376, py + 12, kv.second.ready ? SDL_Color{74, 222, 128, 255} : SDL_Color{253, 224, 71, 255}, false, true);
             idx++;
         }
@@ -2647,10 +2696,14 @@ inline void renderActiveModal(float timeSec) {
         drawCachedText(gFontMed, 1, "离开鹅鸭杀返回主菜单", 799, 382, {255, 255, 255, 255}, true, false);
         drawCachedText(gFontSmall, 0, "Joy-Con: [左摇杆]移动 [A]使用 [X]技能 [Y]报警 [L]破坏/暗道 [R]大地图 [+]设置 [-]图鉴", 640, 494, {203, 213, 225, 255}, true, false);
     } else if (sModal == MODAL_EXIT_CONFIRM) {
-        drawModalFrame(410, 220, 460, 230, "确认离开鹅鸭杀？");
-        drawCachedText(gFontMed, 1, "你将断开推理联机并返回棋牌室主菜单。", 640, 298, {235, 240, 248, 255}, true, false);
+        bool forfeitRisk = isActiveMultiHumanGdMatch();
+        drawModalFrame(360, 210, 560, 240, forfeitRisk ? "真人对局强退警告" : "确认离开鹅鸭杀？");
+        std::string exitMsg = forfeitRisk
+            ? ("中途强退真人对局将立即判负并扣除 " + std::to_string(std::max(5, gCoinAnte)) + " 金币！")
+            : "你将断开推理联机并返回棋牌室主菜单。";
+        drawCachedText(gFontMed, 1, exitMsg, 640, 294, forfeitRisk ? SDL_Color{248, 113, 113, 255} : SDL_Color{235, 240, 248, 255}, true, false);
         drawRoundedRectFill(450, 360, 175, 52, 12, {220, 38, 38, 255});
-        drawCachedText(gFontMed, 1, "确定离开 [A]", 537, 374, {255, 255, 255, 255}, true, false);
+        drawCachedText(gFontMed, 1, forfeitRisk ? "强退扣金币 [A]" : "确定离开 [A]", 537, 374, {255, 255, 255, 255}, true, false);
         drawRoundedRectFill(655, 360, 175, 52, 12, {71, 85, 105, 255});
         drawCachedText(gFontMed, 1, "取消 [B]", 742, 374, {255, 255, 255, 255}, true, false);
     } else if (sModal == MODAL_SABOTAGE) {
@@ -2702,15 +2755,16 @@ inline void renderActiveModal(float timeSec) {
         drawRoundedRectFill(794, 560, 185, 48, 10, {71, 85, 105, 255});
         drawCachedText(gFontSmall, 0, "快捷: 快点准备!", 886, 574, {255, 255, 255, 255}, true, false);
     } else if (sModal == MODAL_EGG_REWARD) {
-        drawModalFrame(330, 150, 620, 400, "对局经验与银币彩蛋结算");
+        drawModalFrame(330, 150, 620, 400, "对局经验与金币彩蛋结算");
         fillEllipse(446, 310, 54, 68, {250, 204, 21, 255});
         strokeEllipse(446, 310, 54, 68, {255, 255, 255, 255}, 3);
-        drawCachedText(gFontLarge, 2, "+20 银币", 446, 396, {254, 240, 138, 255}, true, false);
+        std::string coinRes = (sLastCoinReward == 0) ? "0 金币 (AI局)" : formatCoinDelta(sLastCoinReward);
+        drawCachedText(gFontMed, 1, coinRes, 446, 398, {254, 240, 138, 255}, true, false);
         drawCachedText(gFontMed, 1, "基础经验: +415", 548, 242, {254, 240, 138, 255});
         drawCachedText(gFontMed, 1, "当前等级: Lv." + std::to_string(sLevel) + "  (" + std::to_string(sXp) + "/1000)", 548, 286, {74, 222, 128, 255});
         drawRoundedRectFill(548, 328, 350, 22, 8, {24, 20, 54, 255});
         drawRoundedRectFill(550, 330, std::max(10, (sXp * 346) / 1000), 18, 7, {34, 197, 94, 255});
-        drawCachedText(gFontSmall, 0, "累计银币: " + std::to_string(sSilver), 548, 368, {203, 213, 225, 255});
+        drawCachedText(gFontSmall, 0, "当前金币余额: " + std::to_string(myCurrentCoins()) + " 金币", 548, 368, {254, 240, 138, 255});
         drawRoundedRectFill(490, 470, 300, 54, 12, {34, 197, 94, 255});
         drawCachedText(gFontMed, 1, "返回准备大厅 [A]", 640, 484, {12, 24, 16, 255}, true, false);
     }
@@ -2854,8 +2908,13 @@ inline void render() {
         drawRoundedRectOutline(254, 16, 200, 44, 12, sGdWs.isConnected() ? SDL_Color{74, 222, 128, 255} : SDL_Color{148, 163, 184, 255}, 2);
         drawCachedText(gFontSmall, 0, sGdWs.isConnected() ? (sNetMode == "local" ? "局域网已连 [X]" : "在线已连 [X]") : "联机/局域网 [X]", 354, 28, {245, 248, 255, 255}, true, false);
 
-        drawRoundedRectFill(468, 16, 116, 44, 12, {28, 20, 52, 235});
-        drawCachedText(gFontMed, 1, std::to_string(sPlayers.size()) + "/16 人", 526, 26, {255, 255, 255, 255}, true, false);
+        drawRoundedRectFill(468, 16, 112, 44, 12, {28, 20, 52, 235});
+        drawCachedText(gFontMed, 1, std::to_string(sPlayers.size()) + "/16 人", 524, 26, {255, 255, 255, 255}, true, false);
+
+        // Live Coins HUD Pill visible immediately upon entering Sakuragaoka Deduction
+        drawRoundedRectFill(590, 16, 196, 44, 12, {46, 34, 14, 238});
+        drawRoundedRectOutline(590, 16, 196, 44, 12, {250, 204, 21, 255}, 2);
+        drawCachedText(gFontMed, 1, "金币: " + std::to_string(myCurrentCoins()), 688, 26, {254, 240, 138, 255}, true, false);
 
         // Top-Right Lobby Action Buttons
         auto lBtn = [](int x, int w, const char* txt, SDL_Color bg) {
@@ -2951,6 +3010,9 @@ inline void render() {
         rPill(16,  "设置 [+]");
         rPill(62,  "图鉴 [-]");
         rPill(108, "聊天");
+        drawRoundedRectFill(948, 150, 128, 30, 8, {46, 34, 14, 235});
+        drawRoundedRectOutline(948, 150, 128, 30, 8, {250, 204, 21, 255}, 1);
+        drawCachedText(gFontSmall, 0, "金币:" + std::to_string(myCurrentCoins()), 1012, 155, {254, 240, 138, 255}, true, false);
 
         // Bottom-Right GGD Curved Action Buttons (Dual Joy-Con + Touch!)
         auto arcBtn = [](int cx, int cy, int rad, const std::string& lbl, const char* keyTag, bool lit, SDL_Color litBg, int cdSec) {
