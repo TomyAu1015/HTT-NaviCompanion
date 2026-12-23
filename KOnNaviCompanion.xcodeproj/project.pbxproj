@@ -46,6 +46,9 @@
 		2006 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		2007 /* mascot_assets.dat */ = {isa = PBXFileReference; lastKnownFileType = file; path = mascot_assets.dat; sourceTree = "<group>"; };
 		2008 /* CarPlaySceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlaySceneDelegate.swift; sourceTree = "<group>"; };
+		2009 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		2010 /* AppIcon60x60@2x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "AppIcon60x60@2x.png"; sourceTree = "<group>"; };
+		2011 /* AppIcon60x60@3x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "AppIcon60x60@3x.png"; sourceTree = "<group>"; };
 		2012 /* AppIcon.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = AppIcon.png; sourceTree = "<group>"; };
 		2013 /* KOnMusicManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KOnMusicManager.swift; sourceTree = "<group>"; };
 		2014 /* KOnLocalLLMManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KOnLocalLLMManager.swift; sourceTree = "<group>"; };
@@ -230,7 +233,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "LLAMA_FW=\"${SRCROOT}/build-llama/llama.framework\"\nif [ -f \"${LLAMA_FW}/llama\" ] && file \"${LLAMA_FW}/llama\" | grep -q \"dynamically linked\"; then\n  mkdir -p \"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}\"\n  rm -rf \"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/llama.framework\"\n  cp -R \"${LLAMA_FW}\" \"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/\"\nfi\n";
+			shellScript = "for FW_DIR in \"${SRCROOT}/build-llama\"/*.framework; do\n  [ -d \"${FW_DIR}\" ] || continue\n  FW_NAME=$(basename \"${FW_DIR}\" .framework)\n  if [ -f \"${FW_DIR}/${FW_NAME}\" ] && file \"${FW_DIR}/${FW_NAME}\" | grep -q \"dynamically linked\"; then\n    mkdir -p \"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}\"\n    rm -rf \"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/${FW_NAME}.framework\"\n    cp -R \"${FW_DIR}\" \"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/\"\n  fi\ndone\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

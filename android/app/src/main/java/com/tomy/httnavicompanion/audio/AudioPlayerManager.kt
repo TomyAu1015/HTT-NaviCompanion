@@ -966,7 +966,12 @@ class AudioPlayerManager(
         } else if (_hasActiveNavigation.value && !_isRoutePreviewing.value) {
             postOrUpdateBackgroundNavNotification(forceAlert = true)
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || android.provider.Settings.canDrawOverlays(ctx)) {
-                runCatching { ctx.startService(Intent(ctx, com.tomy.httnavicompanion.ui.overlay.FloatingNavCardService::class.java)) }
+                runCatching {
+                    ContextCompat.startForegroundService(
+                        ctx,
+                        Intent(ctx, com.tomy.httnavicompanion.ui.overlay.FloatingNavCardService::class.java)
+                    )
+                }
             }
         }
     }
@@ -996,20 +1001,17 @@ class AudioPlayerManager(
         }
 
         val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
-        val returnIntent = Intent(ctx, com.tomy.httnavicompanion.ui.overlay.NavNotificationActionReceiver::class.java).apply {
-            action = com.tomy.httnavicompanion.ui.overlay.NavNotificationActionReceiver.ACTION_RETURN_NAV
-        }
-        val returnPending = PendingIntent.getBroadcast(ctx, 20262, returnIntent, piFlags)
-
         val stopIntent = Intent(ctx, com.tomy.httnavicompanion.ui.overlay.NavNotificationActionReceiver::class.java).apply {
             action = com.tomy.httnavicompanion.ui.overlay.NavNotificationActionReceiver.ACTION_STOP_NAV
         }
         val stopPending = PendingIntent.getBroadcast(ctx, 20263, stopIntent, piFlags)
 
         val launchIntent = Intent(ctx, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val contentPending = PendingIntent.getActivity(ctx, 20261, launchIntent, piFlags)
+        // Android 10+ BAL-safe Activity PendingIntent for "返回导航" button (BroadcastReceiver.startActivity is blocked!)
+        val returnPending = PendingIntent.getActivity(ctx, 20262, launchIntent, piFlags)
 
         val mode = _travelMode.value
         val distStr = com.tomy.httnavicompanion.ui.overlay.GaoDeTurnIconRenderer.formatSmartDistance(_distanceToNextStepMeters.value)
@@ -1210,7 +1212,7 @@ class AudioPlayerManager(
             lastRealLoc?.let { prev ->
                 val moved = CoordinateConverter.distanceMeters(prev, newCoord)
                 movedMeters = moved
-                if (_hasActiveNavigation.value && moved in 2.5..1500.0) {
+                if (_hasActiveNavigation.value && !_isRoutePreviewing.value && moved in 2.5..1500.0) {
                     _tripDistanceKm.value += moved / 1000.0
                 }
             }
@@ -1275,6 +1277,8 @@ class AudioPlayerManager(
                 )
             }
             _isGPSSignalPoor.value = accuracyMeters > 45f
+            // 后台/息屏防坐过站闹钟实时检查（不依赖 Compose 前台重组）
+            com.tomy.httnavicompanion.ui.cockpit.KOnTransitNapManager.checkLocation(context, newCoord)
             updateAndroidNavigationProgress(newCoord)
         }
     }
@@ -1295,7 +1299,7 @@ class AudioPlayerManager(
     }
 
     private fun updateAndroidNavigationProgress(coord: LatLng) {
-        if (!_hasActiveNavigation.value) return
+        if (!_hasActiveNavigation.value || _isRoutePreviewing.value) return
         val routes = _candidateRoutes.value
         val rIdx = _selectedRouteIndex.value
         val route = routes.getOrNull(rIdx) ?: return
@@ -1459,9 +1463,28 @@ class AudioPlayerManager(
             }
 
             val advanceRadius = if (_travelMode.value == NavigationTravelMode.TRANSIT && step.transitLineName.isNotBlank()) 110 else 32
-            if (distToManeuver <= advanceRadius && currentRouteStepIdx < steps.lastIndex) {
-                currentRouteStepIdx += 1
+            var targetAdvanceIdx = -1
+            if (currentRouteStepIdx < steps.lastIndex) {
+                if (distToManeuver <= advanceRadius) {
+                    targetAdvanceIdx = currentRouteStepIdx + 1
+                } else {
+                    // Look ahead up to 3 steps so missed/fast-passed intersections never freeze step progression
+                    val lookMax = minOf(steps.lastIndex, currentRouteStepIdx + 3)
+                    for (candIdx in (currentRouteStepIdx + 1)..lookMax) {
+                        val candDist = CoordinateConverter.distanceMeters(coord, steps[candIdx].maneuverLocation)
+                        if (candDist <= advanceRadius.toDouble() || (candDist < distToManeuver * 0.55 && distToManeuver > 90 && candDist < 120.0)) {
+                            targetAdvanceIdx = candIdx
+                            break
+                        }
+                    }
+                }
+            }
+            if (targetAdvanceIdx in (currentRouteStepIdx + 1)..steps.lastIndex) {
+                currentRouteStepIdx = targetAdvanceIdx
                 val nextStep = steps[currentRouteStepIdx]
+                if (_travelMode.value == NavigationTravelMode.DRIVING) {
+                    updateRoadLanesAndFacility(nextStep.instruction, _remainingRouteDistanceKm.value)
+                }
                 val enterKey = "${currentRouteStepIdx}_ENTER"
                 if (!announcedStepThresholds.contains(enterKey) && nextStep.instruction.isNotBlank()) {
                     announcedStepThresholds.add(enterKey)
@@ -1475,7 +1498,10 @@ class AudioPlayerManager(
         }
     }
 
+    private val mapTapSeq = java.util.concurrent.atomic.AtomicInteger(0)
+
     fun handleMapTap(coord: LatLng) {
+        val myTapSeq = mapTapSeq.incrementAndGet()
         _tappedCoord.value = coord
         val nearestLocal = MapAndRouteEngine.domesticLandmarksDatabase.minByOrNull {
             CoordinateConverter.distanceMeters(coord, it.coordinate)
@@ -1496,6 +1522,7 @@ class AudioPlayerManager(
         Thread {
             val res = MapAndRouteEngine.reverseGeocode(context, coord)
             mainHandler.post {
+                if (mapTapSeq.get() != myTapSeq || _tappedCoord.value == null) return@post
                 _isReverseGeocoding.value = false
                 _tappedTitle.value = res.title
                 _tappedAddress.value = res.address
@@ -1505,7 +1532,9 @@ class AudioPlayerManager(
     }
 
     fun clearTappedPOI() {
+        mapTapSeq.incrementAndGet()
         _tappedCoord.value = null
+        _isReverseGeocoding.value = false
     }
 
     fun performOnlineSearch(query: String) {
@@ -1884,6 +1913,14 @@ class AudioPlayerManager(
         _candidateRoutes.value = emptyList()
         _currentRoadLanes.value = emptyList()
         _upcomingRoadFacility.value = ""
+        _upcomingCameraDistance.value = 0
+        _isIntercityRoute.value = false
+        _selectedRouteIndex.value = 0
+        _selectedTransitPlanIndex.value = 0
+        currentRouteStepIdx = 0
+        _drivingSeconds.value = 0
+        _tripDistanceKm.value = 0.0
+        pendingPostStartVoice = null
         _distanceToNextStepMeters.value = 0
         _destinationCoord.value = null
         _destinationName.value = "目的地"
@@ -1945,8 +1982,17 @@ class AudioPlayerManager(
     private fun startMasterClockLoop() {
         val runnable = object : Runnable {
             override fun run() {
-                if (_hasActiveNavigation.value && _currentSpeedKmh.value > 3) {
+                if (_hasActiveNavigation.value && !_isRoutePreviewing.value && _currentSpeedKmh.value > 3) {
                     _drivingSeconds.value += 1
+                }
+                // 长隧道断星端侧惯性推算（3s~120s 沿活跃路线 Polyline 平滑推进）
+                if (_hasActiveNavigation.value && !_isRoutePreviewing.value && !_isDemoSimulating.value) {
+                    val activePts = _activeRoutePoints.value
+                    val drCoord = com.tomy.httnavicompanion.data.KOnTunnelDeadReckoning.extrapolateIfBlackout(activePts)
+                    if (drCoord != null) {
+                        _userCoordinate.value = drCoord
+                        updateAndroidNavigationProgress(drCoord)
+                    }
                 }
 
                 val userPt = _userCoordinate.value
@@ -2007,9 +2053,13 @@ class AudioPlayerManager(
                 return
             }
         }
-        if (_currentSpeedKmh.value > _speedLimitKmh.value) {
+        val limit = _speedLimitKmh.value
+        val isOverLimit = _travelMode.value.supportsSpeedLimit && limit > 0 && _currentSpeedKmh.value > limit
+        if (isOverLimit) {
             _mascotAction.value = MascotActionState.PANIC
             return
+        } else if (_mascotAction.value == MascotActionState.PANIC) {
+            _mascotAction.value = MascotActionState.IDLE
         }
         val act = _mascotAction.value
         if (act == MascotActionState.WALK_LEFT) {
@@ -2448,7 +2498,7 @@ class AudioPlayerManager(
 
         // 若用户选择了内置粤语/国语导航语音，优先使用离线 1250 条语音包自动识别播报
         if (_navVoiceLanguage.value != NavVoiceLanguage.JAPANESE) {
-            val offset = (safeId - 157) % 48
+            val offset = if (safeId in 157..876) (safeId - 157) % 48 else -1
             val q = customQuote ?: ""
             val mappedKey = when {
                 q.contains("学校") || q.contains("學校") -> "school_zone"
@@ -2606,7 +2656,7 @@ class AudioPlayerManager(
                     setDataSource(tempFile.absolutePath)
                     setAudioAttributes(
                         AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                             .build()
                     )
@@ -2654,7 +2704,7 @@ class AudioPlayerManager(
             val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                 .setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )

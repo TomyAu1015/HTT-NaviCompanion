@@ -317,7 +317,8 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
     }
 
     var modelsDirectoryURL: URL {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
         let dir = docs.appendingPathComponent("LocalModels", isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path) {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -447,7 +448,8 @@ final class KOnLocalLLMManager: NSObject, ObservableObject, URLSessionDownloadDe
         let info = inspectGGUFFile(at: url)
         guard info.valid else { return }
         let freeMB = availableAppMemoryMB()
-        if freeMB > 0 && Int(info.fileSizeMB) + 280 > freeMB {
+        let requiredMarginMB = (freeMB > 0 && freeMB < 1500) ? 420 : 280
+        if freeMB > 0 && Int(info.fileSizeMB) + requiredMarginMB > freeMB {
             statusMessage = "已记住上次模型 \(activeModelFileName)，当前可用内存 \(freeMB)MB 偏紧，可手动点击挂载或切到 0.5B"
             return
         }

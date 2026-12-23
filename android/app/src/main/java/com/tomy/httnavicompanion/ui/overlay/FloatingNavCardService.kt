@@ -1,9 +1,14 @@
 package com.tomy.httnavicompanion.ui.overlay
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -23,6 +28,8 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.tomy.httnavicompanion.HTTNaviApp
 import com.tomy.httnavicompanion.MainActivity
 import com.tomy.httnavicompanion.R
@@ -239,6 +246,7 @@ class FloatingNavCardService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        ensureForegroundStarted()
         val mgr = HTTNaviApp.instance.audioPlayerManager
         if (!mgr.hasActiveNavigation.value || mgr.isAppInForeground) {
             stopSelf()
@@ -252,6 +260,46 @@ class FloatingNavCardService : Service() {
             setupFloatingNavCard()
         }
         return START_NOT_STICKY
+    }
+
+    private fun ensureForegroundStarted() {
+        runCatching {
+            val channelId = "htt_bg_nav_channel"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                val ch = NotificationChannel(channelId, "高德风后台实时导航弹窗", NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "后台实时导航悬浮窗保活通道"
+                    enableVibration(false)
+                }
+                nm?.createNotificationChannel(ch)
+            }
+            val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+            val launchIntent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pending = PendingIntent.getActivity(this, 20269, launchIntent, piFlags)
+            val notif = NotificationCompat.Builder(this, channelId)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle("放课后茶会导航中")
+                .setContentText("正在后台为您实时播报转向与路况")
+                .setOngoing(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
+                .setContentIntent(pending)
+                .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val hasLocPerm = ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                    ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                val fgsType = if (hasLocPerm) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                } else {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                }
+                startForeground(20262, notif, fgsType)
+            } else {
+                startForeground(20262, notif)
+            }
+        }
     }
 
     override fun onCreate() {

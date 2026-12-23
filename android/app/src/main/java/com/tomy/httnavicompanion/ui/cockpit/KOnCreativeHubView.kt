@@ -859,11 +859,15 @@ object KOnConvoyManager {
         openWebSocket(context.applicationContext, manager, isReconnect = false)
     }
 
+    @Volatile private var wsGen: Int = 0
+    private val audioRecLock = Any()
+
     private fun openWebSocket(context: Context, manager: AudioPlayerManager, isReconnect: Boolean) {
         reconnectRunnable?.let { handler.removeCallbacks(it) }
         reconnectRunnable = null
         heartbeatRunnable?.let { handler.removeCallbacks(it) }
         heartbeatRunnable = null
+        val myGen = ++wsGen
         runCatching { ws?.close(1000, "reconnect") }
         ws = null
         if (!shouldStayConnected) return
@@ -875,9 +879,9 @@ object KOnConvoyManager {
         val req = Request.Builder().url(targetWsUrl).build()
         val createdWs = client.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                if (webSocket !== ws) return
+                if (myGen != wsGen) return
                 handler.post {
-                    if (!shouldStayConnected) return@post
+                    if (!shouldStayConnected || myGen != wsGen) return@post
                     val wasReconnect = reconnectAttempt > 0
                     reconnectAttempt = 0
                     isSocketOpen = true
@@ -891,7 +895,7 @@ object KOnConvoyManager {
                     }
                     // 1.2秒后再次广播入房与坐标，确保双端同时进房零漏接
                     handler.postDelayed({
-                        if (shouldStayConnected && isSocketOpen && webSocket === ws) {
+                        if (shouldStayConnected && isSocketOpen && myGen == wsGen) {
                             sendPayload(manager, "joinRequest", "", forceKind = "joinRequest")
                             sendPayload(manager, "convoy_pos", "")
                         }
@@ -901,7 +905,7 @@ object KOnConvoyManager {
                     heartbeatRunnable?.let { handler.removeCallbacks(it) }
                     heartbeatRunnable = object : Runnable {
                         override fun run() {
-                            if (shouldStayConnected && isSocketOpen && webSocket === ws) {
+                            if (shouldStayConnected && isSocketOpen && myGen == wsGen) {
                                 tick += 1
                                 sendPayload(manager, "convoy_pos", "")
                                 if (tick % 2 == 0) {
@@ -1006,7 +1010,7 @@ object KOnConvoyManager {
                             val senderName = o.optString("name", "队友")
                             val sr = o.optInt("sr", 8000)
                             handler.post {
-                                runCatching { HTTNaviApp.instance.musicManager.duckForVoice(true) }
+                                com.tomy.httnavicompanion.data.AudioFocusCoordinator.acquireDuck("convoy_ptt")
                                 playRogerBeep(high = true)
                                 isPlayingPtt = true
                                 activeSpeakerName = senderName
@@ -1032,7 +1036,7 @@ object KOnConvoyManager {
                                 handler.postDelayed({
                                     isPlayingPtt = false
                                     activeSpeakerName = ""
-                                    runCatching { HTTNaviApp.instance.musicManager.duckForVoice(false) }
+                                    com.tomy.httnavicompanion.data.AudioFocusCoordinator.releaseDuck("convoy_ptt")
                                 }, 400L)
                             }
                         } else if (t == "convoy_ptt") {
@@ -1051,12 +1055,12 @@ object KOnConvoyManager {
             override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) = handleRawMsg(bytes.utf8())
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (webSocket !== ws) return
+                if (myGen != wsGen) return
                 handler.post { scheduleReconnectIfNeeded() }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if (webSocket !== ws) return
+                if (myGen != wsGen) return
                 handler.post { scheduleReconnectIfNeeded() }
             }
         })
@@ -1143,7 +1147,13 @@ object KOnConvoyManager {
                     }
                     return@thread
                 }
-                audioRecord = rec
+                synchronized(audioRecLock) {
+                    if (!txRecordingFlag) {
+                        runCatching { rec.release() }
+                        return@thread
+                    }
+                    audioRecord = rec
+                }
                 rec.startRecording()
                 val pcmBuf = ShortArray(2000)
                 val outBytes = ByteArray(4000)
@@ -1175,9 +1185,13 @@ object KOnConvoyManager {
                     pttHint = "⚠️ 实时对讲启动失败：${e.message ?: "请检查麦克风占用"}"
                 }
             } finally {
-                runCatching { rec?.stop() }
-                runCatching { rec?.release() }
-                if (audioRecord === rec) audioRecord = null
+                synchronized(audioRecLock) {
+                    if (audioRecord === rec) {
+                        runCatching { rec?.stop() }
+                        runCatching { rec?.release() }
+                        audioRecord = null
+                    }
+                }
             }
         }
     }
@@ -1186,9 +1200,11 @@ object KOnConvoyManager {
         pttMaxRunnable?.let { handler.removeCallbacks(it) }
         pttMaxRunnable = null
         txRecordingFlag = false
-        runCatching { audioRecord?.stop() }
-        runCatching { audioRecord?.release() }
-        audioRecord = null
+        synchronized(audioRecLock) {
+            runCatching { audioRecord?.stop() }
+            runCatching { audioRecord?.release() }
+            audioRecord = null
+        }
         txThread = null
         isRecordingPtt = false
     }
@@ -1200,9 +1216,11 @@ object KOnConvoyManager {
         val durSec = (System.currentTimeMillis() - pttStartMs) / 1000.0
         val sid = txStreamId
         txRecordingFlag = false
-        runCatching { audioRecord?.stop() }
-        runCatching { audioRecord?.release() }
-        audioRecord = null
+        synchronized(audioRecLock) {
+            runCatching { audioRecord?.stop() }
+            runCatching { audioRecord?.release() }
+            audioRecord = null
+        }
         txThread = null
         isRecordingPtt = false
 
@@ -1282,7 +1300,7 @@ object KOnConvoyManager {
             val tr = Runnable {
                 isPlayingPtt = false
                 activeSpeakerName = ""
-                runCatching { HTTNaviApp.instance.musicManager.duckForVoice(false) }
+                com.tomy.httnavicompanion.data.AudioFocusCoordinator.releaseDuck("convoy_ptt")
             }
             rxTimeoutRunnable = tr
             handler.postDelayed(tr, 2500L)
@@ -1309,19 +1327,19 @@ object KOnConvoyManager {
                     setOnCompletionListener {
                         isPlayingPtt = false
                         activeSpeakerName = ""
-                        runCatching { HTTNaviApp.instance.musicManager.duckForVoice(false) }
+                        com.tomy.httnavicompanion.data.AudioFocusCoordinator.releaseDuck("convoy_ptt")
                         runCatching { it.release() }
                         runCatching { tmp.delete() }
                     }
                     setOnErrorListener { player, _, _ ->
                         isPlayingPtt = false
                         activeSpeakerName = ""
-                        runCatching { HTTNaviApp.instance.musicManager.duckForVoice(false) }
+                        com.tomy.httnavicompanion.data.AudioFocusCoordinator.releaseDuck("convoy_ptt")
                         runCatching { player.release() }
                         true
                     }
                     prepare()
-                    runCatching { HTTNaviApp.instance.musicManager.duckForVoice(true) }
+                    com.tomy.httnavicompanion.data.AudioFocusCoordinator.acquireDuck("convoy_ptt")
                     start()
                 }
                 legacyPttPlayer = mp
@@ -1405,6 +1423,23 @@ private fun KOnConvoyMiniMap(
     val useAmap = CoordinateConverter.isInMainlandChina(myCoord.latitude, myCoord.longitude)
     val lastFocus = remember { intArrayOf(-1) }
     val hasFitted = remember { booleanArrayOf(false) }
+    val miniMapHolder = remember { arrayOfNulls<MapView>(1) }
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> runCatching { miniMapHolder[0]?.onResume() }
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> runCatching { miniMapHolder[0]?.onPause() }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(obs)
+            runCatching { miniMapHolder[0]?.onDetach() }
+            miniMapHolder[0] = null
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -1417,6 +1452,7 @@ private fun KOnConvoyMiniMap(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 MapView(ctx).apply {
+                    miniMapHolder[0] = this
                     val src = if (useAmap) {
                         object : OnlineTileSourceBase(
                             "AMapConvoyMini", 3, 18, 256, ".png",

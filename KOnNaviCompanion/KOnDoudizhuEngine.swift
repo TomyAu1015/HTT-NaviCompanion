@@ -379,6 +379,7 @@ final class KOnQQCoinBinder: ObservableObject {
     }
 
     func requestCode(qq: String) {
+        guard !isBusy else { return }
         let clean = qq.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = KOnServerConfig.urlIfConfigured("/club/bind_code"), clean.count >= 5 else {
             statusText = KOnServerConfig.isConfigured ? "请输入正确的 QQ 号" : "⚠️ 开源默认构建未配置远程绑定服务器，可直接使用离线与局域网功能♪"
@@ -386,13 +387,17 @@ final class KOnQQCoinBinder: ObservableObject {
         }
         isBusy = true
         statusText = "正在通过群机器人私聊发送验证码..."
-        var req = URLRequest(url: url)
+        var req = URLRequest(url: url, timeoutInterval: 10.0)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: ["qq": clean])
-        URLSession.shared.dataTask(with: req) { data, _, err in
+        URLSession.shared.dataTask(with: req) { data, resp, err in
             DispatchQueue.main.async {
                 self.isBusy = false
+                if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode), data == nil {
+                    self.statusText = "⚠️ 服务器响应异常 (HTTP \(http.statusCode))"
+                    return
+                }
                 guard let data = data,
                       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                     self.statusText = "网络请求失败：\(err?.localizedDescription ?? "请稍后重试")"
@@ -408,6 +413,7 @@ final class KOnQQCoinBinder: ObservableObject {
     }
 
     func verifyCode(qq: String, code: String, completion: @escaping (Bool) -> Void) {
+        guard !isBusy else { completion(false); return }
         let cleanQq = qq.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = KOnServerConfig.urlIfConfigured("/club/bind_verify") else {
@@ -416,7 +422,7 @@ final class KOnQQCoinBinder: ObservableObject {
             return
         }
         isBusy = true
-        var req = URLRequest(url: url)
+        var req = URLRequest(url: url, timeoutInterval: 10.0)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: ["qq": cleanQq, "code": cleanCode])
@@ -442,11 +448,14 @@ final class KOnQQCoinBinder: ObservableObject {
         }.resume()
     }
 
-    func refreshCoins(manual: Bool = false) {
+    func refreshCoins(manual: Bool = false, completion: (() -> Void)? = nil) {
         let strictQueryAllowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
         guard !qqToken.isEmpty,
               let enc = qqToken.addingPercentEncoding(withAllowedCharacters: strictQueryAllowed),
-              let url = KOnServerConfig.urlIfConfigured("/club/coins?token=\(enc)&_t=\(Int(Date().timeIntervalSince1970 * 1000))") else { return }
+              let url = KOnServerConfig.urlIfConfigured("/club/coins?token=\(enc)&_t=\(Int(Date().timeIntervalSince1970 * 1000))") else {
+            if let completion = completion { DispatchQueue.main.async { completion() } }
+            return
+        }
         if manual {
             DispatchQueue.main.async {
                 self.isBusy = true
@@ -455,10 +464,11 @@ final class KOnQQCoinBinder: ObservableObject {
         }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 8.0)
         req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
-        URLSession.shared.dataTask(with: req) { data, _, err in
+        URLSession.shared.dataTask(with: req) { data, resp, err in
             DispatchQueue.main.async {
                 if manual { self.isBusy = false }
-                guard let data = data,
+                let statusOk = (resp as? HTTPURLResponse).map { (200...299).contains($0.statusCode) } ?? true
+                guard statusOk, let data = data,
                       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                       (obj["ok"] as? Bool) == true,
                       let c = obj["coins"] as? Int else {
@@ -466,6 +476,7 @@ final class KOnQQCoinBinder: ObservableObject {
                         let srvMsg = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })?["error"] as? String
                         self.statusText = "⚠️ 刷新失败：\(srvMsg ?? err?.localizedDescription ?? "请检查网络或重新绑定")"
                     }
+                    completion?()
                     return
                 }
                 self.coins = c
@@ -473,6 +484,7 @@ final class KOnQQCoinBinder: ObservableObject {
                 if manual {
                     self.statusText = "✅ 已同步最新 QQ 群金币：\(c) 🪙"
                 }
+                completion?()
             }
         }.resume()
     }
@@ -928,9 +940,13 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         startWebSocketPingTimer()
         statusBanner = "🌐 正在连接在线服务器 (\(trimmed))，房间号：\(roomCode)..."
         
-        // Send joinRequest so all peers in the same roomCode see us immediately
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+        // Send joinRequest after TLS/WS handshake with a 1.3s retry safeguard for high-latency networks
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
             guard let self = self, self.isOnlineConnected, self.webSocketTask === task else { return }
+            self.sendJoinRequestToRoom()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self = self, self.isOnlineConnected, self.webSocketTask === task, self.orderedRoomPeers.count <= 1 else { return }
             self.sendJoinRequestToRoom()
         }
     }

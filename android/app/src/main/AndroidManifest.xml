@@ -25,6 +25,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Floating Mascot Desktop Pet (System-wide Overlay) -->
@@ -72,13 +73,23 @@
         <service
             android:name=".ui.overlay.FloatingMascotService"
             android:enabled="true"
-            android:exported="false" />
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Floating interactive anime mascot overlay" />
+        </service>
 
         <!-- GaoDe-Style Background Navigation Floating Mini-Card Service -->
         <service
             android:name=".ui.overlay.FloatingNavCardService"
             android:enabled="true"
-            android:exported="false" />
+            android:exported="false"
+            android:foregroundServiceType="location|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Background turn-by-turn navigation floating mini-card" />
+        </service>
 
         <!-- GaoDe-Style Background Navigation Notification Action Receiver -->
         <receiver

@@ -167,6 +167,7 @@ fun OsmMapView(
     val mapTileMode by manager.mapTileMode.collectAsState()
     val trackingUser by manager.mapTrackingUser.collectAsState()
     val hasActiveNav by manager.hasActiveNavigation.collectAsState()
+    val isRoutePreviewing by manager.isRoutePreviewing.collectAsState()
     val recenterTrigger by manager.recenterTrigger.collectAsState()
     val zoomTrigger by manager.zoomCommandTrigger.collectAsState()
     val tappedCoord by manager.tappedCoord.collectAsState()
@@ -441,8 +442,12 @@ fun OsmMapView(
 
             // 3. Update Route Polylines ONLY when route/transitSegments/tileCoordSystem actually changed (eliminates GC stutter!)
             val hasNav = manager.hasActiveNavigation.value
+            val isPreview = manager.isRoutePreviewing.value
+            val hasTransitKinds = transitSegments.any {
+                it.kind in setOf("WALK", "BIKE", "SUBWAY", "BUS", "RAILWAY", "TRANSIT")
+            }
             val prevSplit = lastGraySplitCoord[0]
-            val movedForGraySplit = hasNav && transitSegments.size < 3 && routePoints.isNotEmpty() && (
+            val movedForGraySplit = hasNav && !isPreview && !hasTransitKinds && routePoints.isNotEmpty() && (
                 prevSplit == null ||
                 CoordinateConverter.distanceMeters(prevSplit, userCoord) >= 2.0
             )
@@ -616,7 +621,7 @@ fun OsmMapView(
                     // 路线预览态同步在地图上绘制备选方案浅蓝线（对齐 iOS ALT_ROUTE）
                     val cands = manager.candidateRoutes.value
                     val selIdx = manager.selectedRouteIndex.value
-                    if (!hasNav && cands.size > 1) {
+                    if ((!hasNav || isPreview) && cands.size > 1) {
                         val alts = cands.indices.filter { it != selIdx }.take(2)
                         val altHolders = listOf(altPoly1Holder[0], altPoly2Holder[0])
                         altHolders.forEachIndexed { idx, poly ->
@@ -863,7 +868,7 @@ fun OsmMapView(
             val targetZ = if (manager.hasActiveNavigation.value) manager.recommendedZoomLevel() else 16.2
             val mv = mapViewHolder[0]
             if (mv != null) {
-                mv.mapOrientation = if (camMode == NavigationCameraMode.HEADING_UP) -heading.toFloat() else 0f
+                mv.mapOrientation = 0f
                 mv.controller.animateTo(GeoPoint(dispUser.latitude, dispUser.longitude), targetZ, 450L)
             }
         }

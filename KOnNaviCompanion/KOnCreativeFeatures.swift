@@ -929,7 +929,7 @@ final class KOnConvoyManager: NSObject, ObservableObject, URLSessionWebSocketDel
         guard shouldStayConnected, let url = URL(string: KOnServerConfig.wssDdzURL) else { return }
         let cfg = URLSessionConfiguration.default
         cfg.waitsForConnectivity = true
-        let session = URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
+        let session = URLSession(configuration: cfg, delegate: self, delegateQueue: .main)
         wsSession = session
         let ws = session.webSocketTask(with: url)
         wsTask = ws

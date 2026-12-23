@@ -28,6 +28,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 
 enum class CardSuit(val symbol: String, val isRed: Boolean) {
     SPADE("♠", false),
@@ -1281,13 +1282,20 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
                 val isMasked = (b1 and 0x80) != 0
                 var payloadLen = (b1 and 0x7F).toLong()
                 if (payloadLen == 126L) {
-                    payloadLen = (((ins.read() and 0xFF) shl 8) or (ins.read() and 0xFF)).toLong()
+                    val hi = ins.read(); val lo = ins.read()
+                    if (hi == -1 || lo == -1) break
+                    payloadLen = (((hi and 0xFF) shl 8) or (lo and 0xFF)).toLong()
                 } else if (payloadLen == 127L) {
                     payloadLen = 0L
+                    var eof = false
                     for (i in 0 until 8) {
-                        payloadLen = (payloadLen shl 8) or (ins.read() and 0xFF).toLong()
+                        val b = ins.read()
+                        if (b == -1) { eof = true; break }
+                        payloadLen = (payloadLen shl 8) or (b and 0xFF).toLong()
                     }
+                    if (eof) break
                 }
+                if (payloadLen < 0L || payloadLen > 512L * 1024L) break
                 val maskKey = ByteArray(4)
                 if (isMasked) {
                     var readM = 0
@@ -1296,6 +1304,7 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
                         if (r == -1) break
                         readM += r
                     }
+                    if (readM < 4) break
                 }
                 val payload = ByteArray(payloadLen.toInt())
                 var readP = 0
@@ -1304,6 +1313,7 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
                     if (r == -1) break
                     readP += r
                 }
+                if (readP < payload.size) break
                 if (isMasked) {
                     for (i in payload.indices) {
                         payload[i] = (payload[i].toInt() xor maskKey[i % 4].toInt()).toByte()
@@ -1496,10 +1506,14 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
         attachRawLineChannel(sock.inputStream, sock.outputStream)
     }
 
+    private val packetSendExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "DdzPacketSender").apply { isDaemon = true }
+    }
+
     @SuppressLint("MissingPermission")
     private fun sendPacketJson(pkt: JSONObject) {
         val raw = pkt.toString()
-        Thread {
+        packetSendExecutor.execute {
             activeChannels.forEach { ch ->
                 try { ch.sendJson(raw) } catch (_: Exception) {}
             }
@@ -1519,7 +1533,7 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
                     }
                 }
             }
-        }.start()
+        }
     }
 
     private fun sendJoinRequestPacket() {

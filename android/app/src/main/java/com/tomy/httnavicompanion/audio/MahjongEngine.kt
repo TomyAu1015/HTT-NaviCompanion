@@ -36,6 +36,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 enum class MahjongSuit(val code: String, val unit: String, val sortOrder: Int) {
@@ -1007,12 +1008,16 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
         rebuildLobbySeats(forceRebuild = true)
     }
 
+    private val packetSendExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "MjPacketSender").apply { isDaemon = true }
+    }
+
     private fun sendPacketJson(pkt: JSONObject) {
         val raw = pkt.toString()
-        Thread {
+        packetSendExecutor.execute {
             activeChannels.forEach { try { it.sendJson(raw) } catch (_: Exception) {} }
             try { webSocket?.send(raw) } catch (_: Exception) {}
-        }.start()
+        }
     }
 
     private fun sendJoinRequestPacket() {

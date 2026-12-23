@@ -310,12 +310,14 @@ class CarPlayMapViewController: UIViewController, MKMapViewDelegate {
             }
             .store(in: &cancellables)
 
-        // Update Top Turn-by-Turn + ETA Banner
-        Publishers.CombineLatest4(mgr.$activeRoute, mgr.$currentStepInstruction, mgr.$distanceToNextStepMeters, mgr.$remainingRouteMinutes)
+        // Update Top Turn-by-Turn + ETA Banner (supports Apple MapKit MKRoute AND Amap Direct KOnAmapRoutePlan!)
+        let activeAnyRoutePub = Publishers.CombineLatest(mgr.$activeRoute, mgr.$activeAmapRoute)
+            .map { $0 != nil || $1 != nil }
+        Publishers.CombineLatest4(activeAnyRoutePub, mgr.$currentStepInstruction, mgr.$distanceToNextStepMeters, mgr.$remainingRouteMinutes)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] route, instr, distM, remMins in
+            .sink { [weak self] hasRoute, instr, distM, remMins in
                 guard let self = self else { return }
-                if route == nil {
+                if !hasRoute {
                     self.topNavBanner.isHidden = true
                 } else {
                     self.topNavBanner.isHidden = false
@@ -380,7 +382,7 @@ class CarPlayMapViewController: UIViewController, MKMapViewDelegate {
                         }
                     }
                 }
-                if let route = mgr.activeRoute {
+                if let activePoly = mgr.activeRoute?.polyline ?? mgr.activeAmapRoute?.polyline {
                     let moved: Bool
                     if let prev = self.lastSplitUpdateCoord {
                         moved = CLLocation(latitude: coord.latitude, longitude: coord.longitude)
@@ -390,15 +392,15 @@ class CarPlayMapViewController: UIViewController, MKMapViewDelegate {
                     }
                     if moved {
                         self.lastSplitUpdateCoord = coord
-                        self.renderSplitRouteOverlays(route: route, userCoord: coord)
+                        self.renderSplitPolylineOverlays(poly: activePoly, tmcPolys: mgr.amapTrafficPolylines, userCoord: coord)
                     }
                 }
             }
             .store(in: &cancellables)
 
-        mgr.$activeRoute
+        Publishers.CombineLatest(mgr.$activeRoute, mgr.$activeAmapRoute)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] route in
+            .sink { [weak self] route, amapPlan in
                 guard let self = self else { return }
                 self.lastSplitUpdateCoord = nil
                 self.lastCarPlayClosestIdx = 0
@@ -406,11 +408,11 @@ class CarPlayMapViewController: UIViewController, MKMapViewDelegate {
                     self.mapView.removeAnnotation(oldPin)
                     self.destAnnotation = nil
                 }
-                if let route = route {
-                    self.renderSplitRouteOverlays(route: route, userCoord: mgr.userCoordinate)
-                    let pts = route.polyline.points()
-                    if route.polyline.pointCount > 0 {
-                        let endCoord = pts[route.polyline.pointCount - 1].coordinate
+                if let activePoly = route?.polyline ?? amapPlan?.polyline {
+                    self.renderSplitPolylineOverlays(poly: activePoly, tmcPolys: amapPlan?.tmcPolylines ?? [], userCoord: mgr.userCoordinate)
+                    let pts = activePoly.points()
+                    if activePoly.pointCount > 0 {
+                        let endCoord = pts[activePoly.pointCount - 1].coordinate
                         let pin = MKPointAnnotation()
                         pin.coordinate = endCoord
                         pin.title = mgr.destinationName.isEmpty ? "目的地" : mgr.destinationName
@@ -424,9 +426,8 @@ class CarPlayMapViewController: UIViewController, MKMapViewDelegate {
             .store(in: &cancellables)
     }
 
-    // Split active route polyline into Traveled (Green) + Remaining (Blue) matching Phone 1:1
-    private func renderSplitRouteOverlays(route: MKRoute, userCoord: CLLocationCoordinate2D) {
-        let poly = route.polyline
+    // Split active route polyline (MKRoute or Amap Direct Plan) into Traveled (Gray) + Remaining/TMC matching Phone 1:1
+    private func renderSplitPolylineOverlays(poly: MKPolyline, tmcPolys: [MKPolyline], userCoord: CLLocationCoordinate2D) {
         let count = poly.pointCount
         guard count >= 2 else { return }
 
@@ -469,26 +470,11 @@ class CarPlayMapViewController: UIViewController, MKMapViewDelegate {
         }
 
         let remStart = (minDist < 120.0) ? closestIdx : 0
-        let remCount = count - remStart
-        if mgr.travelMode == .driving && remCount > 8 {
-            let slowNow = mgr.isCongested || (mgr.hasActiveNavigation && mgr.currentSpeedKmh > 3 && mgr.speedLimitKmh > 0 && mgr.currentSpeedKmh < mgr.speedLimitKmh * 0.45)
-            let cut1 = min(count - 3, remStart + max(2, Int(Double(remCount) * 0.45)))
-            let cut2 = min(count - 2, max(cut1 + 1, remStart + Int(Double(remCount) * 0.72)))
-
-            var c1 = Array(coords[remStart...cut1])
-            let p1 = MKPolyline(coordinates: &c1, count: c1.count)
-            p1.title = slowNow ? "TRAFFIC_RED" : "TRAFFIC_GREEN"
-            mapView.addOverlay(p1, level: .aboveRoads)
-
-            var c2 = Array(coords[cut1...cut2])
-            let p2 = MKPolyline(coordinates: &c2, count: c2.count)
-            p2.title = mgr.isCongested ? "TRAFFIC_RED" : "TRAFFIC_YELLOW"
-            mapView.addOverlay(p2, level: .aboveRoads)
-
-            var c3 = Array(coords[cut2..<count])
-            let p3 = MKPolyline(coordinates: &c3, count: c3.count)
-            p3.title = "TRAFFIC_GREEN"
-            mapView.addOverlay(p3, level: .aboveRoads)
+        if mgr.travelMode == .driving && !tmcPolys.isEmpty {
+            // Use authentic Amap real-time TMC traffic overlays when available!
+            for tp in tmcPolys {
+                mapView.addOverlay(tp, level: .aboveRoads)
+            }
         } else if remStart < count - 1 {
             var remCoords = Array(coords[remStart..<count])
             let remPoly = MKPolyline(coordinates: &remCoords, count: remCoords.count)

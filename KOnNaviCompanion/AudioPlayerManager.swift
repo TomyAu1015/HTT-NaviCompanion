@@ -808,18 +808,8 @@ class PlaceSearchEngine: NSObject, ObservableObject, MKLocalSearchCompleterDeleg
     
     func completerDidUpdateResults(_ completer: MKLocalSearchCompleter) {
         DispatchQueue.main.async {
-            // Demote out-of-province distant completions so local Shenzhen/Dongguan/HK places ALWAYS appear first!
-            let results = completer.results
-            let sorted = results.sorted { a, b in
-                let aSub = a.subtitle
-                let bSub = b.subtitle
-                let aIsDistant = (aSub.contains("浙江") || aSub.contains("四川") || aSub.contains("广西") || aSub.contains("湖南") || aSub.contains("湖北") || aSub.contains("北京") || aSub.contains("上海") || aSub.contains("江苏"))
-                let bIsDistant = (bSub.contains("浙江") || bSub.contains("四川") || bSub.contains("广西") || bSub.contains("湖南") || bSub.contains("湖北") || bSub.contains("北京") || bSub.contains("上海") || bSub.contains("江苏"))
-                if !aIsDistant && bIsDistant { return true }
-                if aIsDistant && !bIsDistant { return false }
-                return false
-            }
-            self.completions = Array(sorted.prefix(25))
+            // Preserve Apple Maps relevance & local-region ranking without hardcoding regional bias
+            self.completions = Array(completer.results.prefix(25))
         }
     }
     
@@ -861,6 +851,18 @@ class PlaceSearchEngine: NSObject, ObservableObject, MKLocalSearchCompleterDeleg
         }
 
         self.mapItems = []
+        // 优先并行请求高德直连官方搜索（若已填 Key 且在覆盖区），彻底打通高德全国地名/小区/地铁口检索
+        if KOnAmapDirectClient.shared.hasUserKey && KOnAmapDirectClient.isInAmapCoverage(center) {
+            KOnAmapDirectClient.shared.searchPlaces(query: trimmed, near: center) { [weak self] amapDirectItems in
+                DispatchQueue.main.async {
+                    guard let self = self, self.searchToken == myToken else { return }
+                    if !amapDirectItems.isEmpty {
+                        self.isSearching = false
+                        mergeAndSort(amapDirectItems)
+                    }
+                }
+            }
+        }
         let req = MKLocalSearch.Request()
         req.naturalLanguageQuery = trimmed
         req.resultTypes = [.address, .pointOfInterest]
@@ -1294,9 +1296,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
 
         let distStr = distanceToNextStepMeters > 0 ? formatSmartDistance(Int(distanceToNextStepMeters)) : "前方"
         let remMin = max(1, remainingRouteMinutes)
-        let etaFmt = DateFormatter()
-        etaFmt.dateFormat = "HH:mm"
-        let etaStr = etaFmt.string(from: Date().addingTimeInterval(TimeInterval(remMin * 60)))
+        let etaStr = Self.bgNavEtaFormatter.string(from: Date().addingTimeInterval(TimeInterval(remMin * 60)))
         let modeBadge: String = {
             switch travelMode {
             case .driving: return "\(Int(currentSpeedKmh)) km/h · 驾车"
@@ -1411,14 +1411,31 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             ("\(etaText) · \(modeText)" as NSString).draw(in: CGRect(x: 20, y: 106, width: 200, height: 18), withAttributes: metaAttrs)
         }
         guard let pngData = img.pngData() else { return nil }
+        let tmpDir = FileManager.default.temporaryDirectory
+        if let oldFiles = try? FileManager.default.contentsOfDirectory(at: tmpDir, includingPropertiesForKeys: nil) {
+            for f in oldFiles where f.lastPathComponent.hasPrefix("htt_gaode_bg_nav_") && f.pathExtension == "png" {
+                try? FileManager.default.removeItem(at: f)
+            }
+        }
         let uniqueName = "htt_gaode_bg_nav_\(UUID().uuidString.prefix(8)).png"
-        let fileUrl = FileManager.default.temporaryDirectory.appendingPathComponent(uniqueName)
+        let fileUrl = tmpDir.appendingPathComponent(uniqueName)
         do {
             try pngData.write(to: fileUrl, options: .atomic)
             return try UNNotificationAttachment(identifier: "htt_gaode_bg_nav_img", url: fileUrl, options: nil)
         } catch {
             return nil
         }
+    }
+
+    private static let bgNavEtaFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "HH:mm"
+        return df
+    }()
+
+    private static var hasBackgroundLocationMode: Bool {
+        let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String] ?? []
+        return modes.contains("location")
     }
 
     func cancelBackgroundNavNotification() {
@@ -2704,6 +2721,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
                     if let info = info, (!info.nearestPoiName.isEmpty || !info.formattedAddress.isEmpty) {
                         self.isReverseGeocoding = false
                         if !self.currentTapResolvedByPOI {
+                            self.currentTapResolvedByPOI = true
                             let bestTitle = info.nearestPoiName.isEmpty ? info.formattedAddress : info.nearestPoiName
                             let bestAddr = info.formattedAddress.isEmpty ? "\(info.cityName)\(info.district)\(info.nearestPoiAddress)" : info.formattedAddress
                             self.populatePOIDetails(name: bestTitle, coord: coord, address: bestAddr, phone: nil, rawCategory: "高德逆地理")
@@ -2712,8 +2730,10 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
                 }
             }
         }
+        let wgsTapCoord = CoordinateConverter.gcj02ToWGS84(coord)
+        let wgsTapLoc = CLLocation(latitude: wgsTapCoord.latitude, longitude: wgsTapCoord.longitude)
         let workItem = DispatchWorkItem { [weak self] in
-            CLGeocoder().reverseGeocodeLocation(tapLoc) { placemarks, _ in
+            CLGeocoder().reverseGeocodeLocation(wgsTapLoc) { placemarks, _ in
                 DispatchQueue.main.async {
                     guard let self = self, self.currentTapRequestId == reqId else { return }
                     self.isReverseGeocoding = false
@@ -7391,15 +7411,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
     }
     
     func configureAudioSession() {
-        do {
-            let session = AVAudioSession.sharedInstance()
-            // Pure .mixWithOthers prevents iOS from re-negotiating Bluetooth A2DP when system notifications arrive
-            let opts: AVAudioSession.CategoryOptions = KOnMusicManager.shared.isPlaying ? [] : [.mixWithOthers]
-            try session.setCategory(.playback, mode: .default, options: opts)
-            try session.setActive(true)
-        } catch {
-            print("Failed to configure AVAudioSession: \(error)")
-        }
+        AudioSessionCoordinator.shared.ensurePlaybackSession()
     }
     
     private func setupBackgroundKeepAliveAudio() {
@@ -7445,8 +7457,10 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         locationManager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
         locationManager.activityType = (travelMode == .walking) ? .fitness : .automotiveNavigation
         locationManager.distanceFilter = kCLDistanceFilterNone
-        locationManager.allowsBackgroundLocationUpdates = true
-        locationManager.showsBackgroundLocationIndicator = true
+        if Self.hasBackgroundLocationMode {
+            locationManager.allowsBackgroundLocationUpdates = false
+            locationManager.showsBackgroundLocationIndicator = true
+        }
         locationManager.pausesLocationUpdatesAutomatically = false
         locationManager.requestWhenInUseAuthorization()
         locationManager.requestAlwaysAuthorization()
@@ -7648,8 +7662,8 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             if !UIApplication.shared.isIdleTimerDisabled {
                 UIApplication.shared.isIdleTimerDisabled = true
             }
-            let shouldStayAliveInBg = self.hasActiveNavigation || self.isCruiseModeActive || KOnMusicManager.shared.isPlaying
-            if self.locationManager.allowsBackgroundLocationUpdates != shouldStayAliveInBg {
+            let shouldStayAliveInBg = self.hasActiveNavigation || self.isCruiseModeActive || KOnMusicManager.shared.isPlaying || KOnTransitNapManager.shared.isArmed
+            if Self.hasBackgroundLocationMode && self.locationManager.allowsBackgroundLocationUpdates != shouldStayAliveInBg {
                 self.locationManager.allowsBackgroundLocationUpdates = shouldStayAliveInBg
             }
             if shouldStayAliveInBg {
@@ -7696,7 +7710,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             guard let tableData = try handle.read(upToCount: tableByteCount), tableData.count == tableByteCount else { return }
             
             tableData.withUnsafeBytes { buffer in
-                var ptr = buffer.baseAddress!
+                guard var ptr = buffer.baseAddress else { return }
                 for _ in 0..<count {
                     let offset = ptr.load(as: UInt32.self)
                     let length = (ptr + 4).load(as: UInt32.self)
@@ -7937,12 +7951,18 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             
             var loadedSheets: [String: CGImage] = [:]
             for (name, off, len) in spriteMeta {
-                try handle.seek(toOffset: self.mascotPayloadStart + UInt64(off))
-                if let chunk = try handle.read(upToCount: Int(len)), chunk.count == Int(len) {
-                    let box = try AES.GCM.SealedBox(combined: chunk)
-                    let pngData = try AES.GCM.open(box, using: self.symmetricKey)
-                    if let uiImg = UIImage(data: pngData), let cgImg = uiImg.cgImage {
-                        loadedSheets[name] = cgImg
+                autoreleasepool {
+                    do {
+                        try handle.seek(toOffset: self.mascotPayloadStart + UInt64(off))
+                        if let chunk = try handle.read(upToCount: Int(len)), chunk.count == Int(len) {
+                            let box = try AES.GCM.SealedBox(combined: chunk)
+                            let pngData = try AES.GCM.open(box, using: self.symmetricKey)
+                            if let uiImg = UIImage(data: pngData), let cgImg = uiImg.cgImage {
+                                loadedSheets[name] = cgImg
+                            }
+                        }
+                    } catch {
+                        // Skip corrupted single sprite frame without aborting launch
                     }
                 }
             }
@@ -9877,6 +9897,20 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         announcedStepThresholds.removeAll()
         isRecalculatingRoute = false
         consecutiveOffRouteCount = 0
+        snappedRouteCoordinate = nil
+        snappedRouteHeading = nil
+        currentRoadLanes = []
+        upcomingCameraDistance = 0
+        upcomingCameraLimit = 0
+        isCongested = false
+        congestionStatusText = "道路畅通"
+        currentStepIndex = 0
+        selectedRouteIndex = 0
+        selectedTransitPlanIndex = 0
+        pendingPostStartVoice = nil
+        if !isCruiseModeActive && !KOnMusicManager.shared.isPlaying {
+            keepAlivePlayer?.stop()
+        }
         cancelBackgroundNavNotification()
         // Stay on enlarged navigation map page (never shrink to cockpit automatically!)
         let base = activeBaseId()
@@ -10050,13 +10084,41 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             }
         }
 
-        // 2. Step progression along Amap step coordinates
+        // 2. Step progression along Amap step coordinates (with polyline look-ahead so passed intersections never freeze step index!)
         if currentStepIndex >= steps.count { currentStepIndex = steps.count - 1 }
+        func minDistToStepPolyline(_ s: KOnAmapRouteStep) -> Double {
+            guard !s.coords.isEmpty else { return Double.greatestFiniteMagnitude }
+            var best = Double.greatestFiniteMagnitude
+            for c in s.coords {
+                let d = userLoc.distance(from: CLLocation(latitude: c.latitude, longitude: c.longitude))
+                if d < best { best = d }
+            }
+            return best
+        }
         let curStep = steps[currentStepIndex]
         let stepEndCoord = curStep.coords.last ?? curStep.coords.first ?? coord
         var distToEnd = userLoc.distance(from: CLLocation(latitude: stepEndCoord.latitude, longitude: stepEndCoord.longitude))
-        if distToEnd <= 32.0 && currentStepIndex + 1 < steps.count {
-            currentStepIndex += 1
+        var shouldAdvance = false
+        var targetStepIdx = currentStepIndex + 1
+        if currentStepIndex + 1 < steps.count {
+            if distToEnd <= 32.0 {
+                shouldAdvance = true
+            } else {
+                // Look ahead up to 3 steps: if user is clearly already traveling on a downstream step polyline, advance smoothly
+                let curPolyDist = minDistToStepPolyline(curStep)
+                let lookMax = min(steps.count - 1, currentStepIndex + 3)
+                for candidateIdx in (currentStepIndex + 1)...lookMax {
+                    let candDist = minDistToStepPolyline(steps[candidateIdx])
+                    if candDist < 32.0 && (candDist + 12.0 < curPolyDist || (curPolyDist > 45.0 && candDist < 28.0)) {
+                        shouldAdvance = true
+                        targetStepIdx = candidateIdx
+                        break
+                    }
+                }
+            }
+        }
+        if shouldAdvance && targetStepIdx < steps.count {
+            currentStepIndex = targetStepIdx
             let nextS = steps[currentStepIndex]
             let enterKey = "AMAP_\(currentStepIndex)_ENTER"
             if !announcedStepThresholds.contains(enterKey) {
@@ -10651,9 +10713,11 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
                 self.evaluatePureDrivingAutoTrigger(speedKmh: self.currentSpeedKmh)
             }
             
-            // 统一使用地图对齐坐标 (大陆 GCJ-02 / 港澳及海外 WGS-84)，彻底修复原版用原始 WGS-84 loc 与 GCJ-02 站点比对导致 500 米偏差的核心 Bug！
-            let effectiveBaseCoord = self.hasMapUserLocation ? self.userCoordinate : CoordinateConverter.wgs84ToGCJ02(loc.coordinate)
+            // 统一使用地图对齐坐标 (大陆 GCJ-02 / 港澳及海外 WGS-84)，始终基于真实 GPS 坐标计算，避免上帧 snappedRouteCoordinate 反馈污染
+            let effectiveBaseCoord = CoordinateConverter.wgs84ToGCJ02(loc.coordinate)
             let effectiveBaseLoc = CLLocation(latitude: effectiveBaseCoord.latitude, longitude: effectiveBaseCoord.longitude)
+            // 后台/息屏防坐过站闹钟实时检查（不依赖 MKMapView 前台重绘）
+            KOnTransitNapManager.shared.checkLocation(effectiveBaseCoord)
 
             // TRANSIT NAVIGATION AUTO-SWITCH ENGINE (GaoDe 1:1 Lifecycle!)
             if self.travelMode == .transit && self.transitPhase != .idle {
@@ -10962,7 +11026,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         let safeId = (id < 157) ? (157 + (id % 144)) : id
         guard safeId >= 1 && safeId <= navIndexTable.count else { return }
         if navVoiceLanguage != .japanese {
-            let offset = (safeId - 157) % 48
+            let offset = (safeId >= 157 && safeId <= 876) ? ((safeId - 157) % 48) : -1
             let q = customQuote ?? ""
             var mappedKey: String? = nil
             if q.contains("学校") || q.contains("學校") { mappedKey = "school_zone" }

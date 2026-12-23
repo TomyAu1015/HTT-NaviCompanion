@@ -87,7 +87,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
     }
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey : Any]? = nil) -> Bool {
-        AudioPlayerManager.shared.configureAudioSession()
+        // Defer AudioPlayerManager/KOnMusicManager singleton bootstrap to next main runloop tick
+        // so cold launch never stalls didFinishLaunchingWithOptions or spikes memory before the first scene attaches.
+        DispatchQueue.main.async {
+            AudioPlayerManager.shared.configureAudioSession()
+        }
         UNUserNotificationCenter.current().delegate = self
         let returnAction = UNNotificationAction(
             identifier: "HTT_NAV_RETURN",
@@ -133,8 +137,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
                     AudioPlayerManager.shared.isMapEnlarged = true
                 }
             }
+            completionHandler()
         }
-        completionHandler()
     }
 
     func applicationDidBecomeActive(_ application: UIApplication) {
@@ -153,12 +157,13 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
     func application(_ application: UIApplication,
                      configurationForConnecting connectingSceneSession: UISceneSession,
                      options: UIScene.ConnectionOptions) -> UISceneConfiguration {
-        if connectingSceneSession.role.rawValue == "CPTemplateApplicationSceneSessionRoleApplication" {
+        let supportsCarPlay = (Bundle.main.object(forInfoDictionaryKey: "UISupportsCarPlay") as? Bool) == true
+        if supportsCarPlay && connectingSceneSession.role.rawValue == "CPTemplateApplicationSceneSessionRoleApplication" {
             let config = UISceneConfiguration(name: "CarPlayConfiguration", sessionRole: connectingSceneSession.role)
             config.delegateClass = CarPlaySceneDelegate.self
             return config
         }
-        if connectingSceneSession.role.rawValue == "CPTemplateApplicationDashboardSceneSessionRoleApplication" {
+        if supportsCarPlay && connectingSceneSession.role.rawValue == "CPTemplateApplicationDashboardSceneSessionRoleApplication" {
             let config = UISceneConfiguration(name: "CarPlayDashboardConfiguration", sessionRole: connectingSceneSession.role)
             config.delegateClass = CarPlayDashboardSceneDelegate.self
             return config

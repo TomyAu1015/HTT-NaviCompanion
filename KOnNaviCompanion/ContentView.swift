@@ -279,7 +279,8 @@ struct HTTSmoothMapView: UIViewRepresentable {
         let overviewFitChanged = (context.coordinator.lastOverviewFitTrigger != manager.routeOverviewFitTrigger)
         let uLocSplit = CLLocation(latitude: manager.userCoordinate.latitude, longitude: manager.userCoordinate.longitude)
         let movedForGraySplit: Bool = {
-            guard manager.hasActiveNavigation, manager.travelMode != .transit, manager.activeRoute != nil else { return false }
+            guard manager.hasActiveNavigation, manager.travelMode != .transit,
+                  (manager.activeRoute != nil || manager.activeAmapRoute != nil) else { return false }
             if let prev = context.coordinator.lastGraySplitCoord {
                 return uLocSplit.distance(from: CLLocation(latitude: prev.latitude, longitude: prev.longitude)) >= 15.0
             }
@@ -331,18 +332,58 @@ struct HTTSmoothMapView: UIViewRepresentable {
                 }
             } else if manager.activeRoute == nil, let amapPlan = manager.activeAmapRoute {
                 // 高德直连驾车 (TMC实时拥堵绿/黄/红着色) / 步行 / 骑行 完整折线与备选方案渲染！
-                for (idx, cand) in manager.candidateAmapRoutes.enumerated() {
-                    if cand.id != amapPlan.id {
-                        cand.polyline.title = "ALT_ROUTE_\(idx)"
-                        mapView.addOverlay(cand.polyline, level: .aboveRoads)
+                // 仅在预览态绘制备选方案，且绝不污染被选主路线的 title
+                if !manager.isNavigatingFocused {
+                    for (idx, cand) in manager.candidateAmapRoutes.enumerated() {
+                        if cand.id != amapPlan.id {
+                            cand.polyline.title = "ALT_ROUTE_\(idx)"
+                            mapView.addOverlay(cand.polyline, level: .aboveRoads)
+                        }
                     }
                 }
+                // 还原主路线正确的渲染标签（防止切换候选路线后残留 ALT_ROUTE_* 淡蓝样式）
+                let primaryTitle: String = {
+                    switch manager.travelMode {
+                    case .walking: return "WALKING_BLUE"
+                    case .ebike: return "EBIKE_CYAN_BLUE"
+                    default: return "DRIVING_ACTIVE_BLUE"
+                    }
+                }()
+                amapPlan.polyline.title = primaryTitle
                 if manager.travelMode == .driving && !manager.amapTrafficPolylines.isEmpty {
                     for tPoly in manager.amapTrafficPolylines {
                         mapView.addOverlay(tPoly, level: .aboveRoads)
                     }
                 } else {
                     mapView.addOverlay(amapPlan.polyline, level: .aboveRoads)
+                }
+                // 导航进行中叠加已驶过灰线分段
+                if manager.hasActiveNavigation && amapPlan.polyline.pointCount >= 2 {
+                    let count = amapPlan.polyline.pointCount
+                    var coords = [CLLocationCoordinate2D](repeating: kCLLocationCoordinate2DInvalid, count: count)
+                    amapPlan.polyline.getCoordinates(&coords, range: NSRange(location: 0, length: count))
+                    let anchor = max(0, min(count - 1, context.coordinator.lastMatchedRouteIdx))
+                    var closestIdx = anchor
+                    var minD = Double.greatestFiniteMagnitude
+                    for i in max(0, anchor - 5)...min(count - 1, anchor + 80) {
+                        let d = uLocSplit.distance(from: CLLocation(latitude: coords[i].latitude, longitude: coords[i].longitude))
+                        if d < minD { minD = d; closestIdx = i }
+                    }
+                    if minD > 85.0 {
+                        for i in 0..<count {
+                            let d = uLocSplit.distance(from: CLLocation(latitude: coords[i].latitude, longitude: coords[i].longitude))
+                            if d < minD { minD = d; closestIdx = i }
+                        }
+                    }
+                    if minD < 120.0 {
+                        context.coordinator.lastMatchedRouteIdx = closestIdx
+                        if closestIdx >= 1 {
+                            var trav = Array(coords[0...closestIdx])
+                            let travPoly = MKPolyline(coordinates: &trav, count: trav.count)
+                            travPoly.title = "TRAVELED_GRAY"
+                            mapView.addOverlay(travPoly, level: .aboveRoads)
+                        }
+                    }
                 }
                 if amapPlan.polyline.pointCount > 0 {
                     let firstCoord = manager.initialRouteOriginCoordinate ?? amapPlan.polyline.points()[0].coordinate

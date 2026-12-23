@@ -242,6 +242,8 @@ class GameRoomAudioEngine(
         }
     }
 
+    private var consecutiveBgmErrors = 0
+
     private fun startNextBgmTrack() {
         if (!isInGameRoom || !_bgmEnabled.value || !isHostResumed) return
         if (bgmTracks.isEmpty()) loadBgmTracksIfNeeded()
@@ -253,7 +255,6 @@ class GameRoomAudioEngine(
         val fileName = bgmTracks[bgmIndex++]
         releaseBgmPlayer()
         try {
-            val afd = context.assets.openFd("game_bgm/$fileName")
             val mp = MediaPlayer().apply {
                 setAudioAttributes(
                     AudioAttributes.Builder()
@@ -261,8 +262,9 @@ class GameRoomAudioEngine(
                         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                         .build()
                 )
-                setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
-                afd.close()
+                context.assets.openFd("game_bgm/$fileName").use { afd ->
+                    setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                }
                 val v = _bgmVolume.value
                 setVolume(v, v)
                 setOnCompletionListener {
@@ -273,16 +275,18 @@ class GameRoomAudioEngine(
                     }
                 }
                 setOnErrorListener { _, _, _ ->
-                    mainHandler.post {
-                        if (isInGameRoom && _bgmEnabled.value && isHostResumed) {
+                    mainHandler.postDelayed({
+                        consecutiveBgmErrors += 1
+                        if (consecutiveBgmErrors <= 4 && isInGameRoom && _bgmEnabled.value && isHostResumed) {
                             startNextBgmTrack()
                         }
-                    }
+                    }, 600L)
                     true
                 }
                 prepare()
                 start()
             }
+            consecutiveBgmErrors = 0
             bgmPlayer = mp
             val num = fileName.removePrefix("kon_bgm_").substringBeforeLast(".")
             _currentTrackTitle.value = "K-ON! OST #$num"

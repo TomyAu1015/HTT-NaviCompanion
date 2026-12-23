@@ -391,6 +391,7 @@ class DeductionLanRelayServer(
             var client: WsClient? = null
             try {
                 sock.tcpNoDelay = true
+                sock.soTimeout = 75_000
                 val ins = BufferedInputStream(sock.getInputStream())
                 val outs = BufferedOutputStream(sock.getOutputStream())
                 // Read HTTP Upgrade request cleanly up to \r\n\r\n
@@ -458,11 +459,13 @@ class DeductionLanRelayServer(
     }
 
     private fun readWsTextFrame(ins: InputStream, outs: OutputStream): String? {
+        var fragBuf: ByteArrayOutputStream? = null
         while (true) {
             val b0 = ins.read()
             if (b0 == -1) return null
             val b1 = ins.read()
             if (b1 == -1) return null
+            val fin = (b0 and 0x80) != 0
             val opcode = b0 and 0x0F
             val masked = (b1 and 0x80) != 0
             var payloadLen = (b1 and 0x7F).toLong()
@@ -497,7 +500,28 @@ class DeductionLanRelayServer(
                     }
                 }
                 0xA -> continue // Pong
-                0x1, 0x2 -> return String(payload, Charsets.UTF_8)
+                0x1, 0x2 -> {
+                    if (fin && fragBuf == null) {
+                        return String(payload, Charsets.UTF_8)
+                    }
+                    val buf = ByteArrayOutputStream().also { fragBuf = it }
+                    buf.write(payload)
+                    if (fin) {
+                        val full = buf.toByteArray()
+                        fragBuf = null
+                        return String(full, Charsets.UTF_8)
+                    }
+                }
+                0x0 -> { // Continuation frame
+                    val buf = fragBuf ?: continue
+                    if (buf.size() + payload.size > 512 * 1024) return null
+                    buf.write(payload)
+                    if (fin) {
+                        val full = buf.toByteArray()
+                        fragBuf = null
+                        return String(full, Charsets.UTF_8)
+                    }
+                }
                 else -> continue
             }
         }
@@ -527,7 +551,10 @@ class DeductionLanRelayServer(
 
         for (c in clients) {
             if (c !== sender && c.roomCode == targetRoom) {
-                runCatching { c.sendTextFrame(raw) }
+                if (runCatching { c.sendTextFrame(raw) }.isFailure) {
+                    clients.remove(c)
+                    c.closeQuietly()
+                }
             }
         }
     }

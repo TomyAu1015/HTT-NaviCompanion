@@ -574,8 +574,12 @@ final class KOnAmapDirectClient: ObservableObject {
                     if !c.adcode.isEmpty { return c.adcode }
                     if !c.cityName.isEmpty { return c.cityName }
                 }
-                return "0755"
+                return ""
             }()
+            guard !city1.isEmpty else {
+                DispatchQueue.main.async { completion([]) }
+                return
+            }
             let city2 = {
                 if let c = destInfo {
                     if !c.citycode.isEmpty { return c.citycode }
@@ -686,7 +690,8 @@ final class KOnAmapDirectClient: ObservableObject {
                                     let lname = (fullName.components(separatedBy: "(").first ?? fullName).trimmingCharacters(in: .whitespaces)
                                     let finalLine = lname.isEmpty ? "公交/地铁" : lname
                                     let blType = Self.optStr(bl, "type")
-                                    let isSub = blType.contains("地铁") || blType.contains("轻轨") || finalLine.contains("地铁") || finalLine.contains("号线") || (finalLine.contains("线") && !finalLine.contains("公交") && !finalLine.contains("路"))
+                                    let isExplicitBus = blType.contains("公交") || finalLine.contains("公交") || finalLine.contains("专线") || finalLine.contains("快线") || finalLine.contains("高峰") || finalLine.contains("路")
+                                    let isSub = !isExplicitBus && (blType.contains("地铁") || blType.contains("轻轨") || blType.contains("有轨电车") || finalLine.contains("地铁") || finalLine.contains("号线") || finalLine.contains("轻轨") || finalLine.contains("APM"))
                                     let depObj = bl["departure_stop"] as? [String: Any]
                                     let arrObj = bl["arrival_stop"] as? [String: Any]
                                     let dep = Self.optStr(depObj, "name").isEmpty ? "上车站" : Self.optStr(depObj, "name")
@@ -875,31 +880,6 @@ final class KOnAmapDirectClient: ObservableObject {
         }
         let mb = Double(freedBytes) / 1048576.0
         return String(format: "✅ 已释放本地缓存 %.1f MB（已保留核心离线语音包）", mb)
-    }
-
-    private static func gcj02ToWgs84(lat: Double, lon: Double) -> CLLocationCoordinate2D {
-        if lon < 72.004 || lon > 137.8347 || lat < 0.8293 || lat > 55.8271 {
-            return CLLocationCoordinate2D(latitude: lat, longitude: lon)
-        }
-        let a = 6378245.0
-        let ee = 0.00669342162296594323
-        let x = lon - 105.0
-        let y = lat - 35.0
-        var dLat = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * sqrt(abs(x))
-        dLat += (20.0 * sin(6.0 * x * .pi) + 20.0 * sin(2.0 * x * .pi)) * 2.0 / 3.0
-        dLat += (20.0 * sin(y * .pi) + 40.0 * sin(y / 3.0 * .pi)) * 2.0 / 3.0
-        dLat += (160.0 * sin(y / 12.0 * .pi) + 320.0 * sin(y * .pi / 30.0)) * 2.0 / 3.0
-        var dLon = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * sqrt(abs(x))
-        dLon += (20.0 * sin(6.0 * x * .pi) + 20.0 * sin(2.0 * x * .pi)) * 2.0 / 3.0
-        dLon += (20.0 * sin(x * .pi) + 40.0 * sin(x / 3.0 * .pi)) * 2.0 / 3.0
-        dLon += (150.0 * sin(x / 12.0 * .pi) + 300.0 * sin(x / 30.0 * .pi)) * 2.0 / 3.0
-        let radLat = lat / 180.0 * .pi
-        var magic = sin(radLat)
-        magic = 1 - ee * magic * magic
-        let sqrtMagic = sqrt(magic)
-        dLat = (dLat * 180.0) / ((a * (1 - ee)) / (magic * sqrtMagic) * .pi)
-        dLon = (dLon * 180.0) / (a / sqrtMagic * cos(radLat) * .pi)
-        return CLLocationCoordinate2D(latitude: lat - dLat, longitude: lon - dLon)
     }
 }
 
@@ -1483,6 +1463,7 @@ struct KOnSakuragaokaDeductionView: UIViewRepresentable {
         cfg.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
         let wv = HttDeductionWebView(frame: UIScreen.main.bounds, configuration: cfg)
         context.coordinator.webView = wv
+        wv.navigationDelegate = context.coordinator
         wv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         wv.isOpaque = false
         wv.backgroundColor = UIColor(red: 0.08, green: 0.10, blue: 0.14, alpha: 1.0)
@@ -1496,7 +1477,7 @@ struct KOnSakuragaokaDeductionView: UIViewRepresentable {
             .addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed) ?? "HTT"
         let charRaw = manager.selectedCharacter == .all ? "yui" : manager.selectedCharacter.rawValue
         let savedWs = (UserDefaults.standard.string(forKey: "kon_ddz_server_url") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let wsUrl = (savedWs.hasPrefix("ws://") || savedWs.hasPrefix("wss://")) ? savedWs : "wss://azusa.online/ddz"
+        let wsUrl = (savedWs.hasPrefix("ws://") || savedWs.hasPrefix("wss://")) ? savedWs : (KOnServerConfig.isConfigured ? KOnServerConfig.wssDdzURL : "")
         let encWs = wsUrl.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed) ?? ""
 
         let qqBinder = KOnQQCoinBinder.shared
@@ -1512,12 +1493,18 @@ struct KOnSakuragaokaDeductionView: UIViewRepresentable {
             var comps = URLComponents(url: htmlURL, resolvingAgainstBaseURL: false)
             comps?.percentEncodedQuery = "plat=ios&nick=\(nick)&charKey=\(charRaw)&ws=\(encWs)&qqBound=\(qqBoundStr)&qqCoins=\(qqCoinsStr)&qqUid=\(qqUidStr)&bgmOn=\(bgmOnStr)&bgmVol=\(bgmVolStr)"
             if let finalURL = comps?.url {
+                context.coordinator.initialLoadURL = finalURL
+                context.coordinator.initialReadDirURL = dirURL
                 wv.loadFileURL(finalURL, allowingReadAccessTo: dirURL)
             } else {
+                context.coordinator.initialLoadURL = htmlURL
+                context.coordinator.initialReadDirURL = dirURL
                 wv.loadFileURL(htmlURL, allowingReadAccessTo: dirURL)
             }
         }
-        qqBinder.refreshCoins()
+        qqBinder.refreshCoins { [weak coordinator = context.coordinator] in
+            coordinator?.pushQQCoinStateToWeb()
+        }
         return wv
     }
 
@@ -1527,20 +1514,48 @@ struct KOnSakuragaokaDeductionView: UIViewRepresentable {
 
     static func dismantleUIView(_ uiView: HttDeductionWebView, coordinator: Coordinator) {
         coordinator.shutdownLan()
+        uiView.navigationDelegate = nil
         uiView.stopLoading()
         uiView.configuration.userContentController.removeScriptMessageHandler(forName: "httDeduction")
         uiView.loadHTMLString("", baseURL: nil)
     }
 
-    final class Coordinator: NSObject, WKScriptMessageHandler {
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         let manager: AudioPlayerManager
         let onExit: () -> Void
         weak var webView: HttDeductionWebView?
+        var initialLoadURL: URL?
+        var initialReadDirURL: URL?
         private var lanRelay: AnyObject?
 
         init(manager: AudioPlayerManager, onExit: @escaping () -> Void) {
             self.manager = manager
             self.onExit = onExit
+        }
+
+        func pushQQCoinStateToWeb() {
+            DispatchQueue.main.async { [weak self] in
+                guard let wv = self?.webView else { return }
+                let qb = KOnQQCoinBinder.shared
+                let payload: [String: Any] = ["bound": qb.isBound, "coins": qb.coins, "uid": qb.qqUid]
+                if let data = try? JSONSerialization.data(withJSONObject: payload),
+                   let json = String(data: data, encoding: .utf8) {
+                    wv.evaluateJavaScript("window.__httQQCoinState && window.__httQQCoinState(\(json));", completionHandler: nil)
+                }
+            }
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            pushQQCoinStateToWeb()
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            // Recover automatically if iOS Jetsam terminates the WKWebView renderer process
+            if let url = initialLoadURL, let dir = initialReadDirURL {
+                webView.loadFileURL(url, allowingReadAccessTo: dir)
+            } else {
+                webView.reload()
+            }
         }
 
         private func ensureLanRelay() -> AnyObject? {
@@ -1607,18 +1622,10 @@ struct KOnSakuragaokaDeductionView: UIViewRepresentable {
                 return
             }
             if action == "qq_coin_query" || action == "qq_coin_settle" {
-                KOnQQCoinBinder.shared.refreshCoins()
-                let pushBalance: () -> Void = { [weak self] in
-                    guard let wv = self?.webView else { return }
-                    let qb = KOnQQCoinBinder.shared
-                    let payload: [String: Any] = ["bound": qb.isBound, "coins": qb.coins, "uid": qb.qqUid]
-                    if let data = try? JSONSerialization.data(withJSONObject: payload),
-                       let json = String(data: data, encoding: .utf8) {
-                        wv.evaluateJavaScript("window.__httQQCoinState && window.__httQQCoinState(\(json));", completionHandler: nil)
-                    }
+                pushQQCoinStateToWeb()
+                KOnQQCoinBinder.shared.refreshCoins { [weak self] in
+                    self?.pushQQCoinStateToWeb()
                 }
-                DispatchQueue.main.async { pushBalance() }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { pushBalance() }
                 return
             }
             if action == "voice" {

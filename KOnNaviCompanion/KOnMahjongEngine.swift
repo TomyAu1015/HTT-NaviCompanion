@@ -1129,8 +1129,12 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
         receiveNextWebSocketMessage(for: task)
         startWebSocketPingTimer()
         statusBanner = "🌐 正在连接麻将房间 [\(code)]..."
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
             guard let self = self, self.isOnlineConnected, self.webSocketTask === task else { return }
+            self.sendJoinRequestToRoom()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self = self, self.isOnlineConnected, self.webSocketTask === task, self.orderedRoomPeers.count <= 1 else { return }
             self.sendJoinRequestToRoom()
         }
     }

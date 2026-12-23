@@ -2832,6 +2832,13 @@ private class HttDeductionJsBridge(
     private val onClose: () -> Unit
 ) {
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val bridgeScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+    )
+
+    fun destroy() {
+        runCatching { bridgeScope.coroutineContext[kotlinx.coroutines.Job]?.cancel() }
+    }
 
     private fun pushQQCoinStateToWeb() {
         val obj = org.json.JSONObject().apply {
@@ -2891,7 +2898,7 @@ private class HttDeductionJsBridge(
 
     @android.webkit.JavascriptInterface
     fun refreshQQCoins() {
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+        bridgeScope.launch {
             QQCoinBinder.init(context)
             QQCoinBinder.refreshCoins(context, manual = false)
             pushQQCoinStateToWeb()
@@ -2900,7 +2907,7 @@ private class HttDeductionJsBridge(
 
     @android.webkit.JavascriptInterface
     fun submitCoinResult(payloadJson: String?) {
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+        bridgeScope.launch {
             QQCoinBinder.init(context)
             kotlinx.coroutines.delay(900)
             QQCoinBinder.refreshCoins(context, manual = false)
@@ -2933,10 +2940,30 @@ fun KOnSakuragaokaDeductionAndroidView(
     val charKey = if (selectedChar == CharacterFilter.ALL) "yui" else selectedChar.id
     val wsUrl = remember {
         val saved = com.tomy.httnavicompanion.data.ServerConfig.savedGameWsUrl(context).trim()
-        val raw = if (saved.startsWith("ws://") || saved.startsWith("wss://")) saved else "wss://azusa.online/ddz"
+        val raw = if (saved.startsWith("ws://") || saved.startsWith("wss://")) {
+            saved
+        } else if (com.tomy.httnavicompanion.data.ServerConfig.isConfigured) {
+            "wss://${com.tomy.httnavicompanion.data.ServerConfig.vpsDomain}/ddz"
+        } else {
+            ""
+        }
         java.net.URLEncoder.encode(raw, "UTF-8")
     }
     val webViewHolder = remember { arrayOfNulls<android.webkit.WebView>(1) }
+    val jsBridgeHolder = remember { arrayOfNulls<HttDeductionJsBridge>(1) }
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            val wv = webViewHolder[0] ?: return@LifecycleEventObserver
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> runCatching { wv.onResume() }
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> runCatching { wv.onPause() }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
     LaunchedEffect(qqCoinsVal, qqUidVal) {
         val wv = webViewHolder[0]
         if (wv != null && wv.isAttachedToWindow) {
@@ -2994,19 +3021,44 @@ fun KOnSakuragaokaDeductionAndroidView(
                     allowUniversalAccessFromFileURLs = true
                     mediaPlaybackRequiresUserGesture = false
                 }
-                addJavascriptInterface(HttDeductionJsBridge(ctx.applicationContext, manager, lanRelay, webViewHolder, onExitGame), "HttDeductionBridge")
+                val bridge = HttDeductionJsBridge(ctx.applicationContext, manager, lanRelay, webViewHolder, onExitGame)
+                jsBridgeHolder[0] = bridge
+                addJavascriptInterface(bridge, "HttDeductionBridge")
                 webChromeClient = android.webkit.WebChromeClient()
+                val qBound = if (QQCoinBinder.isBound) "1" else "0"
+                val qCoins = QQCoinBinder.coins.value
+                val qUid = java.net.URLEncoder.encode(QQCoinBinder.qqUid.value, "UTF-8")
+                val bgmOn = if (manager.gameRoomAudio.bgmEnabled.value) "1" else "0"
+                // deduction_engine.js expects integer 0..100 for bgmVol (parseInt(params.bgmVol, 10))
+                val bgmVol = (manager.gameRoomAudio.bgmVolume.value * 100f).roundToInt().coerceIn(0, 100).toString()
+                val initialPageUrl = "file:///android_asset/deduction/sakuragaoka_deduction.html?plat=android&nick=$nick&charKey=$charKey&ws=$wsUrl&qqBound=$qBound&qqCoins=$qCoins&qqUid=$qUid&bgmOn=$bgmOn&bgmVol=$bgmVol"
                 webViewClient = object : android.webkit.WebViewClient() {
                     override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
                         super.onPageFinished(view, url)
                         if (view != null && view.isAttachedToWindow) {
+                            val obj = org.json.JSONObject().apply {
+                                put("bound", QQCoinBinder.isBound)
+                                put("coins", QQCoinBinder.coins.value)
+                                put("uid", QQCoinBinder.qqUid.value)
+                            }
                             runCatching {
                                 view.evaluateJavascript(
-                                    "window.__httForceResize && window.__httForceResize();",
+                                    "window.__httForceResize && window.__httForceResize(); window.__httQQCoinState && window.__httQQCoinState($obj);",
                                     null
                                 )
                             }
                         }
+                    }
+
+                    override fun onRenderProcessGone(
+                        view: android.webkit.WebView?,
+                        detail: android.webkit.RenderProcessGoneDetail?
+                    ): Boolean {
+                        // Return true so a WebView renderer OOM never crashes the entire Android process
+                        if (view != null && view.isAttachedToWindow) {
+                            runCatching { view.loadUrl(initialPageUrl) }
+                        }
+                        return true
                     }
                 }
                 addOnLayoutChangeListener { v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
@@ -3036,12 +3088,7 @@ fun KOnSakuragaokaDeductionAndroidView(
                         }
                     }
                 }
-                val qBound = if (QQCoinBinder.isBound) "1" else "0"
-                val qCoins = QQCoinBinder.coins.value
-                val qUid = java.net.URLEncoder.encode(QQCoinBinder.qqUid.value, "UTF-8")
-                val bgmOn = if (manager.gameRoomAudio.bgmEnabled.value) "1" else "0"
-                val bgmVol = String.format(java.util.Locale.US, "%.2f", manager.gameRoomAudio.bgmVolume.value)
-                loadUrl("file:///android_asset/deduction/sakuragaoka_deduction.html?plat=android&nick=$nick&charKey=$charKey&ws=$wsUrl&qqBound=$qBound&qqCoins=$qCoins&qqUid=$qUid&bgmOn=$bgmOn&bgmVol=$bgmVol")
+                loadUrl(initialPageUrl)
             }
         },
         update = { wv ->
@@ -3056,11 +3103,14 @@ fun KOnSakuragaokaDeductionAndroidView(
         },
         onRelease = { wv ->
             webViewHolder[0] = null
+            jsBridgeHolder[0]?.destroy()
+            jsBridgeHolder[0] = null
             runCatching { lanRelay.shutdown() }
             runCatching { wv.removeJavascriptInterface("HttDeductionBridge") }
             runCatching { wv.stopLoading() }
             runCatching { wv.onPause() }
             runCatching { wv.loadUrl("about:blank") }
+            runCatching { (wv.parent as? ViewGroup)?.removeView(wv) }
             runCatching { wv.destroy() }
         }
     )

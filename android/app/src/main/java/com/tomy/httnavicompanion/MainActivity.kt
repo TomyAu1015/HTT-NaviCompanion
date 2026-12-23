@@ -38,6 +38,8 @@ class MainActivity : ComponentActivity() {
     private var systemLocationListener: LocationListener? = null
     @Volatile private var hasReceivedRealLocation = false
     @Volatile private var locationUpdatesStarted = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val ipFallbackRunnable = Runnable { triggerDomesticIpFallbackIfNeeded() }
     private var isInPipModeState by mutableStateOf(false)
 
     private val requestLocationPermission = registerForActivityResult(
@@ -71,6 +73,11 @@ class MainActivity : ComponentActivity() {
         HTTNaviApp.instance.audioPlayerManager.onRequestRelocate = {
             runOnUiThread {
                 if (hasLocationPermission()) {
+                    requestSingleFreshLocation()
+                    if (!hasReceivedRealLocation) {
+                        triggerDomesticIpFallbackIfNeeded()
+                    }
+                } else {
                     triggerDomesticIpFallbackIfNeeded()
                 }
             }
@@ -217,9 +224,54 @@ class MainActivity : ComponentActivity() {
         }
 
         // 3. Indoor / HarmonyOS fast domestic IP geolocation fallback (1.2s if no live GPS/Network fix yet)
-        Handler(Looper.getMainLooper()).postDelayed({
-            triggerDomesticIpFallbackIfNeeded()
-        }, 1200L)
+        mainHandler.removeCallbacks(ipFallbackRunnable)
+        mainHandler.postDelayed(ipFallbackRunnable, 1200L)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun requestSingleFreshLocation() {
+        if (!hasLocationPermission()) return
+        if (!locationUpdatesStarted) {
+            startRealLocationUpdates()
+            return
+        }
+        try {
+            fusedLocationClient?.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)?.addOnSuccessListener { loc ->
+                if (loc != null) {
+                    hasReceivedRealLocation = true
+                    val spd = if (loc.hasSpeed()) loc.speed else -1f
+                    HTTNaviApp.instance.audioPlayerManager.updateRealLocation(
+                        loc.latitude, loc.longitude, spd, loc.bearing, if (loc.hasAccuracy()) loc.accuracy else 25f
+                    )
+                }
+            }
+        } catch (_: Throwable) {}
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val lm = systemLocationManager ?: (getSystemService(Context.LOCATION_SERVICE) as? LocationManager)
+                lm?.getCurrentLocation(LocationManager.GPS_PROVIDER, null, mainExecutor) { loc ->
+                    if (loc != null) {
+                        hasReceivedRealLocation = true
+                        val spd = if (loc.hasSpeed()) loc.speed else -1f
+                        HTTNaviApp.instance.audioPlayerManager.updateRealLocation(
+                            loc.latitude, loc.longitude, spd, loc.bearing, if (loc.hasAccuracy()) loc.accuracy else 25f
+                        )
+                    }
+                }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun stopRealLocationUpdates() {
+        locationUpdatesStarted = false
+        locationCallback?.let {
+            try { fusedLocationClient?.removeLocationUpdates(it) } catch (_: Throwable) {}
+        }
+        locationCallback = null
+        systemLocationListener?.let {
+            try { systemLocationManager?.removeUpdates(it) } catch (_: Throwable) {}
+        }
+        systemLocationListener = null
     }
 
     private fun triggerDomesticIpFallbackIfNeeded() {
@@ -341,10 +393,10 @@ class MainActivity : ComponentActivity() {
                     lastVolUpTapMs = 0L
                     HTTNaviApp.instance.musicManager.nextTrack()
                     Toast.makeText(this, "⏭️ 盲操切歌", Toast.LENGTH_SHORT).show()
+                    return true
                 } else {
                     lastVolUpTapMs = now
                 }
-                return true
             }
         }
         return super.onKeyDown(keyCode, event)
@@ -375,21 +427,24 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        try { HTTNaviApp.instance.audioPlayerManager.onAppForegroundChanged(false) } catch (_: Throwable) {}
+        try {
+            val mgr = HTTNaviApp.instance.audioPlayerManager
+            mgr.onAppForegroundChanged(false)
+            val needBackgroundGps = mgr.hasActiveNavigation.value ||
+                mgr.isCruiseModeActive.value ||
+                com.tomy.httnavicompanion.ui.cockpit.KOnTransitNapManager.isArmed ||
+                com.tomy.httnavicompanion.ui.cockpit.KOnConvoyManager.isConnected
+            if (!needBackgroundGps) {
+                stopRealLocationUpdates()
+            }
+        } catch (_: Throwable) {}
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        mainHandler.removeCallbacks(ipFallbackRunnable)
         try { HTTNaviApp.instance.audioPlayerManager.onRequestRelocate = null } catch (_: Throwable) {}
-        locationUpdatesStarted = false
-        locationCallback?.let {
-            try { fusedLocationClient?.removeLocationUpdates(it) } catch (_: Throwable) {}
-        }
-        locationCallback = null
-        systemLocationListener?.let {
-            try { systemLocationManager?.removeUpdates(it) } catch (_: Throwable) {}
-        }
-        systemLocationListener = null
+        stopRealLocationUpdates()
     }
 
     private fun startOverlayService() {

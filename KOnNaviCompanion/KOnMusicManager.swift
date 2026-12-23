@@ -72,12 +72,20 @@ struct KOnSongItem: Identifiable, Equatable, Hashable {
     var fileURL: URL?
     var isCustomImport: Bool
     var encryptedDataBlock: Data?
+    var encryptedContainerURL: URL? = nil
+    var encryptedOffset: UInt64? = nil
+    var encryptedLength: Int? = nil
     var youtubeVideoId: String? = nil
     var neteaseSongId: String? = nil
     var kugouHash: String? = nil
     var kugouAlbumId: String? = nil
     
-    var isAvailable: Bool { fileURL != nil || encryptedDataBlock != nil || youtubeVideoId != nil || neteaseSongId != nil || kugouHash != nil }
+    var isAvailable: Bool {
+        fileURL != nil ||
+        encryptedDataBlock != nil ||
+        (encryptedContainerURL != nil && encryptedOffset != nil && (encryptedLength ?? 0) > 0) ||
+        youtubeVideoId != nil || neteaseSongId != nil || kugouHash != nil
+    }
     
     init(
         id: UUID = UUID(),
@@ -292,15 +300,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     
     // MARK: - Audio Session Configuration (Pure A2DP Stereo Playback - Never drops Bluetooth headphones on Notification!)
     private func setupAudioSession() {
-        do {
-            let session = AVAudioSession.sharedInstance()
-            // IMPORTANT: Do NOT include .allowBluetoothHFP or .duckOthers on the persistent session,
-            // as .allowBluetoothHFP forces Bluetooth headphones to switch from A2DP stereo to HFP mono call profile when external notifications arrive!
-            try session.setCategory(.playback, mode: .default, options: [])
-            try session.setActive(true)
-        } catch {
-            print("KOnMusicManager audio session init error: \(error)")
-        }
+        AudioSessionCoordinator.shared.ensurePlaybackSession()
     }
     
     private func setupAudioInterruptionAndRouteObservers() {
@@ -531,7 +531,8 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     
     // MARK: - Library Directory Paths
     var musicDocumentsDirectory: URL {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
         let musicDir = docs.appendingPathComponent("Music", isDirectory: true)
         if !FileManager.default.fileExists(atPath: musicDir.path) {
             try? FileManager.default.createDirectory(at: musicDir, withIntermediateDirectories: true, attributes: nil)
@@ -558,8 +559,8 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }
         }
         
-        if let cURL = containerURL, let containerData = try? Data(contentsOf: cURL) {
-            parseAndLoadEncryptedContainer(containerData, baseList: &baseList)
+        if let cURL = containerURL {
+            parseAndIndexEncryptedContainer(at: cURL, baseList: &baseList)
         }
         let audioExtensions = ["mp3", "m4a", "mp4", "m4b", "m4r", "flac", "wav", "aac", "caf", "aiff"]
         
@@ -753,8 +754,17 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             return
         }
         
-        // 1. Play from encrypted in-memory data if available (Anti-Extract Protected)
-        if let encData = song.encryptedDataBlock {
+        // 1. Play from encrypted data (streaming single-track on-demand read to prevent Sideload Jetsam OOM!)
+        let resolvedEncData: Data? = {
+            if let mem = song.encryptedDataBlock { return mem }
+            if let cURL = song.encryptedContainerURL,
+               let off = song.encryptedOffset,
+               let len = song.encryptedLength, len > 0 {
+                return readEncryptedTrackSlice(from: cURL, offset: off, length: len)
+            }
+            return nil
+        }()
+        if let encData = resolvedEncData {
             let key = Array("K-On!AfterSchoolTeaTimeNavi2026".utf8)
             var decBytes = [UInt8](encData)
             for i in 0..<decBytes.count {
@@ -2450,6 +2460,9 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             } else {
                 playlist[idx].fileURL = nil
                 playlist[idx].encryptedDataBlock = nil
+                playlist[idx].encryptedContainerURL = nil
+                playlist[idx].encryptedOffset = nil
+                playlist[idx].encryptedLength = nil
             }
         }
         if currentSong?.id == song.id {
@@ -2465,28 +2478,62 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         return String(format: "%02d:%02d", mins, secs)
     }
 
-        private func parseAndLoadEncryptedContainer(_ data: Data, baseList: inout [KOnSongItem]) {
+    private func readEncryptedTrackSlice(from url: URL, offset: UInt64, length: Int) -> Data? {
+        guard length > 0, length < 200 * 1024 * 1024 else { return nil }
+        do {
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            try handle.seek(toOffset: offset)
+            return try handle.read(upToCount: length)
+        } catch {
+            return nil
+        }
+    }
+
+    private func parseAndIndexEncryptedContainer(at url: URL, baseList: inout [KOnSongItem]) {
+        // Stream ONLY the lightweight JSON header (< 256 KB) instead of loading the entire 150-300MB music_assets.dat into RAM!
+        // Prevents immediate Jetsam OOM crash on free Sideload IPA builds without increased-memory-limit entitlement.
         let markerData = Data([0x48, 0x45, 0x41, 0x44, 0x45, 0x52, 0x5F, 0x45, 0x4E, 0x44, 0x0A]) // "HEADER_END\n"
-        guard let headerEnd = data.range(of: markerData) else { return }
-        let headerData = data.subdata(in: 0..<headerEnd.lowerBound)
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let totalFileSize = (attrs[.size] as? NSNumber)?.uint64Value,
+              totalFileSize > UInt64(markerData.count) else { return }
+
+        var headerBuf = Data()
+        var headerEndRange: Range<Data.Index>? = nil
+        do {
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            let maxHeaderScan = 512 * 1024
+            while headerBuf.count < maxHeaderScan {
+                guard let chunk = try handle.read(upToCount: 32 * 1024), !chunk.isEmpty else { break }
+                headerBuf.append(chunk)
+                if let range = headerBuf.range(of: markerData) {
+                    headerEndRange = range
+                    break
+                }
+            }
+        } catch {
+            return
+        }
+
+        guard let headerEnd = headerEndRange else { return }
+        let headerData = headerBuf.subdata(in: 0..<headerEnd.lowerBound)
         guard let headerStr = String(data: headerData, encoding: .utf8) else { return }
-        let newlineData = "\n"
-        let headerLines = headerStr.components(separatedBy: newlineData)
+        let headerLines = headerStr.components(separatedBy: "\n")
         guard headerLines.first == "KON_ENC_MUSIC_V1", headerLines.count >= 2 else { return }
         let jsonStr = headerLines[1]
         guard let jsonData = jsonStr.data(using: .utf8),
               let items = try? JSONSerialization.jsonObject(with: jsonData) as? [[String: Any]] else { return }
-        
-        let binaryBaseOffset = headerEnd.upperBound
+
+        let binaryBaseOffset = UInt64(headerEnd.upperBound)
         for entry in items {
             guard let fname = entry["filename"] as? String,
-                  let offset = entry["offset"] as? Int,
-                  let length = entry["length"] as? Int else { continue }
-            let absStart = binaryBaseOffset + offset
-            let absEnd = absStart + length
-            guard absEnd <= data.count else { continue }
-            let trackEncData = data.subdata(in: absStart..<absEnd)
-            
+                  let offset = entry["offset"] as? Int, offset >= 0,
+                  let length = entry["length"] as? Int, length > 0 else { continue }
+            let absStart = binaryBaseOffset + UInt64(offset)
+            let absEnd = absStart + UInt64(length)
+            guard absEnd <= totalFileSize else { continue }
+
             let lowerFname = fname.lowercased()
             if let idx = baseList.firstIndex(where: {
                 let t = $0.title.lowercased()
@@ -2502,10 +2549,12 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                        (t.contains("u&i") && lowerFname.contains("u&i")) ||
                        (t.contains("相遇天使") && (lowerFname.contains("相遇天使") || lowerFname.contains("天使")))
             }) {
-                baseList[idx].encryptedDataBlock = trackEncData
+                baseList[idx].encryptedContainerURL = url
+                baseList[idx].encryptedOffset = absStart
+                baseList[idx].encryptedLength = length
             } else {
                 let cleanTitle = (fname as NSString).deletingPathExtension
-                let customItem = KOnSongItem(
+                var customItem = KOnSongItem(
                     trackNumber: baseList.count + 1,
                     title: cleanTitle,
                     titleRomaji: cleanTitle,
@@ -2513,9 +2562,11 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     album: "放课后茶会 独立音乐馆",
                     category: .all,
                     vocalistChar: "放课后茶会",
-                    durationFormatted: "--:--",
-                    encryptedDataBlock: trackEncData
+                    durationFormatted: "--:--"
                 )
+                customItem.encryptedContainerURL = url
+                customItem.encryptedOffset = absStart
+                customItem.encryptedLength = length
                 baseList.append(customItem)
             }
         }
@@ -2533,7 +2584,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         // 1. 优先匹配本地已就绪同名曲目
         let cleanTitle = song.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if let localHit = self.playlist.first(where: {
-            $0.id != song.id && ($0.fileURL != nil || $0.encryptedDataBlock != nil) &&
+            $0.id != song.id && ($0.fileURL != nil || $0.encryptedDataBlock != nil || $0.encryptedContainerURL != nil) &&
             ($0.title.lowercased().contains(cleanTitle) || cleanTitle.contains($0.title.lowercased()))
         }) {
             self.libraryStatusMessage = "🔄 音源受限，已自动切换本地内置曲库：\(localHit.title)"

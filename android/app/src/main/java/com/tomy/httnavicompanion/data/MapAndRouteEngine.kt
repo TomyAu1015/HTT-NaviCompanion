@@ -1236,8 +1236,11 @@ object MapAndRouteEngine {
                 }.start()
                 try { geoLatch.await(3800L, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) {}
 
-                val cityOrig = originCityInfo?.citycode?.ifBlank { originCityInfo?.adcode?.ifBlank { originCityInfo?.cityName } }?.ifBlank { "0755" } ?: "0755"
-                val cityDest = destCityInfo?.citycode?.ifBlank { destCityInfo?.adcode?.ifBlank { destCityInfo?.cityName } }?.ifBlank { cityOrig } ?: cityOrig
+                val cityOrig = originCityInfo?.citycode?.ifBlank { originCityInfo?.adcode?.ifBlank { originCityInfo?.cityName } }?.trim().orEmpty()
+                if (cityOrig.isBlank()) {
+                    return emptyList()
+                }
+                val cityDest = destCityInfo?.citycode?.ifBlank { destCityInfo?.adcode?.ifBlank { destCityInfo?.cityName } }?.trim()?.ifBlank { cityOrig } ?: cityOrig
                 val encCity = URLEncoder.encode(cityOrig, "UTF-8")
                 val encCityD = URLEncoder.encode(cityDest, "UTF-8")
 
@@ -1350,9 +1353,15 @@ object MapAndRouteEngine {
                                         val shortName = fullName.substringBefore("(").trim().ifBlank { fullName }
                                         val dirHint = fullName.substringAfter("(", "").substringBefore(")", "").trim()
                                         val blType = optAmapString(bl, "type")
-                                        val isSubway = blType.contains("地铁") || blType.contains("轻轨") ||
+                                        val isExplicitBus = blType.contains("公交") ||
+                                            shortName.contains("公交") || shortName.contains("专线") ||
+                                            shortName.contains("快线") || shortName.contains("高峰") ||
+                                            shortName.contains("路")
+                                        val isSubway = !isExplicitBus && (
+                                            blType.contains("地铁") || blType.contains("轻轨") || blType.contains("有轨电车") ||
                                             shortName.contains("地铁") || shortName.contains("号线") ||
-                                            shortName.contains("线") && !shortName.contains("公交") && !shortName.contains("路")
+                                            shortName.contains("轻轨") || shortName.contains("APM")
+                                        )
                                         if (isSubway) hasSubway = true else hasBus = true
 
                                         val depObj = bl.optJSONObject("departure_stop")
@@ -1974,39 +1983,42 @@ object MapAndRouteEngine {
                 val gcj = CoordinateConverter.wgs84ToGCJ02(near)
                 for (kw in listOf("地铁站", "公交站")) {
                     val encoded = URLEncoder.encode(kw, "UTF-8")
-                    val amapUrl = "https://ditu.amap.com/service/poiTipslite?&words=$encoded&location=${gcj.longitude},${gcj.latitude}"
-                    val conn = (URL(amapUrl).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 2500
-                        readTimeout = 2500
-                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
-                        setRequestProperty("Referer", "https://ditu.amap.com/")
-                    }
-                    if (conn.responseCode == 200) {
-                        val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
-                        val tipList = JSONObject(body).optJSONObject("data")?.optJSONArray("tip_list")
-                        var best: TransitStationPoint? = null
-                        var bestDist = Double.MAX_VALUE
-                        if (tipList != null) {
-                            for (i in 0 until tipList.length()) {
-                                val tipWrap = tipList.getJSONObject(i)
-                                val tip = tipWrap.optJSONObject("tip") ?: tipWrap
-                                val name = tip.optString("name", "")
-                                val xLon = tip.optString("x", "").toDoubleOrNull()
-                                val yLat = tip.optString("y", "").toDoubleOrNull()
-                                if (name.isNotBlank() && xLon != null && yLat != null && yLat > 1.0) {
-                                    val wgs = CoordinateConverter.gcj02ToWGS84(LatLng(yLat, xLon))
-                                    val d = CoordinateConverter.distanceMeters(near, wgs)
-                                    if (d < bestDist && d <= 6000.0) {
-                                        bestDist = d
-                                        best = TransitStationPoint(name, wgs)
+                    val amapUrl = "https://ditu.amap.com/service/poiTipslite?words=$encoded&x=${gcj.longitude}&y=${gcj.latitude}&city="
+                    var conn: HttpURLConnection? = null
+                    try {
+                        conn = (URL(amapUrl).openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 2500
+                            readTimeout = 2500
+                            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+                            setRequestProperty("Referer", "https://ditu.amap.com/")
+                        }
+                        if (conn.responseCode == 200) {
+                            val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                            val tipList = JSONObject(body).optJSONObject("data")?.optJSONArray("tip_list")
+                            var best: TransitStationPoint? = null
+                            var bestDist = Double.MAX_VALUE
+                            if (tipList != null) {
+                                for (i in 0 until tipList.length()) {
+                                    val tipWrap = tipList.getJSONObject(i)
+                                    val tip = tipWrap.optJSONObject("tip") ?: tipWrap
+                                    val name = tip.optString("name", "")
+                                    val xLon = tip.optString("x", "").toDoubleOrNull()
+                                    val yLat = tip.optString("y", "").toDoubleOrNull()
+                                    if (name.isNotBlank() && xLon != null && yLat != null && yLat > 1.0) {
+                                        val wgs = CoordinateConverter.gcj02ToWGS84(LatLng(yLat, xLon))
+                                        val d = CoordinateConverter.distanceMeters(near, wgs)
+                                        if (d < bestDist && d <= 6000.0) {
+                                            bestDist = d
+                                            best = TransitStationPoint(name, wgs)
+                                        }
                                     }
                                 }
                             }
+                            if (best != null) return best
                         }
-                        conn.disconnect()
-                        if (best != null) return best
+                    } finally {
+                        conn?.disconnect()
                     }
-                    conn.disconnect()
                 }
             } catch (_: Exception) {}
         }

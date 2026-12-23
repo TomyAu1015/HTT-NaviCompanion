@@ -68,7 +68,7 @@ final class KOnVoiceStitcher {
     static let shared = KOnVoiceStitcher()
     private var queuePlayer: AVQueuePlayer? = nil
     var isPlaying: Bool { queuePlayer != nil }
-    private var failObserver: NSObjectProtocol? = nil
+    private var failObservers: [NSObjectProtocol] = []
     private var endObserver: NSObjectProtocol? = nil
     private var onPlaybackFinished: (() -> Void)? = nil
     private let extractLock = NSLock()
@@ -289,6 +289,13 @@ final class KOnVoiceStitcher {
         }
         var urls = lookup(keys)
         if urls.count != keys.count {
+            if Thread.isMainThread {
+                // Never block Main Thread decompressing 1,250 MP3 atoms; extract asynchronously in background
+                DispatchQueue.global(qos: .utility).async { [weak self] in
+                    self?.ensureBuiltInVoicePackExtracted(for: lang)
+                }
+                return false
+            }
             ensureBuiltInVoicePackExtracted(for: lang)
             urls = lookup(keys)
         }
@@ -310,9 +317,12 @@ final class KOnVoiceStitcher {
                 ) { [weak self] _ in
                     self?.stop(invokeCallback: true)
                 }
-                self.failObserver = NotificationCenter.default.addObserver(
+            }
+            // Observe failure on EVERY item in the sequence so an early-atom failure never leaks audio ducking lock
+            self.failObservers = items.map { item in
+                NotificationCenter.default.addObserver(
                     forName: .AVPlayerItemFailedToPlayToEndTime,
-                    object: lastItem,
+                    object: item,
                     queue: .main
                 ) { [weak self] _ in
                     self?.stop(invokeCallback: true)
@@ -329,9 +339,11 @@ final class KOnVoiceStitcher {
                 NotificationCenter.default.removeObserver(obs)
                 self.endObserver = nil
             }
-            if let fObs = self.failObserver {
-                NotificationCenter.default.removeObserver(fObs)
-                self.failObserver = nil
+            if !self.failObservers.isEmpty {
+                for fObs in self.failObservers {
+                    NotificationCenter.default.removeObserver(fObs)
+                }
+                self.failObservers.removeAll()
             }
             self.queuePlayer?.pause()
             self.queuePlayer?.removeAllItems()
@@ -347,9 +359,9 @@ final class KOnVoiceStitcher {
         if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
     }
 
-    /// 零依赖纯 Swift ZIP 解压（解析 Central Directory + zlib DEFLATE）
+    /// 零依赖纯 Swift ZIP 解压（解析 Central Directory + zlib DEFLATE，采用 mappedIfSafe + autoreleasepool 避免自签低内存 Jetsam）
     private func extractVoicePackZip(fromZip zipURL: URL, to destDir: URL) -> Int {
-        guard let data = try? Data(contentsOf: zipURL) else { return 0 }
+        guard let data = try? Data(contentsOf: zipURL, options: [.mappedIfSafe]) else { return 0 }
         try? FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
         let total = data.count
         guard total >= 22 else { return 0 }
@@ -427,7 +439,9 @@ final class KOnVoiceStitcher {
                     let lhNameLen = Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: localHeaderOffset + 26, as: UInt16.self) })
                     let lhExtraLen = Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: localHeaderOffset + 28, as: UInt16.self) })
                     let dataStart = localHeaderOffset + 30 + lhNameLen + lhExtraLen
-                    writeEntry(entryName: entryName, method: method, compSize: compSize, uncompSize: uncompSize, dataStart: dataStart)
+                    autoreleasepool {
+                        writeEntry(entryName: entryName, method: method, compSize: compSize, uncompSize: uncompSize, dataStart: dataStart)
+                    }
                 }
                 cur += 46 + nameLen + extraLen + commentLen
             }

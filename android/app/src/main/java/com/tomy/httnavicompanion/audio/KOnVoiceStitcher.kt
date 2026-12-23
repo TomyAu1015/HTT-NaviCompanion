@@ -2,8 +2,11 @@ package com.tomy.httnavicompanion.audio
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Build
 import com.tomy.httnavicompanion.data.AudioFocusCoordinator
 import com.tomy.httnavicompanion.data.KOnDiagnostics
 import java.io.File
@@ -293,6 +296,40 @@ object KOnVoiceStitcher {
         return playSequence(context, lang, charId, listOf(eventKey), allowVariantLast = allowVariant, onFinished = onFinished)
     }
 
+    private var activeFocusRequest: AudioFocusRequest? = null
+    private var activeAudioManager: AudioManager? = null
+
+    private fun requestTransientDuckFocus(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
+                val am = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+                abandonTransientDuckFocus()
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .build()
+                activeAudioManager = am
+                activeFocusRequest = req
+                am.requestAudioFocus(req)
+            }
+        }
+    }
+
+    private fun abandonTransientDuckFocus() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val req = activeFocusRequest
+            val am = activeAudioManager
+            activeFocusRequest = null
+            if (req != null && am != null) {
+                runCatching { am.abandonAudioFocusRequest(req) }
+            }
+        }
+    }
+
     fun playSequence(context: Context, lang: String, charId: String, keys: List<String>, allowVariantLast: Boolean = false, onFinished: (() -> Unit)? = null): Boolean {
         fun lookup(list: List<String>): List<File> =
             list.mapIndexedNotNull { idx, k ->
@@ -307,6 +344,7 @@ object KOnVoiceStitcher {
         if (files.size != keys.size || files.isEmpty()) return false
         stop()
         val myGen = playbackGen.incrementAndGet()
+        requestTransientDuckFocus(context)
         AudioFocusCoordinator.acquireDuck("cloned_voice_stitch")
         playNext(files, 0, myGen, onFinished)
         return true
@@ -324,7 +362,7 @@ object KOnVoiceStitcher {
             val mp = MediaPlayer().apply {
                 setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
@@ -384,6 +422,7 @@ object KOnVoiceStitcher {
             runCatching { prev.stop() }
             runCatching { prev.release() }
         }
+        abandonTransientDuckFocus()
         AudioFocusCoordinator.releaseDuck("cloned_voice_stitch")
     }
 }

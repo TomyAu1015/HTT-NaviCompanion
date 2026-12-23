@@ -160,6 +160,8 @@ class FloatingMascotService : Service() {
             windowManager?.addView(floatView, params)
         } catch (e: Exception) {
             e.printStackTrace()
+            floatView = null
+            stopSelf()
         }
     }
 
