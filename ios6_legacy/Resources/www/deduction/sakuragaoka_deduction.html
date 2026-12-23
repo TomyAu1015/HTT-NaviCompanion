@@ -198,6 +198,19 @@
     border-radius: 9px; padding: 2px 9px; font-size: 11px; font-weight: bold;
     color: #bae6fd; cursor: pointer; white-space: nowrap;
   }
+  .lobby-coin-pill {
+    display: inline-block; vertical-align: middle; margin-left: 6px;
+    pointer-events: auto;
+    background: #eab308; border: 2px solid #161026;
+    border-radius: 9px; padding: 2px 9px; font-size: 11px; font-weight: bold;
+    color: #1c1917; white-space: nowrap;
+  }
+  .hud-coin-badge {
+    display: inline-block; margin-top: 2px;
+    background: rgba(234, 179, 8, 0.92); border: 1.5px solid #161026;
+    border-radius: 8px; padding: 1px 7px; font-size: 10px; font-weight: bold;
+    color: #1c1917; white-space: nowrap;
+  }
   .lobby-right-stack {
     position: absolute; right: 12px; top: 50%;
     -webkit-transform: translateY(-48%); transform: translateY(-48%);
@@ -788,7 +801,7 @@
     .lobby-icon-btn { width: 32px; height: 32px; font-size: 15px; line-height: 28px; border-radius: 8px; }
     .lobby-code-strip { padding: 2px 7px; font-size: 11px; }
     .lobby-code-val { font-size: 12px; }
-    .lobby-mode-pill, .lobby-net-pill { padding: 2px 6px; font-size: 10px; }
+    .lobby-mode-pill, .lobby-net-pill, .lobby-coin-pill { padding: 2px 6px; font-size: 10px; }
     .lobby-right-stack { right: 6px; }
     .lobby-side-btn { width: 34px; height: 34px; font-size: 14px; line-height: 30px; margin-bottom: 6px; }
     .lobby-bottom-bar { bottom: 8px; }
@@ -892,6 +905,7 @@
       <div class="lobby-pills-row">
         <button class="lobby-mode-pill" onclick="HTT_GD.onOpenRoomSettings()">经典版 · 鹅鸭杀宅邸 ⚙️</button>
         <button id="lobby-net-badge" class="lobby-net-pill" onclick="HTT_GD.onOpenMultiplayerModal()">🌐 在线 / 局域网联机</button>
+        <span id="lobby-coin-badge" class="lobby-coin-pill">🪙 1000 金币</span>
       </div>
     </div>
     <div class="lobby-top-right-group">
@@ -941,6 +955,7 @@
       <button class="tr-chat-btn" onclick="event.stopPropagation();HTT_GD.onToggleFloatChat()" title="聊天">💬</button>
     </div>
     <div id="hud-room-name">桌球室</div>
+    <div id="hud-coin-badge" class="hud-coin-badge">🪙 1000 金币</div>
   </div>
 
   <div class="hud-br-arc">
@@ -1045,7 +1060,7 @@
   </div>
   <div id="vic-winners"></div>
   <div>
-    <button class="ggd-btn green" onclick="HTT_GD.onOpenEggReward()">继续结算 🥚</button>
+    <button class="ggd-btn green" onclick="HTT_GD.onOpenEggReward()">继续结算 🪙</button>
   </div>
 </div>
 

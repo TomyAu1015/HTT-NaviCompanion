@@ -47,6 +47,11 @@
   var params = parseQuery();
   var initWs = params.ws || lsGet("htt_gd_ws", "wss://azusa.online/ddz");
   var initLan = (params.mode === "local" || params.mode === "lan") || (initWs.indexOf("ws://") === 0 && initWs.indexOf("azusa.online") === -1);
+  var AI_DEFAULT_COINS = 1000;
+  var initCoinsRaw = parseInt(params.qqCoins, 10);
+  var initLocalCoins = !isNaN(initCoinsRaw) ? Math.max(0, initCoinsRaw) : (parseInt(lsGet("htt_cr_local_coins", "1000"), 10) || AI_DEFAULT_COINS);
+  var initAnteRaw = parseInt(params.ante, 10);
+  var initAnte = (!isNaN(initAnteRaw) && initAnteRaw > 0) ? initAnteRaw : 10;
 
   // ── WebAudio Synthesized GGD SFX (iOS 6-9 noteOn/start Compatible!) ──
   var audioCtx = null;
@@ -213,8 +218,13 @@
     studyPapers: [],
     camera: { x: 550, y: 370, zoom: 1.0 },
     xp: parseInt(lsGet("htt_ggd_xp", "415"), 10) || 415,
-    silver: parseInt(lsGet("htt_ggd_silver", "936"), 10) || 936,
     level: parseInt(lsGet("htt_ggd_lvl", "8"), 10) || 8,
+    qqCoins: initLocalCoins,
+    qqBound: params.qqBound === "1",
+    qqUid: params.qqUid || "",
+    ante: initAnte,
+    matchSettled: false,
+    matchHumanStartCount: 1,
     lastWinInfo: null,
 
     joy: { active: false, touchId: null, isMouse: false, dx: 0, dy: 0, ox: 0, oy: 0 },
@@ -255,9 +265,59 @@
     toastTimer = setTimeout(function () { el.style.display = "none"; }, ms || 2600);
   }
 
+  function syncCoinBadges() {
+    var txt = "🪙 " + state.qqCoins + " 金币";
+    var lb = document.getElementById("lobby-coin-badge");
+    if (lb) lb.textContent = txt;
+    var hb = document.getElementById("hud-coin-badge");
+    if (hb) hb.textContent = txt;
+  }
+
+  function applyDeductionCoinDelta(delta) {
+    if (!delta) return;
+    state.qqCoins = Math.max(0, (parseInt(state.qqCoins, 10) || 0) + delta);
+    if (!state.qqBound) {
+      lsSet("htt_cr_local_coins", state.qqCoins);
+    }
+    if (state.players[state.myId]) state.players[state.myId].coins = state.qqCoins;
+    syncCoinBadges();
+    try {
+      if (window.parent && window.parent !== window && typeof window.parent.onDeductionCoinDelta === "function") {
+        window.parent.onDeductionCoinDelta(delta);
+      }
+      if (state.qqBound && window.parent && window.parent !== window && typeof window.parent.callNative === "function") {
+        setTimeout(function () { window.parent.callNative("qqcoinsrefresh"); }, 1200);
+      }
+    } catch (e) {}
+  }
+
+  function countRealHumansNow() {
+    var n = 0;
+    for (var k in state.players) {
+      if (state.players.hasOwnProperty(k) && !state.players[k].isBot) n++;
+    }
+    return n;
+  }
+
+  function isMultiHumanActiveMatch() {
+    return (state.phase !== "lobby" && state.phase !== "victory" && !state.matchSettled && state.matchHumanStartCount > 1 && countRealHumansNow() > 1);
+  }
+
+  function executeMidGameForfeit(isUnload) {
+    if (!isMultiHumanActiveMatch()) return;
+    state.matchSettled = true;
+    var penalty = Math.max(1, state.ante || 10);
+    applyDeductionCoinDelta(-penalty);
+    sendWs("gd_forfeit", { name: state.myName, ante: penalty });
+    if (!isUnload) {
+      showToast("⚠️ 中途强退已判负，扣除 " + penalty + " 金币（AI不参与结算）");
+    }
+  }
+
   function makePlayer(id, name, charKey, swatch, isBot) {
     return {
       id: id,
+      coins: isBot ? AI_DEFAULT_COINS : state.qqCoins,
       name: name,
       charKey: charKey || "yui",
       swatch: swatch || "#f59e0b",
@@ -400,7 +460,7 @@
         if (state.ws !== ws) return;
         state.wsConnected = true;
         state.wsRetryCount = 0;
-        sendWs("gd_hello", { name: state.myName, charKey: state.myChar, swatch: state.mySwatch, ready: state.myReady });
+        sendWs("gd_hello", { name: state.myName, charKey: state.myChar, swatch: state.mySwatch, ready: state.myReady, coins: state.qqCoins });
         sendWs("convoy_ping", { t: Date.now() });
         pushChat("系统", "✅ 已连接" + (state.netMode === "local" ? "面对面局域网" : "在线跨端房") + " #" + state.roomNum, true);
         showToast("✅ 已连接房间 #" + state.roomNum);
@@ -477,6 +537,7 @@
     resetJoyVisual();
   };
   window.addEventListener("beforeunload", function () {
+    executeMidGameForfeit(true);
     disconnectWs(true);
     stopNativeLan();
   }, false);
@@ -488,28 +549,55 @@
     if (obj.kind === "gd_hello") {
       if (!state.players[pid]) {
         state.players[pid] = makePlayer(pid, obj.name || "轻音玩家", obj.charKey || "mio", obj.swatch || "#38bdf8", false);
+        state.players[pid].coins = (typeof obj.coins === "number") ? obj.coins : AI_DEFAULT_COINS;
         pushChat("系统", (obj.name || "玩家") + " 加入游戏！", true);
-        ensureLobbyPlayers();
+        if (state.phase === "lobby") ensureLobbyPlayers();
       } else {
         state.players[pid].name = obj.name || state.players[pid].name;
         state.players[pid].charKey = obj.charKey || state.players[pid].charKey;
         state.players[pid].swatch = obj.swatch || state.players[pid].swatch;
         state.players[pid].ready = !!obj.ready;
+        if (typeof obj.coins === "number") state.players[pid].coins = obj.coins;
       }
-      sendWs("gd_hello_ack", { name: state.myName, charKey: state.myChar, swatch: state.mySwatch, ready: state.myReady });
+      sendWs("gd_hello_ack", { name: state.myName, charKey: state.myChar, swatch: state.mySwatch, ready: state.myReady, coins: state.qqCoins });
       updateLobbyHud();
     } else if (obj.kind === "gd_hello_ack") {
       if (!state.players[pid]) {
         state.players[pid] = makePlayer(pid, obj.name || "轻音玩家", obj.charKey || "mio", obj.swatch || "#38bdf8", false);
-        ensureLobbyPlayers();
+        state.players[pid].coins = (typeof obj.coins === "number") ? obj.coins : AI_DEFAULT_COINS;
+        if (state.phase === "lobby") ensureLobbyPlayers();
       }
       state.players[pid].ready = !!obj.ready;
+      if (typeof obj.coins === "number") state.players[pid].coins = obj.coins;
       updateLobbyHud();
-    } else if (obj.kind === "gd_leave") {
-      if (state.players[pid]) {
-        pushChat("系统", state.players[pid].name + " 离开游戏！", true);
+    } else if (obj.kind === "gd_forfeit" || obj.kind === "gd_leave") {
+      var leaving = state.players[pid];
+      if (!leaving) return;
+      if (state.phase === "lobby") {
+        pushChat("系统", leaving.name + " 离开游戏！", true);
         delete state.players[pid];
         ensureLobbyPlayers();
+      } else {
+        leaving.alive = false;
+        leaving.diedThisRound = true;
+        pushChat("系统", "⚠️ " + leaving.name + " 中途强退离开对局！", true);
+        if (!leaving.isBot && state.matchHumanStartCount > 1 && !state.matchSettled && state.phase !== "victory") {
+          var remHumans = [];
+          for (var hk in state.players) {
+            if (state.players.hasOwnProperty(hk) && hk !== pid && !state.players[hk].isBot) remHumans.push(state.players[hk]);
+          }
+          if (remHumans.length > 0) {
+            var pen = (obj.ante && obj.ante > 0) ? obj.ante : (state.ante || 10);
+            var share = Math.max(1, Math.floor(pen / remHumans.length));
+            leaving.coins = Math.max(0, (leaving.coins || AI_DEFAULT_COINS) - pen);
+            for (var ri = 0; ri < remHumans.length; ri++) {
+              if (remHumans[ri].id === state.myId) applyDeductionCoinDelta(share);
+              else remHumans[ri].coins = (remHumans[ri].coins || AI_DEFAULT_COINS) + share;
+            }
+            showToast("🪙 " + leaving.name + " 中途强退判负，剩余真人平分 +" + share + " 金币！");
+          }
+        }
+        checkVictoryConditions();
       }
     } else if (obj.kind === "gd_pos" && state.players[pid]) {
       var p = state.players[pid];
@@ -669,6 +757,9 @@
     state.engineerPing = { x: 0, y: 0, until: 0 };
     state.roundNum = 1;
     state.matchStartMs = Date.now();
+    state.matchSettled = false;
+    state.matchHumanStartCount = countRealHumansNow();
+    syncCoinBadges();
     state.killCd = 12;
     state.skillCd = 10;
     state.sabCd = 14;
@@ -949,6 +1040,7 @@
   }
 
   function triggerVictory(winClass, title, sub, winners) {
+    if (state.phase === "victory") return;
     state.meetingGen++;
     closeModal();
     resetJoyVisual();
@@ -959,7 +1051,12 @@
     state.meeting = null;
     state.phase = "victory";
     syncJoystickVisibility();
-    state.lastWinInfo = { winClass: winClass, title: title, sub: sub };
+    var wIds = {};
+    var wArr = winners || [];
+    for (var wj = 0; wj < wArr.length; wj++) {
+      if (wArr[wj] && wArr[wj].id) wIds[wArr[wj].id] = true;
+    }
+    state.lastWinInfo = { winClass: winClass, title: title, sub: sub, winnerIds: wIds, submitted: false };
 
     var vs = document.getElementById("victory-screen");
     vs.className = "show win-" + winClass;
@@ -970,9 +1067,11 @@
     for (var k in state.players) {
       var p = state.players[k];
       var r = DATA.ROLES[p.role];
+      var pCoins = p.isBot ? AI_DEFAULT_COINS : (p.id === state.myId ? state.qqCoins : (p.coins || AI_DEFAULT_COINS));
       rosterHtml += '<div class="vic-chip"><img src="' + getAvatarUrl(p.charKey) + '" />' +
         '<div class="vn">' + escHtml(p.name) + '</div>' +
-        '<div class="vr" style="color:' + r.color + '">' + escHtml(r.name) + '</div></div>';
+        '<div class="vr" style="color:' + r.color + '">' + escHtml(r.name) + '</div>' +
+        '<div style="font-size:9px;color:#fde047">🪙' + pCoins + '金币</div></div>';
     }
     document.getElementById("vic-roster").innerHTML = rosterHtml;
 
@@ -1303,6 +1402,7 @@
     if (cntEl) cntEl.textContent = count + "/16";
     var badgeEl = document.getElementById("lobby-players-badge");
     if (badgeEl) badgeEl.textContent = String(count);
+    syncCoinBadges();
     var netEl = document.getElementById("lobby-net-badge");
     if (netEl) {
       netEl.textContent = state.wsConnected
@@ -1725,10 +1825,12 @@
     pHtml += '<div class="mp-grid-2">';
     for (var k in state.players) {
       var p = state.players[k];
+      var cVal = p.isBot ? AI_DEFAULT_COINS : (p.id === state.myId ? state.qqCoins : (p.coins || AI_DEFAULT_COINS));
       pHtml += '<div class="mp-player-chip">' +
         '<img src="' + getAvatarUrl(p.charKey) + '" />' +
         '<b>' + escHtml(p.name) + '</b> ' +
         (p.isBot ? '<span style="color:#94a3b8;font-size:10px">[AI]</span>' : '<span style="color:#4ade80;font-size:10px">[真人]</span>') +
+        '<span style="color:#fde047;font-size:10px;margin-left:4px">🪙' + cVal + '金币</span>' +
         '<span style="float:right;font-size:10.5px;color:' + (p.ready ? '#4ade80' : '#fde047') + '">' + (p.ready ? '✓ 已准备' : '等待') + '</span></div>';
     }
     pHtml += '</div>';
@@ -1748,45 +1850,105 @@
       '<span>🕹️ 自适应浮动摇杆</span>' +
       '<button class="ggd-btn ' + (state.settings.floatingJoy ? 'green' : 'slate') + '" style="padding:4px 10px" onclick="HTT_GD.onToggleFloatJoy()">' + (state.settings.floatingJoy ? '已开启' : '固定位置') + '</button></div>' +
       '<div style="text-align:center">' +
-      (state.phase !== "lobby" ? '<button class="ggd-btn gold" style="margin-right:8px" onclick="HTT_GD.onReturnToLobby()">回到准备房间</button>' : '') +
+      (state.phase !== "lobby" ? '<button class="ggd-btn ' + (isMultiHumanActiveMatch() ? 'red' : 'gold') + '" style="margin-right:8px" onclick="HTT_GD.onReturnToLobby()">' + (isMultiHumanActiveMatch() ? '强退回大厅(判负扣币)' : '回到准备房间') + '</button>' : '') +
       '<button class="ggd-btn red" onclick="HTT_GD.onConfirmExit()">离开小游戏</button></div>';
   }
 
   function renderExitConfirmModal() {
-    openModal("exit_confirm", "离开？", 340);
+    var forfeitWarn = isMultiHumanActiveMatch();
+    openModal("exit_confirm", forfeitWarn ? "⚠️ 中途退出将判负扣币" : "离开？", 360);
     document.getElementById("modal-body").innerHTML =
       '<div style="text-align:center;padding:8px 4px">' +
-      '<div style="font-size:14px;font-weight:bold;margin-bottom:12px">你将回到主菜单。</div>' +
-      '<div style="margin-bottom:8px"><button class="ggd-btn green" style="width:160px" onclick="HTT_GD.onExitApp()">继续</button></div>' +
-      '<div><button class="ggd-btn" style="width:160px" onclick="HTT_GD.onCloseModal()">取消</button></div>' +
+      '<div style="font-size:13.5px;font-weight:bold;margin-bottom:12px;color:' + (forfeitWarn ? '#fca5a5' : '#fff') + '">' +
+      (forfeitWarn
+        ? ('当前为真人联机对局，中途退出将判负并扣除 ' + state.ante + ' 金币给其余真人玩家（AI不参与结算）！确定退出吗？')
+        : '你将回到放课后棋牌室主菜单。') +
+      '</div>' +
+      '<div style="margin-bottom:8px"><button class="ggd-btn ' + (forfeitWarn ? 'red' : 'green') + '" style="width:170px" onclick="HTT_GD.onExitApp()">' + (forfeitWarn ? '确认强退并扣币' : '继续') + '</button></div>' +
+      '<div><button class="ggd-btn" style="width:170px" onclick="HTT_GD.onCloseModal()">取消</button></div>' +
       '</div>';
   }
 
   function renderEggRewardModal() {
     document.getElementById("victory-screen").classList.remove("show");
-    openModal("egg_reward", "🥚 对局经验与银币彩蛋结算", 500);
-    var gainXp = 415;
-    var gainSilver = 20;
-    state.xp += gainXp;
-    state.silver += gainSilver;
-    if (state.xp >= 1000) { state.xp -= 1000; state.level++; }
-    lsSet("htt_ggd_xp", state.xp);
-    lsSet("htt_ggd_silver", state.silver);
-    lsSet("htt_ggd_lvl", state.level);
+    openModal("egg_reward", "🪙 QQ 群金币结算", 520);
     playSfx("egg");
 
-    document.getElementById("modal-body").innerHTML =
-      '<div id="egg-modal-body">' +
-      '<div class="egg-visual"><div class="egg-shell">✨</div><div style="margin-top:5px;font-size:12px;font-weight:bold;color:#fef08a"><span class="silver-coin">S</span>+' + gainSilver + ' 银币</div></div>' +
-      '<div style="-webkit-box-flex:1;-webkit-flex:1;flex:1">' +
-      '<div class="flex-between" style="font-size:12.5px;font-weight:bold;margin-bottom:4px"><span>基础经验：</span><span style="color:#fef08a">' + gainXp + '</span></div>' +
-      '<div class="flex-between" style="font-size:12.5px;font-weight:bold;margin-bottom:8px"><span>总经验：</span><span style="color:#4ade80">+' + gainXp + ' (Lv.' + state.level + ')</span></div>' +
-      '<div style="height:12px;background:#1e1b4b;border-radius:6px;border:2px solid #0f172a;overflow:hidden;margin-bottom:10px">' +
-      '<div style="height:100%;width:' + Math.min(100, Math.round(state.xp / 10)) + '%;background:#22c55e"></div></div>' +
-      '<div class="flex-between">' +
-      '<span style="font-size:11.5px;color:#cbd5e1">当前银币：<span class="silver-coin">S</span>' + state.silver + '</span>' +
-      '<button class="ggd-btn green" onclick="HTT_GD.onReturnToLobby()">返回准备房间 →</button>' +
-      '</div></div></div>';
+    var winInfo = state.lastWinInfo || { winClass: "goose", title: "对局结束", winnerIds: {}, submitted: false };
+    var wIds = winInfo.winnerIds || {};
+    var humans = [];
+    var winHumans = [];
+    var allList = [];
+    for (var k in state.players) {
+      if (!state.players.hasOwnProperty(k)) continue;
+      var p = state.players[k];
+      allList.push(p);
+      if (!p.isBot) {
+        humans.push(p);
+        if (wIds[p.id]) winHumans.push(p);
+      }
+    }
+
+    var isMultiHuman = (state.matchHumanStartCount > 1 && humans.length > 1);
+    var deltas = {};
+    var i;
+    for (i = 0; i < allList.length; i++) deltas[allList[i].id] = 0;
+
+    if (isMultiHuman && !state.matchSettled && !winInfo.submitted) {
+      state.matchSettled = true;
+      winInfo.submitted = true;
+      if (winHumans.length > 0 && winHumans.length < humans.length) {
+        // Real-human-only zero-sum coin settlement; AI strictly excluded (0 delta, 1000 coins)
+        var stake = Math.max(1, state.ante || 10);
+        var loseHumans = [];
+        for (i = 0; i < humans.length; i++) {
+          if (!wIds[humans[i].id]) loseHumans.push(humans[i]);
+        }
+        var pool = stake * loseHumans.length;
+        var baseGain = Math.floor(pool / winHumans.length);
+        var rem = pool % winHumans.length;
+        for (i = 0; i < loseHumans.length; i++) {
+          deltas[loseHumans[i].id] = -stake;
+        }
+        for (i = 0; i < winHumans.length; i++) {
+          deltas[winHumans[i].id] = baseGain + (i < rem ? 1 : 0);
+        }
+        for (i = 0; i < humans.length; i++) {
+          var hp = humans[i];
+          var d = deltas[hp.id] || 0;
+          if (hp.id === state.myId) applyDeductionCoinDelta(d);
+          else hp.coins = Math.max(0, (hp.coins || AI_DEFAULT_COINS) + d);
+        }
+      }
+    }
+
+    var modeTip = isMultiHuman
+      ? (winHumans.length === 0
+          ? '🤖 纯 AI 阵营获胜 · 本局真人底注原路退还（0 金币，AI 不参与结算）'
+          : ('🏆 真人金币结算（底注 ' + state.ante + ' 金币 · AI 玩家不扣也不发金币）'))
+      : '🤖 单人练习局（1名真人 + 轻音AI）· 金币不扣不加，AI 默认 1000 金币';
+
+    var rowsHtml = '<div style="background:rgba(250,208,72,0.14);border:1px solid rgba(250,208,72,0.45);border-radius:8px;padding:5px 8px;font-size:11px;font-weight:bold;color:#fde047;text-align:center;margin-bottom:7px">' + modeTip + '</div>';
+    for (i = 0; i < allList.length; i++) {
+      var pl = allList[i];
+      var rl = DATA.ROLES[pl.role] || DATA.ROLES.goose;
+      var plCoins = pl.isBot ? AI_DEFAULT_COINS : (pl.id === state.myId ? state.qqCoins : (pl.coins || AI_DEFAULT_COINS));
+      var dd = deltas[pl.id] || 0;
+      var dStr = pl.isBot
+        ? (isMultiHuman ? 'AI 不结算' : '0 金币')
+        : (dd > 0 ? ('+' + dd + ' 金币') : (dd < 0 ? (dd + ' 金币') : '0 金币'));
+      var dCol = pl.isBot ? '#94a3b8' : (dd > 0 ? '#4ade80' : (dd < 0 ? '#f87171' : '#cbd5e1'));
+      rowsHtml += '<div class="flex-between" style="background:' + (pl.id === state.myId ? 'rgba(34,197,94,0.2)' : '#2a214a') + ';border:1px solid ' + (pl.id === state.myId ? '#4ade80' : 'rgba(255,255,255,0.12)') + ';border-radius:8px;padding:4px 8px;margin-bottom:4px;font-size:11.5px">' +
+        '<div class="flex-row"><img src="' + getAvatarUrl(pl.charKey) + '" style="width:22px;height:22px;margin-right:6px" />' +
+        '<div><b>' + escHtml(pl.name) + '</b> <span style="color:' + rl.color + ';font-size:10px">[' + escHtml(rl.name) + ']</span>' +
+        '<div style="font-size:10px;color:#fde047">🪙 ' + plCoins + ' 金币</div></div></div>' +
+        '<b style="color:' + dCol + '">' + dStr + '</b></div>';
+    }
+    rowsHtml += '<div class="flex-between" style="margin-top:8px">' +
+      '<span style="font-size:11.5px;color:#fde047;font-weight:bold">我的金币：🪙 ' + state.qqCoins + ' 金币</span>' +
+      '<button class="ggd-btn green" onclick="HTT_GD.onReturnToLobby()">返回准备房间 →</button></div>';
+
+    document.getElementById("modal-body").innerHTML = rowsHtml;
   }
 
   function renderSabotageMenu() {
@@ -2623,7 +2785,7 @@
       if (!state.myReady) {
         state.myReady = true;
         if (state.players[state.myId]) state.players[state.myId].ready = true;
-        sendWs("gd_hello", { name: state.myName, charKey: state.myChar, swatch: state.mySwatch, ready: true });
+        sendWs("gd_hello", { name: state.myName, charKey: state.myChar, swatch: state.mySwatch, ready: true, coins: state.qqCoins });
         updateLobbyHud();
         showToast("✅ 已准备！再次点击绿色按钮立即开始对局！");
       } else {
@@ -2643,6 +2805,9 @@
     onOpenEggReward: function () { playSfx("click"); renderEggRewardModal(); },
 
     onReturnToLobby: function () {
+      if (isMultiHumanActiveMatch()) {
+        executeMidGameForfeit(false);
+      }
       state.matchGen++;
       state.meetingGen++;
       closeModal();
@@ -2718,6 +2883,9 @@
     },
 
     onExitApp: function () {
+      if (isMultiHumanActiveMatch()) {
+        executeMidGameForfeit(false);
+      }
       disconnectWs(true);
       stopNativeLan();
       try {
