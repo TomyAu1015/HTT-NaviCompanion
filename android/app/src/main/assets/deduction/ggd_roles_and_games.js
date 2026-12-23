@@ -5,6 +5,28 @@
 (function (global) {
   "use strict";
 
+  // iOS 15 / older WebView polyfill for CanvasRenderingContext2D.prototype.roundRect
+  if (global.CanvasRenderingContext2D && !global.CanvasRenderingContext2D.prototype.roundRect) {
+    global.CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, radii) {
+      var r = 0;
+      if (typeof radii === "number") r = radii;
+      else if (Array.isArray(radii) && radii.length > 0) r = Number(radii[0]) || 0;
+      r = Math.max(0, Math.min(r, Math.abs(w) * 0.5, Math.abs(h) * 0.5));
+      var x2 = x + w, y2 = y + h;
+      this.moveTo(x + r, y);
+      this.lineTo(x2 - r, y);
+      this.quadraticCurveTo(x2, y, x2, y + r);
+      this.lineTo(x2, y2 - r);
+      this.quadraticCurveTo(x2, y2, x2 - r, y2);
+      this.lineTo(x + r, y2);
+      this.quadraticCurveTo(x, y2, x, y2 - r);
+      this.lineTo(x, y + r);
+      this.quadraticCurveTo(x, y, x + r, y);
+      this.closePath();
+      return this;
+    };
+  }
+
   // ── 8 K-ON! Characters (Preserving HTT Cast + Matching GGD Crisp Chibi Style) ──
   var CHARACTERS = [
     { key: "yui",    name: "平泽唯",   short: "唯",   color: "#f59e0b", hair: "#7c4a26", ribbon: "#3b82f6", bio: "轻音部吉他主唱｜呆萌元气，最爱下午茶甜点。" },
@@ -202,13 +224,15 @@
     var ctx = canvas.getContext("2d");
     var done = false;
     var rafId = 0;
+    var finishTimer = null;
 
     function finishGame() {
       if (done) return;
       done = true;
       hint.textContent = "✅ 完成！" + taskObj.title;
       hint.style.color = "#4ade80";
-      setTimeout(function () {
+      finishTimer = setTimeout(function () {
+        finishTimer = null;
         stopActiveMiniGame();
         if (onComplete) onComplete(taskObj);
       }, 420);
@@ -321,14 +345,6 @@
             if (state.leaves.every(function (x) { return x.gone; })) finishGame();
           }
         }
-      } else if (gType === "sort_papers") {
-        for (var j = 0; j < state.papers.length; j++) {
-          var pp = state.papers[j];
-          if (!pp.saved && Math.hypot(p.x - pp.x, p.y - pp.y) < 38) {
-            pp.saved = true;
-            if (state.papers.every(function (x) { return x.saved; })) finishGame();
-          }
-        }
       } else if (gType === "serve_tea") {
         state.grabIdx = -1;
         for (var k = 0; k < state.items.length; k++) {
@@ -346,6 +362,14 @@
         }
         state.grabRing = best;
         if (best >= 0) updatePlanetAngle(p);
+      } else if (state.papers) {
+        for (var j = 0; j < state.papers.length; j++) {
+          var pp = state.papers[j];
+          if (!pp.saved && Math.hypot(p.x - pp.x, p.y - pp.y) < 38) {
+            pp.saved = true;
+            if (state.papers.every(function (x) { return x.saved; })) finishGame();
+          }
+        }
       } else {
         handleMove(e);
       }
@@ -431,6 +455,14 @@
             if (state.leaves.every(function (x) { return x.gone; })) finishGame();
           }
         }
+      } else if (state.papers) {
+        for (var jp = 0; jp < state.papers.length; jp++) {
+          var pp2 = state.papers[jp];
+          if (!pp2.saved && Math.hypot(p.x - pp2.x, p.y - pp2.y) < 36) {
+            pp2.saved = true;
+            if (state.papers.every(function (x) { return x.saved; })) finishGame();
+          }
+        }
       }
     }
 
@@ -439,6 +471,7 @@
     canvas.addEventListener("pointerdown", handleDown);
     window.addEventListener("pointermove", handleMove);
     window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleUp);
 
     function drawLoop(ts) {
       var t = ts * 0.001;
@@ -659,10 +692,12 @@
 
     activeMiniGame = {
       cleanup: function () {
+        if (finishTimer) { clearTimeout(finishTimer); finishTimer = null; }
         cancelAnimationFrame(rafId);
         canvas.removeEventListener("pointerdown", handleDown);
         window.removeEventListener("pointermove", handleMove);
         window.removeEventListener("pointerup", handleUp);
+        window.removeEventListener("pointercancel", handleUp);
       }
     };
   }

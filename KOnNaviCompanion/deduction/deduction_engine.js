@@ -39,7 +39,12 @@
     if (!audioCtx && (window.AudioContext || window.webkitAudioContext)) {
       try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {}
     }
-    if (audioCtx && audioCtx.state === "suspended") { try { audioCtx.resume(); } catch (e) {} }
+    if (audioCtx && (audioCtx.state === "suspended" || audioCtx.state === "interrupted")) {
+      try {
+        var res = audioCtx.resume();
+        if (res && typeof res.catch === "function") res.catch(function () {});
+      } catch (e) {}
+    }
     if (audioCtx && !noiseBuffer) {
       try {
         var sr = audioCtx.sampleRate || 44100;
@@ -54,6 +59,11 @@
   window.addEventListener("pointerdown", unlockAudioOnce, { passive: true });
   window.addEventListener("touchstart", unlockAudioOnce, { passive: true });
   window.addEventListener("keydown", unlockAudioOnce, { passive: true });
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden && audioCtx && (audioCtx.state === "suspended" || audioCtx.state === "interrupted")) {
+      ensureAudio();
+    }
+  });
 
   function toneBurst(oscType, f0, f1, tStart, dur, peakGain) {
     if (!audioCtx || peakGain <= 0.0008) return;
@@ -229,6 +239,12 @@
   // ── Core Game State ──
   var savedCfg = {};
   try { savedCfg = JSON.parse(lsGet("htt_ggd_cfg", "{}")) || {}; } catch (e) {}
+  var isMpRoomEntry = !!(params.room || initLan);
+  var hasSavedAiCount = (savedCfg.aiCount !== undefined && savedCfg.aiCount !== null && !isNaN(Number(savedCfg.aiCount)));
+  var initialAiCount = hasSavedAiCount
+    ? Math.max(0, Math.min(15, Math.floor(Number(savedCfg.aiCount))))
+    : (isMpRoomEntry ? 0 : 5);
+  var initialAiCustomized = hasSavedAiCount ? (savedCfg.aiCountCustomized !== false) : false;
 
   var state = {
     phase: "lobby", // "lobby" | "reveal" | "playing" | "meeting" | "eject" | "victory"
@@ -255,9 +271,11 @@
 
     // Lobby Rules Config (Customizable in Pre-Game Room!)
     rules: {
-      targetPlayers: savedCfg.targetPlayers || 8,
-      duckCount: savedCfg.duckCount || 2,
-      neutralCount: savedCfg.neutralCount || 1,
+      aiCount: initialAiCount,
+      aiCountCustomized: initialAiCustomized,
+      targetPlayers: initialAiCount + 1,
+      duckCount: savedCfg.duckCount !== undefined ? Math.max(1, Math.min(3, parseInt(savedCfg.duckCount, 10) || 1)) : 1,
+      neutralCount: savedCfg.neutralCount !== undefined ? Math.max(0, Math.min(2, parseInt(savedCfg.neutralCount, 10) || 0)) : 1,
       tasksPerPlayer: savedCfg.tasksPerPlayer || 4,
       enabledRoles: Object.keys(DATA.ROLES)
     },
@@ -319,6 +337,7 @@
     studyPapers: [],
     camera: { x: 550, y: 370, zoom: 1.0 },
     lastWinInfo: null,
+    matchWasOnlineServer: false,
     lastVoteTickSec: -1,
 
     // Input State
@@ -340,6 +359,8 @@
 
   function saveCfg() {
     lsSet("htt_ggd_cfg", JSON.stringify({
+      aiCount: state.rules.aiCount,
+      aiCountCustomized: !!state.rules.aiCountCustomized,
       targetPlayers: state.rules.targetPlayers,
       duckCount: state.rules.duckCount,
       neutralCount: state.rules.neutralCount,
@@ -582,6 +603,98 @@
     };
   }
 
+  function getHumanCount() {
+    var n = 0;
+    for (var k in state.players) if (state.players[k] && !state.players[k].isBot) n++;
+    return Math.max(1, n);
+  }
+  function getBotCount() {
+    var n = 0;
+    for (var k in state.players) if (state.players[k] && state.players[k].isBot) n++;
+    return n;
+  }
+  function getMaxAiCount() {
+    return Math.max(0, 16 - getHumanCount());
+  }
+  function getRoleLimits(totalPlayers) {
+    var total = Math.max(0, Math.floor(Number(totalPlayers) || 0));
+    if (total < 3) {
+      return { total: total, canStart: false, maxDucks: 1, maxNeuts: 0 };
+    }
+    var maxDucks = Math.max(1, Math.min(3, Math.floor((total - 1) / 2)));
+    var clampedDucks = Math.max(1, Math.min(maxDucks, parseInt(state.rules.duckCount, 10) || 1));
+    var maxNeuts = Math.max(0, Math.min(2, total - 2 * clampedDucks - 1));
+    return { total: total, canStart: true, maxDucks: maxDucks, maxNeuts: maxNeuts };
+  }
+  function rebalanceRoleCounts() {
+    var humans = getHumanCount();
+    var maxAi = Math.max(0, 16 - humans);
+    state.rules.aiCount = Math.max(0, Math.min(maxAi, Math.floor(Number(state.rules.aiCount) || 0)));
+    var total = humans + state.rules.aiCount;
+    state.rules.targetPlayers = total;
+    var lim = getRoleLimits(total);
+    if (lim.canStart) {
+      state.rules.duckCount = Math.max(1, Math.min(lim.maxDucks, parseInt(state.rules.duckCount, 10) || 1));
+      var maxN = Math.max(0, Math.min(2, total - 2 * state.rules.duckCount - 1));
+      state.rules.neutralCount = Math.max(0, Math.min(maxN, parseInt(state.rules.neutralCount, 10) || 0));
+    } else {
+      state.rules.duckCount = 1;
+      state.rules.neutralCount = 0;
+    }
+    var geese = Math.max(0, total - state.rules.duckCount - state.rules.neutralCount);
+    return {
+      humans: humans,
+      aiCount: state.rules.aiCount,
+      total: total,
+      maxAi: maxAi,
+      canStart: lim.canStart,
+      maxDucks: lim.maxDucks,
+      maxNeuts: lim.canStart ? Math.max(0, Math.min(2, total - 2 * state.rules.duckCount - 1)) : 0,
+      ducks: state.rules.duckCount,
+      neuts: state.rules.neutralCount,
+      geese: geese
+    };
+  }
+  function broadcastRoomCfg() {
+    if (!state.wsConnected || !isHost()) return;
+    sendWs("gd_room_cfg", {
+      aiCount: state.rules.aiCount,
+      duckCount: state.rules.duckCount,
+      neutralCount: state.rules.neutralCount,
+      tasksPerPlayer: state.rules.tasksPerPlayer
+    });
+  }
+  function applyRemoteRoomCfg(cfg) {
+    if (!cfg || typeof cfg !== "object") return;
+    if (cfg.aiCount !== undefined && !isNaN(Number(cfg.aiCount))) {
+      state.rules.aiCount = Math.max(0, Math.min(15, Math.floor(Number(cfg.aiCount))));
+    }
+    if (cfg.duckCount !== undefined && !isNaN(Number(cfg.duckCount))) {
+      state.rules.duckCount = Math.max(1, Math.min(3, Math.floor(Number(cfg.duckCount))));
+    }
+    if (cfg.neutralCount !== undefined && !isNaN(Number(cfg.neutralCount))) {
+      state.rules.neutralCount = Math.max(0, Math.min(2, Math.floor(Number(cfg.neutralCount))));
+    }
+    if (cfg.tasksPerPlayer !== undefined && !isNaN(Number(cfg.tasksPerPlayer))) {
+      state.rules.tasksPerPlayer = Math.max(2, Math.min(8, Math.floor(Number(cfg.tasksPerPlayer))));
+    }
+    if (state.phase === "lobby") {
+      ensureLobbyPlayers();
+      if (currentModalKind === "room_settings") renderRoomSettingsModal();
+      else if (currentModalKind === "multiplayer") renderMultiplayerModal();
+    }
+  }
+  function clearRemoteHumans() {
+    var removed = false;
+    for (var k in state.players) {
+      if (state.players[k] && !state.players[k].isBot && k !== state.myId) {
+        delete state.players[k];
+        removed = true;
+      }
+    }
+    if (removed && state.phase === "lobby") ensureLobbyPlayers();
+  }
+
   function ensureLobbyPlayers() {
     var lobbySpots = MAP.LOBBY_SPAWNS || [[422, 442], [412, 272], [716, 272], [724, 446], [442, 548], [734, 548], [344, 312], [744, 362]];
     if (!state.players[state.myId]) {
@@ -595,30 +708,48 @@
     me.charKey = state.myChar;
     me.swatch = state.mySwatch;
 
-    // Fill bots up to targetPlayers in Pre-Game Lobby so lobby feels alive & bustling!
-    var humans = 0;
     var existingBots = [];
     for (var k in state.players) {
       if (state.players[k].isBot) existingBots.push(k);
-      else humans++;
     }
-    var desiredBots = Math.max(0, state.rules.targetPlayers - humans);
+    existingBots.sort(function (a, b) {
+      var na = parseInt(a.replace("bot_", ""), 10) || 0;
+      var nb = parseInt(b.replace("bot_", ""), 10) || 0;
+      return na - nb;
+    });
+    var info = rebalanceRoleCounts();
+    var desiredBots = info.aiCount;
     while (existingBots.length > desiredBots) {
       delete state.players[existingBots.pop()];
     }
     var usedChars = {};
-    for (var k2 in state.players) usedChars[state.players[k2].charKey] = true;
+    var usedNames = {};
+    for (var k2 in state.players) {
+      usedChars[state.players[k2].charKey] = (usedChars[state.players[k2].charKey] || 0) + 1;
+      usedNames[state.players[k2].name] = true;
+    }
     var botIdx = 1;
     while (existingBots.length < desiredBots) {
       var bid = "bot_" + botIdx++;
       if (state.players[bid]) continue;
-      var pickChar = DATA.CHARACTERS[(existingBots.length + 1) % DATA.CHARACTERS.length];
+      // Pick the least-used K-ON! character so all 8 PSP models appear cleanly before repeating
+      var pickChar = DATA.CHARACTERS[0];
+      var minUse = 1e9;
       for (var ci = 0; ci < DATA.CHARACTERS.length; ci++) {
-        if (!usedChars[DATA.CHARACTERS[ci].key]) { pickChar = DATA.CHARACTERS[ci]; break; }
+        var cObj = DATA.CHARACTERS[ci];
+        var cnt = usedChars[cObj.key] || 0;
+        if (cnt < minUse) { minUse = cnt; pickChar = cObj; }
       }
-      usedChars[pickChar.key] = true;
+      usedChars[pickChar.key] = (usedChars[pickChar.key] || 0) + 1;
+      var botName = pickChar.name;
+      if (usedNames[botName]) {
+        var suffix = 2;
+        while (usedNames[pickChar.name + " (" + suffix + ")"]) suffix++;
+        botName = pickChar.name + " (" + suffix + ")";
+      }
+      usedNames[botName] = true;
       var sw = DATA.SWATCH_COLORS[(existingBots.length + 2) % DATA.SWATCH_COLORS.length].hex;
-      var bp = makePlayer(bid, pickChar.name, pickChar.key, sw, true);
+      var bp = makePlayer(bid, botName, pickChar.key, sw, true);
       var sp = lobbySpots[(existingBots.length + 1) % lobbySpots.length];
       var safeSp = MAP.resolveCircleCollision(sp[0], sp[1], 18, true, 0, null, false);
       bp.x = safeSp.x; bp.y = safeSp.y;
@@ -626,6 +757,7 @@
       state.players[bid] = bp;
       existingBots.push(bid);
     }
+    rebalanceRoleCounts();
     updateLobbyHud();
   }
 
@@ -699,6 +831,8 @@
         if (!state.wsManualClose && state.wsRetryCount < 4) {
           state.wsRetryCount++;
           state.wsRetryTimer = setTimeout(function () { connectWs(true); }, 1500 * state.wsRetryCount);
+        } else if (!state.wsManualClose && state.wsRetryCount >= 4) {
+          showToast("⚠️ 无法连接到联机房间，请检查网络或房主地址", 3600);
         }
       };
       ws.onerror = function () { state.wsConnected = false; updateLobbyHud(); };
@@ -718,6 +852,7 @@
       } catch (e) {}
     }
     state.wsConnected = false;
+    if (!silent) clearRemoteHumans();
   }
   function stopNativeLan() {
     state.lanHostActive = false; state.lanScanning = false;
@@ -796,15 +931,31 @@
         state.players[pid].swatch = obj.swatch || state.players[pid].swatch;
         state.players[pid].ready = !!obj.ready;
       }
-      sendWs("gd_hello_ack", { name: state.myName, charKey: state.myChar, swatch: state.mySwatch, ready: state.myReady });
+      var ackPayload = { name: state.myName, charKey: state.myChar, swatch: state.mySwatch, ready: state.myReady };
+      if (isHost()) {
+        ackPayload.roomCfg = {
+          aiCount: state.rules.aiCount,
+          duckCount: state.rules.duckCount,
+          neutralCount: state.rules.neutralCount,
+          tasksPerPlayer: state.rules.tasksPerPlayer
+        };
+      }
+      sendWs("gd_hello_ack", ackPayload);
       updateLobbyHud();
     } else if (obj.kind === "gd_hello_ack") {
       if (!state.players[pid]) {
         state.players[pid] = makePlayer(pid, obj.name || "轻音玩家", obj.charKey || "mio", obj.swatch || "#38bdf8", false);
         ensureLobbyPlayers();
+      } else {
+        state.players[pid].name = obj.name || state.players[pid].name;
+        state.players[pid].charKey = obj.charKey || state.players[pid].charKey;
+        state.players[pid].swatch = obj.swatch || state.players[pid].swatch;
       }
       state.players[pid].ready = !!obj.ready;
+      if (obj.roomCfg && !isHost()) applyRemoteRoomCfg(obj.roomCfg);
       updateLobbyHud();
+    } else if (obj.kind === "gd_room_cfg") {
+      if (!isHost()) applyRemoteRoomCfg(obj);
     } else if (obj.kind === "gd_leave") {
       if (state.players[pid]) {
         pushChat("系统", state.players[pid].name + " 离开游戏！", true);
@@ -939,9 +1090,16 @@
 
   // ── Match Start & Role Assignment (Full 23-Role Authentic Distribution) ──
   function startMatch() {
+    var pids = Object.keys(state.players);
+    if (pids.length < 3) {
+      showToast("⚠️ 当前共 " + pids.length + " 人，至少需要 3 人（2 鹅 + 1 鸭）才可开局！请点「+」加 AI 或邀请好友", 3600);
+      return;
+    }
+    var roleInfo = rebalanceRoleCounts();
     state.matchGen++;
     state.meetingGen++;
     var myMatchGen = state.matchGen;
+    state.matchWasOnlineServer = (state.netMode === "online" && state.wsConnected && isRemoteOnlineServerUrl(state.serverUrl));
     closeModal();
     resetJoyVisual();
     state.keys = {};
@@ -969,15 +1127,14 @@
     state.spectateTargetId = null;
     state.emergencyLeft = 1;
 
-    var pids = Object.keys(state.players);
     // Shuffle players for role assignment
     var shuffled = pids.slice().sort(function () { return Math.random() - 0.5; });
     var duckPool = ["professional", "assassin", "morphling", "invisible", "cannibal", "demolitionist", "duck"].sort(function () { return Math.random() - 0.5; });
     var neutPool = ["vulture", "dodo", "pelican", "falcon", "pigeon"].sort(function () { return Math.random() - 0.5; });
     var goosePool = ["sheriff", "detective", "canadian", "celebrity", "engineer", "vigilante", "birdwatcher", "medium", "gravy", "astral", "goose"].sort(function () { return Math.random() - 0.5; });
 
-    var nDucks = Math.min(Math.max(1, state.rules.duckCount), Math.max(1, Math.floor(pids.length / 3)));
-    var nNeuts = Math.min(state.rules.neutralCount, Math.max(0, pids.length - nDucks - 3));
+    var nDucks = roleInfo.ducks;
+    var nNeuts = roleInfo.neuts;
 
     var idx = 0;
     for (var d = 0; d < nDucks && idx < shuffled.length; d++, idx++) {
@@ -990,18 +1147,20 @@
       state.players[shuffled[idx]].role = goosePool[g % goosePool.length];
     }
 
-    // Spawn everyone around the Grand Lower Corridor & Billiard Hall (Mallard Manor entry!)
+    // Spawn everyone around the Grand Lower Corridor & Billiard Hall (16 verified collision-free slots!)
     var spawns = [
       [1150, 1155], [1260, 1155], [1345, 1150], [1040, 1155],
       [1425, 1145], [965, 1160],  [1230, 965],  [1040, 965],
-      [1390, 965],  [1490, 1155], [880, 1155],  [1585, 1155]
+      [1390, 965],  [1490, 1155], [880, 1155],  [1585, 1155],
+      [1120, 965],  [1310, 965],  [1030, 760],  [1380, 760]
     ];
     state.tasksTotal = 0;
     state.tasksDone = 0;
     for (var i = 0; i < pids.length; i++) {
       var p = state.players[pids[i]];
       var sp = spawns[i % spawns.length];
-      p.x = sp[0]; p.y = sp[1];
+      var safeM = MAP.resolveCircleCollision(sp[0], sp[1], 15, false, 0, null, false);
+      p.x = safeM.x; p.y = safeM.y;
       p.vx = 0; p.vy = 0;
       p.alive = true;
       p.diedThisRound = false;
@@ -1073,12 +1232,15 @@
     var kr = DATA.ROLES[killer.role];
     var vr = DATA.ROLES[victim.role];
 
-    // Gravy (肉汁) protection: cannot be killed unless alone with killer!
+    // Gravy (肉汁) protection: cannot be killed unless alone with killer (verified with LoS & visibility)!
     if (victim.role === "gravy" && !opts.ignoreGravy) {
       var witnesses = 0;
+      var nowG = Date.now();
       for (var k in state.players) {
         var o = state.players[k];
-        if (o.alive && o.id !== killer.id && o.id !== victim.id && !o.swallowedBy && Math.hypot(o.x - victim.x, o.y - victim.y) < 235) {
+        if (o.alive && o.id !== killer.id && o.id !== victim.id && !o.swallowedBy && !o.hiddenIn &&
+            Math.hypot(o.x - victim.x, o.y - victim.y) < 235 &&
+            MAP.hasLineOfSight(o.x, o.y, victim.x, victim.y, nowG, state.doorStates)) {
           witnesses++;
         }
       }
@@ -1172,6 +1334,31 @@
     });
   }
 
+  function pelicanSwallow(pelican, victim) {
+    if (!pelican || !victim || !victim.alive || victim.swallowedBy) return;
+    victim.swallowedBy = pelican.id;
+    victim.bombUntil = 0;
+    victim.bombPlanter = null;
+    if (victim.id === state.myId) {
+      state.birdwatchOn = false; state.astralActive = false;
+      showToast("🦤 你被鹈鹕吞进了肚子里！等开会或队友击败鹈鹕！");
+    } else if (pelican.id === state.myId) {
+      playSfx("kill");
+      showToast("🦤 已整吞 " + victim.name + "！开会前别被干掉！");
+    }
+    // Canadian Goose auto-report also triggers on Pelican swallow (matches official role description!)
+    if (victim.role === "canadian" && pelican.alive) {
+      var cgGen = state.matchGen;
+      setTimeout(function () {
+        if (state.matchGen === cgGen && state.phase === "playing" && pelican.alive && victim.swallowedBy === pelican.id) {
+          startMeeting(pelican, "吞掉了加拿大鹅 " + victim.name + "（自动报警）", true);
+        }
+      }, 1100);
+    }
+    checkVictoryConditions();
+  }
+
+  var killSplashTimer = null;
   function showKillCutscene(killer, victim) {
     document.getElementById("ks-killer-img").src = getAvatarUrl(killer.charKey, true);
     document.getElementById("ks-killer-name").textContent = killer.name;
@@ -1179,7 +1366,11 @@
     document.getElementById("ks-victim-name").textContent = victim.name;
     var el = document.getElementById("kill-splash");
     el.classList.add("show");
-    setTimeout(function () { el.classList.remove("show"); }, 1450);
+    if (killSplashTimer) clearTimeout(killSplashTimer);
+    killSplashTimer = setTimeout(function () {
+      killSplashTimer = null;
+      el.classList.remove("show");
+    }, 1450);
   }
 
   // ── Victory Condition Checks (1:1 GGD Rules Including Neutrals!) ──
@@ -1302,7 +1493,7 @@
 
   // ── 1:1 GGD Meeting Flow (开幕词 -> 讨论 -> 投票 -> 等待中 -> 跳过投票 -> Ejection) ──
   function startMeeting(caller, reasonText, isBodyReport) {
-    if (state.phase === "meeting" || state.phase === "victory" || state.phase === "lobby") return;
+    if (state.phase === "meeting" || state.phase === "victory" || state.phase === "lobby" || state.phase === "reveal" || state.phase === "eject") return;
     state.meetingGen++;
     var myMeetGen = state.meetingGen;
     var myMatchGen = state.matchGen;
@@ -1365,7 +1556,8 @@
         selectedTarget: null,
         votes: {},
         aiChatQueue: [],
-        revealed: false
+        revealed: false,
+        lastBody: lastBody ? { x: lastBody.x, y: lastBody.y, name: lastBody.name, roomName: lastBody.roomName } : null
       };
 
       pushChat("系统", "📢 " + (caller ? caller.name : "玩家") + " " + reasonText, true);
@@ -1458,6 +1650,7 @@
 
   function beginMeetingTally() {
     if (!state.meeting || state.meeting.stage === "tally") return;
+    if (currentModalKind === "assassin_guess") closeModal();
     state.meeting.stage = "tally";
     state.meeting.stageStart = Date.now();
     state.meeting.revealed = true;
@@ -1483,6 +1676,7 @@
       else if (counts[tid] === topV && topV > 0) { tie = true; }
     }
 
+    closeModal();
     document.getElementById("meeting-screen").classList.remove("show");
     state.meeting = null;
     state.phase = "eject";
@@ -1523,13 +1717,19 @@
       state.phase = "playing";
       syncJoystickVisibility();
       state.killCd = Math.max(state.killCd, 12);
-      // Reposition alive players back in Lower Hall / Billiards cleanly
+      // Reposition alive players back in Lower Hall / Billiards cleanly (16 collision-free slots)
       var idx = 0;
-      var spots = [[1150, 1155], [1260, 1155], [1345, 1150], [1040, 1155], [1425, 1145], [965, 1160], [1230, 965], [1040, 965], [1390, 965], [1490, 1155]];
+      var spots = [
+        [1150, 1155], [1260, 1155], [1345, 1150], [1040, 1155],
+        [1425, 1145], [965, 1160],  [1230, 965],  [1040, 965],
+        [1390, 965],  [1490, 1155], [880, 1155],  [1585, 1155],
+        [1120, 965],  [1310, 965],  [1030, 760],  [1380, 760]
+      ];
       for (var k in state.players) {
         if (state.players[k].alive) {
           var s = spots[idx++ % spots.length];
-          state.players[k].x = s[0]; state.players[k].y = s[1];
+          var safeP = MAP.resolveCircleCollision(s[0], s[1], 15, false, 0, null, false);
+          state.players[k].x = safeP.x; state.players[k].y = safeP.y;
           state.players[k].ai.path = [];
         }
       }
@@ -1614,12 +1814,22 @@
   // ── HUD Updaters ──
   function updateLobbyHud() {
     var count = Object.keys(state.players).length;
+    var humans = getHumanCount();
+    var aiCnt = getBotCount();
+    var maxAi = Math.max(0, 16 - humans);
+    var hostCanEdit = !state.wsConnected || isHost();
     var codeEl = document.getElementById("lobby-code-txt");
     if (codeEl) codeEl.textContent = state.hideCode ? "••••••" : state.roomNum;
     var cntEl = document.getElementById("lobby-count-txt");
     if (cntEl) cntEl.textContent = count + "/16";
     var badgeEl = document.getElementById("lobby-players-badge");
     if (badgeEl) badgeEl.textContent = String(count);
+    var aiValEl = document.getElementById("lobby-ai-val");
+    if (aiValEl) aiValEl.textContent = String(aiCnt);
+    var aiMinus = document.getElementById("btn-ai-minus");
+    if (aiMinus) aiMinus.disabled = !hostCanEdit || aiCnt <= 0;
+    var aiPlus = document.getElementById("btn-ai-plus");
+    if (aiPlus) aiPlus.disabled = !hostCanEdit || aiCnt >= maxAi;
     var netEl = document.getElementById("lobby-net-badge");
     if (netEl) {
       netEl.textContent = state.wsConnected
@@ -1628,7 +1838,10 @@
     }
     var rBtn = document.getElementById("btn-lobby-ready");
     if (rBtn) {
-      if (state.myReady) {
+      if (count < 3) {
+        rBtn.classList.remove("is-ready");
+        rBtn.innerHTML = "需≥3人 (" + count + "/3)";
+      } else if (state.myReady) {
         rBtn.classList.add("is-ready");
         rBtn.innerHTML = "准备！ ✓ 开始";
       } else {
@@ -1696,6 +1909,7 @@
     var btnUse = document.getElementById("btn-act-use");
     var btnRep = document.getElementById("btn-act-report");
     var btnSkl = document.getElementById("btn-act-skill");
+    var btnRole = document.getElementById("btn-act-role");
     var btnSab = document.getElementById("btn-act-sab");
     var btnEye = document.getElementById("btn-act-ghost-eye");
     var btnNxt = document.getElementById("btn-act-ghost-next");
@@ -1704,6 +1918,7 @@
       btnUse.style.display = "none";
       btnRep.style.display = "none";
       btnSkl.style.display = "none";
+      if (btnRole) btnRole.style.display = "none";
       btnSab.style.display = "none";
       btnEye.style.display = "flex";
       btnNxt.style.display = state.spectateMode ? "flex" : "none";
@@ -1732,7 +1947,7 @@
       btnSab.style.display = "none";
     }
 
-    // Skill / Kill button
+    // Primary Skill / Kill button
     var skillMeta = getSkillMeta(me, r);
     if (skillMeta) {
       btnSkl.style.display = "flex";
@@ -1745,6 +1960,23 @@
       btnSkl.className = "arc-btn " + (skillMeta.ready ? skillMeta.cls : "disabled");
     } else {
       btnSkl.style.display = "none";
+    }
+
+    // Secondary Role Ability button (for dual-ability roles: Invisible / Morphling / Cannibal)
+    if (btnRole) {
+      var roleMeta = getRoleSkillMeta(me, r);
+      if (roleMeta) {
+        btnRole.style.display = "flex";
+        document.getElementById("ab-role-ico").textContent = roleMeta.ico;
+        document.getElementById("ab-role-lbl").textContent = roleMeta.lbl;
+        var rCdVal = roleMeta.cd > 0 ? Math.ceil(roleMeta.cd) : 0;
+        var rCdEl = document.getElementById("ab-role-cd");
+        if (rCdVal > 0) { rCdEl.style.display = "flex"; rCdEl.textContent = String(rCdVal); }
+        else { rCdEl.style.display = "none"; }
+        btnRole.className = "arc-btn " + (roleMeta.ready ? roleMeta.cls : "disabled");
+      } else {
+        btnRole.style.display = "none";
+      }
     }
   }
 
@@ -1810,52 +2042,60 @@
   }
 
   function getSkillMeta(me, r) {
-    if (me.role === "vulture" || (me.role === "cannibal" && me.eatenCount < 1)) {
+    if (r.canKill && !(me.role === "vigilante" && me.vigilanteUsed)) {
+      var tgt = findNearestAliveTarget(me, 118, true);
+      return { action: "kill", ico: "🔪", lbl: "击杀", cd: state.killCd, ready: !!tgt && state.killCd <= 0, cls: "lit-kill" };
+    }
+    if (me.role === "vulture") {
       var nearB = null;
       for (var i = 0; i < state.bodies.length; i++) {
         if (Math.hypot(me.x - state.bodies[i].x, me.y - state.bodies[i].y) < 115) { nearB = state.bodies[i]; break; }
       }
-      if (nearB || me.role === "vulture") {
-        return { ico: "🍗", lbl: "吃尸", cd: state.skillCd, ready: !!nearB && state.skillCd <= 0, cls: "lit-kill" };
-      }
-    }
-    if (r.canKill && !(me.role === "vigilante" && me.vigilanteUsed)) {
-      var tgt = findNearestAliveTarget(me, 118, true);
-      if (tgt || !r.skillName) {
-        return { ico: "🔪", lbl: "击杀", cd: state.killCd, ready: !!tgt && state.killCd <= 0, cls: "lit-kill" };
-      }
+      return { action: "eat", ico: "🍗", lbl: "吃尸", cd: state.skillCd, ready: !!nearB && state.skillCd <= 0, cls: "lit-kill" };
     }
     if (me.role === "pelican") {
       var pt = findNearestAliveTarget(me, 118, false);
-      return { ico: "🐦", lbl: "吞噬", cd: state.skillCd, ready: !!pt && state.skillCd <= 0, cls: "lit-kill" };
+      return { action: "pelican", ico: "🐦", lbl: "吞噬", cd: state.skillCd, ready: !!pt && state.skillCd <= 0, cls: "lit-kill" };
     }
     if (me.role === "pigeon") {
       var gt = findNearestAliveTarget(me, 118, false);
-      return { ico: "🦠", lbl: "感染", cd: state.skillCd, ready: !!(gt && !gt.infected) && state.skillCd <= 0, cls: "lit-skill" };
+      return { action: "pigeon", ico: "🦠", lbl: "感染", cd: state.skillCd, ready: !!(gt && !gt.infected) && state.skillCd <= 0, cls: "lit-skill" };
     }
     if (me.role === "demolitionist") {
       var bt = findNearestAliveTarget(me, 118, true);
-      return { ico: "💣", lbl: "放弹", cd: state.skillCd, ready: !!bt && state.skillCd <= 0, cls: "lit-kill" };
+      return { action: "bomb", ico: "💣", lbl: "放弹", cd: state.skillCd, ready: !!bt && state.skillCd <= 0, cls: "lit-kill" };
     }
     if (me.role === "detective") {
       var dt = findNearestAliveTarget(me, 145, false);
-      return { ico: "🔍", lbl: "查验", cd: state.skillCd, ready: !!dt && state.skillCd <= 0, cls: "lit-skill" };
+      return { action: "detective", ico: "🔍", lbl: "查验", cd: state.skillCd, ready: !!dt && state.skillCd <= 0, cls: "lit-skill" };
     }
     if (me.role === "birdwatcher") {
-      return { ico: "🔭", lbl: state.birdwatchOn ? "关闭" : "远视", cd: 0, ready: true, cls: "lit-skill" };
+      return { action: "birdwatcher", ico: "🔭", lbl: state.birdwatchOn ? "关闭" : "远视", cd: 0, ready: true, cls: "lit-skill" };
     }
     if (me.role === "medium") {
-      return { ico: "👻", lbl: "通灵", cd: state.skillCd, ready: state.skillCd <= 0, cls: "lit-skill" };
+      return { action: "medium", ico: "👻", lbl: "通灵", cd: state.skillCd, ready: state.skillCd <= 0, cls: "lit-skill" };
     }
     if (me.role === "astral") {
-      return { ico: "✨", lbl: state.astralActive ? "回体" : "出窍", cd: state.skillCd, ready: state.skillCd <= 0 || state.astralActive, cls: "lit-skill" };
+      return { action: "astral", ico: "✨", lbl: state.astralActive ? "回体" : "出窍", cd: state.skillCd, ready: state.skillCd <= 0 || state.astralActive, cls: "lit-skill" };
+    }
+    return null;
+  }
+
+  function getRoleSkillMeta(me, r) {
+    if (!me || !r || !r.canKill) return null;
+    if (me.role === "invisible") {
+      return { action: "invisible", ico: "🌫️", lbl: "隐形", cd: state.skillCd, ready: state.skillCd <= 0, cls: "lit-skill" };
     }
     if (me.role === "morphling") {
       var mt = findNearestAliveTarget(me, 150, false);
-      return { ico: "🎭", lbl: "变形", cd: state.skillCd, ready: !!mt && state.skillCd <= 0, cls: "lit-skill" };
+      return { action: "morph", ico: "🎭", lbl: "变形", cd: state.skillCd, ready: !!mt && state.skillCd <= 0, cls: "lit-skill" };
     }
-    if (me.role === "invisible") {
-      return { ico: "🌫️", lbl: "隐形", cd: state.skillCd, ready: state.skillCd <= 0, cls: "lit-skill" };
+    if (me.role === "cannibal" && me.eatenCount < 1) {
+      var nearB = null;
+      for (var i = 0; i < state.bodies.length; i++) {
+        if (Math.hypot(me.x - state.bodies[i].x, me.y - state.bodies[i].y) < 115) { nearB = state.bodies[i]; break; }
+      }
+      return { action: "eat", ico: "🍗", lbl: "吃尸", cd: state.skillCd, ready: !!nearB && state.skillCd <= 0, cls: "lit-skill" };
     }
     return null;
   }
@@ -1881,6 +2121,39 @@
     currentModalKind = "";
     document.getElementById("modal-overlay").classList.remove("show");
   }
+
+  // Light-dismiss backdrop (press & release outside modal card) + Escape key dismissal
+  (function bindModalDismiss() {
+    var ov = document.getElementById("modal-overlay");
+    var card = document.getElementById("modal-card");
+    if (!ov || !card) return;
+    var pressedOutside = false;
+    function isOutsideCard(e) {
+      var r = card.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    }
+    ov.addEventListener("pointerdown", function (e) {
+      pressedOutside = isOutsideCard(e);
+    });
+    ov.addEventListener("pointerup", function (e) {
+      if (pressedOutside && isOutsideCard(e) && currentModalKind !== "" && currentModalKind !== "exit_confirm") {
+        pressedOutside = false;
+        if (window.HTT_GD) window.HTT_GD.onCloseModal();
+      } else {
+        pressedOutside = false;
+      }
+    });
+    window.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") {
+        if (currentModalKind !== "") {
+          if (window.HTT_GD) window.HTT_GD.onCloseModal();
+        } else {
+          var fc = document.getElementById("float-chat-panel");
+          if (fc && fc.classList.contains("show")) fc.classList.remove("show");
+        }
+      }
+    });
+  })();
 
   // 1:1 Official 4-Tab Purple Encyclopedia Modal (Video 01:56-04:45!)
   function renderEncyclopedia(tabIdx, selRoleId) {
@@ -1954,7 +2227,8 @@
       me: state.players[state.myId],
       tasks: state.myTasks,
       sabPoints: sabPts,
-      engineerPing: state.players[state.myId] && state.players[state.myId].role === "engineer" ? state.engineerPing : null
+      engineerPing: state.players[state.myId] && state.players[state.myId].role === "engineer" ? state.engineerPing : null,
+      bodyPin: (state.phase === "meeting" && state.meeting && state.meeting.lastBody) ? state.meeting.lastBody : null
     });
   }
 
@@ -1985,25 +2259,44 @@
   }
 
   function renderRoomSettingsModal() {
-    openModal("room_settings", "📋 经典版对局规则设置", 540);
+    openModal("room_settings", "📋 经典版对局规则设置", 560);
+    var info = rebalanceRoleCounts();
+    var hostCanEdit = !state.wsConnected || isHost();
+    var quickAi = [0, 3, 5, 7, 11].filter(function (n) { return n <= info.maxAi; });
     var body = document.getElementById("modal-body");
+    var summaryColor = info.canStart ? "#86efac" : "#fca5a5";
+    var summaryTxt = info.canStart
+      ? ("真人 " + info.humans + " + AI " + info.aiCount + " = 共 " + info.total + " 人 · 🦢鹅 " + info.geese + " / 🦆鸭 " + info.ducks + " / 🦅中立 " + info.neuts)
+      : ("当前共 " + info.total + " 人（真人 " + info.humans + " + AI " + info.aiCount + "），至少需要 3 人（2 鹅 + 1 鸭）才可开局！");
+
     body.innerHTML =
-      '<div class="role-detail-box" style="margin-top:0;display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">' +
-      '<span>👥 总玩家人数（含 AI 补位）</span>' +
-      '<div style="display:flex;gap:6px">' + [6, 8, 10, 12].map(function (n) {
-        return '<button class="ggd-btn ' + (state.rules.targetPlayers === n ? 'gold' : 'slate') + '" style="padding:4px 10px" onclick="HTT_GD.onSetRule(\'targetPlayers\',' + n + ')">' + n + '人</button>';
+      '<div style="text-align:center;font-size:11.5px;font-weight:900;color:' + summaryColor + ';background:#241b40;border:1.5px solid #8b7ec8;border-radius:9px;padding:4px 8px;margin-bottom:6px">' + summaryTxt + '</div>' +
+      '<div class="role-detail-box" style="margin-top:0;margin-bottom:6px;padding:7px 10px">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:5px">' +
+      '<span>🤖 AI 人机数量（0 = 纯真人联机，上限 ' + info.maxAi + '）</span>' +
+      '<div class="ai-stepper">' +
+      '<button type="button" class="ai-step-btn" ' + ((!hostCanEdit || info.aiCount <= 0) ? 'disabled ' : '') + 'onclick="HTT_GD.onAdjustAiCount(-1)">−</button>' +
+      '<span class="ai-val">' + info.aiCount + '</span>' +
+      '<button type="button" class="ai-step-btn" ' + ((!hostCanEdit || info.aiCount >= info.maxAi) ? 'disabled ' : '') + 'onclick="HTT_GD.onAdjustAiCount(1)">+</button>' +
+      '</div></div>' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span style="font-size:11px;color:#cbd5e1">快捷：</span>' +
+      quickAi.map(function (n) {
+        var lbl = n === 0 ? "0 (纯真人)" : (n + " AI");
+        return '<button type="button" class="ggd-btn ' + (info.aiCount === n ? 'gold' : 'slate') + '" style="padding:2px 9px;font-size:11px" ' + (!hostCanEdit ? 'disabled ' : '') + 'onclick="HTT_GD.onSetAiCount(' + n + ')">' + lbl + '</button>';
       }).join("") + '</div></div>' +
-      '<div class="role-detail-box" style="margin-top:0;display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">' +
-      '<span>🦆 鸭子阵营数量</span>' +
+      '<div class="role-detail-box" style="margin-top:0;padding:6px 10px;display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">' +
+      '<span>🦆 鸭子阵营数量（当前最多 ' + info.maxDucks + '）</span>' +
       '<div style="display:flex;gap:6px">' + [1, 2, 3].map(function (n) {
-        return '<button class="ggd-btn ' + (state.rules.duckCount === n ? 'red' : 'slate') + '" style="padding:4px 12px" onclick="HTT_GD.onSetRule(\'duckCount\',' + n + ')">' + n + '</button>';
+        var dis = !hostCanEdit || !info.canStart || n > info.maxDucks;
+        return '<button type="button" class="ggd-btn ' + (state.rules.duckCount === n ? 'red' : 'slate') + '" style="padding:3px 11px;font-size:12px" ' + (dis ? 'disabled ' : '') + 'onclick="HTT_GD.onSetRule(\'duckCount\',' + n + ')">' + n + '</button>';
       }).join("") + '</div></div>' +
-      '<div class="role-detail-box" style="margin-top:0;display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">' +
-      '<span>🦅 中立职业数量（呆呆鸟/秃鹫/鹈鹕等）</span>' +
+      '<div class="role-detail-box" style="margin-top:0;padding:6px 10px;display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">' +
+      '<span>🦅 中立职业数量（当前最多 ' + info.maxNeuts + '）</span>' +
       '<div style="display:flex;gap:6px">' + [0, 1, 2].map(function (n) {
-        return '<button class="ggd-btn ' + (state.rules.neutralCount === n ? 'gold' : 'slate') + '" style="padding:4px 12px" onclick="HTT_GD.onSetRule(\'neutralCount\',' + n + ')">' + n + '</button>';
+        var dis = !hostCanEdit || !info.canStart || n > info.maxNeuts;
+        return '<button type="button" class="ggd-btn ' + (state.rules.neutralCount === n ? 'gold' : 'slate') + '" style="padding:3px 11px;font-size:12px" ' + (dis ? 'disabled ' : '') + 'onclick="HTT_GD.onSetRule(\'neutralCount\',' + n + ')">' + n + '</button>';
       }).join("") + '</div></div>' +
-      '<div style="text-align:center;margin-top:10px"><button class="ggd-btn green" onclick="HTT_GD.onCloseModal()">保存并返回大厅</button></div>';
+      '<div style="text-align:center;margin-top:6px"><button type="button" class="ggd-btn green" style="padding:5px 16px;font-size:12.5px" onclick="HTT_GD.onCloseModal()">保存并返回大厅</button></div>';
   }
 
   function renderMultiplayerModal() {
@@ -2038,7 +2331,16 @@
     }
     pHtml += '</div>';
 
-    pHtml += '<div style="font-size:12px;font-weight:900;color:#fef08a;margin-bottom:5px">当前大厅玩家 (' + Object.keys(state.players).length + '/16)</div>';
+    var mpInfo = rebalanceRoleCounts();
+    var hostCanEdit = !state.wsConnected || isHost();
+    pHtml += '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap">' +
+      '<div style="font-size:12px;font-weight:900;color:#fef08a">当前大厅玩家 (' + mpInfo.total + '/16 · 真人 ' + mpInfo.humans + ' / AI ' + mpInfo.aiCount + ')</div>' +
+      '<div class="ai-stepper" style="background:#241b40;border:1.5px solid #facc15;border-radius:9px;padding:2px 6px">' +
+      '<span style="font-size:11px;font-weight:900;color:#fef08a">🤖 AI</span>' +
+      '<button type="button" class="ai-step-btn" style="width:24px;height:24px;font-size:15px" ' + ((!hostCanEdit || mpInfo.aiCount <= 0) ? 'disabled ' : '') + 'onclick="HTT_GD.onAdjustAiCount(-1)">−</button>' +
+      '<span class="ai-val" style="font-size:13px">' + mpInfo.aiCount + '</span>' +
+      '<button type="button" class="ai-step-btn" style="width:24px;height:24px;font-size:15px" ' + ((!hostCanEdit || mpInfo.aiCount >= mpInfo.maxAi) ? 'disabled ' : '') + 'onclick="HTT_GD.onAdjustAiCount(1)">+</button>' +
+      '</div></div>';
     pHtml += '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px">';
     for (var k in state.players) {
       var p = state.players[k];
@@ -2093,7 +2395,7 @@
     document.getElementById("victory-screen").classList.remove("show");
     var winInfo = state.lastWinInfo || { winClass: "goose", title: "对局结束", sub: "", winners: [], settlement: null, submitted: false };
     var allPlayers = Object.keys(state.players).map(function (k) { return state.players[k]; });
-    var isOnlineSrv = (state.netMode === "online" && state.wsConnected && isRemoteOnlineServerUrl(state.serverUrl));
+    var isOnlineSrv = !!state.matchWasOnlineServer || (state.netMode === "online" && state.wsConnected && isRemoteOnlineServerUrl(state.serverUrl));
     if (!winInfo.settlement) {
       winInfo.settlement = computeQQCoinSettlement({
         isOnlineServer: isOnlineSrv,
@@ -2216,9 +2518,14 @@
     state.joy.dy = 0;
   }
 
+  function isFloatChatOpen() {
+    var fc = document.getElementById("float-chat-panel");
+    return !!(fc && fc.classList.contains("show"));
+  }
+
   joyPad.addEventListener("pointerdown", function (e) {
     if (state.phase !== "lobby" && state.phase !== "playing") return;
-    if (currentModalKind !== "") return;
+    if (currentModalKind !== "" || isFloatChatOpen()) return;
     e.preventDefault();
     ensureAudio();
     try { if (joyPad.setPointerCapture) joyPad.setPointerCapture(e.pointerId); } catch (err) {}
@@ -2284,7 +2591,31 @@
 
   // ── High-IQ AI Simulation Loop (Zero-Stuck A* Pathing Across All 13 Rooms!) ──
   function updateBotAI(p, dt, nowMs, isLobby) {
-    if (!p.alive || p.swallowedBy) return;
+    if (p.swallowedBy) return;
+    var r = DATA.ROLES[p.role];
+    // Ghost Goose bots keep finishing remaining tasks so Goose task victory stays achievable!
+    if (!p.alive) {
+      if (isLobby || !r || r.faction !== "goose" || p.tasksDone >= state.rules.tasksPerPlayer) return;
+      if (nowMs < p.ai.waitUntil) { p.vx = 0; p.vy = 0; return; }
+      if (!p.ai.targetTask) {
+        p.ai.targetTask = MAP.TASK_SPOTS[Math.floor(Math.random() * MAP.TASK_SPOTS.length)];
+      }
+      var gx = p.ai.targetTask.x - p.x, gy = p.ai.targetTask.y - p.y, gd = Math.hypot(gx, gy);
+      if (gd < 24) {
+        p.tasksDone++;
+        state.tasksDone++;
+        p.ai.targetTask = null;
+        p.ai.waitUntil = nowMs + 2200 + Math.random() * 2400;
+        p.vx = 0; p.vy = 0;
+        checkVictoryConditions();
+      } else {
+        var gSpd = 160;
+        p.vx = (gx / gd) * gSpd;
+        p.vy = (gy / gd) * gSpd;
+        moveEntity(p, p.vx * dt, p.vy * dt, false, nowMs);
+      }
+      return;
+    }
     var speed = isLobby ? 145 : 194; // 1:1 GGD natural walking pace!
 
     if (isLobby) {
@@ -2335,7 +2666,6 @@
     // Playing Mode AI
     p.ai.killCd = Math.max(0, p.ai.killCd - dt);
     p.ai.skillCd = Math.max(0, p.ai.skillCd - dt);
-    var r = DATA.ROLES[p.role];
 
     // Check if bot sees a reportable corpse!
     if (p.role !== "professional" && p.role !== "vulture" && r.faction !== "duck") {
@@ -2368,18 +2698,20 @@
     if (p.ai.killCd <= 0 && (r.faction === "duck" || p.role === "falcon" || p.role === "pelican")) {
       var victim = findNearestAliveTarget(p, 108, true);
       if (victim) {
-        // Count nearby witnesses
+        // Count nearby witnesses with true Line-of-Sight (ignore players behind walls/hidden/swallowed)
         var wit = 0;
         for (var wk in state.players) {
           var o = state.players[wk];
-          if (o.alive && o.id !== p.id && o.id !== victim.id && Math.hypot(o.x - p.x, o.y - p.y) < 280) wit++;
+          if (o.alive && !o.swallowedBy && !o.hiddenIn && o.id !== p.id && o.id !== victim.id &&
+              Math.hypot(o.x - p.x, o.y - p.y) < 280 &&
+              MAP.hasLineOfSight(o.x, o.y, p.x, p.y, nowMs, state.doorStates)) {
+            wit++;
+          }
         }
         if (wit === 0 || state.sabotage.type === "lights") {
           p.ai.killCd = 22 + Math.random() * 8;
           if (p.role === "pelican") {
-            victim.swallowedBy = p.id;
-            if (victim.id === state.myId) showToast("🦤 你被鹈鹕吞进了肚子里！等开会或队友击败鹈鹕！");
-            checkVictoryConditions();
+            pelicanSwallow(p, victim);
           } else if (p.role === "demolitionist") {
             victim.bombUntil = nowMs + 12000;
             victim.bombPlanter = p.id;
@@ -2521,18 +2853,44 @@
 
   function resizeCanvas(optW, optH) {
     dpr = Math.min(2, window.devicePixelRatio || 1);
-    var w = (typeof optW === "number" && optW > 10) ? Math.max(window.innerWidth, optW) : window.innerWidth;
-    var h = (typeof optH === "number" && optH > 10) ? Math.max(window.innerHeight, optH) : window.innerHeight;
-    if (window.innerWidth > 10 && window.innerHeight > 10) {
-      w = window.innerWidth;
-      h = window.innerHeight;
-    }
+    var w = (typeof optW === "number" && optW > 10) ? optW : (window.innerWidth || 844);
+    var h = (typeof optH === "number" && optH > 10) ? optH : (window.innerHeight || 390);
     canvas.width = Math.max(1, Math.floor(w * dpr));
     canvas.height = Math.max(1, Math.floor(h * dpr));
     canvas.style.width = w + "px";
     canvas.style.height = h + "px";
   }
-  window.addEventListener("resize", function () { resizeCanvas(); resetJoyVisual(); });
+  function syncVisualViewportLayout() {
+    if (!window.visualViewport) return;
+    var vv = window.visualViewport;
+    var meetEl = document.getElementById("meeting-screen");
+    if (meetEl) {
+      if (vv.height > 120 && vv.height < window.innerHeight - 40) {
+        meetEl.style.height = Math.floor(vv.height) + "px";
+        meetEl.style.top = Math.max(0, Math.floor(vv.offsetTop)) + "px";
+        meetEl.style.bottom = "auto";
+      } else {
+        meetEl.style.height = "";
+        meetEl.style.top = "";
+        meetEl.style.bottom = "";
+      }
+    }
+    var fcEl = document.getElementById("float-chat-panel");
+    if (fcEl) {
+      if (vv.height > 120 && vv.height < window.innerHeight - 40) {
+        fcEl.style.top = Math.floor(vv.offsetTop + vv.height * 0.5) + "px";
+        fcEl.style.maxHeight = Math.max(120, Math.floor(vv.height - 16)) + "px";
+      } else {
+        fcEl.style.top = "";
+        fcEl.style.maxHeight = "";
+      }
+    }
+  }
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", syncVisualViewportLayout);
+    window.visualViewport.addEventListener("scroll", syncVisualViewportLayout);
+  }
+  window.addEventListener("resize", function () { resizeCanvas(); resetJoyVisual(); syncVisualViewportLayout(); });
   resizeCanvas();
 
   function drawCharacterEntity(ctx, p, time, isLocal) {
@@ -2624,7 +2982,7 @@
     var isLobby = (state.phase === "lobby");
 
     // 1. Update Local Player Movement (Lobby & Playing)
-    if (me && (isLobby || state.phase === "playing") && currentModalKind === "") {
+    if (me && (isLobby || state.phase === "playing") && currentModalKind === "" && !isFloatChatOpen()) {
       var mx = state.joy.dx, my = state.joy.dy;
       if (state.keys["w"] || state.keys["arrowup"]) my -= 1;
       if (state.keys["s"] || state.keys["arrowdown"]) my += 1;
@@ -2683,7 +3041,7 @@
       // Bomb pass & explode check
       for (var bk in state.players) {
         var bp = state.players[bk];
-        if (!bp.alive || bp.bombUntil <= 0) continue;
+        if (!bp.alive || bp.swallowedBy || bp.bombUntil <= 0) continue;
         if (nowMs >= bp.bombUntil) {
           bp.bombUntil = 0;
           var planter = state.players[bp.bombPlanter] || bp;
@@ -2693,7 +3051,7 @@
           // Pass bomb if touching another player
           for (var ok in state.players) {
             var op = state.players[ok];
-            if (op.id !== bp.id && op.alive && !op.swallowedBy && op.id !== bp.bombPlanter && Math.hypot(op.x - bp.x, op.y - bp.y) < 42) {
+            if (op.id !== bp.id && op.alive && !op.swallowedBy && !op.hiddenIn && op.id !== bp.bombPlanter && Math.hypot(op.x - bp.x, op.y - bp.y) < 42) {
               op.bombUntil = bp.bombUntil;
               op.bombPlanter = bp.bombPlanter;
               bp.bombUntil = 0;
@@ -2719,16 +3077,23 @@
       var bar = document.getElementById("meet-bar-fill");
       var titleEl = document.getElementById("meet-phase-title");
       if (m.stage === "opening") {
-        titleEl.textContent = "开幕词";
-        bar.style.background = "#22c55e";
-        bar.style.width = Math.max(0, 100 - (elapsed / m.openingSec) * 100) + "%";
-        if (elapsed >= m.openingSec) { m.stage = "discuss"; m.stageStart = nowMs; }
+        var remOpen = Math.max(0, Math.ceil(m.openingSec - elapsed));
+        if (elapsed >= m.openingSec) {
+          m.stage = "discuss"; m.stageStart = nowMs;
+          titleEl.textContent = "讨论 · " + m.discussSec + "s";
+          bar.style.background = "#4ade80"; bar.style.width = "100%";
+          renderMeetingGrid();
+        } else {
+          titleEl.textContent = "开幕词 · " + remOpen + "s";
+          bar.style.background = "#22c55e";
+          bar.style.width = Math.max(0, 100 - (elapsed / m.openingSec) * 100) + "%";
+        }
       } else if (m.stage === "discuss") {
-        titleEl.textContent = "讨论";
-        bar.style.background = "#4ade80";
-        bar.style.width = Math.max(0, 100 - (elapsed / m.discussSec) * 100) + "%";
+        var remDisc = Math.max(0, Math.ceil(m.discussSec - elapsed));
         if (elapsed >= m.discussSec) {
           m.stage = "voting"; m.stageStart = nowMs;
+          titleEl.textContent = "投票 · " + m.voteSec + "s";
+          bar.style.background = "#eab308"; bar.style.width = "100%";
           renderMeetingGrid();
           // Schedule smart AI votes (guarded by matchGen + meetingGen!)
           var vMatchGen = state.matchGen, vMeetGen = state.meetingGen;
@@ -2746,6 +3111,10 @@
               })(vp);
             }
           }
+        } else {
+          titleEl.textContent = "讨论 · " + remDisc + "s";
+          bar.style.background = "#4ade80";
+          bar.style.width = Math.max(0, 100 - (elapsed / m.discussSec) * 100) + "%";
         }
       } else if (m.stage === "voting") {
         var frac = Math.max(0, 1 - elapsed / m.voteSec);
@@ -2754,7 +3123,7 @@
           state.lastVoteTickSec = remVoteSec;
           playSfx("vote_tick");
         }
-        titleEl.textContent = "投票";
+        titleEl.textContent = "投票 · " + remVoteSec + "s";
         bar.style.background = frac > 0.35 ? "#eab308" : "#ef4444";
         bar.style.width = (frac * 100) + "%";
         if (elapsed >= m.voteSec) beginMeetingTally();
@@ -2945,6 +3314,119 @@
     requestAnimationFrame(gameLoop);
   }
 
+  // ── IME-Safe Enter Tracking (WebKit bug 165004: Safari fires compositionend before confirming Enter) ──
+  var lastCompEndTs = { meet: -1e9, float: -1e9 };
+  (function bindImeTracking() {
+    var mInp = document.getElementById("meet-chat-input");
+    var fInp = document.getElementById("float-chat-input");
+    if (mInp) mInp.addEventListener("compositionend", function (e) { lastCompEndTs.meet = e.timeStamp; });
+    if (fInp) fInp.addEventListener("compositionend", function (e) { lastCompEndTs.float = e.timeStamp; });
+  })();
+
+  function setAiCountInternal(nextCount, opts) {
+    opts = opts || {};
+    if (state.phase !== "lobby") return;
+    if (state.wsConnected && !isHost() && !opts.fromRemote) {
+      showToast("👑 仅房主可调整房间 AI 人机数量");
+      return;
+    }
+    var maxAi = getMaxAiCount();
+    var clamped = Math.max(0, Math.min(maxAi, Math.floor(Number(nextCount) || 0)));
+    state.rules.aiCount = clamped;
+    if (!opts.silentCustomize) state.rules.aiCountCustomized = true;
+    rebalanceRoleCounts();
+    saveCfg();
+    ensureLobbyPlayers();
+    broadcastRoomCfg();
+    if (currentModalKind === "room_settings") renderRoomSettingsModal();
+    else if (currentModalKind === "multiplayer") renderMultiplayerModal();
+  }
+
+  function prepareMultiplayerConnectDefaultAi() {
+    clearRemoteHumans();
+    if (!state.rules.aiCountCustomized && state.rules.aiCount > 0 && state.phase === "lobby") {
+      state.rules.aiCount = 0;
+      ensureLobbyPlayers();
+      showToast("🌐 联机模式默认 0 人机，房主可随时点「+」添加 AI 补位", 3200);
+    }
+  }
+
+  function executeRoleAction(actionName) {
+    var me = state.players[state.myId];
+    if (!me || !me.alive || state.phase !== "playing" || !actionName) return;
+    var r = DATA.ROLES[me.role];
+    if (actionName === "birdwatcher") {
+      state.birdwatchOn = !state.birdwatchOn;
+      showToast(state.birdwatchOn ? "🔭 观鸟者远视已开启（可穿墙查看远方）" : "🔭 已恢复正常视野");
+    } else if (actionName === "astral") {
+      if (state.astralActive) {
+        state.astralActive = false; me.x = state.astralBodyX; me.y = state.astralBodyY;
+        showToast("✨ 灵魂回归本体！");
+      } else if (state.skillCd <= 0) {
+        state.astralActive = true; state.astralBodyX = me.x; state.astralBodyY = me.y;
+        state.astralEndMs = Date.now() + 7000; state.skillCd = 22;
+        showToast("✨ 灵魂出窍 7 秒！可穿墙侦查全图！");
+      }
+    } else if (actionName === "medium" && state.skillCd <= 0) {
+      state.skillCd = 14;
+      var gCount = 0; for (var k in state.players) if (!state.players[k].alive) gCount++;
+      showToast("👻 通灵感知：当前宅邸共有 " + gCount + " 只幽灵！");
+    } else if (actionName === "invisible" && state.skillCd <= 0) {
+      state.skillCd = 22; me.invisUntil = Date.now() + 8000;
+      showToast("🫥 已隐身 8 秒，趁机潜行接近目标！");
+    } else if (actionName === "eat" && state.skillCd <= 0) {
+      for (var i = 0; i < state.bodies.length; i++) {
+        if (Math.hypot(me.x - state.bodies[i].x, me.y - state.bodies[i].y) < 115) {
+          var eb = state.bodies.splice(i, 1)[0];
+          me.eatenCount++;
+          state.skillCd = 6;
+          playSfx("kill");
+          showToast("🍗 已吃掉 " + eb.name + " 的尸体！(" + me.eatenCount + (me.role === "vulture" ? "/2" : "/1") + ")");
+          checkVictoryConditions();
+          break;
+        }
+      }
+    } else if (actionName === "kill" && r.canKill && state.killCd <= 0 && !(me.role === "vigilante" && me.vigilanteUsed)) {
+      var kt = findNearestAliveTarget(me, 118, true);
+      if (kt) {
+        state.killCd = r.killCd || 20;
+        executeKill(me, kt);
+      }
+    } else if (actionName === "pelican" && state.skillCd <= 0) {
+      var pt = findNearestAliveTarget(me, 118, false);
+      if (pt) {
+        state.skillCd = 20;
+        pelicanSwallow(me, pt);
+      }
+    } else if (actionName === "pigeon" && state.skillCd <= 0) {
+      var gt = findNearestAliveTarget(me, 118, false);
+      if (gt && !gt.infected) {
+        state.skillCd = 6; gt.infected = true;
+        showToast("🦠 已感染 " + gt.name + "！");
+        checkVictoryConditions();
+      }
+    } else if (actionName === "bomb" && state.skillCd <= 0) {
+      var bt = findNearestAliveTarget(me, 118, true);
+      if (bt) {
+        state.skillCd = 22; bt.bombUntil = Date.now() + 12000; bt.bombPlanter = me.id;
+        showToast("💣 已在 " + bt.name + " 身上放置 12 秒定时炸弹！");
+      }
+    } else if (actionName === "detective" && state.skillCd <= 0) {
+      var dt = findNearestAliveTarget(me, 145, false);
+      if (dt) {
+        state.skillCd = 18;
+        showToast(dt.killedThisRound ? ("🚨 查验结果：" + dt.name + " 本回合杀过人！") : ("✅ 查验结果：" + dt.name + " 本回合未杀人。"), 3600);
+      }
+    } else if (actionName === "morph" && state.skillCd <= 0) {
+      var mt = findNearestAliveTarget(me, 150, false);
+      if (mt) {
+        state.skillCd = 18; me.morphChar = mt.charKey; me.morphName = mt.name; me.morphUntil = Date.now() + 16000;
+        showToast("🎭 已变身为 " + mt.name + "（持续 16 秒）！");
+      }
+    }
+    updateInGameHud();
+  }
+
   // ── Public UI Event Handlers (window.HTT_GD) ──
   window.HTT_GD = {
     // Expose minimal read-only debug/QA helpers & pure settlement function for unit tests
@@ -2966,6 +3448,11 @@
     },
     onToggleReadyOrStart: function () {
       playSfx("click");
+      var totalNow = Object.keys(state.players).length;
+      if (totalNow < 3) {
+        showToast("⚠️ 当前共 " + totalNow + " 人，至少需要 3 人（2 鹅 + 1 鸭）才可开局！请点「+」增加 AI 或等待好友", 3400);
+        return;
+      }
       if (!state.myReady) {
         state.myReady = true;
         if (state.players[state.myId]) state.players[state.myId].ready = true;
@@ -2975,6 +3462,14 @@
       } else {
         startMatch();
       }
+    },
+    onAdjustAiCount: function (delta) {
+      playSfx("click");
+      setAiCountInternal((state.rules.aiCount || 0) + (parseInt(delta, 10) || 0));
+    },
+    onSetAiCount: function (n) {
+      playSfx("click");
+      setAiCountInternal(n);
     },
     onStartNow: function () { startMatch(); },
     onOpenWardrobe: function () { playSfx("click"); renderWardrobeModal(); },
@@ -3092,12 +3587,14 @@
       state.myName = (v || "TOMY").trim().slice(0, 14) || "TOMY";
       lsSet("htt_gd_nick", state.myName);
       if (state.players[state.myId]) state.players[state.myId].name = state.myName;
+      sendWs("gd_hello", { name: state.myName, charKey: state.myChar, swatch: state.mySwatch, ready: state.myReady });
     },
     onPickChar: function (ck) {
       playSfx("click");
       state.myChar = ck;
       lsSet("htt_gd_char", ck);
       if (state.players[state.myId]) state.players[state.myId].charKey = ck;
+      sendWs("gd_hello", { name: state.myName, charKey: state.myChar, swatch: state.mySwatch, ready: state.myReady });
       renderWardrobeModal();
     },
     onPickSwatch: function (hex) {
@@ -3105,13 +3602,24 @@
       state.mySwatch = hex;
       lsSet("htt_gd_swatch", hex);
       if (state.players[state.myId]) state.players[state.myId].swatch = hex;
+      sendWs("gd_hello", { name: state.myName, charKey: state.myChar, swatch: state.mySwatch, ready: state.myReady });
       renderWardrobeModal();
     },
     onSetRule: function (k, v) {
+      if (state.wsConnected && !isHost()) {
+        showToast("👑 仅房主可修改对局规则");
+        return;
+      }
       playSfx("click");
+      if (k === "targetPlayers") {
+        setAiCountInternal(Math.max(0, (parseInt(v, 10) || 0) - getHumanCount()));
+        return;
+      }
       state.rules[k] = v;
+      rebalanceRoleCounts();
       saveCfg();
       ensureLobbyPlayers();
+      broadcastRoomCfg();
       renderRoomSettingsModal();
     },
     onSetVol: function (k, v) {
@@ -3143,6 +3651,14 @@
       document.getElementById("float-chat-panel").classList.toggle("show");
       renderChatStreams();
     },
+    onChatKeyDown: function (event, src) {
+      if (!event || event.key !== "Enter") return;
+      event.preventDefault();
+      if (event.isComposing || event.keyCode === 229) return;
+      var tsKey = src === "meet" ? "meet" : "float";
+      if (Math.abs(event.timeStamp - lastCompEndTs[tsKey]) < 50) return;
+      this.onSendChat(tsKey);
+    },
     onSendChat: function (src) {
       var inp = document.getElementById(src === "meet" ? "meet-chat-input" : "float-chat-input");
       if (!inp) return;
@@ -3150,15 +3666,39 @@
       if (!txt) return;
       inp.value = "";
       playSfx("click");
-      pushChat(state.myName, txt, false, state.myChar);
-      sendWs("gd_chat", { name: state.myName, charKey: state.myChar, text: txt });
-      triggerAiChatReplies(txt);
+      var me = state.players[state.myId];
+      var isGhostChat = (state.phase !== "lobby" && me && !me.alive);
+      var senderLabel = isGhostChat ? (state.myName + " [幽灵]") : state.myName;
+      pushChat(senderLabel, txt, false, state.myChar);
+      sendWs("gd_chat", { name: senderLabel, charKey: state.myChar, text: txt, ghost: isGhostChat });
+      if (!isGhostChat) triggerAiChatReplies(txt);
     },
     onQuickChatHint: function () {
+      playSfx("click");
       var inp = document.getElementById("meet-chat-input");
       if (!inp) return;
       var me = state.players[state.myId];
-      inp.value = "我刚才在" + (me ? me.lastSeenRoom : "桌球室") + "做任务，大家报下位置！";
+      if (state.phase === "meeting" && me && !me.alive) {
+        showToast("👻 你已阵亡，发言仅显示在幽灵频道");
+        inp.focus();
+        return;
+      }
+      var roomNm = me ? (me.lastSeenRoom || "桌球室") : "桌球室";
+      var presets = [
+        "我刚才在" + roomNm + "做任务，大家报下位置！",
+        "先别急着乱投，谁刚才在案发房间附近？",
+        "这一轮信息不够实锤，建议先跳过！"
+      ];
+      var cur = (inp.value || "").trim();
+      var idx = presets.indexOf(cur);
+      // Preserve custom typed draft! Only populate or cycle presets when empty or already a preset.
+      if (!cur) {
+        inp.value = presets[0];
+      } else if (idx >= 0) {
+        inp.value = presets[(idx + 1) % presets.length];
+      } else {
+        showToast("💬 已保留你的发言草稿，可直接点击「发送」");
+      }
       inp.focus();
     },
 
@@ -3171,9 +3711,10 @@
     onConnectOnline: function () {
       var ri = document.getElementById("mp-room");
       var wi = document.getElementById("mp-ws");
-      if (ri && ri.value.trim()) state.roomNum = ri.value.trim();
+      if (ri && ri.value.trim()) state.roomNum = ri.value.trim().replace(/[^a-zA-Z0-9_]/g, "").slice(0, 16) || state.roomNum;
       if (wi && wi.value.trim()) state.serverUrl = wi.value.trim();
       state.netMode = "online";
+      prepareMultiplayerConnectDefaultAi();
       connectWs(false);
       closeModal();
     },
@@ -3185,6 +3726,7 @@
         renderMultiplayerModal();
         return;
       }
+      prepareMultiplayerConnectDefaultAi();
       if (window.HttDeductionBridge && window.HttDeductionBridge.startLanHost) {
         window.__httLanHostState(window.HttDeductionBridge.startLanHost(state.roomNum, state.myName));
       } else if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.httDeduction) {
@@ -3204,6 +3746,7 @@
       var url = normalizeLanWsUrl(li ? li.value : "");
       if (!url) { showToast("⚠️ 请输入房主 IP 或 ws:// 地址"); return; }
       state.lanUrl = url; state.netMode = "local";
+      prepareMultiplayerConnectDefaultAi();
       connectWs(false);
       closeModal();
     },
@@ -3211,6 +3754,7 @@
       if (code) state.roomNum = String(code);
       state.lanUrl = normalizeLanWsUrl(wsUrl);
       state.netMode = "local";
+      prepareMultiplayerConnectDefaultAi();
       connectWs(false);
       closeModal();
     },
@@ -3233,7 +3777,10 @@
       } else if (ctxU.type === "portal") {
         var nextIdx = ctxU.spot.links[Math.floor(Math.random() * ctxU.spot.links.length)];
         var dst = MAP.PORTALS[nextIdx];
-        me.x = dst.x; me.y = dst.y + 24;
+        var ex = dst.exitX !== undefined ? dst.exitX : dst.x;
+        var ey = dst.exitY !== undefined ? dst.exitY : (dst.y + 24);
+        var safeDst = MAP.resolveCircleCollision(ex, ey, 15, false, Date.now(), state.doorStates, false);
+        me.x = safeDst.x; me.y = safeDst.y;
         playSfx("vent");
         showToast("🪞 通过穿行镜/暗道传送至【" + dst.name + "】！");
       } else if (ctxU.type === "bell") {
@@ -3283,90 +3830,14 @@
     onSkill: function () {
       var me = state.players[state.myId];
       if (!me || !me.alive || state.phase !== "playing") return;
-      var r = DATA.ROLES[me.role];
-
-      if (me.role === "birdwatcher") {
-        state.birdwatchOn = !state.birdwatchOn;
-        showToast(state.birdwatchOn ? "🔭 观鸟者远视已开启（可穿墙查看远方）" : "🔭 已恢复正常视野");
-        return;
-      }
-      if (me.role === "astral") {
-        if (state.astralActive) {
-          state.astralActive = false; me.x = state.astralBodyX; me.y = state.astralBodyY;
-          showToast("✨ 灵魂回归本体！");
-        } else if (state.skillCd <= 0) {
-          state.astralActive = true; state.astralBodyX = me.x; state.astralBodyY = me.y;
-          state.astralEndMs = Date.now() + 7000; state.skillCd = 22;
-          showToast("✨ 灵魂出窍 7 秒！可穿墙侦查全图！");
-        }
-        return;
-      }
-      if (me.role === "medium" && state.skillCd <= 0) {
-        state.skillCd = 14;
-        var gCount = 0; for (var k in state.players) if (!state.players[k].alive) gCount++;
-        showToast("👻 通灵感知：当前宅邸共有 " + gCount + " 只幽灵！");
-        return;
-      }
-      if (me.role === "invisible" && state.skillCd <= 0) {
-        state.skillCd = 22; me.invisUntil = Date.now() + 8000;
-        showToast("🫥 已隐身 8 秒，趁机潜行接近目标！");
-        return;
-      }
-      if (me.role === "vulture" || (me.role === "cannibal" && me.eatenCount < 1)) {
-        for (var i = 0; i < state.bodies.length; i++) {
-          if (Math.hypot(me.x - state.bodies[i].x, me.y - state.bodies[i].y) < 115 && state.skillCd <= 0) {
-            var eb = state.bodies.splice(i, 1)[0];
-            me.eatenCount++;
-            state.skillCd = 6;
-            playSfx("kill");
-            showToast("🍗 已吃掉 " + eb.name + " 的尸体！(" + me.eatenCount + (me.role === "vulture" ? "/2" : "/1") + ")");
-            checkVictoryConditions();
-            return;
-          }
-        }
-      }
-      if (r.canKill && state.killCd <= 0 && !(me.role === "vigilante" && me.vigilanteUsed)) {
-        var kt = findNearestAliveTarget(me, 118, true);
-        if (kt) {
-          state.killCd = r.killCd || 20;
-          executeKill(me, kt);
-          return;
-        }
-      }
-      if (me.role === "pelican" && state.skillCd <= 0) {
-        var pt = findNearestAliveTarget(me, 118, false);
-        if (pt) {
-          state.skillCd = 20; pt.swallowedBy = me.id;
-          playSfx("kill");
-          showToast("🦤 已整吞 " + pt.name + "！开会前别被干掉！");
-          checkVictoryConditions();
-        }
-      } else if (me.role === "pigeon" && state.skillCd <= 0) {
-        var gt = findNearestAliveTarget(me, 118, false);
-        if (gt && !gt.infected) {
-          state.skillCd = 6; gt.infected = true;
-          showToast("🦠 已感染 " + gt.name + "！");
-          checkVictoryConditions();
-        }
-      } else if (me.role === "demolitionist" && state.skillCd <= 0) {
-        var bt = findNearestAliveTarget(me, 118, true);
-        if (bt) {
-          state.skillCd = 22; bt.bombUntil = Date.now() + 12000; bt.bombPlanter = me.id;
-          showToast("💣 已在 " + bt.name + " 身上放置 12 秒定时炸弹！");
-        }
-      } else if (me.role === "detective" && state.skillCd <= 0) {
-        var dt = findNearestAliveTarget(me, 145, false);
-        if (dt) {
-          state.skillCd = 18;
-          showToast(dt.killedThisRound ? ("🚨 查验结果：" + dt.name + " 本回合杀过人！") : ("✅ 查验结果：" + dt.name + " 本回合未杀人。"), 3600);
-        }
-      } else if (me.role === "morphling" && state.skillCd <= 0) {
-        var mt = findNearestAliveTarget(me, 150, false);
-        if (mt) {
-          state.skillCd = 18; me.morphChar = mt.charKey; me.morphName = mt.name; me.morphUntil = Date.now() + 16000;
-          showToast("🎭 已变身为 " + mt.name + "（持续 16 秒）！");
-        }
-      }
+      var meta = getSkillMeta(me, DATA.ROLES[me.role]);
+      if (meta && meta.action) executeRoleAction(meta.action);
+    },
+    onRoleSkill: function () {
+      var me = state.players[state.myId];
+      if (!me || !me.alive || state.phase !== "playing") return;
+      var meta = getRoleSkillMeta(me, DATA.ROLES[me.role]);
+      if (meta && meta.action) executeRoleAction(meta.action);
     },
 
     onTriggerSabotage: function (sabId) {
