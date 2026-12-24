@@ -369,19 +369,6 @@ fun KOnUndercoverContent(llmManager: LocalLLMManager? = null, stopSignal: Int = 
     var gameBanner by remember { mutableStateOf("请大家依次查看词语") }
     var winnerMessage by remember { mutableStateOf("") }
 
-    // TTS Engine
-    var ttsReady by remember { mutableStateOf(false) }
-    val tts = remember {
-        var engine: TextToSpeech? = null
-        engine = TextToSpeech(ctx) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                engine?.language = Locale.CHINA
-                ttsReady = true
-            }
-        }
-        engine
-    }
-
     fun speak(text: String) {
         if (!voiceHostEnabled) return
         KOnCreativeSpeechHelper.speak(ctx, text)
@@ -389,10 +376,6 @@ fun KOnUndercoverContent(llmManager: LocalLLMManager? = null, stopSignal: Int = 
 
     fun stopVoice() {
         KOnCreativeSpeechHelper.stop(ctx)
-        try {
-            tts?.stop()
-        } catch (_: Exception) {
-        }
     }
 
     LaunchedEffect(stopSignal) {
@@ -401,11 +384,7 @@ fun KOnUndercoverContent(llmManager: LocalLLMManager? = null, stopSignal: Int = 
 
     DisposableEffect(Unit) {
         onDispose {
-            try {
-                tts?.stop()
-                tts?.shutdown()
-            } catch (_: Exception) {
-            }
+            KOnCreativeSpeechHelper.stop(ctx)
         }
     }
 
@@ -891,8 +870,9 @@ fun KOnUndercoverContent(llmManager: LocalLLMManager? = null, stopSignal: Int = 
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFAD048))
                             ) {
+                                val hasMoreHumans = playerStates.indices.any { it > dealIndex && !playerStates[it].isBot }
                                 Text(
-                                    if (dealIndex + 1 < playerStates.size) "🙈 记住了，传给下一位" else "🎙️ 记住了，开始发言",
+                                    if (hasMoreHumans) "🙈 记住了，传给下一位" else "🎙️ 记住了，开始发言",
                                     color = Color.Black,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.ExtraBold

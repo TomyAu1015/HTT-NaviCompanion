@@ -547,13 +547,13 @@ class LocalLLMManager(
                 ttsReady = (status == TextToSpeech.SUCCESS)
                 if (ttsReady) {
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) { _isTtsSpeaking.value = true }
-                    override fun onDone(utteranceId: String?) { _isTtsSpeaking.value = false }
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) { _isTtsSpeaking.value = false }
-                })
-                _isTtsSpeaking.value = true
-                tts?.language = _ttsAccent.value.locale
+                        override fun onStart(utteranceId: String?) { _isTtsSpeaking.value = true }
+                        override fun onDone(utteranceId: String?) { _isTtsSpeaking.value = false }
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) { _isTtsSpeaking.value = false }
+                    })
+                    _isTtsSpeaking.value = false
+                    tts?.language = _ttsAccent.value.locale
                 }
             }
         } catch (_: Throwable) {}

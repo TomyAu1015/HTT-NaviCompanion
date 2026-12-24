@@ -457,51 +457,55 @@ object MapAndRouteEngine {
         }.forEach { addUnique(it) }
 
         // 1.5 Optional Self-Hosted Amap v5 Proxy (仅当用户未填自带 Key 且配置了代理时启用)
-        if (userAmapKey.isBlank() && ServerConfig.isConfigured) try {
-            val encoded = URLEncoder.encode(trimmed, "UTF-8")
-            val locParam = if (CoordinateConverter.isInMainlandChina(userLoc.latitude, userLoc.longitude)) "&location=${gcjUser.longitude},${gcjUser.latitude}" else ""
-            val proxyUrl = ServerConfig.httpUrl("/api/poi/search?keywords=$encoded$locParam")
-            val conn = (URL(proxyUrl).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 2800
-                readTimeout = 2800
-                setRequestProperty("User-Agent", "HTT-NaviCompanion-Android/2.9.8")
-            }
-            if (conn.responseCode == 200) {
-                val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
-                val root = JSONObject(body)
-                if (root.optString("status") == "1") {
-                    val pois = root.optJSONArray("pois")
-                    if (pois != null) {
-                        for (i in 0 until pois.length()) {
-                            val poi = pois.getJSONObject(i)
-                            val name = poi.optString("name", "").trim()
-                            val locStr = poi.optString("location", "")
-                            val parts = locStr.split(",")
-                            val gcjLon = parts.getOrNull(0)?.toDoubleOrNull()
-                            val gcjLat = parts.getOrNull(1)?.toDoubleOrNull()
-                            val addr = poi.optString("address", "").trim()
-                            val city = poi.optString("cityname", "").trim()
-                            val adname = poi.optString("adname", "").trim()
-                            val fullAddr = listOf(city, adname, addr).filter { it.isNotBlank() }.joinToString(" · ")
-                            if (name.isNotBlank() && gcjLat != null && gcjLon != null && gcjLat > 1.0 && gcjLon > 70.0) {
-                                val wgs = CoordinateConverter.gcj02ToWGS84(LatLng(gcjLat, gcjLon))
-                                addUnique(
-                                    PlaceSearchItem(
-                                        name = name,
-                                        address = fullAddr.ifBlank { "高德官方POI" },
-                                        distanceKm = 0.0,
-                                        coordinate = wgs,
-                                        category = "高德官方"
+        if (userAmapKey.isBlank() && ServerConfig.isConfigured) {
+            var conn: HttpURLConnection? = null
+            try {
+                val encoded = URLEncoder.encode(trimmed, "UTF-8")
+                val locParam = if (CoordinateConverter.isInMainlandChina(userLoc.latitude, userLoc.longitude)) "&location=${gcjUser.longitude},${gcjUser.latitude}" else ""
+                val proxyUrl = ServerConfig.httpUrl("/api/poi/search?keywords=$encoded$locParam")
+                conn = (URL(proxyUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 2800
+                    readTimeout = 2800
+                    setRequestProperty("User-Agent", "HTT-NaviCompanion-Android/2.9.8")
+                }
+                if (conn.responseCode == 200) {
+                    val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                    val root = JSONObject(body)
+                    if (root.optString("status") == "1") {
+                        val pois = root.optJSONArray("pois")
+                        if (pois != null) {
+                            for (i in 0 until pois.length()) {
+                                val poi = pois.getJSONObject(i)
+                                val name = poi.optString("name", "").trim()
+                                val locStr = poi.optString("location", "")
+                                val parts = locStr.split(",")
+                                val gcjLon = parts.getOrNull(0)?.toDoubleOrNull()
+                                val gcjLat = parts.getOrNull(1)?.toDoubleOrNull()
+                                val addr = poi.optString("address", "").trim()
+                                val city = poi.optString("cityname", "").trim()
+                                val adname = poi.optString("adname", "").trim()
+                                val fullAddr = listOf(city, adname, addr).filter { it.isNotBlank() }.joinToString(" · ")
+                                if (name.isNotBlank() && gcjLat != null && gcjLon != null && gcjLat > 1.0 && gcjLon > 70.0) {
+                                    val wgs = CoordinateConverter.gcj02ToWGS84(LatLng(gcjLat, gcjLon))
+                                    addUnique(
+                                        PlaceSearchItem(
+                                            name = name,
+                                            address = fullAddr.ifBlank { "高德官方POI" },
+                                            distanceKm = 0.0,
+                                            coordinate = wgs,
+                                            category = "高德官方"
+                                        )
                                     )
-                                )
+                                }
                             }
                         }
                     }
                 }
+            } catch (e: Exception) {
+                Log.w(TAG, "Amap proxy poi fallback: ${e.message}")
+            } finally {
+                conn?.disconnect()
             }
-            conn.disconnect()
-        } catch (e: Exception) {
-            Log.w(TAG, "Amap proxy poi fallback: ${e.message}")
         }
 
         // 2. Amap (高德地图) Domestic Web POI Suggestion API (带当前定位坐标偏置 + 地铁出入口全系列联想)
@@ -514,10 +518,11 @@ object MapAndRouteEngine {
             }
         }
         for (qVar in queryVariants) {
+            var conn: HttpURLConnection? = null
             try {
                 val encoded = URLEncoder.encode(qVar, "UTF-8")
                 val amapUrl = "https://ditu.amap.com/service/poiTipslite?words=$encoded&x=${gcjUser.longitude}&y=${gcjUser.latitude}&city="
-                val conn = (URL(amapUrl).openConnection() as HttpURLConnection).apply {
+                conn = (URL(amapUrl).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 3000
                     readTimeout = 3000
                     setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
@@ -561,28 +566,30 @@ object MapAndRouteEngine {
                         }
                     }
                 }
-                conn.disconnect()
             } catch (e: Exception) {
                 Log.w(TAG, "Amap poiTipslite fallback: ${e.message}")
+            } finally {
+                conn?.disconnect()
             }
             if (combined.size >= 14) break
         }
 
         // 2.5 Amap Full POI Search (poiInfo TQUERY — 专门检索街边小店铺、琴行、工作室、小区底商)
+        var poiInfoConn: HttpURLConnection? = null
         try {
             val encoded = URLEncoder.encode(trimmed, "UTF-8")
             val dLat = 0.22
             val dLon = 0.25
             val geoobj = "${gcjUser.longitude - dLon}|${gcjUser.latitude - dLat}|${gcjUser.longitude + dLon}|${gcjUser.latitude + dLat}"
             val poiUrl = "https://ditu.amap.com/service/poiInfo?query_type=TQUERY&pagesize=20&pagenum=1&qii=true&cluster_state=5&need_utd=true&utd_sceneid=1000&div=PC1000&addr_poi_merge=true&is_classify=true&zoom=14&keywords=$encoded&geoobj=${URLEncoder.encode(geoobj, "UTF-8")}"
-            val conn = (URL(poiUrl).openConnection() as HttpURLConnection).apply {
+            poiInfoConn = (URL(poiUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 3500
                 readTimeout = 3500
                 setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36")
                 setRequestProperty("Referer", "https://ditu.amap.com/")
             }
-            if (conn.responseCode == 200) {
-                val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+            if (poiInfoConn.responseCode == 200) {
+                val body = BufferedReader(InputStreamReader(poiInfoConn.inputStream)).use { it.readText() }
                 val root = JSONObject(body)
                 val poiList = root.optJSONObject("data")?.optJSONArray("poi_list")
                 if (poiList != null) {
@@ -609,9 +616,10 @@ object MapAndRouteEngine {
                     }
                 }
             }
-            conn.disconnect()
         } catch (e: Exception) {
             Log.w(TAG, "Amap poiInfo fallback: ${e.message}")
+        } finally {
+            poiInfoConn?.disconnect()
         }
 
         // 3. Android Built-in Geocoder (System level geocoding)

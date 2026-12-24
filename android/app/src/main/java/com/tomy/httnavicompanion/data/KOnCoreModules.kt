@@ -314,9 +314,13 @@ object KOnLanSyncServer {
     fun start() {
         stop()
         val pin = String.format(Locale.US, "%04d", kotlin.random.Random.nextInt(1000, 10000))
+        val failedAttempts = java.util.concurrent.atomic.AtomicInteger(0)
         workerThread = Thread {
             try {
-                val ss = java.net.ServerSocket(DEFAULT_PORT)
+                val ss = java.net.ServerSocket().apply {
+                    reuseAddress = true
+                    bind(java.net.InetSocketAddress(DEFAULT_PORT))
+                }
                 serverSocket = ss
                 val ip = getLocalWiFiIp() ?: "请查看手机Wi-Fi IP"
                 _pinCode.value = pin
@@ -326,7 +330,7 @@ object KOnLanSyncServer {
                 KOnDiagnostics.log("LANSync", "Started on $ip:$DEFAULT_PORT")
                 while (_isRunning.value && !ss.isClosed) {
                     val sock = try { ss.accept() } catch (_: Exception) { break }
-                    Thread { handleClient(sock, pin) }.start()
+                    Thread { handleClient(sock, pin, failedAttempts) }.start()
                 }
             } catch (e: Exception) {
                 _isRunning.value = false
@@ -348,15 +352,17 @@ object KOnLanSyncServer {
         _localEndpointText.value = ""
     }
 
-    private fun handleClient(sock: java.net.Socket, expectedPin: String) {
+    private fun handleClient(sock: java.net.Socket, expectedPin: String, failedAttempts: java.util.concurrent.atomic.AtomicInteger) {
         try {
             sock.soTimeout = 5000
             val reader = sock.getInputStream().bufferedReader(Charsets.UTF_8)
             val firstLine = reader.readLine().orEmpty()
             val pinMatch = Regex("pin=([0-9]{4})").find(firstLine)
-            val authorized = pinMatch?.groupValues?.getOrNull(1) == expectedPin
+            val lockedOut = failedAttempts.get() >= 5
+            val authorized = !lockedOut && pinMatch?.groupValues?.getOrNull(1) == expectedPin
             val payload = org.json.JSONObject()
             if (authorized) {
+                failedAttempts.set(0)
                 val mm = com.tomy.httnavicompanion.HTTNaviApp.instance.musicManager
                 val nePls = org.json.JSONArray()
                 mm.neteasePlaylists.value.forEach { (id, name) ->
@@ -375,8 +381,14 @@ object KOnLanSyncServer {
                     .put("kg_playlists", kgPls)
                 _lastSyncLog.value = "✅ 已成功向局域网设备同步歌单与登录态"
                 KOnDiagnostics.log("LANSync", "Synced session snapshot to peer device")
+            } else if (lockedOut) {
+                payload.put("ok", false).put("error", "PIN 错误次数过多，已自动锁定本次会话")
             } else {
-                payload.put("ok", false).put("error", "PIN 不匹配")
+                val tries = failedAttempts.incrementAndGet()
+                payload.put("ok", false).put("error", "PIN 不匹配 ($tries/5)")
+                if (tries >= 5) {
+                    _lastSyncLog.value = "🔒 检测到多次错误 PIN，已锁定本次局域网同步"
+                }
             }
             val body = payload.toString().toByteArray(Charsets.UTF_8)
             val header = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n"

@@ -102,19 +102,49 @@
     var c = document.createElement("canvas");
     c.width = w; c.height = h;
     var g = c.getContext("2d");
-    g.drawImage(src, 0, 0, w, h);
+    if (g) {
+      g.imageSmoothingEnabled = true;
+      g.drawImage(src, 0, 0, src.width || w, src.height || h, 0, 0, w, h);
+    }
     return c;
+  }
+
+  function yieldFrame() {
+    return new Promise(function (resolve) { setTimeout(resolve, 0); });
+  }
+
+  function wantsSoftware3D() {
+    try {
+      var q = (global.location && global.location.search) ? global.location.search : "";
+      return /[?&]sw3d=1(&|$)/.test(q);
+    } catch (e) {
+      return false;
+    }
   }
 
   // Build crisp WebGL baked sprites for all 8 authentic PSP Ho-kago Live 3D characters
   async function bakeAllWebGL() {
+    if (wantsSoftware3D()) return false;
     if (!global.THREE || !global.HTT_PSP_MODELS) return false;
     var renderer = null;
+    var contextLost = false;
+    var BAKE_SIZE = 144;
     try {
-      renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
+      renderer = new THREE.WebGLRenderer({
+        alpha: true,
+        antialias: false,
+        powerPreference: "low-power",
+        preserveDrawingBuffer: true
+      });
       renderer.setPixelRatio(1);
-      renderer.setSize(192, 192, false);
+      renderer.setSize(BAKE_SIZE, BAKE_SIZE, false);
       renderer.setClearColor(0x000000, 0);
+      if (renderer.domElement && renderer.domElement.addEventListener) {
+        renderer.domElement.addEventListener("webglcontextlost", function (ev) {
+          contextLost = true;
+          if (ev && ev.preventDefault) ev.preventDefault();
+        }, false);
+      }
     } catch (e) {
       return false;
     }
@@ -146,129 +176,149 @@
     var allTexImgs = {};
     await Promise.all(CHAR_KEYS.map(async function (ck) {
       var raw = global.HTT_PSP_MODELS[ck];
-      if (!raw) return;
+      if (!raw || !raw.tex) return;
       allTexImgs[ck] = await Promise.all([loadImg(raw.tex.face), loadImg(raw.tex.hair), loadImg(raw.tex.body)]);
     }));
 
-    for (var ci = 0; ci < CHAR_KEYS.length; ci++) {
-      var ck = CHAR_KEYS[ci];
-      var raw = global.HTT_PSP_MODELS[ck];
-      if (!raw) continue;
-
-      var imgs = allTexImgs[ck];
-      function makeTex(im) {
-        var t = new THREE.Texture(im);
-        t.magFilter = THREE.LinearFilter;
-        t.minFilter = THREE.LinearFilter;
-        t.needsUpdate = true;
-        return t;
-      }
-
-      var faceDec = decodePart(raw.face);
-      var hairDec = decodePart(raw.hair);
-      var bodyDec = decodePart(raw.body);
-      var nk = raw.joints.neck;
-
-      var faceRel = new Float32Array(faceDec.pos.length);
-      for (var fi = 0; fi < faceDec.nv; fi++) {
-        faceRel[fi * 3] = faceDec.pos[fi * 3] - nk[0];
-        faceRel[fi * 3 + 1] = faceDec.pos[fi * 3 + 1] - nk[1];
-        faceRel[fi * 3 + 2] = faceDec.pos[fi * 3 + 2] - nk[2];
-      }
-      var hairRel = new Float32Array(hairDec.pos.length);
-      for (var hi = 0; hi < hairDec.nv; hi++) {
-        hairRel[hi * 3] = hairDec.pos[hi * 3] - nk[0];
-        hairRel[hi * 3 + 1] = hairDec.pos[hi * 3 + 1] - nk[1];
-        hairRel[hi * 3 + 2] = hairDec.pos[hi * 3 + 2] - nk[2];
-      }
-
-      var faceGeo = new THREE.BufferGeometry();
-      faceGeo.setAttribute("position", new THREE.BufferAttribute(faceRel, 3));
-      faceGeo.setAttribute("uv", new THREE.BufferAttribute(faceDec.uvs, 2));
-      faceGeo.setIndex(new THREE.BufferAttribute(faceDec.idx, 1));
-      faceGeo.computeVertexNormals();
-
-      var hairGeo = new THREE.BufferGeometry();
-      hairGeo.setAttribute("position", new THREE.BufferAttribute(hairRel, 3));
-      hairGeo.setAttribute("uv", new THREE.BufferAttribute(hairDec.uvs, 2));
-      hairGeo.setIndex(new THREE.BufferAttribute(hairDec.idx, 1));
-      hairGeo.computeVertexNormals();
-
-      var bodyPos = new Float32Array(bodyDec.pos.length);
-      var bodyGeo = new THREE.BufferGeometry();
-      var bodyPosAttr = new THREE.BufferAttribute(bodyPos, 3);
-      bodyGeo.setAttribute("position", bodyPosAttr);
-      bodyGeo.setAttribute("uv", new THREE.BufferAttribute(bodyDec.uvs, 2));
-      bodyGeo.setIndex(new THREE.BufferAttribute(bodyDec.idx, 1));
-
-      var texFace = makeTex(imgs[0]);
-      var texHair = makeTex(imgs[1]);
-      var texBody = makeTex(imgs[2]);
-      var emissive = new THREE.Color(0x0a0807);
-      var matFace = new THREE.MeshLambertMaterial({ map: texFace, color: 0xfbf2ea, emissive: emissive, side: THREE.DoubleSide });
-      var matHair = new THREE.MeshLambertMaterial({ map: texHair, color: 0xfaf5ef, emissive: emissive, side: THREE.DoubleSide });
-      var matBody = new THREE.MeshLambertMaterial({ map: texBody, color: 0xfaf5ef, emissive: emissive, side: THREE.DoubleSide });
-
-      var root = new THREE.Group();
-      var headGroup = new THREE.Group();
-      headGroup.position.set(nk[0], nk[1], nk[2]);
-      headGroup.add(new THREE.Mesh(faceGeo, matFace));
-      headGroup.add(new THREE.Mesh(hairGeo, matHair));
-      root.add(headGroup);
-      var bodyMesh = new THREE.Mesh(bodyGeo, matBody);
-      root.add(bodyMesh);
-      scene.add(root);
-
-      function renderPose(cam, w, h, yaw, rotX, armDrop, sL, sR, lL, lR, hTilt) {
-        applyBodyPose(bodyDec.pos, bodyDec.skin, raw.joints, bodyPos, armDrop, sL, sR, lL, lR);
-        bodyPosAttr.needsUpdate = true;
-        bodyGeo.computeVertexNormals();
-        root.rotation.set(rotX, yaw, 0);
-        headGroup.rotation.set(0.03, 0, hTilt || 0);
-        renderer.setSize(w, h, false);
-        renderer.render(scene, cam);
-        return cloneCanvas(renderer.domElement, w, h);
-      }
-
-      // 1. Crisp front-facing idle & portrait closeup
-      var idleCanvas = renderPose(camBody, 144, 144, 0.12, 0, PSP_ARM_DROP, 0, 0, 0, 0, 0.03);
-      var portraitCanvas = renderPose(camPortrait, 96, 96, 0.06, 0, PSP_ARM_DROP, 0, 0, 0, 0, 0.02);
-
-      // 2. Smooth 6-frame walking cycle left & right with 3/4 view + articulated limbs!
-      var walkR = [], walkL = [];
-      for (var f = 0; f < 6; f++) {
-        var ph = (f / 6) * Math.PI * 2;
-        var sw = Math.sin(ph) * 0.52;
-        var lg = Math.sin(ph) * 0.58;
-        var ht = Math.sin(ph) * 0.05;
-        walkR.push(renderPose(camBody, 144, 144, 0.44, 0, PSP_ARM_DROP, sw, -sw, -lg, lg, ht));
-        walkL.push(renderPose(camBody, 144, 144, -0.44, 0, PSP_ARM_DROP, -sw, sw, lg, -lg, -ht));
-      }
-
-      // 3. Downed / KO pose (authentic PSP 3D character lying horizontally with rosy tint)
-      matFace.color.setHex(0xffd0d0);
-      matHair.color.setHex(0xffd0d0);
-      matBody.color.setHex(0xffd0d0);
-      var deadCanvas = renderPose(camDead, 128, 128, 0.35, -Math.PI * 0.48, 0.52, 0.25, -0.25, 0.16, -0.16, 0);
-
-      ATLAS[ck] = {
-        idle: idleCanvas,
-        idleUrl: idleCanvas.toDataURL("image/png"),
-        portrait: portraitCanvas,
-        portraitUrl: portraitCanvas.toDataURL("image/png"),
-        walkR: walkR,
-        walkL: walkL,
-        dead: deadCanvas
-      };
-
-      scene.remove(root);
-      faceGeo.dispose(); hairGeo.dispose(); bodyGeo.dispose();
-      texFace.dispose(); texHair.dispose(); texBody.dispose();
-      matFace.dispose(); matHair.dispose(); matBody.dispose();
+    function makeTex(im) {
+      if (!im) return null;
+      var t = new THREE.Texture(im);
+      t.magFilter = THREE.LinearFilter;
+      t.minFilter = THREE.LinearFilter;
+      t.needsUpdate = true;
+      return t;
     }
 
-    try { renderer.dispose(); } catch (e) {}
-    return Object.keys(ATLAS).length > 0;
+    try {
+      for (var ci = 0; ci < CHAR_KEYS.length; ci++) {
+        if (contextLost) break;
+        var ck = CHAR_KEYS[ci];
+        var raw = global.HTT_PSP_MODELS[ck];
+        if (!raw) continue;
+
+        var imgs = allTexImgs[ck] || [null, null, null];
+
+        var faceDec = decodePart(raw.face);
+        var hairDec = decodePart(raw.hair);
+        var bodyDec = decodePart(raw.body);
+        var nk = raw.joints.neck;
+
+        var faceRel = new Float32Array(faceDec.pos.length);
+        for (var fi = 0; fi < faceDec.nv; fi++) {
+          faceRel[fi * 3] = faceDec.pos[fi * 3] - nk[0];
+          faceRel[fi * 3 + 1] = faceDec.pos[fi * 3 + 1] - nk[1];
+          faceRel[fi * 3 + 2] = faceDec.pos[fi * 3 + 2] - nk[2];
+        }
+        var hairRel = new Float32Array(hairDec.pos.length);
+        for (var hi = 0; hi < hairDec.nv; hi++) {
+          hairRel[hi * 3] = hairDec.pos[hi * 3] - nk[0];
+          hairRel[hi * 3 + 1] = hairDec.pos[hi * 3 + 1] - nk[1];
+          hairRel[hi * 3 + 2] = hairDec.pos[hi * 3 + 2] - nk[2];
+        }
+
+        var faceGeo = new THREE.BufferGeometry();
+        faceGeo.setAttribute("position", new THREE.BufferAttribute(faceRel, 3));
+        faceGeo.setAttribute("uv", new THREE.BufferAttribute(faceDec.uvs, 2));
+        faceGeo.setIndex(new THREE.BufferAttribute(faceDec.idx, 1));
+        faceGeo.computeVertexNormals();
+
+        var hairGeo = new THREE.BufferGeometry();
+        hairGeo.setAttribute("position", new THREE.BufferAttribute(hairRel, 3));
+        hairGeo.setAttribute("uv", new THREE.BufferAttribute(hairDec.uvs, 2));
+        hairGeo.setIndex(new THREE.BufferAttribute(hairDec.idx, 1));
+        hairGeo.computeVertexNormals();
+
+        var bodyPos = new Float32Array(bodyDec.pos.length);
+        var bodyGeo = new THREE.BufferGeometry();
+        var bodyPosAttr = new THREE.BufferAttribute(bodyPos, 3);
+        bodyGeo.setAttribute("position", bodyPosAttr);
+        bodyGeo.setAttribute("uv", new THREE.BufferAttribute(bodyDec.uvs, 2));
+        bodyGeo.setIndex(new THREE.BufferAttribute(bodyDec.idx, 1));
+
+        var texFace = makeTex(imgs[0]);
+        var texHair = makeTex(imgs[1]);
+        var texBody = makeTex(imgs[2]);
+        var emissive = new THREE.Color(0x0a0807);
+        var matFace = new THREE.MeshLambertMaterial({ map: texFace, color: 0xfbf2ea, emissive: emissive, side: THREE.DoubleSide });
+        var matHair = new THREE.MeshLambertMaterial({ map: texHair, color: 0xfaf5ef, emissive: emissive, side: THREE.DoubleSide });
+        var matBody = new THREE.MeshLambertMaterial({ map: texBody, color: 0xfaf5ef, emissive: emissive, side: THREE.DoubleSide });
+
+        var root = new THREE.Group();
+        var headGroup = new THREE.Group();
+        headGroup.position.set(nk[0], nk[1], nk[2]);
+        headGroup.add(new THREE.Mesh(faceGeo, matFace));
+        headGroup.add(new THREE.Mesh(hairGeo, matHair));
+        root.add(headGroup);
+        var bodyMesh = new THREE.Mesh(bodyGeo, matBody);
+        root.add(bodyMesh);
+        scene.add(root);
+
+        function renderPose(cam, w, h, yaw, rotX, armDrop, sL, sR, lL, lR, hTilt) {
+          applyBodyPose(bodyDec.pos, bodyDec.skin, raw.joints, bodyPos, armDrop, sL, sR, lL, lR);
+          bodyPosAttr.needsUpdate = true;
+          bodyGeo.computeVertexNormals();
+          root.rotation.set(rotX, yaw, 0);
+          headGroup.rotation.set(0.03, 0, hTilt || 0);
+          // Constant BAKE_SIZE framebuffer avoids 120 GPU reallocations on mobile WebView
+          renderer.render(scene, cam);
+          return cloneCanvas(renderer.domElement, w, h);
+        }
+
+        // 1. Crisp front-facing idle & portrait closeup
+        var idleCanvas = renderPose(camBody, 144, 144, 0.12, 0, PSP_ARM_DROP, 0, 0, 0, 0, 0.03);
+        var portraitCanvas = renderPose(camPortrait, 96, 96, 0.06, 0, PSP_ARM_DROP, 0, 0, 0, 0, 0.02);
+
+        // 2. Smooth 6-frame walking cycle left & right with 3/4 view + articulated limbs!
+        var walkR = [], walkL = [];
+        for (var f = 0; f < 6; f++) {
+          var ph = (f / 6) * Math.PI * 2;
+          var sw = Math.sin(ph) * 0.52;
+          var lg = Math.sin(ph) * 0.58;
+          var ht = Math.sin(ph) * 0.05;
+          walkR.push(renderPose(camBody, 144, 144, 0.44, 0, PSP_ARM_DROP, sw, -sw, -lg, lg, ht));
+          walkL.push(renderPose(camBody, 144, 144, -0.44, 0, PSP_ARM_DROP, -sw, sw, lg, -lg, -ht));
+        }
+
+        // 3. Downed / KO pose (authentic PSP 3D character lying horizontally with rosy tint)
+        matFace.color.setHex(0xffd0d0);
+        matHair.color.setHex(0xffd0d0);
+        matBody.color.setHex(0xffd0d0);
+        var deadCanvas = renderPose(camDead, 128, 128, 0.35, -Math.PI * 0.48, 0.52, 0.25, -0.25, 0.16, -0.16, 0);
+
+        ATLAS[ck] = {
+          idle: idleCanvas,
+          idleUrl: idleCanvas.toDataURL("image/png"),
+          portrait: portraitCanvas,
+          portraitUrl: portraitCanvas.toDataURL("image/png"),
+          walkR: walkR,
+          walkL: walkL,
+          dead: deadCanvas
+        };
+
+        scene.remove(root);
+        faceGeo.dispose(); hairGeo.dispose(); bodyGeo.dispose();
+        if (texFace) texFace.dispose();
+        if (texHair) texHair.dispose();
+        if (texBody) texBody.dispose();
+        matFace.dispose(); matHair.dispose(); matBody.dispose();
+
+        // Yield between characters so mobile GPU flushes and orientation changes never OOM WebView
+        await yieldFrame();
+      }
+    } catch (e) {
+      contextLost = true;
+    } finally {
+      try {
+        var gl = renderer && renderer.getContext ? renderer.getContext() : null;
+        if (renderer) renderer.dispose();
+        if (gl && gl.getExtension) {
+          var loseExt = gl.getExtension("WEBGL_lose_context");
+          if (loseExt && loseExt.loseContext) loseExt.loseContext();
+        }
+      } catch (e2) {}
+    }
+
+    return !contextLost && Object.keys(ATLAS).length >= CHAR_KEYS.length;
   }
 
   // Zero-WebGL Software 3D Raster Fallback directly from authentic HTT_PSP_MODELS (NEVER desktop pets!)
@@ -276,20 +326,36 @@
     if (!global.HTT_PSP_MODELS) return;
     for (var ci = 0; ci < CHAR_KEYS.length; ci++) {
       var ck = CHAR_KEYS[ci];
+      if (ATLAS[ck]) continue;
       var raw = global.HTT_PSP_MODELS[ck];
-      if (!raw) continue;
+      if (!raw || !raw.tex) continue;
       var faceIm = await loadImg(raw.tex.face);
+      var hairIm = await loadImg(raw.tex.hair);
       var bodyIm = await loadImg(raw.tex.body);
       var c = document.createElement("canvas");
-      c.width = 160; c.height = 160;
+      c.width = 144; c.height = 144;
       var g = c.getContext("2d");
-      if (bodyIm) g.drawImage(bodyIm, 28, 72, 104, 80);
-      if (faceIm) g.drawImage(faceIm, 34, 12, 92, 82);
+      if (g) {
+        if (bodyIm) g.drawImage(bodyIm, 24, 66, 96, 72);
+        if (faceIm) g.drawImage(faceIm, 30, 14, 84, 74);
+        if (hairIm) g.drawImage(hairIm, 26, 8, 92, 68);
+      }
+      var deadC = document.createElement("canvas");
+      deadC.width = 128; deadC.height = 128;
+      var dg = deadC.getContext("2d");
+      if (dg) {
+        dg.save();
+        dg.translate(64, 72);
+        dg.rotate(-Math.PI * 0.45);
+        dg.drawImage(c, -48, -48, 96, 96);
+        dg.restore();
+      }
       var url = c.toDataURL("image/png");
       ATLAS[ck] = {
         idle: c, idleUrl: url, portrait: c, portraitUrl: url,
-        walkR: [c, c, c, c, c, c], walkL: [c, c, c, c, c, c], dead: c
+        walkR: [c, c, c, c, c, c], walkL: [c, c, c, c, c, c], dead: deadC
       };
+      await yieldFrame();
     }
   }
 
@@ -299,6 +365,8 @@
     if (READY_CBS.length > 1) return;
     bakeAllWebGL().then(function (ok) {
       if (!ok) return bakeAllSoftware3D();
+    }).catch(function () {
+      return bakeAllSoftware3D();
     }).then(function () {
       READY = true;
       global.HTT_PSP_ATLAS = ATLAS;

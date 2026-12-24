@@ -254,8 +254,9 @@ class GameRoomAudioEngine(
         }
         val fileName = bgmTracks[bgmIndex++]
         releaseBgmPlayer()
+        var createdMp: MediaPlayer? = null
         try {
-            val mp = MediaPlayer().apply {
+            val mp = MediaPlayer().also { createdMp = it }.apply {
                 setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_GAME)
@@ -291,6 +292,8 @@ class GameRoomAudioEngine(
             val num = fileName.removePrefix("kon_bgm_").substringBeforeLast(".")
             _currentTrackTitle.value = "K-ON! OST #$num"
         } catch (e: Exception) {
+            runCatching { createdMp?.reset() }
+            runCatching { createdMp?.release() }
             Log.w(TAG, "Failed to play BGM $fileName: ${e.message}")
         }
     }

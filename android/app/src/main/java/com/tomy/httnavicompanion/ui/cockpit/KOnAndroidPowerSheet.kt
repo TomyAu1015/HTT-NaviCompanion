@@ -52,9 +52,12 @@ fun KOnAndroidPowerSheetDialog(
             else "当前留空：自动使用免费路线与内置地名搜索"
         )
     }
-    var cacheStatus by remember {
-        val (m, v) = KOnAndroidMusicCache.getCacheStatsMB(context)
-        mutableStateOf("音乐缓存 ${String.format(Locale.US, "%.1f", m)}MB · 地图/临时 ${String.format(Locale.US, "%.1f", v)}MB")
+    var cacheStatus by remember { mutableStateOf("正在统计缓存...") }
+    LaunchedEffect(Unit) {
+        val stats = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            KOnAndroidMusicCache.getCacheStatsMB(context)
+        }
+        cacheStatus = "音乐缓存 ${String.format(Locale.US, "%.1f", stats.first)}MB · 地图/临时 ${String.format(Locale.US, "%.1f", stats.second)}MB"
     }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -185,7 +188,12 @@ fun KOnAndroidPowerSheetDialog(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = {
-                                    val act = context as? Activity
+                                    var ctx: android.content.Context? = context
+                                    var act: Activity? = null
+                                    while (ctx is android.content.ContextWrapper) {
+                                        if (ctx is Activity) { act = ctx; break }
+                                        ctx = ctx.baseContext
+                                    }
                                     if (act != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                         runCatching {
                                             val params = PictureInPictureParams.Builder()

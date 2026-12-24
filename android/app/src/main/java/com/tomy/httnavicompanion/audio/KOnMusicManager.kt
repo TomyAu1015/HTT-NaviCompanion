@@ -105,10 +105,20 @@ class KOnMusicManager(private val context: Context) {
     val apiHealthSummary: StateFlow<String> = _apiHealthSummary
     private val _isCheckingApiHealth = MutableStateFlow(false)
     val isCheckingApiHealth: StateFlow<Boolean> = _isCheckingApiHealth
-    @Volatile private var lastFallbackSongId: Int = -1
+    @Volatile private var lastFallbackSongKey: String = ""
 
     @Volatile private var ytVisitorData: String = ""
-    private data class CachedYTStream(val url: String, val headers: Map<String, String>, val expiresAtMs: Long)
+    private data class ResolvedYtStream(
+        val url: String,
+        val headers: Map<String, String>,
+        val contentLength: Long = -1L,
+        val mimeType: String = "audio/mp4",
+        val fromWebResolver: Boolean = false
+    )
+    private data class CachedYTStream(
+        val stream: ResolvedYtStream,
+        val expiresAtMs: Long
+    )
     private val ytStreamCache = java.util.concurrent.ConcurrentHashMap<String, CachedYTStream>()
 
     private fun skipFullyExactly(stream: java.io.InputStream, bytesToSkip: Long) {
@@ -475,17 +485,20 @@ class KOnMusicManager(private val context: Context) {
             val cleanTitle = file.nameWithoutExtension
             var durSecs = 240
             var durFmt = "04:00"
+            var mmr: MediaMetadataRetriever? = null
             try {
-                val mmr = MediaMetadataRetriever()
+                mmr = MediaMetadataRetriever()
                 mmr.setDataSource(file.absolutePath)
                 val durStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                mmr.release()
                 val ms = durStr?.toLongOrNull() ?: 0L
                 if (ms > 0L) {
                     durSecs = (ms / 1000L).toInt()
-                    durFmt = String.format("%02d:%02d", durSecs / 60, durSecs % 60)
+                    durFmt = String.format(java.util.Locale.US, "%02d:%02d", durSecs / 60, durSecs % 60)
                 }
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            } finally {
+                runCatching { mmr?.release() }
+            }
 
             updatedList.add(
                 KOnSongItem(
@@ -717,20 +730,37 @@ class KOnMusicManager(private val context: Context) {
         }
         val ytId = song.youtubeVideoId
         if (!ytId.isNullOrBlank()) {
-            val localFile = File(context.cacheDir, "yt_$ytId.m4a")
-            if (localFile.exists() && localFile.length() > 32_768L) {
+            val localFile = findCachedYtFile(ytId)
+            if (localFile != null) {
                 playLocalAudioFile(localFile, song, mySeq)
                 prefetchNextYouTubeStreams(song)
                 return
             }
             _libraryStatusMessage.value = "正在极速连接 YT 音频：${song.title}..."
             kotlin.concurrent.thread(isDaemon = true) {
-                val resolved = ytStreamCache[ytId]?.takeIf { it.expiresAtMs > System.currentTimeMillis() }?.let { it.url to it.headers }
+                var resolved = ytStreamCache[ytId]?.takeIf { it.expiresAtMs > System.currentTimeMillis() }?.stream
                     ?: resolveYouTubeStreamUrl(ytId)
-                if (resolved != null && !resolved.first.contains(".m3u8")) {
-                    val proxy = YtLocalRangeProxy(ytId, resolved.first, resolved.second, File(context.cacheDir, "yt_$ytId.m4a"))
+                if (resolved == null && mySeq == playSeq) {
+                    mainHandler.post {
+                        if (mySeq == playSeq) {
+                            _libraryStatusMessage.value = "正在通过网页解码器提取 YT 音频：${song.title}..."
+                        }
+                    }
+                    resolved = resolveYouTubeViaHiddenWebView(ytId)
+                }
+                if (resolved != null && !resolved.url.contains(".m3u8")) {
+                    val destFile = ytCacheFileForMime(ytId, resolved.mimeType)
+                    val proxy = YtLocalRangeProxy(
+                        videoId = ytId,
+                        remoteUrl = resolved.url,
+                        headers = resolved.headers,
+                        cacheDest = destFile,
+                        knownLength = resolved.contentLength,
+                        contentType = resolved.mimeType
+                    )
                     val localProxyUrl = proxy.start()
                     if (localProxyUrl != null) {
+                        val picked = resolved
                         mainHandler.post {
                             if (mySeq != playSeq) {
                                 proxy.stop()
@@ -738,7 +768,14 @@ class KOnMusicManager(private val context: Context) {
                             }
                             activeYtProxy?.stop()
                             activeYtProxy = proxy
-                            playRemoteStreamUrl(localProxyUrl, song, mySeq, emptyMap())
+                            playRemoteStreamUrl(
+                                url = localProxyUrl,
+                                song = song,
+                                mySeq = mySeq,
+                                headers = emptyMap(),
+                                ytFallbackVideoId = ytId,
+                                ytDirectStream = picked
+                            )
                             prefetchNextYouTubeStreams(song)
                         }
                         return@thread
@@ -747,11 +784,17 @@ class KOnMusicManager(private val context: Context) {
                 mainHandler.post {
                     if (mySeq != playSeq) return@post
                     if (resolved != null) {
-                        playRemoteStreamUrl(resolved.first, song, mySeq, resolved.second)
+                        playRemoteStreamUrl(
+                            url = resolved.url,
+                            song = song,
+                            mySeq = mySeq,
+                            headers = resolved.headers,
+                            ytFallbackVideoId = if (resolved.fromWebResolver) null else ytId
+                        )
                         prefetchNextYouTubeStreams(song)
                     } else {
                         _isPlaying.value = false
-                        _libraryStatusMessage.value = "⚠️ YT 音频解析失败（需确保当前网络可访问 YouTube）"
+                        _libraryStatusMessage.value = "⚠️ YT 音频解析失败（请检查网络或重新登录 YT Music）"
                     }
                 }
             }
@@ -922,22 +965,27 @@ class KOnMusicManager(private val context: Context) {
 
     fun nextTrack() {
         val list = _playlist.value.filter { it.isAvailable }.ifEmpty { _playlist.value }
-        val idx = list.indexOfFirst { it.trackNumber == _currentTrack.value.trackNumber }
-        val next = list[(idx + 1) % list.size]
+        if (list.isEmpty()) return
+        val curKey = persistenceKey(_currentTrack.value)
+        val idx = list.indexOfFirst { persistenceKey(it) == curKey }
+        val next = list[if (idx < 0) 0 else (idx + 1) % list.size]
         playSong(next)
     }
 
     fun prevTrack() {
         val list = _playlist.value.filter { it.isAvailable }.ifEmpty { _playlist.value }
-        val idx = list.indexOfFirst { it.trackNumber == _currentTrack.value.trackNumber }
-        val prev = list[if (idx - 1 < 0) list.lastIndex else idx - 1]
+        if (list.isEmpty()) return
+        val curKey = persistenceKey(_currentTrack.value)
+        val idx = list.indexOfFirst { persistenceKey(it) == curKey }
+        val prev = list[if (idx <= 0) list.lastIndex else idx - 1]
         playSong(prev)
     }
 
 
     fun removeSongCache(song: KOnSongItem) {
-        if (_currentTrack.value == song) {
+        if (persistenceKey(_currentTrack.value) == persistenceKey(song)) {
             playSeq++
+            activeYtProxy?.stop(); activeYtProxy = null
             releaseMediaPlayerSafely()
             _isPlaying.value = false
         }
@@ -945,6 +993,11 @@ class KOnMusicManager(private val context: Context) {
             if (path.contains(context.filesDir.absolutePath)) {
                 try { File(path).delete() } catch (_: Exception) {}
             }
+        }
+        song.youtubeVideoId?.takeIf { it.isNotBlank() }?.let { ytId ->
+            ytStreamCache.remove(ytId)
+            runCatching { File(context.cacheDir, "yt_$ytId.m4a").delete() }
+            runCatching { File(context.cacheDir, "yt_$ytId.webm").delete() }
         }
         _playlist.value = _playlist.value.mapNotNull { item ->
             if (item == song) {
@@ -955,8 +1008,27 @@ class KOnMusicManager(private val context: Context) {
         _libraryStatusMessage.value = "🗑️ 已删除缓存: ${song.title}"
     }
 
-    private fun downloadYouTubeToCache(videoId: String, url: String, headers: Map<String, String>): File? {
-        return YtLocalRangeProxy.downloadInRangeChunks(url, headers, File(context.cacheDir, "yt_$videoId.m4a"))
+    private fun ytCacheFileForMime(videoId: String, mimeType: String): File {
+        val ext = if (mimeType.contains("webm", ignoreCase = true)) "webm" else "m4a"
+        return File(context.cacheDir, "yt_${videoId}.$ext")
+    }
+
+    private fun findCachedYtFile(videoId: String): File? {
+        for (ext in listOf("m4a", "webm")) {
+            val f = File(context.cacheDir, "yt_${videoId}.$ext")
+            if (f.exists() && f.length() > 32_768L) {
+                f.setLastModified(System.currentTimeMillis())
+                return f
+            }
+        }
+        return null
+    }
+
+    private fun downloadYouTubeToCache(videoId: String, stream: ResolvedYtStream): File? {
+        val dest = ytCacheFileForMime(videoId, stream.mimeType)
+        val saved = YtLocalRangeProxy.downloadInRangeChunks(stream.url, stream.headers, dest)
+        if (saved != null) YtLocalRangeProxy.pruneOldCacheFiles(context.cacheDir, maxFiles = 25)
+        return saved
     }
 
     private fun playLocalAudioFile(file: File, song: KOnSongItem, mySeq: Long) {
@@ -991,7 +1063,14 @@ class KOnMusicManager(private val context: Context) {
         }
     }
 
-    private fun playRemoteStreamUrl(url: String, song: KOnSongItem, mySeq: Long, headers: Map<String, String>? = null) {
+    private fun playRemoteStreamUrl(
+        url: String,
+        song: KOnSongItem,
+        mySeq: Long,
+        headers: Map<String, String>? = null,
+        ytFallbackVideoId: String? = null,
+        ytDirectStream: ResolvedYtStream? = null
+    ) {
         try {
             releaseMediaPlayerSafely()
             requestMusicAudioFocus()
@@ -1024,7 +1103,51 @@ class KOnMusicManager(private val context: Context) {
                     if (mySeq != playSeq) return@setOnCompletionListener
                     if (_playMode.value == MusicPlayMode.LOOP_SINGLE) playSong(song) else nextTrack()
                 }
-                setOnErrorListener { _, _, _ ->
+                setOnErrorListener { _, what, extra ->
+                    if (mySeq != playSeq) return@setOnErrorListener true
+                    Log.w(TAG, "Remote MediaPlayer error what=$what extra=$extra url=${url.take(80)}")
+                    if (ytDirectStream != null && url.startsWith("http://127.0.0.1:")) {
+                        activeYtProxy?.stop(); activeYtProxy = null
+                        _libraryStatusMessage.value = "正在切换 YT 直连通道：${song.title}..."
+                        mainHandler.post {
+                            if (mySeq == playSeq) {
+                                playRemoteStreamUrl(
+                                    url = ytDirectStream.url,
+                                    song = song,
+                                    mySeq = mySeq,
+                                    headers = ytDirectStream.headers,
+                                    ytFallbackVideoId = if (ytDirectStream.fromWebResolver) null else ytFallbackVideoId,
+                                    ytDirectStream = null
+                                )
+                            }
+                        }
+                        return@setOnErrorListener true
+                    }
+                    if (!ytFallbackVideoId.isNullOrBlank()) {
+                        activeYtProxy?.stop(); activeYtProxy = null
+                        ytStreamCache.remove(ytFallbackVideoId)
+                        _libraryStatusMessage.value = "正在启用 YT 网页解码兜底：${song.title}..."
+                        kotlin.concurrent.thread(isDaemon = true) {
+                            val webRes = resolveYouTubeViaHiddenWebView(ytFallbackVideoId)
+                            mainHandler.post {
+                                if (mySeq != playSeq) return@post
+                                if (webRes != null) {
+                                    playRemoteStreamUrl(
+                                        url = webRes.url,
+                                        song = song,
+                                        mySeq = mySeq,
+                                        headers = webRes.headers,
+                                        ytFallbackVideoId = null,
+                                        ytDirectStream = null
+                                    )
+                                } else {
+                                    _isPlaying.value = false
+                                    _libraryStatusMessage.value = "⚠️ YT 音频解码失败，请确认网络或重新登录 YT Music"
+                                }
+                            }
+                        }
+                        return@setOnErrorListener true
+                    }
                     _isPlaying.value = false
                     _libraryStatusMessage.value = "⚠️ 该曲目受版权/网络限制，无法直连播放"
                     true
@@ -1042,19 +1165,23 @@ class KOnMusicManager(private val context: Context) {
         if (ck.isNotBlank()) {
             kotlin.concurrent.thread(isDaemon = true) {
                 var resolved: String? = null
+                var conn: java.net.HttpURLConnection? = null
                 try {
                     val u = java.net.URL("https://interface.music.163.com/api/song/enhance/player/url?ids=%5B$sid%5D&br=320000")
-                    val conn = (u.openConnection() as java.net.HttpURLConnection).apply {
+                    conn = (u.openConnection() as java.net.HttpURLConnection).apply {
                         connectTimeout = 4500; readTimeout = 4500
                         setRequestProperty("User-Agent", "Mozilla/5.0")
                         setRequestProperty("Referer", "https://music.163.com/")
                         setRequestProperty("Cookie", ck)
                     }
-                    val root = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
+                    val root = org.json.JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
                     val arr = root.optJSONArray("data")
                     val firstUrl = arr?.optJSONObject(0)?.optString("url", "") ?: ""
                     if (firstUrl.isNotBlank()) resolved = firstUrl
-                } catch (_: Exception) {}
+                } catch (_: Exception) {
+                } finally {
+                    conn?.disconnect()
+                }
                 mainHandler.post {
                     if (mySeq != playSeq) return@post
                     playRemoteStreamUrl(resolved ?: "https://music.163.com/song/media/outer/url?id=$sid.mp3", song, mySeq, mapOf("Referer" to "https://music.163.com/", "User-Agent" to "Mozilla/5.0"))
@@ -1575,70 +1702,404 @@ class KOnMusicManager(private val context: Context) {
         if (idx < 0 || ytList.isEmpty()) return
         for (offset in 1..2) {
             val vid = ytList[(idx + offset) % ytList.size].youtubeVideoId ?: continue
-            val f = File(context.cacheDir, "yt_$vid.m4a")
-            if (f.exists() && f.length() > 32_768L) continue
+            if (findCachedYtFile(vid) != null) continue
             kotlin.concurrent.thread(isDaemon = true) {
                 val res = resolveYouTubeStreamUrl(vid)
-                if (offset == 1 && res != null && !res.first.contains(".m3u8")) {
-                    downloadYouTubeToCache(vid, res.first, res.second)
+                if (offset == 1 && res != null && !res.url.contains(".m3u8")) {
+                    downloadYouTubeToCache(vid, res)
                 }
             }
         }
     }
 
-    private fun resolveYouTubeStreamUrl(videoId: String): Pair<String, Map<String, String>>? {
-        ytStreamCache[videoId]?.let { if (it.expiresAtMs > System.currentTimeMillis()) return it.url to it.headers }
-        data class YtClient(val name: String, val ver: String, val cid: String, val ua: String, val extra: Map<String, Any>)
-        val clients = listOf(
-            YtClient("ANDROID_VR", "1.60.19", "28", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip", mapOf("deviceMake" to "Oculus", "deviceModel" to "Quest 3", "osName" to "Android", "osVersion" to "12L", "androidSdkVersion" to 32)),
-            YtClient("IOS", "19.45.4", "5", "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X)", mapOf("deviceMake" to "Apple", "deviceModel" to "iPhone16,2", "osName" to "iPhone", "osVersion" to "18.1.0.22B83")),
-            YtClient("ANDROID", "19.44.38", "3", "com.google.android.youtube/19.44.38 (Linux; U; Android 14) gzip", mapOf("androidSdkVersion" to 34))
+    private fun resolveYouTubeStreamUrl(videoId: String): ResolvedYtStream? {
+        ytStreamCache[videoId]?.let { if (it.expiresAtMs > System.currentTimeMillis()) return it.stream }
+        data class YtClient(
+            val name: String,
+            val ver: String,
+            val cid: String,
+            val ua: String,
+            val extra: Map<String, Any>,
+            val useAuth: Boolean = false,
+            val endpoint: String = "https://www.youtube.com/youtubei/v1/player",
+            val origin: String = "https://m.youtube.com"
         )
+        val hasAuth = _ytCookie.value.isNotBlank() && _ytSapisid.value.isNotBlank()
+        val clients = buildList {
+            // 1. Authenticated MWEB & WEB_REMIX first when logged in (matches iOS 15+ parity for age/region/music-licensed tracks)
+            if (hasAuth) {
+                add(
+                    YtClient(
+                        name = "MWEB",
+                        ver = "2.20241120.01.00",
+                        cid = "2",
+                        ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+                        extra = mapOf("platform" to "MOBILE"),
+                        useAuth = true,
+                        endpoint = "https://m.youtube.com/youtubei/v1/player",
+                        origin = "https://m.youtube.com"
+                    )
+                )
+                add(
+                    YtClient(
+                        name = "WEB_REMIX",
+                        ver = "1.20241120.01.00",
+                        cid = "67",
+                        ua = ytWebUserAgent,
+                        extra = mapOf("platform" to "DESKTOP"),
+                        useAuth = true,
+                        endpoint = "https://music.youtube.com/youtubei/v1/player",
+                        origin = "https://music.youtube.com"
+                    )
+                )
+            }
+            // 2. Fast PoToken-exempt / direct-URL clients (parity with iOS 15+)
+            add(
+                YtClient(
+                    name = "ANDROID_VR",
+                    ver = "1.60.19",
+                    cid = "28",
+                    ua = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                    extra = mapOf("deviceMake" to "Oculus", "deviceModel" to "Quest 3", "osName" to "Android", "osVersion" to "12L", "androidSdkVersion" to 32)
+                )
+            )
+            add(
+                YtClient(
+                    name = "IOS",
+                    ver = "19.45.4",
+                    cid = "5",
+                    ua = "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X)",
+                    extra = mapOf("deviceMake" to "Apple", "deviceModel" to "iPhone16,2", "osName" to "iPhone", "osVersion" to "18.1.0.22B83")
+                )
+            )
+            add(
+                YtClient(
+                    name = "ANDROID",
+                    ver = "19.44.38",
+                    cid = "3",
+                    ua = "com.google.android.youtube/19.44.38 (Linux; U; Android 14) gzip",
+                    extra = mapOf("androidSdkVersion" to 34)
+                )
+            )
+            add(
+                YtClient(
+                    name = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+                    ver = "2.0",
+                    cid = "85",
+                    ua = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+                    extra = mapOf("platform" to "TV"),
+                    useAuth = hasAuth,
+                    endpoint = "https://www.youtube.com/youtubei/v1/player",
+                    origin = "https://www.youtube.com"
+                )
+            )
+        }
         for (c in clients) {
+            var conn: java.net.HttpURLConnection? = null
             try {
                 val clientObj = org.json.JSONObject().apply {
                     put("clientName", c.name); put("clientVersion", c.ver); put("hl", "zh-TW"); put("gl", "HK")
                     c.extra.forEach { (k, v) -> put(k, v) }
                     if (ytVisitorData.isNotBlank()) put("visitorData", ytVisitorData)
                 }
+                val ctxObj = org.json.JSONObject().put("client", clientObj)
+                if (c.name == "TVHTML5_SIMPLY_EMBEDDED_PLAYER") {
+                    ctxObj.put("thirdParty", org.json.JSONObject().put("embedUrl", "https://www.youtube.com/"))
+                }
                 val payload = org.json.JSONObject().apply {
                     put("videoId", videoId); put("contentCheckOk", true); put("racyCheckOk", true)
-                    put("context", org.json.JSONObject().put("client", clientObj))
+                    put("context", ctxObj)
                 }
-                val conn = (java.net.URL("https://www.youtube.com/youtubei/v1/player").openConnection() as java.net.HttpURLConnection).apply {
-                    requestMethod = "POST"; doOutput = true; connectTimeout = 10000; readTimeout = 10000
+                conn = (java.net.URL(c.endpoint).openConnection() as java.net.HttpURLConnection).apply {
+                    requestMethod = "POST"; doOutput = true; connectTimeout = 9000; readTimeout = 9000
                     setRequestProperty("Content-Type", "application/json")
                     setRequestProperty("User-Agent", c.ua)
                     setRequestProperty("X-Youtube-Client-Name", c.cid)
                     setRequestProperty("X-Youtube-Client-Version", c.ver)
                     if (ytVisitorData.isNotBlank()) setRequestProperty("X-Goog-Visitor-Id", ytVisitorData)
+                    if (c.useAuth && hasAuth) {
+                        val ck = _ytCookie.value
+                        val sap = _ytSapisid.value
+                        val ts = System.currentTimeMillis() / 1000L
+                        val h = sha1Hex("$ts $sap ${c.origin}")
+                        setRequestProperty("Cookie", ck)
+                        setRequestProperty("Origin", c.origin)
+                        setRequestProperty("Referer", "${c.origin}/")
+                        setRequestProperty("X-Origin", c.origin)
+                        setRequestProperty("Authorization", "SAPISIDHASH ${ts}_$h")
+                        setRequestProperty("X-Goog-AuthUser", "0")
+                        setRequestProperty("X-Youtube-Bootstrap-Logged-In", "true")
+                    }
                 }
                 conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-                val root = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
+                if (conn.responseCode !in 200..299) continue
+                val root = org.json.JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
                 val sd = root.optJSONObject("streamingData") ?: continue
                 val list = mutableListOf<org.json.JSONObject>()
                 sd.optJSONArray("adaptiveFormats")?.let { a -> for (i in 0 until a.length()) list.add(a.getJSONObject(i)) }
                 sd.optJSONArray("formats")?.let { a -> for (i in 0 until a.length()) list.add(a.getJSONObject(i)) }
+
                 val audioMp4s = list.filter { f ->
                     val mime = f.optString("mimeType", "").lowercase()
                     f.optString("url", "").isNotBlank() && (mime.contains("audio/mp4") || mime.contains("audio/m4a"))
                 }
-                var picked: String? = audioMp4s.firstOrNull { it.optInt("itag", 0) == 140 }?.optString("url")
-                    ?: audioMp4s.minByOrNull { it.optInt("bitrate", 999_999) }?.optString("url")
-                if (picked == null) {
-                    picked = list.firstOrNull { it.optString("mimeType", "").lowercase().contains("mp4") && it.optString("url", "").isNotBlank() }?.optString("url")
+                val audioWebms = list.filter { f ->
+                    val mime = f.optString("mimeType", "").lowercase()
+                    f.optString("url", "").isNotBlank() && mime.contains("audio/webm")
                 }
-                if (picked == null) {
-                    picked = sd.optString("hlsManifestUrl", "").takeIf { it.isNotBlank() }
+                var pickedObj: org.json.JSONObject? =
+                    audioMp4s.firstOrNull { it.optInt("itag", 0) == 140 }
+                        ?: audioMp4s.minByOrNull { it.optInt("bitrate", 999_999) }
+                        ?: audioWebms.firstOrNull { it.optInt("itag", 0) == 251 }
+                        ?: audioWebms.minByOrNull { it.optInt("bitrate", 999_999) }
+                        ?: list.firstOrNull { it.optString("mimeType", "").lowercase().contains("mp4") && it.optString("url", "").isNotBlank() }
+
+                val pickedUrl = pickedObj?.optString("url", "")?.takeIf { it.isNotBlank() }
+                    ?: sd.optString("hlsManifestUrl", "").takeIf { it.isNotBlank() }
+
+                if (!pickedUrl.isNullOrBlank()) {
+                    val clen = pickedObj?.optString("contentLength", "")?.toLongOrNull() ?: -1L
+                    val rawMime = pickedObj?.optString("mimeType", "")?.substringBefore(";")?.trim().orEmpty()
+                    val cleanMime = when {
+                        rawMime.contains("audio/webm", ignoreCase = true) -> "audio/webm"
+                        rawMime.contains("video/mp4", ignoreCase = true) -> "video/mp4"
+                        else -> "audio/mp4"
+                    }
+                    val hdrs = buildMap {
+                        put("User-Agent", c.ua)
+                        if (c.useAuth && hasAuth) {
+                            put("Origin", c.origin)
+                            put("Referer", "${c.origin}/")
+                            put("Cookie", _ytCookie.value)
+                        }
+                    }
+                    val resolved = ResolvedYtStream(
+                        url = pickedUrl,
+                        headers = hdrs,
+                        contentLength = clen,
+                        mimeType = cleanMime,
+                        fromWebResolver = false
+                    )
+                    ytStreamCache[videoId] = CachedYTStream(resolved, System.currentTimeMillis() + 1500_000L)
+                    KOnDiagnostics.log("YTMusic", "Resolved $videoId via ${c.name} ($cleanMime, len=$clen)")
+                    return resolved
                 }
-                if (!picked.isNullOrBlank()) {
-                    val hdrs = mapOf("User-Agent" to c.ua)
-                    ytStreamCache[videoId] = CachedYTStream(picked, hdrs, System.currentTimeMillis() + 1500_000L)
-                    return picked to hdrs
-                }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                KOnDiagnostics.log("YTMusic", "Client ${c.name} failed for $videoId: ${e.message}")
+            } finally {
+                conn?.disconnect()
+            }
         }
         return null
+    }
+
+    /**
+     * Hidden Android WebView YouTube Stream Resolver (iOS 15+ KOnYTStreamWebResolver parity).
+     * Lets YouTube's official JS player generate BotGuard PoToken and decipher `signatureCipher` + `n`
+     * using the logged-in CookieManager session, capturing direct audio URLs from both
+     * `shouldInterceptRequest` (googlevideo.com/videoplayback) and `<video>.currentSrc`.
+     */
+    private fun resolveYouTubeViaHiddenWebView(videoId: String): ResolvedYtStream? {
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val resultRef = java.util.concurrent.atomic.AtomicReference<ResolvedYtStream?>(null)
+        val fallbackMuxedRef = java.util.concurrent.atomic.AtomicReference<ResolvedYtStream?>(null)
+        val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+        val webViewRef = java.util.concurrent.atomic.AtomicReference<android.webkit.WebView?>(null)
+        val mobileSafariUa = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"
+
+        fun cleanGooglevideoUrl(rawUrl: String): String {
+            return runCatching {
+                val uri = Uri.parse(rawUrl)
+                val b = uri.buildUpon().clearQuery()
+                val dropKeys = setOf("range", "rn", "rbuf", "ump", "srfvp")
+                for (name in uri.queryParameterNames) {
+                    if (name.lowercase() !in dropKeys) {
+                        for (v in uri.getQueryParameters(name)) {
+                            b.appendQueryParameter(name, v)
+                        }
+                    }
+                }
+                b.build().toString()
+            }.getOrDefault(rawUrl)
+        }
+
+        fun destroyWebViewOnMain() {
+            mainHandler.post {
+                val wv = webViewRef.getAndSet(null) ?: return@post
+                runCatching { wv.stopLoading() }
+                runCatching { wv.onPause() }
+                runCatching { wv.loadUrl("about:blank") }
+                runCatching { wv.destroy() }
+            }
+        }
+
+        fun completeWith(stream: ResolvedYtStream?) {
+            if (!finished.compareAndSet(false, true)) return
+            resultRef.set(stream)
+            latch.countDown()
+            destroyWebViewOnMain()
+        }
+
+        mainHandler.post {
+            try {
+                val cm = android.webkit.CookieManager.getInstance()
+                cm.setAcceptCookie(true)
+                val savedCk = _ytCookie.value
+                if (savedCk.isNotBlank()) {
+                    for (pair in savedCk.split(";")) {
+                        val trimmed = pair.trim()
+                        if (trimmed.contains("=")) {
+                            cm.setCookie("https://m.youtube.com", trimmed)
+                            cm.setCookie("https://www.youtube.com", trimmed)
+                        }
+                    }
+                    cm.flush()
+                }
+                val wv = android.webkit.WebView(context.applicationContext)
+                webViewRef.set(wv)
+                wv.layout(0, 0, 360, 640)
+                wv.settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    mediaPlaybackRequiresUserGesture = false
+                    userAgentString = mobileSafariUa
+                }
+                cm.setAcceptThirdPartyCookies(wv, true)
+                wv.webViewClient = object : android.webkit.WebViewClient() {
+                    override fun shouldInterceptRequest(
+                        view: android.webkit.WebView?,
+                        request: android.webkit.WebResourceRequest?
+                    ): android.webkit.WebResourceResponse? {
+                        val rawUrl = request?.url?.toString() ?: return null
+                        if (!finished.get() && rawUrl.contains("googlevideo.com/videoplayback")) {
+                            val lower = rawUrl.lowercase()
+                            val isAudioMp4 = lower.contains("mime=audio%2fmp4") || lower.contains("mime=audio/mp4") || lower.contains("itag=140") || lower.contains("itag=139")
+                            val isAudioWebm = lower.contains("mime=audio%2fwebm") || lower.contains("mime=audio/webm") || lower.contains("itag=251") || lower.contains("itag=250") || lower.contains("itag=249")
+                            val isMuxedMp4 = lower.contains("itag=18") || lower.contains("mime=video%2fmp4") || lower.contains("mime=video/mp4")
+                            if (isAudioMp4 || isAudioWebm || isMuxedMp4) {
+                                val cleaned = cleanGooglevideoUrl(rawUrl)
+                                val clen = Regex("[?&]clen=(\\d+)").find(cleaned)?.groupValues?.get(1)?.toLongOrNull() ?: -1L
+                                val mime = when {
+                                    isAudioMp4 -> "audio/mp4"
+                                    isAudioWebm -> "audio/webm"
+                                    else -> "video/mp4"
+                                }
+                                val hdrs = buildMap {
+                                    put("User-Agent", request.requestHeaders["User-Agent"] ?: mobileSafariUa)
+                                    put("Referer", "https://m.youtube.com/")
+                                    put("Origin", "https://m.youtube.com")
+                                    val liveCk = cm.getCookie("https://m.youtube.com") ?: _ytCookie.value
+                                    if (liveCk.isNotBlank()) put("Cookie", liveCk)
+                                }
+                                val candidate = ResolvedYtStream(cleaned, hdrs, clen, mime, fromWebResolver = true)
+                                if (isAudioMp4 || isAudioWebm) {
+                                    completeWith(candidate)
+                                } else {
+                                    fallbackMuxedRef.compareAndSet(null, candidate)
+                                }
+                            }
+                        }
+                        return super.shouldInterceptRequest(view, request)
+                    }
+
+                    override fun onRenderProcessGone(
+                        view: android.webkit.WebView?,
+                        detail: android.webkit.RenderProcessGoneDetail?
+                    ): Boolean {
+                        completeWith(fallbackMuxedRef.get())
+                        return true
+                    }
+                }
+                wv.loadUrl("https://m.youtube.com/watch?v=$videoId&app=m")
+
+                var polls = 0
+                val pollRunnable = object : Runnable {
+                    override fun run() {
+                        if (finished.get()) return
+                        polls += 1
+                        val cur = webViewRef.get()
+                        if (cur == null || polls > 28) {
+                            completeWith(fallbackMuxedRef.get())
+                            return
+                        }
+                        // If we already captured a muxed MP4 stream and waited >= 3s for pure audio, use it
+                        if (polls >= 8 && fallbackMuxedRef.get() != null) {
+                            completeWith(fallbackMuxedRef.get())
+                            return
+                        }
+                        val js = """
+                            (function(){
+                              try {
+                                var v = document.querySelector('video');
+                                if (v) {
+                                  v.muted = true;
+                                  if (v.paused) { try { v.play().catch(function(){}); } catch(e){} }
+                                  var s = v.currentSrc || v.src || '';
+                                  if (s && s.indexOf('http') === 0) return s;
+                                }
+                                var btn = document.querySelector('.ytp-large-play-button, button[aria-label*="Play"], button[aria-label*="播放"]');
+                                if (btn) { try { btn.click(); } catch(e){} }
+                                var pr = window.ytInitialPlayerResponse;
+                                if (pr && pr.streamingData) {
+                                  var af = pr.streamingData.adaptiveFormats || [];
+                                  for (var i = 0; i < af.length; i++) {
+                                    var m = (af[i].mimeType || '').toLowerCase();
+                                    if (af[i].url && (m.indexOf('audio/mp4') >= 0 || m.indexOf('audio/webm') >= 0)) return af[i].url;
+                                  }
+                                  var fm = pr.streamingData.formats || [];
+                                  for (var j = 0; j < fm.length; j++) {
+                                    if (fm[j].url) return fm[j].url;
+                                  }
+                                  if (pr.streamingData.hlsManifestUrl) return pr.streamingData.hlsManifestUrl;
+                                }
+                              } catch(e) {}
+                              return '';
+                            })();
+                        """.trimIndent()
+                        runCatching {
+                            cur.evaluateJavascript(js) { raw ->
+                                if (finished.get() || raw.isNullOrBlank() || raw == "null") return@evaluateJavascript
+                                val unquoted = runCatching { org.json.JSONArray("[$raw]").optString(0, "") }.getOrDefault("")
+                                if (unquoted.startsWith("http")) {
+                                    val cleaned = cleanGooglevideoUrl(unquoted)
+                                    val clen = Regex("[?&]clen=(\\d+)").find(cleaned)?.groupValues?.get(1)?.toLongOrNull() ?: -1L
+                                    val lower = cleaned.lowercase()
+                                    val mime = when {
+                                        lower.contains("audio%2fwebm") || lower.contains("audio/webm") -> "audio/webm"
+                                        lower.contains("video%2fmp4") || lower.contains("video/mp4") -> "video/mp4"
+                                        else -> "audio/mp4"
+                                    }
+                                    val hdrs = buildMap {
+                                        put("User-Agent", mobileSafariUa)
+                                        put("Referer", "https://m.youtube.com/")
+                                        put("Origin", "https://m.youtube.com")
+                                        val liveCk = cm.getCookie("https://m.youtube.com") ?: _ytCookie.value
+                                        if (liveCk.isNotBlank()) put("Cookie", liveCk)
+                                    }
+                                    completeWith(ResolvedYtStream(cleaned, hdrs, clen, mime, fromWebResolver = true))
+                                }
+                            }
+                        }
+                        mainHandler.postDelayed(this, 420L)
+                    }
+                }
+                mainHandler.postDelayed(pollRunnable, 750L)
+            } catch (e: Exception) {
+                KOnDiagnostics.log("YTMusic", "Hidden WebView resolver error: ${e.message}")
+                completeWith(null)
+            }
+        }
+
+        latch.await(13_500L, java.util.concurrent.TimeUnit.MILLISECONDS)
+        if (!finished.get()) {
+            completeWith(fallbackMuxedRef.get())
+        }
+        val finalRes = resultRef.get()
+        if (finalRes != null) {
+            ytStreamCache[videoId] = CachedYTStream(finalRes, System.currentTimeMillis() + 1500_000L)
+            KOnDiagnostics.log("YTMusic", "Resolved $videoId via HiddenWebView (${finalRes.mimeType})")
+        }
+        return finalRes
     }
 
     // --- 酷狗音乐直连搜歌、播放与登录 ---
@@ -2272,16 +2733,17 @@ class KOnMusicManager(private val context: Context) {
 
     /** 跨源自动兜底降级（酷狗 <-> 网易云 <-> 本地曲库） */
     private fun attemptCrossSourceFallback(song: KOnSongItem, failedSource: String, mySeq: Long, fallbackError: String) {
-        if (lastFallbackSongId == song.trackNumber) {
+        val songKey = persistenceKey(song)
+        if (lastFallbackSongKey == songKey) {
             _isPlaying.value = false
             _libraryStatusMessage.value = fallbackError
             return
         }
-        lastFallbackSongId = song.trackNumber
+        lastFallbackSongKey = songKey
 
         val cleanTitle = song.title.trim().lowercase()
         val localHit = _playlist.value.firstOrNull {
-            it.trackNumber != song.trackNumber && (it.localFilePath != null || it.encryptedOffset >= 0) &&
+            persistenceKey(it) != songKey && (it.localFilePath != null || it.encryptedOffset >= 0) &&
                 (it.title.lowercase().contains(cleanTitle) || cleanTitle.contains(it.title.lowercase()))
         }
         if (localHit != null) {
@@ -2294,9 +2756,10 @@ class KOnMusicManager(private val context: Context) {
             _libraryStatusMessage.value = "🔄 酷狗暂受限，正在自动寻找网易云同名音源：${song.title}..."
             Thread {
                 var neId: String? = null
+                var conn: HttpURLConnection? = null
                 try {
                     val q = URLEncoder.encode("${song.title} ${song.artist}".trim(), "UTF-8")
-                    val conn = (URL("https://music.163.com/api/search/get?s=$q&type=1&limit=3").openConnection() as HttpURLConnection).apply {
+                    conn = (URL("https://music.163.com/api/search/get?s=$q&type=1&limit=3").openConnection() as HttpURLConnection).apply {
                         connectTimeout = 7000
                         readTimeout = 7000
                         setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)")
@@ -2307,7 +2770,10 @@ class KOnMusicManager(private val context: Context) {
                     if (songs != null && songs.length() > 0) {
                         neId = songs.optJSONObject(0)?.optLong("id", 0L)?.takeIf { it > 0L }?.toString()
                     }
-                } catch (_: Exception) {}
+                } catch (_: Exception) {
+                } finally {
+                    conn?.disconnect()
+                }
 
                 mainHandler.post {
                     if (mySeq != playSeq) return@post
@@ -2413,12 +2879,15 @@ private class YtLocalRangeProxy(
     private val videoId: String,
     private val remoteUrl: String,
     private val headers: Map<String, String>,
-    private val cacheDest: File
+    private val cacheDest: File,
+    private val knownLength: Long = -1L,
+    private val contentType: String = "audio/mp4"
 ) {
     private val chunkSize = 524_288
     private var serverSocket: java.net.ServerSocket? = null
     @Volatile private var stopped = false
-    @Volatile private var totalLength: Long = -1L
+    @Volatile private var fatalUpstreamError = false
+    @Volatile private var totalLength: Long = knownLength
     private val chunks = java.util.concurrent.ConcurrentHashMap<Int, ByteArray>()
     private val inflight = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
 
@@ -2427,7 +2896,7 @@ private class YtLocalRangeProxy(
             val ss = java.net.ServerSocket(0, 8, java.net.InetAddress.getByName("127.0.0.1"))
             serverSocket = ss
             val port = ss.localPort
-            kotlin.concurrent.thread(isDaemon = true) { fetchChunk(0); fetchChunk(1) }
+            kotlin.concurrent.thread(isDaemon = true) { fetchChunk(0); if (totalLength <= 0 || totalLength > chunkSize) fetchChunk(1) }
             kotlin.concurrent.thread(isDaemon = true) {
                 while (!stopped) {
                     try {
@@ -2436,7 +2905,8 @@ private class YtLocalRangeProxy(
                     } catch (_: Exception) { break }
                 }
             }
-            "http://127.0.0.1:$port/yt_$videoId.m4a"
+            val ext = if (contentType.contains("webm", ignoreCase = true)) "webm" else "m4a"
+            "http://127.0.0.1:$port/yt_${videoId}.$ext"
         } catch (_: Exception) { null }
     }
 
@@ -2451,6 +2921,7 @@ private class YtLocalRangeProxy(
             socket.soTimeout = 15000
             val reader = java.io.BufferedReader(java.io.InputStreamReader(socket.getInputStream()))
             val reqLine = reader.readLine() ?: return
+            val isHead = reqLine.startsWith("HEAD ", ignoreCase = true)
             var rangeHeader: String? = null
             while (true) {
                 val line = reader.readLine() ?: break
@@ -2459,13 +2930,19 @@ private class YtLocalRangeProxy(
                     rangeHeader = line.substringAfter(":").trim()
                 }
             }
-            // Wait up to 6s for chunk 0 so totalLength is known
+            // Wait up to 6s for chunk 0 so totalLength is known (abort immediately on 403/410)
             val deadline = System.currentTimeMillis() + 6000L
-            while (totalLength <= 0 && !stopped && System.currentTimeMillis() < deadline) {
+            while (totalLength <= 0 && !stopped && !fatalUpstreamError && System.currentTimeMillis() < deadline) {
                 Thread.sleep(25)
             }
             val total = totalLength
-            if (total <= 0) { socket.close(); return }
+            if (total <= 0 || fatalUpstreamError) {
+                runCatching {
+                    socket.getOutputStream().write("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                    socket.getOutputStream().flush()
+                }
+                return
+            }
 
             var start = 0L
             var end = total - 1L
@@ -2480,14 +2957,18 @@ private class YtLocalRangeProxy(
             val contentLen = (end - start + 1L).coerceAtLeast(0L)
             val out = socket.getOutputStream()
             val headerStr = if (isPartial) {
-                "HTTP/1.1 206 Partial Content\r\nContent-Type: audio/mp4\r\nAccept-Ranges: bytes\r\nContent-Range: bytes $start-$end/$total\r\nContent-Length: $contentLen\r\nConnection: close\r\n\r\n"
+                "HTTP/1.1 206 Partial Content\r\nContent-Type: $contentType\r\nAccept-Ranges: bytes\r\nContent-Range: bytes $start-$end/$total\r\nContent-Length: $contentLen\r\nConnection: close\r\n\r\n"
             } else {
-                "HTTP/1.1 200 OK\r\nContent-Type: audio/mp4\r\nAccept-Ranges: bytes\r\nContent-Length: $contentLen\r\nConnection: close\r\n\r\n"
+                "HTTP/1.1 200 OK\r\nContent-Type: $contentType\r\nAccept-Ranges: bytes\r\nContent-Length: $contentLen\r\nConnection: close\r\n\r\n"
             }
             out.write(headerStr.toByteArray(Charsets.US_ASCII))
+            if (isHead) {
+                out.flush()
+                return
+            }
 
             var pos = start
-            while (pos <= end && !stopped) {
+            while (pos <= end && !stopped && !fatalUpstreamError) {
                 val idx = (pos / chunkSize).toInt()
                 val chunk = getOrWaitChunk(idx) ?: break
                 val chunkStart = idx.toLong() * chunkSize
@@ -2506,9 +2987,10 @@ private class YtLocalRangeProxy(
 
     private fun getOrWaitChunk(idx: Int): ByteArray? {
         chunks[idx]?.let { return it }
+        if (fatalUpstreamError) return null
         fetchChunk(idx)
         val deadline = System.currentTimeMillis() + 8000L
-        while (!stopped && System.currentTimeMillis() < deadline) {
+        while (!stopped && !fatalUpstreamError && System.currentTimeMillis() < deadline) {
             chunks[idx]?.let { return it }
             Thread.sleep(25)
         }
@@ -2516,37 +2998,62 @@ private class YtLocalRangeProxy(
     }
 
     private fun fetchChunk(idx: Int) {
-        if (stopped || chunks.containsKey(idx) || !inflight.add(idx)) return
+        if (stopped || fatalUpstreamError || chunks.containsKey(idx) || !inflight.add(idx)) return
         val start = idx.toLong() * chunkSize
         if (totalLength > 0 && start >= totalLength) { inflight.remove(idx); return }
         kotlin.concurrent.thread(isDaemon = true) {
+            var conn: java.net.HttpURLConnection? = null
             try {
                 val end = if (totalLength > 0) minOf(totalLength - 1L, start + chunkSize - 1L) else (start + chunkSize - 1L)
-                val conn = (java.net.URL(remoteUrl).openConnection() as java.net.HttpURLConnection).apply {
+                conn = (java.net.URL(remoteUrl).openConnection() as java.net.HttpURLConnection).apply {
                     connectTimeout = 6000; readTimeout = 8000
                     headers.forEach { (k, v) -> setRequestProperty(k, v) }
                     setRequestProperty("Range", "bytes=$start-$end")
                 }
+                val code = conn.responseCode
+                if (code == 401 || code == 403 || code == 404 || code == 410) {
+                    fatalUpstreamError = true
+                    return@thread
+                }
+                if (code !in 200..299) return@thread
                 val cr = conn.getHeaderField("Content-Range")
                 if (!cr.isNullOrBlank() && cr.contains("/")) {
                     val parsed = cr.substringAfterLast("/").trim().toLongOrNull() ?: -1L
                     if (parsed > 0) totalLength = parsed
-                } else if (conn.responseCode == 200 && idx == 0 && totalLength <= 0 && conn.contentLengthLong > 0) {
+                } else if (code == 200 && idx == 0 && totalLength <= 0 && conn.contentLengthLong > 0) {
                     totalLength = conn.contentLengthLong
                 }
                 val data = conn.inputStream.use { it.readBytes() }
                 if (data.isNotEmpty()) {
-                    chunks[idx] = data
-                    if (totalLength > 0) {
-                        val nextIdx = idx + 1
-                        if (nextIdx.toLong() * chunkSize < totalLength && inflight.size < 2) {
-                            fetchChunk(nextIdx)
+                    if (code == 200 && idx == 0 && data.size > chunkSize) {
+                        // Upstream ignored Range and returned full body: split cleanly into chunkSize slices
+                        totalLength = data.size.toLong()
+                        var off = 0
+                        var cIdx = 0
+                        while (off < data.size) {
+                            val sliceEnd = minOf(off + chunkSize, data.size)
+                            chunks[cIdx] = data.copyOfRange(off, sliceEnd)
+                            off = sliceEnd
+                            cIdx += 1
                         }
                         saveIfComplete()
+                    } else {
+                        chunks[idx] = data
+                        if (totalLength <= 0 && code == 200 && idx == 0) {
+                            totalLength = data.size.toLong()
+                        }
+                        if (totalLength > 0) {
+                            val nextIdx = idx + 1
+                            if (nextIdx.toLong() * chunkSize < totalLength && inflight.size < 2) {
+                                fetchChunk(nextIdx)
+                            }
+                            saveIfComplete()
+                        }
                     }
                 }
             } catch (_: Exception) {
             } finally {
+                conn?.disconnect()
                 inflight.remove(idx)
             }
         }
@@ -2565,11 +3072,26 @@ private class YtLocalRangeProxy(
                     out.write(c)
                 }
             }
-            tmp.renameTo(cacheDest)
+            if (tmp.renameTo(cacheDest)) {
+                cacheDest.parentFile?.let { pruneOldCacheFiles(it, maxFiles = 25) }
+            }
         } catch (_: Exception) {}
     }
 
     companion object {
+        fun pruneOldCacheFiles(cacheDir: File, maxFiles: Int = 25) {
+            runCatching {
+                val ytFiles = cacheDir.listFiles { f ->
+                    f.isFile && f.name.startsWith("yt_") && (f.name.endsWith(".m4a") || f.name.endsWith(".webm"))
+                }?.sortedBy { it.lastModified() } ?: return
+                if (ytFiles.size > maxFiles) {
+                    val toDelete = ytFiles.size - maxFiles
+                    for (i in 0 until toDelete) {
+                        runCatching { ytFiles[i].delete() }
+                    }
+                }
+            }
+        }
         fun downloadInRangeChunks(url: String, headers: Map<String, String>, dest: File): File? {
             if (dest.exists() && dest.length() > 32_768L) return dest
             return try {

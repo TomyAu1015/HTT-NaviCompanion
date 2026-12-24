@@ -1387,7 +1387,10 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
         _isRoomAuthority.value = false
         _statusBanner.value = "🌐 正在连接服务器 ($url) 房间 [${_roomCode.value}]..."
 
-        val req = Request.Builder().url(url).build()
+        val req = runCatching { Request.Builder().url(url).build() }.getOrElse {
+            _statusBanner.value = "⚠️ 服务器地址格式无效，请检查后重试"
+            return
+        }
         webSocket = okHttpClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
                 mainHandler.post {
@@ -1581,24 +1584,32 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
         hasUnmodifiedIosWsPeer = false
         _mySeatIndex.value = 0
         _connectedPeerNames.value = emptyList()
-        try { tcpServerSocket?.close() } catch (_: Exception) {}
-        try { wsServerSocket?.close() } catch (_: Exception) {}
-        try { clientSocket?.close() } catch (_: Exception) {}
-        try { udpSocket?.close() } catch (_: Exception) {}
-        try { btServerSocket?.close() } catch (_: Exception) {}
-        try { btClientSocket?.close() } catch (_: Exception) {}
+        val sockTcp = tcpServerSocket; tcpServerSocket = null
+        val sockWs = wsServerSocket; wsServerSocket = null
+        val sockCli = clientSocket; clientSocket = null
+        val sockUdp = udpSocket; udpSocket = null
+        val sockBtSrv = btServerSocket; btServerSocket = null
+        val sockBtCli = btClientSocket; btClientSocket = null
         try { bleAdvertiser?.stopAdvertising(bleAdvCallback) } catch (_: Exception) {}
         try { bleScanner?.stopScan(bleScanCallback) } catch (_: Exception) {}
         try { gattServer?.close() } catch (_: Exception) {}
         try { bleClientGatt?.close() } catch (_: Exception) {}
+        val closeAllBlocking = {
+            try { sockTcp?.close() } catch (_: Exception) {}
+            try { sockWs?.close() } catch (_: Exception) {}
+            try { sockCli?.close() } catch (_: Exception) {}
+            try { sockUdp?.close() } catch (_: Exception) {}
+            try { sockBtSrv?.close() } catch (_: Exception) {}
+            try { sockBtCli?.close() } catch (_: Exception) {}
+            try { closingWs?.close(1000, if (forfeited) "Forfeit" else "Leave") } catch (_: Exception) {}
+            closingChannels.forEach { try { it.close() } catch (_: Exception) {} }
+        }
         if (forfeited) {
             mainHandler.postDelayed({
-                try { closingWs?.close(1000, "Forfeit") } catch (_: Exception) {}
-                closingChannels.forEach { try { it.close() } catch (_: Exception) {} }
+                Thread(closeAllBlocking, "DdzNetClose").apply { isDaemon = true; start() }
             }, 180L)
         } else {
-            try { closingWs?.close(1000, "Leave") } catch (_: Exception) {}
-            closingChannels.forEach { try { it.close() } catch (_: Exception) {} }
+            Thread(closeAllBlocking, "DdzNetClose").apply { isDaemon = true; start() }
         }
         webSocket = null
         try { if (multicastLock?.isHeld == true) multicastLock?.release() } catch (_: Exception) {}

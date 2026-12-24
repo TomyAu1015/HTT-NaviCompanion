@@ -921,7 +921,11 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
         orderedRoomPeers.add(myPeerKey() to _myChar.value.charId)
         _isRoomAuthority.value = false
         _statusBanner.value = "🌐 正在连接麻将房间 [$code]..."
-        webSocket = okHttpClient.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
+        val req = runCatching { Request.Builder().url(url).build() }.getOrElse {
+            _statusBanner.value = "⚠️ 麻将服务器地址格式无效，请检查后重试"
+            return
+        }
+        webSocket = okHttpClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
                 mainHandler.post {
                     if (ws !== webSocket) return@post
@@ -1091,17 +1095,22 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
         _isRoomAuthority.value = true
         _mySeatIndex.value = 0
         _connectedPeerNames.value = emptyList()
-        try { tcpServerSocket?.close() } catch (_: Exception) {}
-        try { clientSocket?.close() } catch (_: Exception) {}
-        try { udpSocket?.close() } catch (_: Exception) {}
+        val sockTcp = tcpServerSocket; tcpServerSocket = null
+        val sockCli = clientSocket; clientSocket = null
+        val sockUdp = udpSocket; udpSocket = null
+        val closeAllBlocking = {
+            try { sockTcp?.close() } catch (_: Exception) {}
+            try { sockCli?.close() } catch (_: Exception) {}
+            try { sockUdp?.close() } catch (_: Exception) {}
+            try { closingWs?.close(1000, if (forfeited) "Forfeit" else "Leave") } catch (_: Exception) {}
+            closingChannels.forEach { try { it.close() } catch (_: Exception) {} }
+        }
         if (forfeited) {
             mainHandler.postDelayed({
-                try { closingWs?.close(1000, "Forfeit") } catch (_: Exception) {}
-                closingChannels.forEach { try { it.close() } catch (_: Exception) {} }
+                Thread(closeAllBlocking, "MjNetClose").apply { isDaemon = true; start() }
             }, 180L)
         } else {
-            try { closingWs?.close(1000, "Leave") } catch (_: Exception) {}
-            closingChannels.forEach { try { it.close() } catch (_: Exception) {} }
+            Thread(closeAllBlocking, "MjNetClose").apply { isDaemon = true; start() }
         }
         webSocket = null
         activeChannels.clear()
