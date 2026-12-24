@@ -695,12 +695,13 @@ fun KOnTransitNapDialog(manager: AudioPlayerManager, onDismiss: () -> Unit) {
                 }
                 Button(
                     onClick = {
+                        val targetCoord = destCoord
                         if (KOnTransitNapManager.isArmed) {
                             KOnTransitNapManager.disarm()
-                        } else if (destCoord == null) {
+                        } else if (targetCoord == null) {
                             KOnTransitNapManager.statusLine = "⚠️ 请先在主地图选择下车/导航终点，再开启防坐过站守护"
                         } else {
-                            KOnTransitNapManager.arm(context, stationInput, destCoord.latitude, destCoord.longitude, radiusMeters)
+                            KOnTransitNapManager.arm(context, stationInput, targetCoord.latitude, targetCoord.longitude, radiusMeters)
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = if (KOnTransitNapManager.isArmed) Color(0xFFE53935) else Color(0xFFFAD048)),
