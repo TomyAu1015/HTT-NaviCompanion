@@ -2600,7 +2600,7 @@ extension RummikubEngine: MCSessionDelegate, MCNearbyServiceAdvertiserDelegate, 
             if state == .connected && !self.isRoomAuthority {
                 self.isBrowsingRooms = false
                 self.browser?.stopBrowsingForPeers()
-                self.sendPacket(RmkNetPacket(kind: .joinRequest, roomCode: self.wireRoomCode(), senderPeerName: self.myPeerName, senderCharId: self.myCharacter.charId, senderQQCoins: KOnQQCoinBinder.shared.isBound ? KOnQQCoinBinder.shared.coins : 1000, maxPlayers: self.roomPlayerCount))
+                self.sendPacket(RmkNetPacket(senderQQCoins: KOnQQCoinBinder.shared.isBound ? KOnQQCoinBinder.shared.coins : 1000, kind: .joinRequest, roomCode: self.wireRoomCode(), senderPeerName: self.myPeerName, senderCharId: self.myCharacter.charId, maxPlayers: self.roomPlayerCount))
             } else if state == .notConnected {
                 let leftNick = self.cleanPeer(peerID.displayName)
                 self.orderedRoomPeers.removeAll { $0.name == peerID.displayName }
@@ -2611,7 +2611,7 @@ extension RummikubEngine: MCSessionDelegate, MCNearbyServiceAdvertiserDelegate, 
                     let quitterIdx = self.seats.firstIndex(where: { $0.peerDisplayName == peerID.displayName && !$0.isAI })
                     if self.phase == .playing, let qIdx = quitterIdx, self.humanSeatsCount > 1, !self.roundSettled {
                         if self.isRoomAuthority {
-                            self.settleForfeit(quitterSeatIndex: qIdx, reason: "中途断线/强退")
+                            self.settleForfeit(quitterSeatIdx: qIdx, quitterName: leftNick, broadcast: true)
                             return
                         }
                     }

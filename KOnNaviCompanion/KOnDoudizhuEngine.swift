@@ -2146,7 +2146,7 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                     if (self.phase == .bidding || self.phase == .playing), let qIdx = quitterIdx, self.humanSeatsCount > 1, !self.roundSettled {
                         self.promoteAuthorityIfNeededAndResumeAI()
                         if self.isRoomAuthority {
-                            self.settleForfeit(quitterSeatIndex: qIdx, reason: "中途断线/强退")
+                            self.settleForfeit(quitterSeatIdx: qIdx, quitterName: self.cleanPeerLabel(peerID.displayName), broadcast: true)
                             return
                         }
                     }

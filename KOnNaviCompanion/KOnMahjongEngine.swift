@@ -2256,7 +2256,7 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
                     if (self.phase == .playing || self.phase == .claimWindow), let qIdx = quitterIdx, self.humanSeatsCount > 1, !self.roundSettled {
                         self.promoteAuthorityIfNeeded()
                         if self.isRoomAuthority {
-                            self.settleForfeit(quitterSeatIndex: qIdx, reason: "中途断线/强退")
+                            self.settleForfeit(quitterSeatIdx: qIdx, quitterName: self.cleanPeerLabel(peerID.displayName), broadcast: true)
                             return
                         }
                     }
