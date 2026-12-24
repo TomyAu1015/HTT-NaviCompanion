@@ -1208,13 +1208,26 @@ final class KOnDeductionLanRelay {
             self.isScanning = false
             self.browser?.cancel()
             self.browser = nil
-            if self.udpScanFd >= 0 { close(self.udpScanFd); self.udpScanFd = -1 }
+            // Signal recvfrom() to wake up via shutdown() instead of closing fd out from under udpReceiveLoop
+            if self.udpScanFd >= 0 {
+                Darwin.shutdown(self.udpScanFd, SHUT_RDWR)
+                self.udpScanFd = -1
+            }
         }
     }
 
     func shutdown() {
         stopHost()
         stopScan()
+    }
+
+    deinit {
+        udpAdvTimer?.cancel()
+        if udpSocketFd >= 0 { close(udpSocketFd); udpSocketFd = -1 }
+        if udpScanFd >= 0 { Darwin.shutdown(udpScanFd, SHUT_RDWR); udpScanFd = -1 }
+        listener?.cancel()
+        browser?.cancel()
+        for (_, p) in peers { p.conn.cancel() }
     }
 
     private func startUdpAdvertiser(ip: String) {
@@ -1258,6 +1271,7 @@ final class KOnDeductionLanRelay {
     }
 
     private func udpReceiveLoop(fd: Int32) {
+        defer { close(fd) }
         var buf = [UInt8](repeating: 0, count: 1024)
         while isScanning {
             var srcAddr = sockaddr_in()
@@ -1268,9 +1282,10 @@ final class KOnDeductionLanRelay {
                 }
             }
             if n < 0 {
-                if errno == EBADF || errno == EINVAL { break }
+                if errno == EBADF || errno == EINVAL || errno == ENOTCONN || errno == ESHUTDOWN { break }
                 continue
             }
+            if n == 0 { break }
             if n > 0 {
                 let data = Data(buf[0..<n])
                 if let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
@@ -1407,27 +1422,42 @@ final class KOnDeductionLanRelay {
 
 final class HttDeductionWebView: WKWebView {
     private var lastReportedSize: CGSize = .zero
+    private var pendingResizeWork: DispatchWorkItem?
+    var isPageReady: Bool = false
+    var isDismantled: Bool = false
 
     override func layoutSubviews() {
         super.layoutSubviews()
         notifyResizeIfNeeded()
     }
 
-    func notifyResizeIfNeeded() {
+    func markDismantled() {
+        isDismantled = true
+        isPageReady = false
+        pendingResizeWork?.cancel()
+        pendingResizeWork = nil
+    }
+
+    func notifyResizeIfNeeded(force: Bool = false) {
+        guard isPageReady, !isDismantled else { return }
         let sz = bounds.size
-        guard sz.width > 10, sz.height > 10 else { return }
-        if abs(sz.width - lastReportedSize.width) > 0.5 || abs(sz.height - lastReportedSize.height) > 0.5 {
+        guard sz.width.isFinite, sz.height.isFinite, sz.width > 10, sz.height > 10 else { return }
+        if force || abs(sz.width - lastReportedSize.width) > 0.5 || abs(sz.height - lastReportedSize.height) > 0.5 {
             lastReportedSize = sz
             let w = Int(round(sz.width))
             let h = Int(round(sz.height))
             let js = "window.__httForceResize && window.__httForceResize(\(w), \(h));"
             evaluateJavaScript(js, completionHandler: nil)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-                guard let self = self else { return }
+            pendingResizeWork?.cancel()
+            let item = DispatchWorkItem { [weak self] in
+                guard let self = self, self.isPageReady, !self.isDismantled else { return }
                 let s2 = self.bounds.size
+                guard s2.width.isFinite, s2.height.isFinite, s2.width > 10, s2.height > 10 else { return }
                 let js2 = "window.__httForceResize && window.__httForceResize(\(Int(round(s2.width))), \(Int(round(s2.height))));"
                 self.evaluateJavaScript(js2, completionHandler: nil)
             }
+            pendingResizeWork = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: item)
         }
     }
 }
@@ -1443,7 +1473,8 @@ private final class WeakDeductionScriptMessageHandler: NSObject, WKScriptMessage
 }
 
 struct KOnSakuragaokaDeductionView: UIViewRepresentable {
-    @ObservedObject var manager: AudioPlayerManager
+    // Plain reference (not @ObservedObject) so high-frequency GPS/audio publishes never thrash WKWebView updateUIView during WebGL boot
+    let manager: AudioPlayerManager
     var onExit: () -> Void
 
     private static let queryValueAllowed: CharacterSet = {
@@ -1460,8 +1491,12 @@ struct KOnSakuragaokaDeductionView: UIViewRepresentable {
         let cfg = WKWebViewConfiguration()
         cfg.allowsInlineMediaPlayback = true
         cfg.userContentController.add(WeakDeductionScriptMessageHandler(context.coordinator), name: "httDeduction")
-        cfg.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
-        let wv = HttDeductionWebView(frame: UIScreen.main.bounds, configuration: cfg)
+        // Guard private KVC key so WebKit updates can never throw an uncatchable NSUndefinedKeyException
+        if cfg.preferences.responds(to: NSSelectorFromString("_setAllowFileAccessFromFileURLs:"))
+            || cfg.preferences.responds(to: NSSelectorFromString("setAllowFileAccessFromFileURLs:")) {
+            cfg.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
+        }
+        let wv = HttDeductionWebView(frame: .zero, configuration: cfg)
         context.coordinator.webView = wv
         wv.navigationDelegate = context.coordinator
         wv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -1501,6 +1536,16 @@ struct KOnSakuragaokaDeductionView: UIViewRepresentable {
                 context.coordinator.initialReadDirURL = dirURL
                 wv.loadFileURL(htmlURL, allowingReadAccessTo: dirURL)
             }
+        } else {
+            let fallbackHTML = """
+            <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+            <body style="margin:0;background:#111520;color:#fff;font-family:-apple-system,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;text-align:center;padding:24px;">
+            <h2 style="color:#facc15;margin:0 0 10px;">⚠️ 樱丘大推理资源缺失</h2>
+            <p style="opacity:.85;max-width:420px;">未在应用包中找到 deduction/sakuragaoka_deduction.html，请重新安装完整安装包。</p>
+            <button onclick="window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.httDeduction.postMessage({action:'exit'})" style="margin-top:16px;padding:12px 28px;border-radius:12px;border:none;background:#facc15;color:#111;font-weight:900;font-size:15px;">返回放课后棋牌室</button>
+            </body></html>
+            """
+            wv.loadHTMLString(fallbackHTML, baseURL: nil)
         }
         qqBinder.refreshCoins { [weak coordinator = context.coordinator] in
             coordinator?.pushQQCoinStateToWeb()
@@ -1513,6 +1558,7 @@ struct KOnSakuragaokaDeductionView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ uiView: HttDeductionWebView, coordinator: Coordinator) {
+        uiView.markDismantled()
         coordinator.shutdownLan()
         uiView.navigationDelegate = nil
         uiView.stopLoading()
@@ -1527,6 +1573,7 @@ struct KOnSakuragaokaDeductionView: UIViewRepresentable {
         var initialLoadURL: URL?
         var initialReadDirURL: URL?
         private var lanRelay: AnyObject?
+        private var crashRecoveryAttempts: Int = 0
 
         init(manager: AudioPlayerManager, onExit: @escaping () -> Void) {
             self.manager = manager
@@ -1535,7 +1582,7 @@ struct KOnSakuragaokaDeductionView: UIViewRepresentable {
 
         func pushQQCoinStateToWeb() {
             DispatchQueue.main.async { [weak self] in
-                guard let wv = self?.webView else { return }
+                guard let wv = self?.webView, wv.isPageReady, !wv.isDismantled else { return }
                 let qb = KOnQQCoinBinder.shared
                 let payload: [String: Any] = ["bound": qb.isBound, "coins": qb.coins, "uid": qb.qqUid]
                 if let data = try? JSONSerialization.data(withJSONObject: payload),
@@ -1546,15 +1593,41 @@ struct KOnSakuragaokaDeductionView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            if let hwv = webView as? HttDeductionWebView, !hwv.isDismantled {
+                hwv.isPageReady = true
+                hwv.notifyResizeIfNeeded(force: true)
+            }
             pushQQCoinStateToWeb()
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-            // Recover automatically if iOS Jetsam terminates the WKWebView renderer process
-            if let url = initialLoadURL, let dir = initialReadDirURL {
-                webView.loadFileURL(url, allowingReadAccessTo: dir)
+            if let hwv = webView as? HttDeductionWebView {
+                guard !hwv.isDismantled else { return }
+                hwv.isPageReady = false
+            }
+            // Bounded recovery with backoff so iOS Jetsam kills never enter an infinite reload crash loop
+            crashRecoveryAttempts += 1
+            if crashRecoveryAttempts <= 2 {
+                let delay = Double(crashRecoveryAttempts) * 0.45
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak webView] in
+                    guard let self = self, let wv = webView else { return }
+                    if let hwv = wv as? HttDeductionWebView, hwv.isDismantled { return }
+                    if let url = self.initialLoadURL, let dir = self.initialReadDirURL {
+                        wv.loadFileURL(url, allowingReadAccessTo: dir)
+                    } else {
+                        wv.reload()
+                    }
+                }
             } else {
-                webView.reload()
+                let fallbackHTML = """
+                <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+                <body style="margin:0;background:#111520;color:#fff;font-family:-apple-system,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;text-align:center;padding:24px;">
+                <h2 style="color:#facc15;margin:0 0 10px;">⚠️ 樱丘大推理渲染进程内存不足</h2>
+                <p style="opacity:.85;max-width:440px;">系统内存紧张导致 WebKit 渲染中断，请关闭部分后台应用后重新进入。</p>
+                <button onclick="window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.httDeduction.postMessage({action:'exit'})" style="margin-top:16px;padding:12px 28px;border-radius:12px;border:none;background:#facc15;color:#111;font-weight:900;font-size:15px;">返回放课后棋牌室</button>
+                </body></html>
+                """
+                webView.loadHTMLString(fallbackHTML, baseURL: nil)
             }
         }
 

@@ -435,15 +435,18 @@ class CarPlayMapViewController: UIViewController, MKMapViewDelegate {
         poly.getCoordinates(&coords, range: NSRange(location: 0, length: count))
 
         let userLoc = CLLocation(latitude: userCoord.latitude, longitude: userCoord.longitude)
-        var closestIdx = max(0, min(count - 1, lastCarPlayClosestIdx))
+        let safeBaseIdx = max(0, min(count - 1, lastCarPlayClosestIdx))
+        var closestIdx = safeBaseIdx
         var minDist = Double.greatestFiniteMagnitude
-        let winStart = max(0, lastCarPlayClosestIdx - 3)
-        let winEnd = min(count - 1, lastCarPlayClosestIdx + 45)
-        for i in winStart...winEnd {
-            let d = userLoc.distance(from: CLLocation(latitude: coords[i].latitude, longitude: coords[i].longitude))
-            if d < minDist {
-                minDist = d
-                closestIdx = i
+        let winStart = max(0, safeBaseIdx - 3)
+        let winEnd = min(count - 1, safeBaseIdx + 45)
+        if winStart <= winEnd {
+            for i in winStart...winEnd {
+                let d = userLoc.distance(from: CLLocation(latitude: coords[i].latitude, longitude: coords[i].longitude))
+                if d < minDist {
+                    minDist = d
+                    closestIdx = i
+                }
             }
         }
         if minDist > 85.0 {

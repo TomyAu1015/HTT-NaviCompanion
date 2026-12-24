@@ -10,9 +10,14 @@ import AudioToolbox
 // ============================================================================
 // Shared Speech Helper (优先调用云端 CosyVoice2 / Sherpa 轻音少女声线，彻底告别机器人音)
 // ============================================================================
-final class KOnCreativeSpeechHelper {
+final class KOnCreativeSpeechHelper: NSObject, AVSpeechSynthesizerDelegate {
     static let shared = KOnCreativeSpeechHelper()
     private let synth = AVSpeechSynthesizer()
+
+    private override init() {
+        super.init()
+        synth.delegate = self
+    }
 
     func speak(_ text: String) {
         stop()
@@ -22,12 +27,7 @@ final class KOnCreativeSpeechHelper {
             KOnLocalLLMManager.shared.speakPartyLine(text)
             return
         }
-        AudioSessionCoordinator.shared.invalidateCachedCategory()
-        do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers, .duckOthers, .allowBluetoothA2DP])
-            try session.setActive(true)
-        } catch {}
+        AudioSessionCoordinator.shared.acquireDuck(reason: "creative_speech")
         let u = AVSpeechUtterance(string: text)
         u.voice = AVSpeechSynthesisVoice(language: "zh-CN")
         u.rate = 0.50
@@ -37,6 +37,15 @@ final class KOnCreativeSpeechHelper {
     func stop() {
         KOnLocalLLMManager.shared.stopPartyVoice()
         if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
+        AudioSessionCoordinator.shared.releaseDuck(reason: "creative_speech")
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        AudioSessionCoordinator.shared.releaseDuck(reason: "creative_speech")
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        AudioSessionCoordinator.shared.releaseDuck(reason: "creative_speech")
     }
 }
 
@@ -51,16 +60,44 @@ final class KOnPartyLiveBoardServer: ObservableObject {
     static let shared = KOnPartyLiveBoardServer()
     @Published var isRunning: Bool = false
     @Published var castURL: String = ""
-    @Published var currentGameTitle: String = "放课后派对"
-    @Published var currentRoundInfo: String = "等待开局"
-    @Published var currentBanner: String = "欢迎来到放课后茶会派对！"
-    @Published var alivePlayers: [String] = []
-    @Published var eliminatedLog: [String] = []
-    @Published var lastPunishment: String = "暂无惩罚记录"
+    @Published var currentGameTitle: String = "放课后派对" { didSet { syncSnapshot() } }
+    @Published var currentRoundInfo: String = "等待开局" { didSet { syncSnapshot() } }
+    @Published var currentBanner: String = "欢迎来到放课后茶会派对！" { didSet { syncSnapshot() } }
+    @Published var alivePlayers: [String] = [] { didSet { syncSnapshot() } }
+    @Published var eliminatedLog: [String] = [] { didSet { syncSnapshot() } }
+    @Published var lastPunishment: String = "暂无惩罚记录" { didSet { syncSnapshot() } }
     @Published var pendingPunishmentPlayer: String = ""
+
+    private struct BoardSnapshot {
+        var title: String = "放课后派对"
+        var roundInfo: String = "等待开局"
+        var banner: String = "欢迎来到放课后茶会派对！"
+        var alive: [String] = []
+        var eliminated: [String] = []
+        var punishment: String = "暂无惩罚记录"
+    }
+    private let snapLock = NSLock()
+    private var snapshot = BoardSnapshot()
+
+    private func syncSnapshot() {
+        snapLock.lock()
+        snapshot = BoardSnapshot(
+            title: currentGameTitle,
+            roundInfo: currentRoundInfo,
+            banner: currentBanner,
+            alive: alivePlayers,
+            eliminated: eliminatedLog,
+            punishment: lastPunishment
+        )
+        snapLock.unlock()
+    }
 
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "com.tomy.htt.liveboard")
+
+    deinit {
+        listener?.cancel()
+    }
 
     func getLocalIP() -> String {
         var address = "127.0.0.1"
@@ -92,17 +129,30 @@ final class KOnPartyLiveBoardServer: ObservableObject {
 
     func start() {
         guard !isRunning else { return }
+        syncSnapshot()
+        guard let port = NWEndpoint.Port(rawValue: 8765) else { return }
         do {
-            let port = NWEndpoint.Port(rawValue: 8765)!
-            let l = try NWListener(using: .tcp, on: port)
+            let params = NWParameters.tcp
+            params.allowLocalEndpointReuse = true
+            let l = try NWListener(using: params, on: port)
+            l.stateUpdateHandler = { [weak self] st in
+                guard let self = self else { return }
+                DispatchQueue.main.async {
+                    switch st {
+                    case .ready:
+                        self.isRunning = true
+                        self.castURL = "http://\(self.getLocalIP()):8765"
+                    case .failed, .cancelled:
+                        self.isRunning = false
+                        self.castURL = ""
+                    default:
+                        break
+                    }
+                }
+            }
             l.newConnectionHandler = { [weak self] conn in self?.handle(conn) }
             l.start(queue: queue)
             listener = l
-            let url = "http://\(getLocalIP()):8765"
-            DispatchQueue.main.async {
-                self.isRunning = true
-                self.castURL = url
-            }
         } catch {
             DispatchQueue.main.async {
                 self.isRunning = false
@@ -138,10 +188,13 @@ final class KOnPartyLiveBoardServer: ObservableObject {
     }
 
     private func buildHtml() -> String {
-        let aliveHtml = alivePlayers.isEmpty ? "<span class='tag'>暂无玩家</span>" : alivePlayers.map { "<span class='tag alive'>\(esc($0))</span>" }.joined()
-        let elimHtml = eliminatedLog.isEmpty ? "<li style='opacity:.6'>暂无淘汰记录</li>" : eliminatedLog.map { "<li>\(esc($0))</li>" }.joined()
+        snapLock.lock()
+        let snap = snapshot
+        snapLock.unlock()
+        let aliveHtml = snap.alive.isEmpty ? "<span class='tag'>暂无玩家</span>" : snap.alive.map { "<span class='tag alive'>\(esc($0))</span>" }.joined()
+        let elimHtml = snap.eliminated.isEmpty ? "<li style='opacity:.6'>暂无淘汰记录</li>" : snap.eliminated.map { "<li>\(esc($0))</li>" }.joined()
         return """
-        <!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="2"><title>放课后派对 · 客厅大屏计分板</title><style>body{margin:0;background:#140b24;color:#fff;font-family:-apple-system,sans-serif;padding:24px}.card{background:#23133d;border:2px solid #fad048;border-radius:18px;padding:20px;margin-bottom:18px}h1{color:#fad048;margin:0 0 8px;font-size:28px}.sub{font-size:18px;opacity:.9}.tag{display:inline-block;padding:8px 16px;margin:6px;border-radius:20px;background:#3e2469;font-weight:bold;font-size:18px}.alive{border:1px solid #81c784;color:#c8e6c9}ul{padding-left:20px;font-size:18px;line-height:1.7}.punish{color:#ff8a80;font-size:20px;font-weight:bold}</style></head><body><div class="card"><h1>🎉 \(esc(currentGameTitle))</h1><div class="sub">\(esc(currentRoundInfo)) · \(esc(currentBanner))</div></div><div class="card"><h2 style="color:#fad048;margin-top:0">👥 当前存活玩家</h2><div>\(aliveHtml)</div></div><div class="card"><h2 style="color:#fad048;margin-top:0">📋 淘汰与战况记录</h2><ul>\(elimHtml)</ul></div><div class="card"><h2 style="color:#fad048;margin-top:0">🎡 最新惩罚转盘</h2><div class="punish">\(esc(lastPunishment))</div></div></body></html>
+        <!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="2"><title>放课后派对 · 客厅大屏计分板</title><style>body{margin:0;background:#140b24;color:#fff;font-family:-apple-system,sans-serif;padding:24px}.card{background:#23133d;border:2px solid #fad048;border-radius:18px;padding:20px;margin-bottom:18px}h1{color:#fad048;margin:0 0 8px;font-size:28px}.sub{font-size:18px;opacity:.9}.tag{display:inline-block;padding:8px 16px;margin:6px;border-radius:20px;background:#3e2469;font-weight:bold;font-size:18px}.alive{border:1px solid #81c784;color:#c8e6c9}ul{padding-left:20px;font-size:18px;line-height:1.7}.punish{color:#ff8a80;font-size:20px;font-weight:bold}</style></head><body><div class="card"><h1>🎉 \(esc(snap.title))</h1><div class="sub">\(esc(snap.roundInfo)) · \(esc(snap.banner))</div></div><div class="card"><h2 style="color:#fad048;margin-top:0">👥 当前存活玩家</h2><div>\(aliveHtml)</div></div><div class="card"><h2 style="color:#fad048;margin-top:0">📋 淘汰与战况记录</h2><ul>\(elimHtml)</ul></div><div class="card"><h2 style="color:#fad048;margin-top:0">🎡 最新惩罚转盘</h2><div class="punish">\(esc(snap.punishment))</div></div></body></html>
         """
     }
 }
@@ -166,6 +219,7 @@ struct KOnPartyPunishmentWheelView: View {
     @State private var customInput: String = ""
     @State private var targetPlayer: String = "本局输家"
     @State private var isSpinning: Bool = false
+    @State private var spinGeneration: Int = 0
     @State private var highlightedIdx: Int = 0
     @State private var resultText: String = "点击启动转盘，决定本局输家惩罚！"
 
@@ -182,16 +236,23 @@ struct KOnPartyPunishmentWheelView: View {
     private func spinWheel() {
         guard !isSpinning, !wheelItems.isEmpty else { return }
         isSpinning = true
+        spinGeneration += 1
+        let myGen = spinGeneration
         let totalSteps = 18 + Int.random(in: 0..<wheelItems.count)
         var step = 0
         func tick() {
+            guard myGen == spinGeneration, !wheelItems.isEmpty else {
+                isSpinning = false
+                return
+            }
             if step < totalSteps {
                 highlightedIdx = (highlightedIdx + 1) % wheelItems.count
                 step += 1
                 let delaySec = 0.05 + Double(step) * 0.011
                 DispatchQueue.main.asyncAfter(deadline: .now() + delaySec) { tick() }
             } else {
-                let chosen = wheelItems[highlightedIdx]
+                let safeIdx = max(0, min(wheelItems.count - 1, highlightedIdx))
+                let chosen = wheelItems[safeIdx]
                 resultText = "🎯 \(targetPlayer) 抽中：\(chosen)"
                 KOnPartyLiveBoardServer.shared.lastPunishment = resultText
                 KOnCreativeSpeechHelper.shared.speak("\(targetPlayer) 抽中惩罚：\(chosen)")
@@ -241,10 +302,13 @@ struct KOnPartyPunishmentWheelView: View {
                             Spacer()
                             if wheelItems.count > 2 {
                                 Button("✕") {
+                                    guard !isSpinning, wheelItems.indices.contains(idx) else { return }
                                     wheelItems.remove(at: idx)
+                                    if highlightedIdx >= wheelItems.count { highlightedIdx = max(0, wheelItems.count - 1) }
                                     UserDefaults.standard.set(wheelItems, forKey: kItemsKey)
                                 }
-                                .foregroundColor(.red)
+                                .disabled(isSpinning)
+                                .foregroundColor(isSpinning ? .gray : .red)
                                 .font(.system(size: 12, weight: .bold))
                             }
                         }
@@ -274,6 +338,11 @@ struct KOnPartyPunishmentWheelView: View {
             .padding(14)
         }
         .onAppear { loadItems() }
+        .onDisappear {
+            spinGeneration += 1
+            isSpinning = false
+            KOnCreativeSpeechHelper.shared.stop()
+        }
     }
 }
 
@@ -333,13 +402,10 @@ final class KOnHomeWeatherManager: ObservableObject {
     func refreshIfNeeded(coord: CLLocationCoordinate2D, force: Bool = false) {
         let movedDist = lastFetchedCoord.map { konHaversineMeters($0.latitude, $0.longitude, coord.latitude, coord.longitude) } ?? 99999.0
         if !force && movedDist < 2000.0 && Date().timeIntervalSince(lastFetchTime) < 600 { return }
-        lastFetchTime = Date()
-        lastFetchedCoord = coord
-        if force {
-            DispatchQueue.main.async {
-                self.isRefreshing = true
-                self.summaryText = "刷新天气中..."
-            }
+        if isRefreshing && !force { return }
+        DispatchQueue.main.async {
+            self.isRefreshing = true
+            if force { self.summaryText = "刷新天气中..." }
         }
         let urlStr = "https://api.open-meteo.com/v1/forecast?latitude=\(coord.latitude)&longitude=\(coord.longitude)&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset&timezone=auto&forecast_days=1"
         guard let url = URL(string: urlStr) else {
@@ -361,6 +427,8 @@ final class KOnHomeWeatherManager: ObservableObject {
                     }
                     return
                 }
+                self.lastFetchTime = Date()
+                self.lastFetchedCoord = coord
                 self.tipCycleIndex += 1
                 let mapped = Self.mapWeatherCode(code)
                 let wind = cur["wind_speed_10m"] as? Double ?? 0
@@ -685,16 +753,11 @@ final class KOnMetronomeAudioEngine {
     }
 
     func activatePlaybackSession() {
-        let session = AVAudioSession.sharedInstance()
-        do {
-            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-            try session.setActive(true)
-        } catch {}
+        AudioSessionCoordinator.shared.ensurePlaybackSession()
     }
 
     func playBeat(isStrong: Bool, isSubStrong: Bool) {
         prepareIfNeeded()
-        activatePlaybackSession()
         let pool = isStrong ? strongPool : (isSubStrong ? subStrongPool : weakPool)
         guard !pool.isEmpty else { return }
         let p = pool[poolIdx % pool.count]
@@ -796,6 +859,16 @@ final class KOnConvoyManager: NSObject, ObservableObject, URLSessionWebSocketDel
             name: UIApplication.didBecomeActiveNotification,
             object: nil
         )
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+        reconnectWorkItem?.cancel()
+        heartbeatTimer?.invalidate()
+        pingTimer?.invalidate()
+        pttMaxTimer?.invalidate()
+        wsTask?.cancel(with: .goingAway, reason: nil)
+        wsSession?.invalidateAndCancel()
     }
 
     @objc private func handleAppWillEnterForeground() {
@@ -1171,12 +1244,17 @@ final class KOnConvoyManager: NSObject, ObservableObject, URLSessionWebSocketDel
 
                     for (idx, chunkData) in toSend.enumerated() {
                         let b64 = chunkData.base64EncodedString()
-                        self.sendPayload("convoy_ptt_chunk", msg: "", extra: [
-                            "streamId": sid,
-                            "seq": seqs[idx],
-                            "sr": 8000,
-                            "pcm": b64
-                        ])
+                        let seqNum = seqs[idx]
+                        let streamIdCopy = sid
+                        // Never touch main-thread @Published AudioPlayerManager/Convoy state on CoreAudio's real-time tap thread
+                        DispatchQueue.main.async { [weak self] in
+                            self?.sendPayload("convoy_ptt_chunk", msg: "", extra: [
+                                "streamId": streamIdCopy,
+                                "seq": seqNum,
+                                "sr": 8000,
+                                "pcm": b64
+                            ])
+                        }
                     }
                 }
 
@@ -1340,9 +1418,10 @@ final class KOnConvoyManager: NSObject, ObservableObject, URLSessionWebSocketDel
         DispatchQueue.main.async {
             do {
                 let session = AVAudioSession.sharedInstance()
-                try session.setCategory(.playback, mode: .default, options: [.duckOthers, .mixWithOthers])
-                try session.overrideOutputAudioPort(.speaker)
+                // Note: never call overrideOutputAudioPort(.speaker) on .playback (throws OSStatus -50 and drops all audio!)
+                try session.setCategory(.playback, mode: .default, options: [.duckOthers, .mixWithOthers, .allowBluetoothA2DP])
                 try session.setActive(true)
+                AudioSessionCoordinator.shared.invalidateCachedCategory()
                 KOnMetronomeAudioEngine.shared.playRogerBeep(high: true)
                 let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("kon_ptt_rx_\(UUID().uuidString.prefix(6)).m4a")
                 try data.write(to: tmp)
@@ -2354,7 +2433,11 @@ private struct KOnTravelJournalSubView: View {
 
     private func renderJournal() -> UIImage {
         let size = CGSize(width: 960, height: 1420)
-        let renderer = UIGraphicsImageRenderer(size: size)
+        // Explicitly pin scale = 1.0 (960x1420 = 5.4 MB) instead of default 3x screen scale (2880x4260 = 49 MB bitmap spike!)
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1.0
+        fmt.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: size, format: fmt)
         let theme = selectedTheme
         return renderer.image { ctx in
             let cg = ctx.cgContext
@@ -2556,9 +2639,19 @@ private struct KOnTravelJournalSubView: View {
                 Button(action: {
                     let img = renderJournal()
                     previewImage = img
-                    UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
-                    statusMsg = "✅ 华丽轻音手账长图已保存到相册，快去 QQ 群晒图吧！"
-                    KOnCreativeSpeechHelper.shared.speak("放课后珍藏出行手账已经画好并保存到相册啦！")
+                    let saver = PhotoAlbumSaver()
+                    statusMsg = "⏳ 正在保存轻音手账到相册..."
+                    saver.save(img) { ok in
+                        DispatchQueue.main.async {
+                            saver.onComplete = nil
+                            if ok {
+                                statusMsg = "✅ 华丽轻音手账长图已保存到相册，快去 QQ 群晒图吧！"
+                                KOnCreativeSpeechHelper.shared.speak("放课后珍藏出行手账已经画好并保存到相册啦！")
+                            } else {
+                                statusMsg = "⚠️ 保存失败，请在系统设置中允许访问照片权限后重试"
+                            }
+                        }
+                    }
                 }) {
                     Text("🖼️ 生成华丽轻音手账并保存相册")
                         .font(.system(size: 14, weight: .heavy)).foregroundColor(.black)
@@ -2609,12 +2702,24 @@ private struct KOnFoodBlindBoxSubView: View {
         let cuisine = selectedCuisine
 
         DispatchQueue.global(qos: .userInitiated).async {
+            let foundLock = NSLock()
             var found: [KOnFoodPlace] = []
+            func appendFound(_ place: KOnFoodPlace) {
+                foundLock.lock()
+                found.append(place)
+                foundLock.unlock()
+            }
+            func currentFoundCount() -> Int {
+                foundLock.lock()
+                let c = found.count
+                foundLock.unlock()
+                return c
+            }
             // 0. Primary: Optional self-hosted Amap POI Proxy (when VPS domain is configured)
             let amapKw = cuisine == "全部" ? "餐厅" : cuisine
             if let encKw = amapKw.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
                let amapUrl = KOnServerConfig.urlIfConfigured("/api/poi/search?keywords=\(encKw)&location=\(lon),\(lat)") {
-                var req = URLRequest(url: amapUrl, timeoutInterval: 5.5)
+                let req = URLRequest(url: amapUrl, timeoutInterval: 5.5)
                 let sem = DispatchSemaphore(value: 0)
                 URLSession.shared.dataTask(with: req) { data, _, _ in
                     if let d = data, let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
@@ -2627,7 +2732,7 @@ private struct KOnFoodBlindBoxSubView: View {
                             if !name.isEmpty, parts.count == 2,
                                let lo = Double(parts[0]), let la = Double(parts[1]) {
                                 let dist = Int(poi["distance"] as? String ?? "") ?? Int(konHaversineMeters(lat, lon, la, lo))
-                                found.append(KOnFoodPlace(name: name, cuisine: cuisine, lat: la, lon: lo, distMeters: dist))
+                                appendFound(KOnFoodPlace(name: name, cuisine: cuisine, lat: la, lon: lo, distMeters: dist))
                             }
                         }
                     }
@@ -2637,7 +2742,7 @@ private struct KOnFoodBlindBoxSubView: View {
             }
 
             // 0.5 Retry with generic "餐厅" if specific cuisine returned 0 from Amap proxy
-            if found.isEmpty && cuisine != "全部" {
+            if currentFoundCount() == 0 && cuisine != "全部" {
                 if let encFb = "餐厅".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
                    let fbUrl = KOnServerConfig.urlIfConfigured("/api/poi/search?keywords=\(encFb)&location=\(lon),\(lat)") {
                     let req = URLRequest(url: fbUrl, timeoutInterval: 5.0)
@@ -2652,7 +2757,7 @@ private struct KOnFoodBlindBoxSubView: View {
                                 if !name.isEmpty, parts.count == 2,
                                    let lo = Double(parts[0]), let la = Double(parts[1]) {
                                     let dist = Int(poi["distance"] as? String ?? "") ?? Int(konHaversineMeters(lat, lon, la, lo))
-                                    found.append(KOnFoodPlace(name: name, cuisine: "餐厅推荐", lat: la, lon: lo, distMeters: dist))
+                                    appendFound(KOnFoodPlace(name: name, cuisine: "餐厅推荐", lat: la, lon: lo, distMeters: dist))
                                 }
                             }
                         }
@@ -2663,7 +2768,7 @@ private struct KOnFoodBlindBoxSubView: View {
             }
 
             // 0.8 Native Apple MapKit MKLocalSearch (fast & reliable inside Mainland China & HK)
-            if found.count < 5 {
+            if currentFoundCount() < 5 {
                 let mkReq = MKLocalSearch.Request()
                 mkReq.naturalLanguageQuery = (cuisine == "全部") ? "餐厅" : cuisine
                 mkReq.region = MKCoordinateRegion(
@@ -2678,7 +2783,7 @@ private struct KOnFoodBlindBoxSubView: View {
                             let c = item.placemark.coordinate
                             if !name.isEmpty {
                                 let dist = Int(konHaversineMeters(lat, lon, c.latitude, c.longitude))
-                                found.append(KOnFoodPlace(name: name, cuisine: cuisine, lat: c.latitude, lon: c.longitude, distMeters: dist))
+                                appendFound(KOnFoodPlace(name: name, cuisine: cuisine, lat: c.latitude, lon: c.longitude, distMeters: dist))
                             }
                         }
                     }
@@ -2688,7 +2793,7 @@ private struct KOnFoodBlindBoxSubView: View {
             }
 
             // 1. Fallback: Overpass real nearby amenity=restaurant/cafe/fast_food
-            if found.count < 3 {
+            if currentFoundCount() < 3 {
             let qAmenity = (cuisine == "奶茶" || cuisine == "咖啡" || cuisine == "甜品") ? "cafe|ice_cream|fast_food" : "restaurant|fast_food|cafe"
             let overpassQuery = "[out:json][timeout:6];(node(around:2500,\(lat),\(lon))[\"amenity\"~\"\(qAmenity)\"][\"name\"];way(around:2500,\(lat),\(lon))[\"amenity\"~\"\(qAmenity)\"][\"name\"];);out center 25;"
             if let opUrl = URL(string: "https://overpass-api.de/api/interpreter") {
@@ -2705,8 +2810,9 @@ private struct KOnFoodBlindBoxSubView: View {
                             let la = (el["lat"] as? Double) ?? ((el["center"] as? [String: Any])?["lat"] as? Double)
                             let lo = (el["lon"] as? Double) ?? ((el["center"] as? [String: Any])?["lon"] as? Double)
                             if !name.isEmpty, let la = la, let lo = lo {
-                                let dist = Int(konHaversineMeters(lat, lon, la, lo))
-                                found.append(KOnFoodPlace(name: name, cuisine: cuisine, lat: la, lon: lo, distMeters: dist))
+                                let aligned = CoordinateConverter.wgs84ToGCJ02(CLLocationCoordinate2D(latitude: la, longitude: lo))
+                                let dist = Int(konHaversineMeters(lat, lon, aligned.latitude, aligned.longitude))
+                                appendFound(KOnFoodPlace(name: name, cuisine: cuisine, lat: aligned.latitude, lon: aligned.longitude, distMeters: dist))
                             }
                         }
                     }
@@ -2716,7 +2822,7 @@ private struct KOnFoodBlindBoxSubView: View {
             }
 
             // 2. Fallback / Supplement: Nominatim with expanded keyword
-            if found.count < 5 {
+            if currentFoundCount() < 5 {
                 let kw = cuisine == "全部" ? "餐厅 美食" : "\(cuisine) 美食"
                 let enc = kw.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "restaurant"
                 let d = 0.025
@@ -2736,7 +2842,8 @@ private struct KOnFoodBlindBoxSubView: View {
                                         name = (o["display_name"] as? String)?.components(separatedBy: ",").first ?? ""
                                     }
                                     if !name.isEmpty {
-                                        found.append(KOnFoodPlace(name: name, cuisine: cuisine, lat: la, lon: lo, distMeters: Int(konHaversineMeters(lat, lon, la, lo))))
+                                        let aligned = CoordinateConverter.wgs84ToGCJ02(CLLocationCoordinate2D(latitude: la, longitude: lo))
+                                        appendFound(KOnFoodPlace(name: name, cuisine: cuisine, lat: aligned.latitude, lon: aligned.longitude, distMeters: Int(konHaversineMeters(lat, lon, aligned.latitude, aligned.longitude))))
                                     }
                                 }
                             }
@@ -2750,8 +2857,11 @@ private struct KOnFoodBlindBoxSubView: View {
             }
 
             // Deduplicate and filter by cuisine if possible
+            foundLock.lock()
+            let snapshotFound = found
+            foundLock.unlock()
             var seen = Set<String>()
-            let unique = found.filter { seen.insert($0.name).inserted }
+            let unique = snapshotFound.filter { seen.insert($0.name).inserted }
             let pool = unique
 
             DispatchQueue.main.async {
@@ -2873,12 +2983,10 @@ struct KOnTransitNapSheetView: View {
                     Button(action: {
                         if nap.isArmed {
                             nap.disarm()
-                        } else {
-                            let target = manager.destinationCoord ?? CLLocationCoordinate2D(
-                                latitude: manager.userCoordinate.latitude + 0.005,
-                                longitude: manager.userCoordinate.longitude + 0.005
-                            )
+                        } else if let target = manager.destinationCoord {
                             nap.arm(name: stationInput, lat: target.latitude, lon: target.longitude, radius: radiusMeters)
+                        } else {
+                            nap.statusLine = "⚠️ 请先在导航搜索中设定目标下车站点或终点，再开启防坐过站闹钟！"
                         }
                     }) {
                         Text(nap.isArmed ? "🛑 关闭闹钟" : "⏰ 以当前导航终点开启守护")

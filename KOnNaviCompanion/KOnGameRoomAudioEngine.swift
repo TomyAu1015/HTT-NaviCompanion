@@ -54,7 +54,6 @@ final class KOnGameRoomAudioEngine: NSObject, ObservableObject, AVAudioPlayerDel
     @Published var bgmVolume: Float {
         didSet {
             let clamped = max(0.0, min(1.0, bgmVolume))
-            if clamped != bgmVolume { bgmVolume = clamped; return }
             UserDefaults.standard.set(clamped, forKey: kBgmVolume)
             bgmPlayer?.volume = clamped
         }
@@ -65,7 +64,6 @@ final class KOnGameRoomAudioEngine: NSObject, ObservableObject, AVAudioPlayerDel
     @Published var sfxVolume: Float {
         didSet {
             let clamped = max(0.0, min(1.0, sfxVolume))
-            if clamped != sfxVolume { sfxVolume = clamped; return }
             UserDefaults.standard.set(clamped, forKey: kSfxVolume)
         }
     }
@@ -143,6 +141,7 @@ final class KOnGameRoomAudioEngine: NSObject, ObservableObject, AVAudioPlayerDel
             }
             self.isInGameRoom = true
             self.isAppActive = (UIApplication.shared.applicationState == .active)
+            AudioSessionCoordinator.shared.setOwnMusicActive(true)
 
             // Pause main K-ON! music library player cleanly so audio streams never fight
             if KOnMusicManager.shared.isPlaying {
@@ -165,6 +164,7 @@ final class KOnGameRoomAudioEngine: NSObject, ObservableObject, AVAudioPlayerDel
         DispatchQueue.main.async {
             guard self.isInGameRoom || self.bgmPlayer != nil else { return }
             self.isInGameRoom = false
+            AudioSessionCoordinator.shared.setOwnMusicActive(KOnMusicManager.shared.isPlaying)
             self.bgmPlayer?.stop()
             self.bgmPlayer?.delegate = nil
             self.bgmPlayer = nil
@@ -285,35 +285,42 @@ final class KOnGameRoomAudioEngine: NSObject, ObservableObject, AVAudioPlayerDel
     }
 
     func playSfx(_ sfx: KOnGameRoomSfx) {
-        guard sfxEnabled && sfxVolume > 0.01 else { return }
-        let vol = sfxVolume
-        sfxQueue.async { [weak self] in
-            guard let self = self else { return }
-            let wavData: Data
-            if let cached = self.sfxCache[sfx] {
-                wavData = cached
-            } else {
-                let gen = Self.synthesizeWav(for: sfx)
-                self.sfxCache[sfx] = gen
-                wavData = gen
-            }
-            DispatchQueue.main.async { [weak self] in
+        let dispatchPlay: () -> Void = { [weak self] in
+            guard let self = self, self.isInGameRoom, self.sfxEnabled, self.sfxVolume > 0.01 else { return }
+            let vol = max(0.0, min(1.0, self.sfxVolume))
+            self.sfxQueue.async { [weak self] in
                 guard let self = self else { return }
-                do {
-                    let p = try AVAudioPlayer(data: wavData, fileTypeHint: AVFileType.wav.rawValue)
-                    p.delegate = self
-                    p.volume = vol
-                    p.prepareToPlay()
-                    p.play()
-                    self.activeSfxPlayers.removeAll { !$0.isPlaying }
-                    if self.activeSfxPlayers.count > 10 {
-                        self.activeSfxPlayers.removeFirst().stop()
+                let wavData: Data
+                if let cached = self.sfxCache[sfx] {
+                    wavData = cached
+                } else {
+                    let gen = Self.synthesizeWav(for: sfx)
+                    self.sfxCache[sfx] = gen
+                    wavData = gen
+                }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self = self, self.isInGameRoom, self.sfxEnabled else { return }
+                    do {
+                        let p = try AVAudioPlayer(data: wavData, fileTypeHint: AVFileType.wav.rawValue)
+                        p.delegate = self
+                        p.volume = vol
+                        p.prepareToPlay()
+                        p.play()
+                        self.activeSfxPlayers.removeAll { !$0.isPlaying }
+                        if self.activeSfxPlayers.count > 10 {
+                            self.activeSfxPlayers.removeFirst().stop()
+                        }
+                        self.activeSfxPlayers.append(p)
+                    } catch {
+                        print("[GameRoomAudio] SFX error (\(sfx.rawValue)): \(error)")
                     }
-                    self.activeSfxPlayers.append(p)
-                } catch {
-                    print("[GameRoomAudio] SFX error (\(sfx.rawValue)): \(error)")
                 }
             }
+        }
+        if Thread.isMainThread {
+            dispatchPlay()
+        } else {
+            DispatchQueue.main.async(execute: dispatchPlay)
         }
     }
 

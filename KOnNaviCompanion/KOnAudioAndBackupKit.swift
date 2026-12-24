@@ -17,8 +17,15 @@ final class AudioSessionCoordinator {
     private let lock = NSLock()
     private var activeDuckReasons: Set<String> = []
     private var lastConfiguredDuck: Bool? = nil
+    private var activeMusicPlaybackFlag: Bool = false
 
     private init() {}
+
+    func setOwnMusicActive(_ active: Bool) {
+        lock.lock()
+        activeMusicPlaybackFlag = active
+        lock.unlock()
+    }
 
     func ensurePlaybackSession() {
         lock.lock()
@@ -52,6 +59,7 @@ final class AudioSessionCoordinator {
     private func applyCategory(duckOthers: Bool) {
         lock.lock()
         let prevDuck = lastConfiguredDuck
+        let ownMusicActive = activeMusicPlaybackFlag
         if prevDuck == duckOthers {
             lock.unlock()
             return
@@ -66,12 +74,8 @@ final class AudioSessionCoordinator {
             // On iOS, removing .duckOthers while keeping AVAudioSession active does NOT un-duck third-party music apps
             // (Apple Music / Spotify / QQ Music / NetEase). Deactivate with .notifyOthersOnDeactivation first when
             // transitioning from ducked -> unducked and no local music/BGM is actively playing.
-            if prevDuck == true && !duckOthers {
-                let ownMusicActive = KOnMusicManager.shared.isPlaying
-                    || (KOnGameRoomAudioEngine.shared.isInGameRoom && KOnGameRoomAudioEngine.shared.bgmEnabled)
-                if !ownMusicActive {
-                    try? session.setActive(false, options: .notifyOthersOnDeactivation)
-                }
+            if prevDuck == true && !duckOthers && !ownMusicActive {
+                try? session.setActive(false, options: .notifyOthersOnDeactivation)
             }
             try session.setCategory(.playback, mode: .default, options: opts)
             try session.setActive(true)

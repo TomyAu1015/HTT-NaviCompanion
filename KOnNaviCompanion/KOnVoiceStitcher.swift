@@ -421,9 +421,10 @@ final class KOnVoiceStitcher {
         if eocdOffset >= 0 {
             let cdSize = Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: eocdOffset + 12, as: UInt32.self) })
             let cdOffset = Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: eocdOffset + 16, as: UInt32.self) })
+            guard cdOffset >= 0, cdSize >= 0, cdOffset <= total else { return extracted }
             var cur = cdOffset
-            let cdEnd = min(total, cdOffset + cdSize)
-            while cur + 46 <= cdEnd {
+            let cdEnd = min(total, cdOffset + min(cdSize, total - cdOffset))
+            while cur >= 0 && cur + 46 <= cdEnd {
                 let sig = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: cur, as: UInt32.self) }
                 if sig != 0x02014b50 { break }
                 let method = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: cur + 10, as: UInt16.self) }
@@ -434,16 +435,22 @@ final class KOnVoiceStitcher {
                 let commentLen = Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: cur + 32, as: UInt16.self) })
                 let localHeaderOffset = Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: cur + 42, as: UInt32.self) })
                 let nameStart = cur + 46
-                if nameStart + nameLen <= cdEnd && localHeaderOffset + 30 <= total {
+                if nameLen >= 0 && extraLen >= 0 && commentLen >= 0
+                    && localHeaderOffset >= 0 && localHeaderOffset <= total - 30
+                    && nameStart + nameLen <= cdEnd {
                     let entryName = String(data: data[nameStart..<nameStart + nameLen], encoding: .utf8) ?? ""
                     let lhNameLen = Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: localHeaderOffset + 26, as: UInt16.self) })
                     let lhExtraLen = Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: localHeaderOffset + 28, as: UInt16.self) })
                     let dataStart = localHeaderOffset + 30 + lhNameLen + lhExtraLen
-                    autoreleasepool {
-                        writeEntry(entryName: entryName, method: method, compSize: compSize, uncompSize: uncompSize, dataStart: dataStart)
+                    if dataStart >= 0 && dataStart <= total {
+                        autoreleasepool {
+                            writeEntry(entryName: entryName, method: method, compSize: compSize, uncompSize: uncompSize, dataStart: dataStart)
+                        }
                     }
                 }
-                cur += 46 + nameLen + extraLen + commentLen
+                let step = 46 + nameLen + extraLen + commentLen
+                if step <= 0 { break }
+                cur += step
             }
         }
         return extracted

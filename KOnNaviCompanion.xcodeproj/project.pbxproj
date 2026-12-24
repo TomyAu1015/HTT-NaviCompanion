@@ -34,6 +34,7 @@
 		1025 /* KOnDrivingSmartKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2026 /* KOnDrivingSmartKit.swift */; };
 		1026 /* KOnGameRoomAudioEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2027 /* KOnGameRoomAudioEngine.swift */; };
 		1027 /* GameRoomBGM in Resources */ = {isa = PBXBuildFile; fileRef = 2028 /* GameRoomBGM */; };
+		1028 /* deduction in Resources */ = {isa = PBXBuildFile; fileRef = 2029 /* deduction */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -66,6 +67,7 @@
 		2026 /* KOnDrivingSmartKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KOnDrivingSmartKit.swift; sourceTree = "<group>"; };
 		2027 /* KOnGameRoomAudioEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KOnGameRoomAudioEngine.swift; sourceTree = "<group>"; };
 		2028 /* GameRoomBGM */ = {isa = PBXFileReference; lastKnownFileType = folder; path = GameRoomBGM; sourceTree = "<group>"; };
+		2029 /* deduction */ = {isa = PBXFileReference; lastKnownFileType = folder; path = deduction; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -109,6 +111,7 @@
 				2026 /* KOnDrivingSmartKit.swift */,
 				2027 /* KOnGameRoomAudioEngine.swift */,
 				2028 /* GameRoomBGM */,
+				2029 /* deduction */,
 				2021 /* HTT_Cloned_VoicePack_ZH.zip */,
 				2022 /* HTT_Cloned_VoicePack_YUE.zip */,
 				2005 /* voice_assets.dat */,
@@ -199,6 +202,7 @@
 				1010 /* AppIcon60x60@3x.png in Resources */,
 				1011 /* AppIcon.png in Resources */,
 				1027 /* GameRoomBGM in Resources */,
+				1028 /* deduction in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

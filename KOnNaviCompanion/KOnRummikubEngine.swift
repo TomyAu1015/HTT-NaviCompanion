@@ -766,10 +766,13 @@ final class RmkSoundFX {
     }
 
     private func play(_ key: String) {
-        guard let data = cachedSounds[key] else { return }
+        guard KOnGameRoomAudioEngine.shared.sfxEnabled else { return }
+        let vol = max(0.0, min(1.0, KOnGameRoomAudioEngine.shared.sfxVolume))
+        guard vol > 0.01, let data = cachedSounds[key] else { return }
         DispatchQueue.main.async {
             self.players.removeAll { !$0.isPlaying }
             if let p = try? AVAudioPlayer(data: data) {
+                p.volume = vol
                 p.prepareToPlay()
                 p.play()
                 self.players.append(p)
@@ -1606,7 +1609,7 @@ final class RummikubEngine: NSObject, ObservableObject {
             orderedRoomPeers.removeAll { $0.name == pkt.senderPeerName }
             connectedPeerNames.removeAll { $0 == pkt.senderPeerName }
             isRoomAuthority = (orderedRoomPeers.first?.name == myPeerName) || orderedRoomPeers.isEmpty
-            if let qIdx = leftIdx, phase == .playing, seats.filter({ !$0.isAI }).count > 1, !roundSettled {
+            if let qIdx = leftIdx, seats.indices.contains(qIdx), phase == .playing, seats.filter({ !$0.isAI }).count > 1, !roundSettled {
                 if isRoomAuthority {
                     settleForfeit(quitterSeatIdx: qIdx, quitterName: leftNick, broadcast: true)
                 } else {
@@ -1624,7 +1627,7 @@ final class RummikubEngine: NSObject, ObservableObject {
             if phase == .lobby || phase == .roundOver {
                 if phase == .lobby { rebuildLobbySeats() }
                 statusBanner = "玩家 [\(leftNick)] 已离开拉密房间"
-            } else if hadMultiHuman, let qIdx = leftIdx, !roundSettled {
+            } else if hadMultiHuman, let qIdx = leftIdx, seats.indices.contains(qIdx), !roundSettled {
                 if isRoomAuthority {
                     settleForfeit(quitterSeatIdx: qIdx, quitterName: leftNick, broadcast: true)
                 } else {
@@ -1727,11 +1730,11 @@ final class RummikubEngine: NSObject, ObservableObject {
     private func startTurnTimer() {
         turnTimer?.invalidate()
         turnRemainingSeconds = 60
-        turnTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            guard let self = self, self.phase == .playing else { return }
+        turnTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] t in
+            guard let self = self, self.phase == .playing else { t.invalidate(); return }
             if self.turnRemainingSeconds > 0 {
                 self.turnRemainingSeconds -= 1
-            } else if !self.isOnlineConnected || self.isRoomAuthority {
+            } else if (!self.isOnlineConnected || self.isRoomAuthority), self.seats.indices.contains(self.currentTurnSeat) {
                 self.restoreWorkspaceSnapshot()
                 self.executeDrawAndAdvance(seatIdx: self.currentTurnSeat, reason: "⏰ 60秒超时复原桌面并罚抽1张")
             }
@@ -1975,11 +1978,15 @@ final class RummikubEngine: NSObject, ObservableObject {
         } else {
             // Auto-split remaining tiles if taking a middle tile out of a run (e.g., removing 4 from 1-2-3-4-5-6-7 -> [1,2,3] + [5,6,7])
             let splitRem = RmkEvaluator.autoSplitMeldTiles(origTiles)
-            workingMelds[srcMIdx].tiles = splitRem[0]
-            if splitRem.count > 1 {
-                for sIdx in 1..<splitRem.count {
-                    workingMelds.insert(RmkMeld(id: UUID().uuidString, tiles: splitRem[sIdx]), at: srcMIdx + sIdx)
+            if let firstRem = splitRem.first {
+                workingMelds[srcMIdx].tiles = firstRem
+                if splitRem.count > 1 {
+                    for sIdx in 1..<splitRem.count {
+                        workingMelds.insert(RmkMeld(id: UUID().uuidString, tiles: splitRem[sIdx]), at: srcMIdx + sIdx)
+                    }
                 }
+            } else {
+                workingMelds.remove(at: srcMIdx)
             }
         }
 
@@ -1988,19 +1995,21 @@ final class RummikubEngine: NSObject, ObservableObject {
         if let targetId = toMeldId, let dstIdx = workingMelds.firstIndex(where: { $0.id == targetId }) {
             let rawCombined = preferLeading ? ([movingTile] + workingMelds[dstIdx].tiles) : (workingMelds[dstIdx].tiles + [movingTile])
             let splitGroups = RmkEvaluator.autoSplitMeldTiles(rawCombined, preferLeadingJoker: preferLeading)
-            workingMelds[dstIdx].tiles = splitGroups[0]
-            if splitGroups.count > 1 {
-                for k in 1..<splitGroups.count {
-                    workingMelds.insert(RmkMeld(id: UUID().uuidString, tiles: splitGroups[k]), at: dstIdx + k)
+            if let firstGrp = splitGroups.first {
+                workingMelds[dstIdx].tiles = firstGrp
+                if splitGroups.count > 1 {
+                    for k in 1..<splitGroups.count {
+                        workingMelds.insert(RmkMeld(id: UUID().uuidString, tiles: splitGroups[k]), at: dstIdx + k)
+                    }
+                    RmkSoundFX.shared.playMeldSplit()
+                    statusBanner = "✨ 已插入 [\(movingTile.isJoker ? "百搭" : "\(movingTile.color.labelZh)\(movingTile.number)")] 并自动分裂为 \(splitGroups.count) 组牌！"
+                } else {
+                    RmkSoundFX.shared.playTileSnap()
+                    let isValid = RmkEvaluator.evaluateMeld(firstGrp) != nil
+                    statusBanner = isValid
+                        ? "✅ 已将桌面牌并入目标牌组！"
+                        : "🧩 已并入目标牌组（当前 \(firstGrp.count) 张，继续拖入匹配牌即可成组）"
                 }
-                RmkSoundFX.shared.playMeldSplit()
-                statusBanner = "✨ 已插入 [\(movingTile.isJoker ? "百搭" : "\(movingTile.color.labelZh)\(movingTile.number)")] 并自动分裂为 \(splitGroups.count) 组牌！"
-            } else {
-                RmkSoundFX.shared.playTileSnap()
-                let isValid = RmkEvaluator.evaluateMeld(splitGroups[0]) != nil
-                statusBanner = isValid
-                    ? "✅ 已将桌面牌并入目标牌组！"
-                    : "🧩 已并入目标牌组（当前 \(splitGroups[0].count) 张，继续拖入匹配牌即可成组）"
             }
         } else {
             let newMeld = RmkMeld(id: UUID().uuidString, tiles: [movingTile])
@@ -2033,11 +2042,15 @@ final class RummikubEngine: NSObject, ObservableObject {
             workingMelds.remove(at: mIdx)
         } else {
             let splitRem = RmkEvaluator.autoSplitMeldTiles(workingMelds[mIdx].tiles)
-            workingMelds[mIdx].tiles = splitRem[0]
-            if splitRem.count > 1 {
-                for k in 1..<splitRem.count {
-                    workingMelds.insert(RmkMeld(id: UUID().uuidString, tiles: splitRem[k]), at: mIdx + k)
+            if let firstRem = splitRem.first {
+                workingMelds[mIdx].tiles = firstRem
+                if splitRem.count > 1 {
+                    for k in 1..<splitRem.count {
+                        workingMelds.insert(RmkMeld(id: UUID().uuidString, tiles: splitRem[k]), at: mIdx + k)
+                    }
                 }
+            } else {
+                workingMelds.remove(at: mIdx)
             }
         }
         workingHand.append(tile)
@@ -2088,19 +2101,21 @@ final class RummikubEngine: NSObject, ObservableObject {
                 for i in 0..<rackSlots.count { if let t = rackSlots[i], targetIds.contains(t.id) { rackSlots[i] = nil } }
                 let rawCombined = preferLeading ? (picked + workingMelds[mIdx].tiles) : (workingMelds[mIdx].tiles + picked)
                 let splitGroups = RmkEvaluator.autoSplitMeldTiles(rawCombined, preferLeadingJoker: preferLeading)
-                workingMelds[mIdx].tiles = splitGroups[0]
-                if splitGroups.count > 1 {
-                    for k in 1..<splitGroups.count {
-                        workingMelds.insert(RmkMeld(id: UUID().uuidString, tiles: splitGroups[k]), at: mIdx + k)
+                if let firstGrp = splitGroups.first {
+                    workingMelds[mIdx].tiles = firstGrp
+                    if splitGroups.count > 1 {
+                        for k in 1..<splitGroups.count {
+                            workingMelds.insert(RmkMeld(id: UUID().uuidString, tiles: splitGroups[k]), at: mIdx + k)
+                        }
+                        RmkSoundFX.shared.playMeldSplit()
+                        statusBanner = "✨ 已插入牌组并自动分裂为 \(splitGroups.count) 组牌！（若想撤回单牌可直接向下拉回牌架）"
+                    } else {
+                        RmkSoundFX.shared.playTileSnap()
+                        let isValid = RmkEvaluator.evaluateMeld(firstGrp) != nil
+                        statusBanner = isValid
+                            ? "✅ 已并入桌面牌组（点击右侧绿色 ✓ 确认出牌，或向下拉回牌架取消）"
+                            : "🧩 已放入桌面牌组（满3张同色顺子或同数不同色群组后即可点 ✓ 确认）"
                     }
-                    RmkSoundFX.shared.playMeldSplit()
-                    statusBanner = "✨ 已插入牌组并自动分裂为 \(splitGroups.count) 组牌！（若想撤回单牌可直接向下拉回牌架）"
-                } else {
-                    RmkSoundFX.shared.playTileSnap()
-                    let isValid = RmkEvaluator.evaluateMeld(splitGroups[0]) != nil
-                    statusBanner = isValid
-                        ? "✅ 已并入桌面牌组（点击右侧绿色 ✓ 确认出牌，或向下拉回牌架取消）"
-                        : "🧩 已放入桌面牌组（满3张同色顺子或同数不同色群组后即可点 ✓ 确认）"
                 }
                 selectedTileIds.removeAll()
                 liftedSlotIndex = nil
@@ -2131,7 +2146,7 @@ final class RummikubEngine: NSObject, ObservableObject {
         liftedSlotIndex = nil
         RmkSoundFX.shared.playTileClick()
 
-        if let pts = RmkEvaluator.evaluateMeld(splitPicked[0]) {
+        if let firstPicked = splitPicked.first, let pts = RmkEvaluator.evaluateMeld(firstPicked) {
             if !seats[mySeatIndex].hasBrokenIce {
                 var icePts = 0
                 for m in workingMelds where !snapshotMelds.contains(where: { $0.id == m.id }) {
@@ -2255,7 +2270,7 @@ final class RummikubEngine: NSObject, ObservableObject {
             selectedTileIds = Set(best.map { $0.id })
             if !seats[mySeatIndex].hasBrokenIce {
                 var alreadyOnTablePts = 0
-                if isEditingTable {
+                if isEditingTable && workingMelds.count > snapshotMelds.count {
                     for i in snapshotMelds.count..<workingMelds.count {
                         alreadyOnTablePts += RmkEvaluator.evaluateMeld(workingMelds[i].tiles) ?? 0
                     }

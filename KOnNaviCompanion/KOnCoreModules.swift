@@ -243,19 +243,28 @@ final class KOnAudioDiskCache {
     }
 
     private func fileURL(forKey key: String, ext: String = "mp3") -> URL {
-        let safe = key.replacingOccurrences(of: "[^A-Za-z0-9_-]", with: "_", options: .regularExpression)
-        return cacheDir.appendingPathComponent("\(safe).\(ext)")
+        // Append deterministic FNV-1a 64-bit hash so non-ASCII/Chinese keys never collide after sanitization
+        var h: UInt64 = 14695981039346656037
+        for b in key.utf8 {
+            h ^= UInt64(b)
+            h = h &* 1099511628211
+        }
+        let prefix = String(key.replacingOccurrences(of: "[^A-Za-z0-9_-]", with: "_", options: .regularExpression).prefix(32))
+        let hex = String(format: "%016llx", h)
+        return cacheDir.appendingPathComponent("\(prefix)_\(hex).\(ext)")
     }
 
     func cachedFileURL(forKey key: String) -> URL? {
-        for ext in ["mp3", "m4a", "flac", "bin"] {
-            let u = fileURL(forKey: key, ext: ext)
-            if FileManager.default.fileExists(atPath: u.path) {
-                try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: u.path)
-                return u
+        return queue.sync {
+            for ext in ["mp3", "m4a", "flac", "bin"] {
+                let u = self.fileURL(forKey: key, ext: ext)
+                if FileManager.default.fileExists(atPath: u.path) {
+                    try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: u.path)
+                    return u
+                }
             }
+            return nil
         }
-        return nil
     }
 
     func store(data: Data, forKey key: String, ext: String = "mp3") {
@@ -324,8 +333,14 @@ final class KOnLanSyncServer: ObservableObject {
 
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "com.htt.lansync", qos: .userInitiated)
+    private var failedPinAttempts: Int = 0
+    private let maxFailedPinAttempts: Int = 5
 
     private init() {}
+
+    deinit {
+        listener?.cancel()
+    }
 
     func toggle() {
         if isRunning { stop() } else { start() }
@@ -333,10 +348,13 @@ final class KOnLanSyncServer: ObservableObject {
 
     func start() {
         stop()
+        failedPinAttempts = 0
         let pin = String(format: "%04d", Int.random(in: 1000...9999))
         guard let port = NWEndpoint.Port(rawValue: 18923) else { return }
         do {
-            let l = try NWListener(using: .tcp, on: port)
+            let params = NWParameters.tcp
+            params.allowLocalEndpointReuse = true
+            let l = try NWListener(using: params, on: port)
             l.stateUpdateHandler = { [weak self] st in
                 DispatchQueue.main.async {
                     if case .ready = st {
@@ -372,41 +390,51 @@ final class KOnLanSyncServer: ObservableObject {
 
     private func handleConnection(_ conn: NWConnection, expectedPin: String) {
         conn.start(queue: queue)
-        conn.receive(minimumIncompleteLength: 1, maximumLength: 8192) { data, _, _, _ in
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] data, _, _, _ in
+            guard let self = self else { conn.cancel(); return }
+            let sendJSON: ([String: Any]) -> Void = { payload in
+                let bodyData = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
+                let header = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: \(bodyData.count)\r\nConnection: close\r\n\r\n"
+                var resp = Data(header.utf8)
+                resp.append(bodyData)
+                conn.send(content: resp, completion: .contentProcessed { _ in
+                    conn.cancel()
+                })
+            }
             let reqStr = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
             let firstLine = reqStr.components(separatedBy: "\r\n").first ?? ""
             var authorized = false
-            if let pinRange = firstLine.range(of: "pin=") {
+            if self.failedPinAttempts < self.maxFailedPinAttempts, let pinRange = firstLine.range(of: "pin=") {
                 let rest = String(firstLine[pinRange.upperBound...])
                 let supplied = String(rest.prefix(4))
                 authorized = (supplied == expectedPin)
             }
-            let payload: [String: Any]
             if authorized {
-                var snapshot: [String: Any] = ["ok": true]
-                DispatchQueue.main.sync {
+                self.failedPinAttempts = 0
+                DispatchQueue.main.async {
                     let mm = KOnMusicManager.shared
                     let nePls = mm.neteaseUserPlaylists.map { ["id": $0.id, "name": $0.name] }
                     let kgPls = mm.kugouUserPlaylists.map { ["id": $0.id, "name": $0.name] }
-                    snapshot["ne_cookie"] = mm.neteaseCookie
-                    snapshot["ne_nick"] = mm.neteaseNickname
-                    snapshot["ne_uid"] = mm.neteaseUserId
-                    snapshot["ne_playlists"] = nePls
-                    snapshot["kg_cookie"] = mm.kugouCookie
-                    snapshot["kg_playlists"] = kgPls
+                    let snapshot: [String: Any] = [
+                        "ok": true,
+                        "ne_cookie": mm.neteaseCookie,
+                        "ne_nick": mm.neteaseNickname,
+                        "ne_uid": mm.neteaseUserId,
+                        "ne_playlists": nePls,
+                        "kg_cookie": mm.kugouCookie,
+                        "kg_playlists": kgPls
+                    ]
+                    KOnDiagnostics.shared.log("LANSync", "Synced session snapshot to legacy client")
+                    self.queue.async { sendJSON(snapshot) }
                 }
-                payload = snapshot
-                KOnDiagnostics.shared.log("LANSync", "Synced session snapshot to legacy client")
             } else {
-                payload = ["ok": false, "error": "PIN 不匹配"]
+                self.failedPinAttempts += 1
+                let locked = self.failedPinAttempts >= self.maxFailedPinAttempts
+                sendJSON(["ok": false, "error": locked ? "PIN 错误次数过多，已自动停止服务" : "PIN 不匹配"])
+                if locked {
+                    self.stop()
+                }
             }
-            let bodyData = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
-            let header = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: \(bodyData.count)\r\nConnection: close\r\n\r\n"
-            var resp = Data(header.utf8)
-            resp.append(bodyData)
-            conn.send(content: resp, completion: .contentProcessed { _ in
-                conn.cancel()
-            })
         }
     }
 

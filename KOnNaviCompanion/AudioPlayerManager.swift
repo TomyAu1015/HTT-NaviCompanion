@@ -11457,7 +11457,8 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             }
             if let q = params["q"] {
                 // Could be "lat,lon(Name)" or just "Name"
-                if let parenRange = q.range(of: "("), let closeRange = q.range(of: ")") {
+                if let parenRange = q.range(of: "("),
+                   let closeRange = q.range(of: ")", range: parenRange.upperBound..<q.endIndex) {
                     parsedName = String(q[parenRange.upperBound..<closeRange.lowerBound])
                 } else {
                     parsedName = q

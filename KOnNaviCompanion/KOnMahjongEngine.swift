@@ -307,7 +307,9 @@ enum MahjongEvaluator {
 
     static func bestAIDiscard(hand: [MahjongTile], meldsCount: Int = 0, difficulty: MahjongAIDifficulty = .standard) -> MahjongTile {
         let nonLaizi = hand.filter { !$0.isLaizi }
-        guard !nonLaizi.isEmpty else { return hand.last! }
+        guard !nonLaizi.isEmpty else {
+            return hand.last ?? MahjongTile(id: "fallback_zhong", suit: .zhong, rank: 0)
+        }
         var counts = [Int](repeating: 0, count: 33)
         for t in nonLaizi where t.typeKey >= 0 && t.typeKey < 33 {
             counts[t.typeKey] += 1
@@ -1714,9 +1716,13 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
     }
 
     private func handleClaimResponse(_ action: String, fromSeat seatIdx: Int) {
-        guard phase == .claimWindow, var claim = pendingClaim else { return }
+        guard phase == .claimWindow, var claim = pendingClaim,
+              seats.indices.contains(seatIdx),
+              seats.indices.contains(claim.discarderSeat) else { return }
         if action == "hu" && claim.eligibleHuSeats.contains(seatIdx) {
-            seats[claim.discarderSeat].discards.removeLast()
+            if !seats[claim.discarderSeat].discards.isEmpty {
+                seats[claim.discarderSeat].discards.removeLast()
+            }
             executeWin(winner: seatIdx, loser: claim.discarderSeat, winningTile: claim.tile, isSelfDrawn: false)
             return
         }
@@ -1724,7 +1730,9 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
             if claim.eligibleHuSeats.contains(where: { !claim.passedSeats.contains($0) && $0 != seatIdx }) {
                 return
             }
-            seats[claim.discarderSeat].discards.removeLast()
+            if !seats[claim.discarderSeat].discards.isEmpty {
+                seats[claim.discarderSeat].discards.removeLast()
+            }
             seats[seatIdx].hand.removeAll { $0.suit == claim.tile.suit && $0.rank == claim.tile.rank }
             seats[seatIdx].melds.append(MahjongMeld(id: UUID().uuidString, kind: .exposedKong, tile: claim.tile))
             seats[seatIdx].lastActionText = "明杠 \(claim.tile.fullName)"
@@ -1743,7 +1751,9 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
             if claim.eligibleHuSeats.contains(where: { !claim.passedSeats.contains($0) && $0 != seatIdx }) {
                 return
             }
-            seats[claim.discarderSeat].discards.removeLast()
+            if !seats[claim.discarderSeat].discards.isEmpty {
+                seats[claim.discarderSeat].discards.removeLast()
+            }
             var removed = 0
             seats[seatIdx].hand.removeAll { t in
                 if removed < 2 && t.suit == claim.tile.suit && t.rank == claim.tile.rank {
@@ -2080,7 +2090,7 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
             orderedRoomPeers.removeAll { $0.name == pName }
             peerCharIds.removeValue(forKey: pName)
             isRoomAuthority = (orderedRoomPeers.first?.name == myPeerID.displayName) || orderedRoomPeers.isEmpty
-            if let qIdx = leftIdx, (phase == .playing || phase == .claimWindow), seats.filter({ !$0.isAI }).count > 1, !roundSettled {
+            if let qIdx = leftIdx, seats.indices.contains(qIdx), (phase == .playing || phase == .claimWindow), seats.filter({ !$0.isAI }).count > 1, !roundSettled {
                 if isRoomAuthority {
                     settleForfeit(quitterSeatIdx: qIdx, quitterName: cleanLeft, broadcast: true)
                 } else {
@@ -2099,7 +2109,7 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
             if phase == .lobby || phase == .roundOver {
                 promoteAuthorityIfNeeded()
                 if phase == .lobby { rebuildLobbySeats() }
-            } else if hadMultiHuman, let qIdx = leftIdx, !roundSettled {
+            } else if hadMultiHuman, let qIdx = leftIdx, seats.indices.contains(qIdx), !roundSettled {
                 isRoomAuthority = (orderedRoomPeers.first?.name == myPeerID.displayName) || orderedRoomPeers.isEmpty
                 if isRoomAuthority {
                     settleForfeit(quitterSeatIdx: qIdx, quitterName: cleanLeft, broadcast: true)

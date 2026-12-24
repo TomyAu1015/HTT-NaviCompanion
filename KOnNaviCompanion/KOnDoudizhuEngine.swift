@@ -357,18 +357,32 @@ struct DoudizhuRoomPeer: Codable, Equatable {
 final class KOnQQCoinBinder: ObservableObject {
     static let shared = KOnQQCoinBinder()
     @Published var qqUid: String = UserDefaults.standard.string(forKey: "htt_qq_uid") ?? ""
-    @Published var qqToken: String = UserDefaults.standard.string(forKey: "htt_qq_token") ?? ""
+    @Published var qqToken: String = {
+        if let kc = KOnKeychainStore.load(key: "htt_qq_token"), !kc.isEmpty { return kc }
+        let legacy = UserDefaults.standard.string(forKey: "htt_qq_token") ?? ""
+        if !legacy.isEmpty {
+            KOnKeychainStore.save(key: "htt_qq_token", value: legacy)
+            UserDefaults.standard.removeObject(forKey: "htt_qq_token")
+        }
+        return legacy
+    }()
     @Published var coins: Int = UserDefaults.standard.integer(forKey: "htt_qq_coins")
     @Published var coinAnte: Int = max(5, UserDefaults.standard.integer(forKey: "htt_qq_ante") == 0 ? 10 : UserDefaults.standard.integer(forKey: "htt_qq_ante"))
     @Published var statusText: String = ""
     @Published var isBusy: Bool = false
+    private var isRefreshingCoins: Bool = false
 
     var isBound: Bool { !qqToken.isEmpty && !qqUid.isEmpty }
     var onlineTokenOrNil: String? { qqToken.isEmpty ? nil : qqToken }
 
     func save() {
         UserDefaults.standard.set(qqUid, forKey: "htt_qq_uid")
-        UserDefaults.standard.set(qqToken, forKey: "htt_qq_token")
+        if qqToken.isEmpty {
+            KOnKeychainStore.delete(key: "htt_qq_token")
+        } else {
+            KOnKeychainStore.save(key: "htt_qq_token", value: qqToken)
+        }
+        UserDefaults.standard.removeObject(forKey: "htt_qq_token")
         UserDefaults.standard.set(coins, forKey: "htt_qq_coins")
         UserDefaults.standard.set(coinAnte, forKey: "htt_qq_ante")
     }
@@ -456,6 +470,11 @@ final class KOnQQCoinBinder: ObservableObject {
             if let completion = completion { DispatchQueue.main.async { completion() } }
             return
         }
+        if isRefreshingCoins && !manual {
+            if let completion = completion { DispatchQueue.main.async { completion() } }
+            return
+        }
+        isRefreshingCoins = true
         if manual {
             DispatchQueue.main.async {
                 self.isBusy = true
@@ -464,8 +483,10 @@ final class KOnQQCoinBinder: ObservableObject {
         }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 8.0)
         req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
-        URLSession.shared.dataTask(with: req) { data, resp, err in
+        URLSession.shared.dataTask(with: req) { [weak self] data, resp, err in
             DispatchQueue.main.async {
+                guard let self = self else { completion?(); return }
+                self.isRefreshingCoins = false
                 if manual { self.isBusy = false }
                 let statusOk = (resp as? HTTPURLResponse).map { (200...299).contains($0.statusCode) } ?? true
                 guard statusOk, let data = data,
@@ -1909,7 +1930,7 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
             } else {
                 isRoomAuthority = true
             }
-            if let qIdx = leftIdx, (phase == .bidding || phase == .playing), seats.filter({ !$0.isAI }).count > 1, !roundSettled {
+            if let qIdx = leftIdx, seats.indices.contains(qIdx), (phase == .bidding || phase == .playing), seats.filter({ !$0.isAI }).count > 1, !roundSettled {
                 if isRoomAuthority {
                     settleForfeit(quitterSeatIdx: qIdx, quitterName: cleanLeft, broadcast: true)
                 } else {
@@ -1932,7 +1953,7 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                     rebuildLobbySeats()
                 }
                 statusBanner = "ℹ️ 玩家 [\(cleanLeft)] 已离开房间 \(myCode)\(isRoomAuthority ? "，您当前为房主" : "")"
-            } else if hadMultiHuman, let qIdx = leftIdx, !roundSettled {
+            } else if hadMultiHuman, let qIdx = leftIdx, seats.indices.contains(qIdx), !roundSettled {
                 if let firstPeer = orderedRoomPeers.first {
                     isRoomAuthority = (firstPeer.name == myPeerID.displayName)
                 } else {

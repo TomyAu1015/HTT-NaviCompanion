@@ -125,7 +125,11 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     // Published UI states
     @Published var playlist: [KOnSongItem] = []
     @Published var currentSong: KOnSongItem? = nil
-    @Published var isPlaying: Bool = false
+    @Published var isPlaying: Bool = false {
+        didSet {
+            AudioSessionCoordinator.shared.setOwnMusicActive(isPlaying || KOnGameRoomAudioEngine.shared.isInGameRoom)
+        }
+    }
     @Published var currentTime: TimeInterval = 0.0
     @Published var duration: TimeInterval = 0.0
     @Published var progress: Double = 0.0
@@ -156,7 +160,10 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var audioPlayer: AVAudioPlayer?
     private var streamPlayer: AVPlayer?
     private var streamEndObserver: NSObjectProtocol?
+    private var streamFailObserver: NSObjectProtocol?
+    private var streamStatusObservation: NSKeyValueObservation?
     private var activeYTLoader: KOnYTResourceLoader?
+    private var ytRetryInFlightForSongId: UUID? = nil
     @Published var onlineInputText: String = ""
     @Published var isFetchingOnline: Bool = false
     @Published var isSearchPaginationActive: Bool = false
@@ -343,8 +350,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             DispatchQueue.main.async {
                 if self.wasPlayingBeforeInterruption && (options.contains(.shouldResume) || options.isEmpty) {
                     self.wasPlayingBeforeInterruption = false
-                    try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
-                    try? AVAudioSession.sharedInstance().setActive(true)
+                    AudioSessionCoordinator.shared.ensurePlaybackSession()
                     var resumed = false
                     if let player = self.audioPlayer {
                         if !player.isPlaying { player.play() }
@@ -395,8 +401,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func resumeIfNeededAfterSessionChange() {
         guard self.isPlaying else { return }
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
-        try? AVAudioSession.sharedInstance().setActive(true)
+        AudioSessionCoordinator.shared.ensurePlaybackSession()
         if let player = self.audioPlayer, !player.isPlaying {
             player.play()
         }
@@ -685,6 +690,12 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             NotificationCenter.default.removeObserver(obs)
             streamEndObserver = nil
         }
+        if let fObs = streamFailObserver {
+            NotificationCenter.default.removeObserver(fObs)
+            streamFailObserver = nil
+        }
+        streamStatusObservation?.invalidate()
+        streamStatusObservation = nil
         activeYTLoader?.cancel()
         activeYTLoader = nil
     }
@@ -728,12 +739,16 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             let localYT = FileManager.default.temporaryDirectory.appendingPathComponent("yt_\(ytId).m4a")
             if FileManager.default.fileExists(atPath: localYT.path),
                let attrs = try? FileManager.default.attributesOfItem(atPath: localYT.path),
-               let fsize = attrs[.size] as? Int, fsize > 32_768 {
+               let fsize = attrs[.size] as? Int, fsize > 32_768,
+               Self.isValidLocalMediaFile(localYT) {
                 var localSong = song
                 localSong.fileURL = localYT
                 self.playLocalAudioURL(localYT, song: localSong)
                 self.prefetchNextYouTubeStreams(after: song)
                 return
+            } else if FileManager.default.fileExists(atPath: localYT.path) {
+                // Evict corrupt/HTML/truncated YouTube cache file so it never permanently poisons playback
+                try? FileManager.default.removeItem(at: localYT)
             }
             if let cached = ytStreamCache[ytId], cached.expiresAt > Date() {
                 self.streamAndCacheYouTube(videoId: ytId, url: cached.url, headers: cached.headers, contentLength: cached.contentLength, isVideoMP4: cached.isVideoMP4, song: song)
@@ -990,19 +1005,95 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
     
 
+    /// Reject HTML/JSON/text error pages accidentally saved as local media files (e.g. YouTube HTTP 403/404).
+    private static func isValidLocalMediaFile(_ url: URL) -> Bool {
+        guard let fh = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? fh.close() }
+        let head = fh.readData(ofLength: 16)
+        guard head.count >= 8 else { return false }
+        let bytes = [UInt8](head)
+        // Reject obvious HTML/JSON/plain text error payloads
+        if bytes[0] == 0x3C || bytes[0] == 0x7B || bytes[0] == 0x5B { return false } // '<', '{', '['
+        // MP4/M4A ('ftyp' at offset 4) or WebM/EBML (1A 45 DF A3) or ID3 / MP3 sync / Ogg / FLAC / RIFF
+        let hasFtyp = (bytes[4] == 0x66 && bytes[5] == 0x74 && bytes[6] == 0x79 && bytes[7] == 0x70)
+        let hasId3  = (bytes[0] == 0x49 && bytes[1] == 0x44 && bytes[2] == 0x33)
+        let hasMp3  = (bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0)
+        let hasRiff = (bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46)
+        let hasFlac = (bytes[0] == 0x66 && bytes[1] == 0x4C && bytes[2] == 0x61 && bytes[3] == 0x43)
+        let hasOgg  = (bytes[0] == 0x4F && bytes[1] == 0x67 && bytes[2] == 0x67 && bytes[3] == 0x53)
+        return hasFtyp || hasId3 || hasMp3 || hasRiff || hasFlac || hasOgg
+    }
+
+    private func handleStreamItemFailure(for song: KOnSongItem, localFileURL: URL? = nil) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.currentSong?.id == song.id else { return }
+            if let localURL = localFileURL {
+                try? FileManager.default.removeItem(at: localURL)
+            }
+            if let ytId = song.youtubeVideoId {
+                self.ytStreamCache.removeValue(forKey: ytId)
+                let tmpYT = FileManager.default.temporaryDirectory.appendingPathComponent("yt_\(ytId).m4a")
+                try? FileManager.default.removeItem(at: tmpYT)
+                if self.ytRetryInFlightForSongId != song.id {
+                    self.ytRetryInFlightForSongId = song.id
+                    self.libraryStatusMessage = "🔄 缓存/音频流已失效，正在重新获取 YT 音源：\(song.title)..."
+                    self.stopAllPlayers()
+                    self.resolveYouTubeStreamURL(videoId: ytId) { [weak self] res in
+                        guard let self = self, self.currentSong?.id == song.id else { return }
+                        if let r = res {
+                            self.streamAndCacheYouTube(videoId: ytId, url: r.url, headers: r.headers, contentLength: r.contentLength, isVideoMP4: r.isVideoMP4, song: song)
+                        } else {
+                            self.ytRetryInFlightForSongId = nil
+                            self.isPlaying = false
+                            self.libraryStatusMessage = "⚠️ YT 音源播放失败（请检查网络或重新登录 YT）"
+                        }
+                    }
+                    return
+                }
+            }
+            self.ytRetryInFlightForSongId = nil
+            self.isPlaying = false
+            self.playbackTimer?.invalidate()
+            self.libraryStatusMessage = "⚠️ 音频流播放失败：\(song.title)"
+        }
+    }
+
+    private func attachStreamFailureObservers(to item: AVPlayerItem, song: KOnSongItem, localFileURL: URL? = nil) {
+        if let fObs = streamFailObserver {
+            NotificationCenter.default.removeObserver(fObs)
+            streamFailObserver = nil
+        }
+        streamStatusObservation?.invalidate()
+        streamFailObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main) { [weak self] _ in
+            self?.handleStreamItemFailure(for: song, localFileURL: localFileURL)
+        }
+        streamStatusObservation = item.observe(\.status, options: [.new]) { [weak self] observedItem, _ in
+            if observedItem.status == .failed {
+                self?.handleStreamItemFailure(for: song, localFileURL: localFileURL)
+            } else if observedItem.status == .readyToPlay {
+                DispatchQueue.main.async {
+                    if self?.ytRetryInFlightForSongId == song.id {
+                        self?.ytRetryInFlightForSongId = nil
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: - 嵌入式本地直连（网易云 + YouTube Music 登录、搜歌、私人歌单）
     private func playLocalAudioURL(_ url: URL, song: KOnSongItem) {
+        AudioSessionCoordinator.shared.ensurePlaybackSession()
         do {
-            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
-            try? AVAudioSession.sharedInstance().setActive(true)
             audioPlayer?.stop()
-            audioPlayer = try AVAudioPlayer(contentsOf: url)
-            audioPlayer?.delegate = self
-            audioPlayer?.volume = isDucked ? duckVolume : volume
-            audioPlayer?.prepareToPlay()
-            audioPlayer?.play()
+            let p = try AVAudioPlayer(contentsOf: url)
+            p.delegate = self
+            p.volume = isDucked ? duckVolume : volume
+            guard p.prepareToPlay(), p.play() else {
+                throw NSError(domain: "KOnMusic", code: -1, userInfo: [NSLocalizedDescriptionKey: "AVAudioPlayer refused container"])
+            }
+            audioPlayer = p
             self.isPlaying = true
-            self.duration = (audioPlayer?.duration ?? 0) > 0 ? (audioPlayer?.duration ?? song.approxDurationSeconds) : song.approxDurationSeconds
+            self.duration = p.duration > 0 ? p.duration : song.approxDurationSeconds
             self.currentTime = 0.0
             self.progress = 0.0
             self.libraryStatusMessage = "正在播放: \(song.title)"
@@ -1011,7 +1102,33 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             AudioPlayerManager.shared.ensureBackgroundKeepAliveRunning()
             startProgressTimer()
         } catch {
-            self.libraryStatusMessage = "播放失败: \(error.localizedDescription)"
+            // YouTube DASH fMP4 / MP4 video containers are often rejected by AVAudioPlayer (AudioFileServices)
+            // but play natively via AVPlayer (CoreMedia). Fall back to AVPlayer and auto-evict + re-resolve on failure!
+            audioPlayer?.stop()
+            audioPlayer = nil
+            let item = AVPlayerItem(url: url)
+            let sp = AVPlayer(playerItem: item)
+            sp.volume = isDucked ? duckVolume : volume
+            self.streamPlayer = sp
+            self.duration = max(1.0, song.approxDurationSeconds)
+            self.currentTime = 0.0
+            self.progress = 0.0
+            self.isPlaying = true
+            self.libraryStatusMessage = "正在播放本地缓存: \(song.title)"
+            streamEndObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
+                guard let self = self else { return }
+                if self.playMode == .loopSingle, let cur = self.currentSong {
+                    self.playSong(cur)
+                } else {
+                    self.nextTrack()
+                }
+            }
+            attachStreamFailureObservers(to: item, song: song, localFileURL: url)
+            sp.play()
+            self.beginBackgroundKeepAlive()
+            self.updateNowPlayingInfo()
+            AudioPlayerManager.shared.ensureBackgroundKeepAliveRunning()
+            startProgressTimer()
         }
     }
 
@@ -1020,11 +1137,14 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             self.playStreamURLInBuiltinPlayer(url, song: song, headers: headers)
             return
         }
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
-        try? AVAudioSession.sharedInstance().setActive(true)
+        guard let safeId = videoId.addingPercentEncoding(withAllowedCharacters: .urlHostAllowed),
+              let customURL = URL(string: "konyt://\(safeId).m4a") else {
+            self.playStreamURLInBuiltinPlayer(url, song: song, headers: headers)
+            return
+        }
+        AudioSessionCoordinator.shared.ensurePlaybackSession()
         let loader = KOnYTResourceLoader(videoId: videoId, remoteURL: url, headers: headers, knownLength: contentLength, isVideoMP4: isVideoMP4)
         self.activeYTLoader = loader
-        let customURL = URL(string: "konyt://\(videoId).m4a")!
         let asset = AVURLAsset(url: customURL)
         asset.resourceLoader.setDelegate(loader, queue: loader.queue)
         let item = AVPlayerItem(asset: asset)
@@ -1046,6 +1166,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 self.nextTrack()
             }
         }
+        attachStreamFailureObservers(to: item, song: song)
         sp.playImmediately(atRate: 1.0)
         self.beginBackgroundKeepAlive()
         AudioPlayerManager.shared.ensureBackgroundKeepAliveRunning()
@@ -1054,8 +1175,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func playStreamURLInBuiltinPlayer(_ url: URL, song: KOnSongItem, headers: [String: String]? = nil) {
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
-        try? AVAudioSession.sharedInstance().setActive(true)
+        AudioSessionCoordinator.shared.ensurePlaybackSession()
         var assetOpts: [String: Any] = [
             AVURLAssetPreferPreciseDurationAndTimingKey: false
         ]
@@ -1083,13 +1203,15 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 self.nextTrack()
             }
         }
+        attachStreamFailureObservers(to: item, song: song)
         sp.playImmediately(atRate: 1.0)
         startProgressTimer()
         updateNowPlayingInfo()
     }
 
     private func playNeteaseTrackWithAuth(id: String, song: KOnSongItem) {
-        if !neteaseCookie.isEmpty, let apiURL = URL(string: "https://interface.music.163.com/api/song/enhance/player/url?ids=%5B\(id)%5D&br=320000") {
+        let encId = id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? id
+        if !neteaseCookie.isEmpty, let apiURL = URL(string: "https://interface.music.163.com/api/song/enhance/player/url?ids=%5B\(encId)%5D&br=320000") {
             var req = URLRequest(url: apiURL, timeoutInterval: 10)
             req.setValue("NeteaseMusicDesktop/3.0.18", forHTTPHeaderField: "User-Agent")
             req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
@@ -1104,11 +1226,14 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 }
                 DispatchQueue.main.async {
                     guard let self = self, self.currentSong?.id == song.id else { return }
-                    let finalURL = resolvedUrl ?? URL(string: "https://music.163.com/song/media/outer/url?id=\(id).mp3")!
+                    guard let finalURL = resolvedUrl ?? URL(string: "https://music.163.com/song/media/outer/url?id=\(encId).mp3") else {
+                        self.libraryStatusMessage = "⚠️ 网易云歌曲链接无效"
+                        return
+                    }
                     self.playStreamURLInBuiltinPlayer(finalURL, song: song, headers: ["Referer": "https://music.163.com/"])
                 }
             }.resume()
-        } else if let fallback = URL(string: "https://music.163.com/song/media/outer/url?id=\(id).mp3") {
+        } else if let fallback = URL(string: "https://music.163.com/song/media/outer/url?id=\(encId).mp3") {
             playStreamURLInBuiltinPlayer(fallback, song: song, headers: ["Referer": "https://music.163.com/"])
         }
     }
@@ -1372,6 +1497,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }
         }
 
+        let combineLock = NSLock()
         for bid in browseIds {
             group.enter()
             let bodyDict: [String: Any] = [
@@ -1396,9 +1522,9 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                    let vd = rc["visitorData"] as? String, !vd.isEmpty {
                     DispatchQueue.main.async { self?.ytVisitorData = vd }
                 }
-                DispatchQueue.main.sync {
-                    walk(root, into: &combined)
-                }
+                combineLock.lock()
+                walk(root, into: &combined)
+                combineLock.unlock()
             }.resume()
         }
 
@@ -1736,9 +1862,10 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func prefetchNextYouTubeStreams(after song: KOnSongItem) {
         let ytList = playlist.filter { $0.category == .youtube && $0.youtubeVideoId != nil }
-        guard let idx = ytList.firstIndex(of: song) else { return }
-        for offset in 1...2 {
+        guard ytList.count > 1, let idx = ytList.firstIndex(of: song) else { return }
+        for offset in 1...min(2, ytList.count - 1) {
             let nextIdx = (idx + offset) % ytList.count
+            guard nextIdx != idx else { continue }
             if let vid = ytList[nextIdx].youtubeVideoId {
                 let dest = FileManager.default.temporaryDirectory.appendingPathComponent("yt_\(vid).m4a")
                 if FileManager.default.fileExists(atPath: dest.path) { continue }
@@ -2453,6 +2580,11 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
         if let url = song.fileURL, url.path.contains("/Documents/") {
             try? FileManager.default.removeItem(at: url)
+        }
+        if let ytId = song.youtubeVideoId, !ytId.isEmpty {
+            let tmpYT = FileManager.default.temporaryDirectory.appendingPathComponent("yt_\(ytId).m4a")
+            try? FileManager.default.removeItem(at: tmpYT)
+            ytStreamCache.removeValue(forKey: ytId)
         }
         if let idx = playlist.firstIndex(where: { $0.id == song.id }) {
             if song.isCustomImport || song.youtubeVideoId != nil || song.neteaseSongId != nil || song.kugouHash != nil {
@@ -3782,7 +3914,11 @@ final class KOnYTStreamWebResolver: NSObject, WKNavigationDelegate {
     private var finished = false
 
     func resolve(videoId: String, completion: @escaping (URL?) -> Void) {
+        let prevCompletion = self.completion
         cleanup()
+        if let prev = prevCompletion {
+            DispatchQueue.main.async { prev(nil) }
+        }
         self.completion = completion
         self.finished = false
 
@@ -3857,6 +3993,7 @@ final class KOnYTStreamWebResolver: NSObject, WKNavigationDelegate {
         timeoutWork?.cancel()
         timeoutWork = nil
         completion = nil
+        webView?.navigationDelegate = nil
         webView?.stopLoading()
         webView?.removeFromSuperview()
         webView = nil
@@ -4216,6 +4353,21 @@ final class KOnYTResourceLoader: NSObject, AVAssetResourceLoaderDelegate {
                 self.inflightChunks.remove(idx)
                 guard !self.cancelled else { return }
                 if let http = resp as? HTTPURLResponse {
+                    guard http.statusCode == 200 || http.statusCode == 206 else {
+                        let statusErr = NSError(domain: NSURLErrorDomain, code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode)"])
+                        let toFail = self.pendingRequests
+                        self.pendingRequests.removeAll()
+                        for r in toFail { r.finishLoading(with: statusErr) }
+                        return
+                    }
+                    let ctype = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+                    if ctype.contains("text/") || ctype.contains("application/json") {
+                        let badErr = NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotDecodeContentData)
+                        let toFail = self.pendingRequests
+                        self.pendingRequests.removeAll()
+                        for r in toFail { r.finishLoading(with: badErr) }
+                        return
+                    }
                     if let cr = http.value(forHTTPHeaderField: "Content-Range") ?? http.value(forHTTPHeaderField: "content-range"),
                        let slash = cr.split(separator: "/").last,
                        let parsedTotal = Int64(slash.trimmingCharacters(in: .whitespaces)), parsedTotal > 0 {
@@ -4278,8 +4430,12 @@ final class KOnYTResourceLoader: NSObject, AVAssetResourceLoaderDelegate {
             var req = URLRequest(url: url, timeoutInterval: 10)
             for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
             req.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
-            sess.dataTask(with: req) { data, _, _ in
-                if let d = data, !d.isEmpty {
+            sess.dataTask(with: req) { data, resp, _ in
+                if let http = resp as? HTTPURLResponse,
+                   (http.statusCode == 200 || http.statusCode == 206),
+                   let ctype = Optional((http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()),
+                   !ctype.contains("text/"), !ctype.contains("application/json"),
+                   let d = data, !d.isEmpty {
                     lock.lock(); parts[idx] = d; lock.unlock()
                 }
                 group.leave()

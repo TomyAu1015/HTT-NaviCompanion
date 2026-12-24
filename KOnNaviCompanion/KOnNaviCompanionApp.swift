@@ -70,7 +70,13 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
                 }()
                 for scene in UIApplication.shared.connectedScenes {
                     if let windowScene = scene as? UIWindowScene {
-                        windowScene.windows.forEach { $0.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
+                        for win in windowScene.windows {
+                            var vc = win.rootViewController
+                            while let cur = vc {
+                                cur.setNeedsUpdateOfSupportedInterfaceOrientations()
+                                vc = cur.presentedViewController
+                            }
+                        }
                         windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: targetMask)) { _ in }
                     }
                 }

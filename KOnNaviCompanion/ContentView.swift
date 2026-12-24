@@ -11876,58 +11876,6 @@ struct KOnGameRoomSheetView: View {
                                     .cornerRadius(12)
                             }
                             .buttonStyle(PlainButtonStyle())
-                            .sheet(isPresented: $showQQBindSheet) {
-                                VStack(spacing: 14) {
-                                    Text("🪙 绑定 QQ 群金币").font(.title3.bold())
-                                    Text("仅「在线服务器联机且 ≥2 名真人」增减 QQ 群金币；金币不足将自动按练习局不扣不加。")
-                                        .font(.caption).foregroundColor(.secondary).multilineTextAlignment(.center)
-                                    HStack(spacing: 6) {
-                                        Text("房主联机底注:").font(.caption.bold()).lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                                        ForEach([5, 10, 20, 50], id: \.self) { amt in
-                                            Button(action: { qqBinder.coinAnte = amt; qqBinder.save() }) {
-                                                Text("\(amt)🪙").font(.caption.bold()).lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                                            }
-                                            .buttonStyle(.borderedProminent)
-                                            .tint(qqBinder.coinAnte == amt ? .orange : .gray.opacity(0.5))
-                                        }
-                                    }
-                                    if qqBinder.isBound {
-                                        Text("已绑定 QQ：\(qqBinder.qqUid) · 当前群金币：\(qqBinder.coins) 🪙").font(.subheadline.bold()).foregroundColor(.orange)
-                                    }
-                                    HStack {
-                                        TextField("输入 QQ 号", text: $qqInputText).textFieldStyle(RoundedBorderTextFieldStyle()).keyboardType(.numberPad)
-                                        Button("发验证码") { qqBinder.requestCode(qq: qqInputText) }
-                                            .buttonStyle(.borderedProminent).disabled(qqBinder.isBusy)
-                                    }
-                                    HStack {
-                                        TextField("输入机器人私聊 6 位验证码", text: $qqCodeText).textFieldStyle(RoundedBorderTextFieldStyle()).keyboardType(.numberPad)
-                                        Button("确认绑定") {
-                                            qqBinder.verifyCode(qq: qqInputText, code: qqCodeText) { ok in
-                                                if ok { qqCodeText = ""; showQQBindSheet = false }
-                                            }
-                                        }
-                                        .buttonStyle(.borderedProminent).tint(.green).disabled(qqBinder.isBusy)
-                                    }
-                                    if !qqBinder.statusText.isEmpty {
-                                        Text(qqBinder.statusText).font(.caption).foregroundColor(.orange)
-                                    }
-                                    HStack(spacing: 16) {
-                                        if qqBinder.isBound {
-                                            Button("刷新金币") { qqBinder.refreshCoins(manual: true) }.buttonStyle(.bordered).disabled(qqBinder.isBusy)
-                                            Button("解绑", role: .destructive) { qqBinder.unbind() }.buttonStyle(.bordered)
-                                        }
-                                        Button("关闭") { showQQBindSheet = false }.buttonStyle(.bordered)
-                                    }
-                                }
-                                .padding(20)
-                            }
-                            .onAppear { qqBinder.refreshCoins() }
-                            .onReceive(Timer.publish(every: 12, on: .main, in: .common).autoconnect()) { _ in
-                                if qqBinder.isBound { qqBinder.refreshCoins() }
-                            }
-                            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
-                                if qqBinder.isBound { qqBinder.refreshCoins() }
-                            }
 
                         Button(action: {
                             ddz.leaveCurrentRoomAndReset()
@@ -12073,7 +12021,10 @@ struct KOnGameRoomSheetView: View {
                                 mj.leaveCurrentRoomAndReset()
                                 rmk.leaveCurrentRoomAndReset()
                                 selectedGame = 3
-                                AppDelegate.setOrientation(.landscape, preferred: .landscapeRight)
+                                // Defer geometry rotation by one runloop tick so WKWebView mounts cleanly without layout race
+                                DispatchQueue.main.async {
+                                    AppDelegate.setOrientation(.landscape, preferred: .landscapeRight)
+                                }
                             }
                         }) {
                             HStack(spacing: 3) {
@@ -12163,7 +12114,59 @@ struct KOnGameRoomSheetView: View {
             }
             .padding(20)
         }
+        .sheet(isPresented: $showQQBindSheet) {
+            VStack(spacing: 14) {
+                Text("🪙 绑定 QQ 群金币").font(.title3.bold())
+                Text("仅「在线服务器联机且 ≥2 名真人」增减 QQ 群金币；金币不足将自动按练习局不扣不加。")
+                    .font(.caption).foregroundColor(.secondary).multilineTextAlignment(.center)
+                HStack(spacing: 6) {
+                    Text("房主联机底注:").font(.caption.bold()).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                    ForEach([5, 10, 20, 50], id: \.self) { amt in
+                        Button(action: { qqBinder.coinAnte = amt; qqBinder.save() }) {
+                            Text("\(amt)🪙").font(.caption.bold()).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(qqBinder.coinAnte == amt ? .orange : .gray.opacity(0.5))
+                    }
+                }
+                if qqBinder.isBound {
+                    Text("已绑定 QQ：\(qqBinder.qqUid) · 当前群金币：\(qqBinder.coins) 🪙").font(.subheadline.bold()).foregroundColor(.orange)
+                }
+                HStack {
+                    TextField("输入 QQ 号", text: $qqInputText).textFieldStyle(RoundedBorderTextFieldStyle()).keyboardType(.numberPad)
+                    Button("发验证码") { qqBinder.requestCode(qq: qqInputText) }
+                        .buttonStyle(.borderedProminent).disabled(qqBinder.isBusy)
+                }
+                HStack {
+                    TextField("输入机器人私聊 6 位验证码", text: $qqCodeText).textFieldStyle(RoundedBorderTextFieldStyle()).keyboardType(.numberPad)
+                    Button("确认绑定") {
+                        qqBinder.verifyCode(qq: qqInputText, code: qqCodeText) { ok in
+                            if ok { qqCodeText = ""; showQQBindSheet = false }
+                        }
+                    }
+                    .buttonStyle(.borderedProminent).tint(.green).disabled(qqBinder.isBusy)
+                }
+                if !qqBinder.statusText.isEmpty {
+                    Text(qqBinder.statusText).font(.caption).foregroundColor(.orange)
+                }
+                HStack(spacing: 16) {
+                    if qqBinder.isBound {
+                        Button("刷新金币") { qqBinder.refreshCoins(manual: true) }.buttonStyle(.bordered).disabled(qqBinder.isBusy)
+                        Button("解绑", role: .destructive) { qqBinder.unbind() }.buttonStyle(.bordered)
+                    }
+                    Button("关闭") { showQQBindSheet = false }.buttonStyle(.bordered)
+                }
+            }
+            .padding(20)
+        }
+        .onReceive(Timer.publish(every: 12, on: .main, in: .common).autoconnect()) { _ in
+            if qqBinder.isBound { qqBinder.refreshCoins() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            if qqBinder.isBound { qqBinder.refreshCoins() }
+        }
         .onAppear {
+            qqBinder.refreshCoins()
             grAudio.enterGameRoom()
         }
         .onDisappear {
@@ -13874,27 +13877,29 @@ final class KOnNumberBombController: NSObject, ObservableObject, AVSpeechSynthes
         let hasCloudOrPack = !KOnLocalLLMManager.shared.effectiveCloudTtsEndpoint().isEmpty ||
                              !KOnLocalLLMManager.shared.activeVoicePackName.isEmpty
         if hasCloudOrPack {
+            stopListeningInternal()
             KOnLocalLLMManager.shared.speakPartyLine(text)
-            if isHandsFreeActive && !isListening {
-                startListeningInternal()
-            }
-            // Release speaking flag shortly after or when KOnLocalLLMManager finishes
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
+                guard let self = self else { return }
                 self.isSpeaking = false
+                if self.isHandsFreeActive && !self.isListening {
+                    self.startListeningInternal()
+                }
             }
         } else {
+            // Pause microphone while local AVSpeechSynthesizer is speaking so TTS never triggers self-echo barge-in;
+            // speechSynthesizer(_:didFinish:) automatically resumes listening cleanly when utterance completes.
+            stopListeningInternal()
             let utt = AVSpeechUtterance(string: text)
             utt.voice = AVSpeechSynthesisVoice(language: "zh-CN")
             utt.rate = 0.52
             synthesizer.speak(utt)
-            if isHandsFreeActive && !isListening {
-                startListeningInternal()
-            }
         }
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
             self.isSpeaking = false
             if self.isHandsFreeActive && !self.isListening {
                 self.startListeningInternal()
@@ -14062,6 +14067,7 @@ final class KOnNumberBombController: NSObject, ObservableObject, AVSpeechSynthes
             guard let raw = raw,
                   let sIdx = raw.firstIndex(of: "{"),
                   let eIdx = raw.lastIndex(of: "}"),
+                  sIdx <= eIdx,
                   let data = String(raw[sIdx...eIdx]).data(using: .utf8),
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let action = obj["action"] as? String else {
@@ -14467,6 +14473,7 @@ final class KOnUndercoverController: ObservableObject {
     @Published var winnerMessage: String = ""
 
     private let synth = AVSpeechSynthesizer()
+    private var aiTurnGeneration: Int = 0
     private let kCustomWordsKey = "htt_undercover_custom_words_v1"
     private let kUsedKeysKey = "htt_undercover_used_keys_v1"
     private let kLastSyncKey = "htt_undercover_last_sync_v1"
@@ -14676,6 +14683,7 @@ final class KOnUndercoverController: ObservableObject {
 
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self = self else { return }
+            let syncLock = NSLock()
             var addedRemote = 0
             var remoteOk = false
             for urlStr in self.remoteURLs {
@@ -14688,28 +14696,38 @@ final class KOnUndercoverController: ObservableObject {
                        let data = data, let text = String(data: data, encoding: .utf8) {
                         let parsed = self.parseWordPairs(from: text, defaultCat: "在线更新")
                         if !parsed.isEmpty {
-                            addedRemote += self.mergeAndSaveCustomPairs(parsed)
+                            let added = self.mergeAndSaveCustomPairs(parsed)
+                            syncLock.lock()
+                            addedRemote += added
                             remoteOk = true
+                            syncLock.unlock()
                         }
                     }
                     sem.signal()
                 }.resume()
                 _ = sem.wait(timeout: .now() + 8.5)
-                if remoteOk { break }
+                syncLock.lock()
+                let done = remoteOk
+                syncLock.unlock()
+                if done { break }
             }
-            if remoteOk {
+            syncLock.lock()
+            let finalAdded = addedRemote
+            let finalRemoteOk = remoteOk
+            syncLock.unlock()
+            if finalRemoteOk {
                 UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: self.kLastSyncKey)
             }
 
             DispatchQueue.main.async {
                 self.allPairsCount = self.allPairs().count
-                if (forceAI || !remoteOk) && KOnLocalLLMManager.shared.hasSavedCloudKey {
+                if (forceAI || !finalRemoteOk) && KOnLocalLLMManager.shared.hasSavedCloudKey {
                     self.syncStatus = "正在用 AI 扩充新词..."
-                    self.expandWithAI(addedRemote: addedRemote, remoteOk: remoteOk)
+                    self.expandWithAI(addedRemote: finalAdded, remoteOk: finalRemoteOk)
                 } else {
                     self.isSyncing = false
-                    if remoteOk {
-                        self.syncStatus = addedRemote > 0 ? "在线同步 +\(addedRemote) 组（共 \(self.allPairsCount) 组）" : "题库已是最新（共 \(self.allPairsCount) 组）"
+                    if finalRemoteOk {
+                        self.syncStatus = finalAdded > 0 ? "在线同步 +\(finalAdded) 组（共 \(self.allPairsCount) 组）" : "题库已是最新（共 \(self.allPairsCount) 组）"
                     } else {
                         self.syncStatus = "本地题库就绪（共 \(self.allPairsCount) 组）"
                     }
@@ -14792,6 +14810,7 @@ final class KOnUndercoverController: ObservableObject {
             }
             return KOnUndercoverPlayer(id: UUID(), name: name, role: r, word: w, alive: true, isBot: name.hasPrefix("🤖"))
         }
+        aiTurnGeneration += 1
         currentPair = pair
         let firstHuman = playerStates.firstIndex(where: { !$0.isBot })
         isWordRevealed = false
@@ -14851,6 +14870,8 @@ final class KOnUndercoverController: ObservableObject {
             let w = sp.role == .blank ? "一个常见事物" : sp.word
             let persona = sp.name.contains("唯") ? "呆萌容易说漏嘴" : (sp.name.contains("澪") ? "害羞认真" : (sp.name.contains("律") ? "大大咧咧爱搞笑" : (sp.name.contains("紬") ? "温柔大小姐" : "冷静有逻辑")))
             if KOnLocalLLMManager.shared.hasSavedCloudKey {
+                aiTurnGeneration += 1
+                let expectedGen = aiTurnGeneration
                 gameBanner = "🤖 \(sp.name) 正在思考发言..."
                 let sys = "你正在玩「谁是卧底」，扮演轻音少女「\(sp.name)」（性格：\(persona)）。你的词语是「\(w)」。请用1句话（12~25字）含蓄描述这个词，绝对不能直接说出词里的任何字！"
                 KOnLocalLLMManager.shared.askCloudAIForPartyGame(systemPrompt: sys, userPrompt: "现在是第\(roundNum)轮，请你发言。") { [weak self] raw in
@@ -14858,6 +14879,7 @@ final class KOnUndercoverController: ObservableObject {
                     let cleaned = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                     let line = cleaned.isEmpty ? "这个东西平时大家应该都挺熟悉的，很有特点哦！" : String(cleaned.prefix(40))
                     DispatchQueue.main.async {
+                        guard self.phase == .speaking, self.aiTurnGeneration == expectedGen else { return }
                         self.gameBanner = "🤖 \(sp.name) 说：「\(line)」"
                         KOnPartyLiveBoardServer.shared.currentBanner = self.gameBanner
                         self.speak("\(sp.name.replacingOccurrences(of: "🤖", with: ""))说：\(line)")
@@ -14878,6 +14900,7 @@ final class KOnUndercoverController: ObservableObject {
 
     func eliminatePlayer(_ targetId: UUID) {
         guard let idx = playerStates.firstIndex(where: { $0.id == targetId && $0.alive }) else { return }
+        aiTurnGeneration += 1
         playerStates[idx].alive = false
         let target = playerStates[idx]
         pendingEliminateId = nil
