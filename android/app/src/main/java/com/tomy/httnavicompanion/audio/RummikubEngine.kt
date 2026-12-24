@@ -1322,8 +1322,12 @@ class RummikubEngine(
         myPeerName = "${cleanNick()}#${Random.nextInt(100, 999)}"
         orderedRoomPeers = mutableListOf(Triple(myPeerName, _myCharacter.value.charId, cleanNick()))
         _isRoomAuthority.value = false
-        _isServerConnected.value = true
-        val req = Request.Builder().url(url).build()
+        _isServerConnected.value = false
+        _statusBanner.value = "🌐 正在连接拉密数字牌房间 [${_roomCode.value}]..."
+        val req = runCatching { Request.Builder().url(url).build() }.getOrElse {
+            _statusBanner.value = "⚠️ 拉密服务器地址格式无效，请检查后重试"
+            return
+        }
         webSocket = httpClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
                 mainHandler.post {
@@ -1484,14 +1488,23 @@ class RummikubEngine(
     private fun stopNetworking(forfeited: Boolean = false) {
         val closingWs = webSocket
         webSocket = null
-        if (forfeited) {
-            mainHandler.postDelayed({ try { closingWs?.close(1000, "Forfeit") } catch (_: Exception) {} }, 180L)
-        } else {
-            try { closingWs?.close(1000, "leave") } catch (_: Exception) {}
-        }
-        try { tcpServerSocket?.close() } catch (_: Exception) {}; tcpServerSocket = null
-        try { udpSocket?.close() } catch (_: Exception) {}; udpSocket = null
+        val sockTcp = tcpServerSocket; tcpServerSocket = null
+        val sockUdp = udpSocket; udpSocket = null
+        val closingWriters = lanWriters.toList()
         lanWriters.clear()
+        val closeAllBlocking = {
+            try { closingWs?.close(1000, if (forfeited) "Forfeit" else "leave") } catch (_: Exception) {}
+            try { sockTcp?.close() } catch (_: Exception) {}
+            try { sockUdp?.close() } catch (_: Exception) {}
+            closingWriters.forEach { try { it.close() } catch (_: Exception) {} }
+        }
+        if (forfeited) {
+            mainHandler.postDelayed({
+                Thread(closeAllBlocking, "RmkNetClose").apply { isDaemon = true; start() }
+            }, 180L)
+        } else {
+            Thread(closeAllBlocking, "RmkNetClose").apply { isDaemon = true; start() }
+        }
         _isServerConnected.value = false; _isHostingRoom.value = false; _isScanningRooms.value = false
         _discoveredRooms.value = emptyList(); _connectedPeerNames.value = emptyList(); orderedRoomPeers.clear()
     }

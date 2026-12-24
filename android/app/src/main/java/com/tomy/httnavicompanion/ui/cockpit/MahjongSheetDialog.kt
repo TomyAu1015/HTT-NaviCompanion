@@ -423,10 +423,12 @@ fun KOnGameRoomSheetDialog(onDismiss: () -> Unit) {
     val prevOrientation = remember { activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
 
     LaunchedEffect(inLobbyNow) {
-        if (!inLobbyNow) {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        } else {
-            activity?.requestedOrientation = prevOrientation
+        runCatching {
+            if (!inLobbyNow) {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                activity?.requestedOrientation = prevOrientation
+            }
         }
     }
 
@@ -434,37 +436,48 @@ fun KOnGameRoomSheetDialog(onDismiss: () -> Unit) {
         grAudio.enterGameRoom()
         onDispose {
             grAudio.exitGameRoom()
-            activity?.requestedOrientation = prevOrientation
+            runCatching { activity?.requestedOrientation = prevOrientation }
             ddzEngine.leaveRoomAndResetLobby()
             mjEngine.leaveRoomAndResetLobby()
             rmkEngine.leaveRoomAndResetLobby()
         }
     }
 
-    // True 100% edge-to-edge full-screen overlay (replaces Dialog so main cockpit NEVER peeks out on any Android aspect ratio!)
+    // True 100% edge-to-edge full-screen overlay without double-relayout storm on lobby->game transition
     val hostView = LocalView.current
-    DisposableEffect(inLobbyNow) {
-        val win = activity?.window
-        if (win != null) {
-            WindowCompat.setDecorFitsSystemWindows(win, false)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                val lp = win.attributes
-                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                win.attributes = lp
-            }
-            val ctrl = WindowInsetsControllerCompat(win, hostView)
-            if (!inLobbyNow) {
-                ctrl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                ctrl.hide(WindowInsetsCompat.Type.systemBars())
-            } else {
-                ctrl.show(WindowInsetsCompat.Type.systemBars())
+    DisposableEffect(Unit) {
+        runCatching {
+            val win = activity?.window
+            if (win != null) {
+                WindowCompat.setDecorFitsSystemWindows(win, false)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val lp = win.attributes
+                    lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    win.attributes = lp
+                }
             }
         }
         onDispose {
-            val w = activity?.window
-            if (w != null) {
-                WindowCompat.setDecorFitsSystemWindows(w, true)
-                WindowInsetsControllerCompat(w, hostView).show(WindowInsetsCompat.Type.systemBars())
+            runCatching {
+                val w = activity?.window
+                if (w != null) {
+                    WindowCompat.setDecorFitsSystemWindows(w, true)
+                    WindowInsetsControllerCompat(w, hostView).show(WindowInsetsCompat.Type.systemBars())
+                }
+            }
+        }
+    }
+    LaunchedEffect(inLobbyNow) {
+        runCatching {
+            val win = activity?.window
+            if (win != null) {
+                val ctrl = WindowInsetsControllerCompat(win, hostView)
+                if (!inLobbyNow) {
+                    ctrl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    ctrl.hide(WindowInsetsCompat.Type.systemBars())
+                } else {
+                    ctrl.show(WindowInsetsCompat.Type.systemBars())
+                }
             }
         }
     }
@@ -2991,6 +3004,7 @@ private class HttDeductionJsBridge(
     private val manager: AudioPlayerManager,
     private val lanRelay: com.tomy.httnavicompanion.audio.DeductionLanRelayServer,
     private val webViewHolder: Array<android.webkit.WebView?>,
+    private val destroyedFlag: java.util.concurrent.atomic.AtomicBoolean,
     private val onClose: () -> Unit
 ) {
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -2999,6 +3013,8 @@ private class HttDeductionJsBridge(
     )
 
     fun destroy() {
+        destroyedFlag.set(true)
+        mainHandler.removeCallbacksAndMessages(null)
         runCatching { bridgeScope.coroutineContext[kotlinx.coroutines.Job]?.cancel() }
     }
 
@@ -3010,6 +3026,7 @@ private class HttDeductionJsBridge(
         }
         val js = "window.__httQQCoinState && window.__httQQCoinState(${obj});"
         mainHandler.post {
+            if (destroyedFlag.get()) return@post
             val wv = webViewHolder[0]
             if (wv != null && wv.isAttachedToWindow) {
                 runCatching { wv.evaluateJavascript(js, null) }
@@ -3019,8 +3036,8 @@ private class HttDeductionJsBridge(
 
     @android.webkit.JavascriptInterface
     fun closeGame() {
+        Thread({ runCatching { lanRelay.shutdown() } }, "GD-LanShutdown").apply { isDaemon = true; start() }
         mainHandler.post {
-            lanRelay.shutdown()
             onClose()
         }
     }
@@ -3096,34 +3113,55 @@ fun KOnSakuragaokaDeductionAndroidView(
             context.getSharedPreferences("kon_ddz_prefs", Context.MODE_PRIVATE)
                 .getString("nickname", "轻音部员") ?: "轻音部员",
             "UTF-8"
-        )
+        ).replace("+", "%20")
     }
     val selectedChar by manager.selectedCharacter.collectAsState()
     val charKey = if (selectedChar == CharacterFilter.ALL) "yui" else selectedChar.id
     val wsUrl = remember {
         val saved = com.tomy.httnavicompanion.data.ServerConfig.savedGameWsUrl(context).trim()
-        val raw = if (saved.startsWith("ws://") || saved.startsWith("wss://")) {
+        val raw = if (
+            com.tomy.httnavicompanion.data.ServerConfig.isUsableUrl(saved) &&
+            (saved.startsWith("ws://") || saved.startsWith("wss://"))
+        ) {
             saved
         } else if (com.tomy.httnavicompanion.data.ServerConfig.isConfigured) {
             "wss://${com.tomy.httnavicompanion.data.ServerConfig.vpsDomain}/ddz"
         } else {
             ""
         }
-        java.net.URLEncoder.encode(raw, "UTF-8")
+        java.net.URLEncoder.encode(raw, "UTF-8").replace("+", "%20")
     }
+    val hostActivity = remember(context) {
+        var c: Context? = context
+        var act: Activity? = null
+        while (c is ContextWrapper) {
+            if (c is Activity) { act = c; break }
+            c = c.baseContext
+        }
+        act
+    }
+    var webViewReloadKey by remember { mutableStateOf(0) }
+    var forceSoftware3d by remember { mutableStateOf(false) }
+    var webViewInitError by remember { mutableStateOf<String?>(null) }
     val webViewHolder = remember { arrayOfNulls<android.webkit.WebView>(1) }
     val jsBridgeHolder = remember { arrayOfNulls<HttDeductionJsBridge>(1) }
+    val webViewDestroyed = remember(webViewReloadKey) { java.util.concurrent.atomic.AtomicBoolean(false) }
+    val uiHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+
     BackHandler {
         val wv = webViewHolder[0]
-        if (wv != null && wv.isAttachedToWindow) {
+        if (!webViewDestroyed.get() && wv != null && wv.isAttachedToWindow) {
             runCatching { wv.evaluateJavascript("window.HTT_GD && window.HTT_GD.onConfirmExit && window.HTT_GD.onConfirmExit();", null) }
         } else {
             onExitGame()
         }
     }
-    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    @Suppress("DEPRECATION")
+    val lifecycleOwner = (hostActivity as? androidx.lifecycle.LifecycleOwner)
+        ?: androidx.compose.ui.platform.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (webViewDestroyed.get()) return@LifecycleEventObserver
             val wv = webViewHolder[0] ?: return@LifecycleEventObserver
             when (event) {
                 androidx.lifecycle.Lifecycle.Event.ON_RESUME -> runCatching { wv.onResume() }
@@ -3136,7 +3174,7 @@ fun KOnSakuragaokaDeductionAndroidView(
     }
     LaunchedEffect(qqCoinsVal, qqUidVal) {
         val wv = webViewHolder[0]
-        if (wv != null && wv.isAttachedToWindow) {
+        if (!webViewDestroyed.get() && wv != null && wv.isAttachedToWindow) {
             val obj = org.json.JSONObject().apply {
                 put("bound", QQCoinBinder.isBound)
                 put("coins", if (QQCoinBinder.isBound) qqCoinsVal else 1000)
@@ -3148,9 +3186,8 @@ fun KOnSakuragaokaDeductionAndroidView(
         }
     }
     val lanRelay = remember {
-        val mainH = android.os.Handler(android.os.Looper.getMainLooper())
-        com.tomy.httnavicompanion.audio.DeductionLanRelayServer(context) { roomsJson ->
-            mainH.post {
+        com.tomy.httnavicompanion.audio.DeductionLanRelayServer(context.applicationContext) { roomsJson ->
+            uiHandler.post {
                 val wv = webViewHolder[0]
                 if (wv != null && wv.isAttachedToWindow) {
                     val escaped = org.json.JSONObject.quote(roomsJson)
@@ -3161,127 +3198,206 @@ fun KOnSakuragaokaDeductionAndroidView(
             }
         }
     }
-
-    androidx.compose.ui.viewinterop.AndroidView(
-        modifier = Modifier.fillMaxSize(),
-        factory = { ctx ->
-            android.webkit.WebView(ctx).apply {
-                webViewHolder[0] = this
-                // Explicitly set MATCH_PARENT so Compose AndroidViewHolder measures this WebView
-                // with MeasureSpec.EXACTLY instead of AT_MOST (WRAP_CONTENT). Without MATCH_PARENT,
-                // Chromium AwLayoutSizer enables force_zero_layout_height, collapsing CSS vh units
-                // to 0px and squashing centered modal cards into ~26px slits in landscape.
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-                setBackgroundColor(android.graphics.Color.rgb(21, 26, 36))
-                settings.apply {
-                    javaScriptEnabled = true
-                    domStorageEnabled = true
-                    useWideViewPort = true
-                    loadWithOverviewMode = false
-                    textZoom = 100
-                    setSupportZoom(false)
-                    builtInZoomControls = false
-                    allowFileAccess = true
-                    @Suppress("DEPRECATION")
-                    allowFileAccessFromFileURLs = true
-                    @Suppress("DEPRECATION")
-                    allowUniversalAccessFromFileURLs = true
-                    mediaPlaybackRequiresUserGesture = false
-                }
-                val bridge = HttDeductionJsBridge(ctx.applicationContext, manager, lanRelay, webViewHolder, onExitGame)
-                jsBridgeHolder[0] = bridge
-                addJavascriptInterface(bridge, "HttDeductionBridge")
-                webChromeClient = android.webkit.WebChromeClient()
-                val qBound = if (QQCoinBinder.isBound) "1" else "0"
-                val qCoins = if (QQCoinBinder.isBound) QQCoinBinder.coins.value else 1000
-                val qUid = java.net.URLEncoder.encode(QQCoinBinder.qqUid.value, "UTF-8")
-                val bgmOn = if (manager.gameRoomAudio.bgmEnabled.value) "1" else "0"
-                // deduction_engine.js expects integer 0..100 for bgmVol (parseInt(params.bgmVol, 10))
-                val bgmVol = (manager.gameRoomAudio.bgmVolume.value * 100f).roundToInt().coerceIn(0, 100).toString()
-                val initialPageUrl = "file:///android_asset/deduction/sakuragaoka_deduction.html?plat=android&nick=$nick&charKey=$charKey&ws=$wsUrl&qqBound=$qBound&qqCoins=$qCoins&qqUid=$qUid&bgmOn=$bgmOn&bgmVol=$bgmVol"
-                webViewClient = object : android.webkit.WebViewClient() {
-                    override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
-                        super.onPageFinished(view, url)
-                        if (view != null && view.isAttachedToWindow) {
-                            val obj = org.json.JSONObject().apply {
-                                put("bound", QQCoinBinder.isBound)
-                                put("coins", if (QQCoinBinder.isBound) QQCoinBinder.coins.value else 1000)
-                                put("uid", QQCoinBinder.qqUid.value)
-                            }
-                            runCatching {
-                                view.evaluateJavascript(
-                                    "window.__httForceResize && window.__httForceResize(); window.__httQQCoinState && window.__httQQCoinState($obj);",
-                                    null
-                                )
-                            }
-                        }
-                    }
-
-                    override fun onRenderProcessGone(
-                        view: android.webkit.WebView?,
-                        detail: android.webkit.RenderProcessGoneDetail?
-                    ): Boolean {
-                        // Return true so a WebView renderer OOM never crashes the entire Android process
-                        if (view != null && view.isAttachedToWindow) {
-                            runCatching { view.loadUrl(initialPageUrl) }
-                        }
-                        return true
-                    }
-                }
-                addOnLayoutChangeListener { v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
-                    val newW = right - left
-                    val newH = bottom - top
-                    val oldW = oldRight - oldLeft
-                    val oldH = oldBottom - oldTop
-                    if (newW > 0 && newH > 0 && (newW != oldW || newH != oldH)) {
-                        val wv = v as? android.webkit.WebView ?: return@addOnLayoutChangeListener
-                        if (wv.isAttachedToWindow) {
-                            runCatching {
-                                wv.evaluateJavascript(
-                                    "window.__httForceResize && window.__httForceResize();",
-                                    null
-                                )
-                            }
-                            wv.postDelayed({
-                                if (wv.isAttachedToWindow) {
-                                    runCatching {
-                                        wv.evaluateJavascript(
-                                            "window.__httForceResize && window.__httForceResize();",
-                                            null
-                                        )
-                                    }
-                                }
-                            }, 180L)
-                        }
-                    }
-                }
-                loadUrl(initialPageUrl)
-            }
-        },
-        update = { wv ->
-            val lp = wv.layoutParams
-            if (lp == null || lp.width != ViewGroup.LayoutParams.MATCH_PARENT || lp.height != ViewGroup.LayoutParams.MATCH_PARENT) {
-                wv.layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-                wv.requestLayout()
-            }
-        },
-        onRelease = { wv ->
-            webViewHolder[0] = null
-            jsBridgeHolder[0]?.destroy()
-            jsBridgeHolder[0] = null
-            runCatching { lanRelay.shutdown() }
-            runCatching { wv.removeJavascriptInterface("HttDeductionBridge") }
-            runCatching { wv.stopLoading() }
-            runCatching { wv.onPause() }
-            runCatching { wv.loadUrl("about:blank") }
-            runCatching { (wv.parent as? ViewGroup)?.removeView(wv) }
-            runCatching { wv.destroy() }
+    DisposableEffect(lanRelay) {
+        onDispose {
+            Thread({ runCatching { lanRelay.shutdown() } }, "GD-LanDispose").apply { isDaemon = true; start() }
         }
-    )
+    }
+
+    if (webViewInitError != null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFF151A24)),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(24.dp)
+            ) {
+                Text(
+                    "樱丘推理 WebView 初始化异常",
+                    color = Color(0xFFFFD166),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    webViewInitError ?: "系统 WebView 渲染进程已重置",
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = {
+                        webViewInitError = null
+                        forceSoftware3d = true
+                        webViewReloadKey += 1
+                    }) {
+                        Text("安全模式重试")
+                    }
+                    OutlinedButton(onClick = onExitGame) {
+                        Text("返回大厅", color = Color.White)
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    key(webViewReloadKey) {
+        androidx.compose.ui.viewinterop.AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                val webCtx = hostActivity ?: ctx
+                val created = runCatching { android.webkit.WebView(webCtx) }.getOrElse { err ->
+                    uiHandler.post {
+                        webViewInitError = err.message ?: err.javaClass.simpleName
+                    }
+                    return@AndroidView android.view.View(ctx).apply {
+                        setBackgroundColor(android.graphics.Color.rgb(21, 26, 36))
+                    }
+                }
+                created.apply {
+                    webViewDestroyed.set(false)
+                    webViewHolder[0] = this
+                    // Explicitly set MATCH_PARENT so Compose AndroidViewHolder measures this WebView
+                    // with MeasureSpec.EXACTLY instead of AT_MOST (WRAP_CONTENT). Without MATCH_PARENT,
+                    // Chromium AwLayoutSizer enables force_zero_layout_height, collapsing CSS vh units
+                    // to 0px and squashing centered modal cards into ~26px slits in landscape.
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    setBackgroundColor(android.graphics.Color.rgb(21, 26, 36))
+                    settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = true
+                        useWideViewPort = true
+                        loadWithOverviewMode = false
+                        textZoom = 100
+                        setSupportZoom(false)
+                        builtInZoomControls = false
+                        allowFileAccess = true
+                        @Suppress("DEPRECATION")
+                        allowFileAccessFromFileURLs = true
+                        @Suppress("DEPRECATION")
+                        allowUniversalAccessFromFileURLs = true
+                        mediaPlaybackRequiresUserGesture = false
+                    }
+                    val bridge = HttDeductionJsBridge(ctx.applicationContext, manager, lanRelay, webViewHolder, webViewDestroyed, onExitGame)
+                    jsBridgeHolder[0] = bridge
+                    addJavascriptInterface(bridge, "HttDeductionBridge")
+                    webChromeClient = android.webkit.WebChromeClient()
+                    val qBound = if (QQCoinBinder.isBound) "1" else "0"
+                    val qCoins = if (QQCoinBinder.isBound) QQCoinBinder.coins.value else 1000
+                    val qUid = java.net.URLEncoder.encode(QQCoinBinder.qqUid.value, "UTF-8").replace("+", "%20")
+                    val bgmOn = if (manager.gameRoomAudio.bgmEnabled.value) "1" else "0"
+                    // deduction_engine.js expects integer 0..100 for bgmVol (parseInt(params.bgmVol, 10))
+                    val bgmVol = (manager.gameRoomAudio.bgmVolume.value * 100f).roundToInt().coerceIn(0, 100).toString()
+                    val swParam = if (forceSoftware3d) "&sw3d=1" else ""
+                    val initialPageUrl = "file:///android_asset/deduction/sakuragaoka_deduction.html?plat=android&nick=$nick&charKey=$charKey&ws=$wsUrl&qqBound=$qBound&qqCoins=$qCoins&qqUid=$qUid&bgmOn=$bgmOn&bgmVol=$bgmVol$swParam"
+                    webViewClient = object : android.webkit.WebViewClient() {
+                        override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                            super.onPageFinished(view, url)
+                            if (!webViewDestroyed.get() && view != null && view.isAttachedToWindow) {
+                                val obj = org.json.JSONObject().apply {
+                                    put("bound", QQCoinBinder.isBound)
+                                    put("coins", if (QQCoinBinder.isBound) QQCoinBinder.coins.value else 1000)
+                                    put("uid", QQCoinBinder.qqUid.value)
+                                }
+                                runCatching {
+                                    view.evaluateJavascript(
+                                        "window.__httForceResize && window.__httForceResize(); window.__httQQCoinState && window.__httQQCoinState($obj);",
+                                        null
+                                    )
+                                }
+                            }
+                        }
+
+                        override fun onRenderProcessGone(
+                            view: android.webkit.WebView?,
+                            detail: android.webkit.RenderProcessGoneDetail?
+                        ): Boolean {
+                            // Android API contract: a WebView whose renderer died MUST NOT call loadUrl().
+                            // Destroy this instance and recreate a fresh WebView with software-3D PSP baker fallback.
+                            webViewDestroyed.set(true)
+                            if (webViewHolder[0] === view) webViewHolder[0] = null
+                            jsBridgeHolder[0]?.destroy()
+                            jsBridgeHolder[0] = null
+                            if (view != null) {
+                                runCatching { view.removeJavascriptInterface("HttDeductionBridge") }
+                                runCatching { (view.parent as? ViewGroup)?.removeView(view) }
+                                runCatching { view.destroy() }
+                            }
+                            uiHandler.post {
+                                if (webViewReloadKey < 2) {
+                                    forceSoftware3d = true
+                                    webViewReloadKey += 1
+                                } else {
+                                    webViewInitError = "系统 WebView 渲染进程多次崩溃，请点击重试或返回大厅"
+                                }
+                            }
+                            return true
+                        }
+                    }
+                    addOnLayoutChangeListener { v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                        val newW = right - left
+                        val newH = bottom - top
+                        val oldW = oldRight - oldLeft
+                        val oldH = oldBottom - oldTop
+                        if (newW > 0 && newH > 0 && (newW != oldW || newH != oldH)) {
+                            val wv = v as? android.webkit.WebView ?: return@addOnLayoutChangeListener
+                            if (!webViewDestroyed.get() && wv.isAttachedToWindow) {
+                                runCatching {
+                                    wv.evaluateJavascript(
+                                        "window.__httForceResize && window.__httForceResize();",
+                                        null
+                                    )
+                                }
+                                wv.postDelayed({
+                                    if (!webViewDestroyed.get() && wv.isAttachedToWindow) {
+                                        runCatching {
+                                            wv.evaluateJavascript(
+                                                "window.__httForceResize && window.__httForceResize();",
+                                                null
+                                            )
+                                        }
+                                    }
+                                }, 180L)
+                            }
+                        }
+                    }
+                    loadUrl(initialPageUrl)
+                }
+            },
+            update = { view ->
+                val lp = view.layoutParams
+                if (lp == null || lp.width != ViewGroup.LayoutParams.MATCH_PARENT || lp.height != ViewGroup.LayoutParams.MATCH_PARENT) {
+                    view.layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    view.requestLayout()
+                }
+            },
+            onRelease = { view ->
+                webViewDestroyed.set(true)
+                val wv = view as? android.webkit.WebView
+                if (wv != null && webViewHolder[0] === wv) {
+                    webViewHolder[0] = null
+                }
+                jsBridgeHolder[0]?.destroy()
+                jsBridgeHolder[0] = null
+                if (wv != null) {
+                    runCatching { wv.removeJavascriptInterface("HttDeductionBridge") }
+                    runCatching { wv.stopLoading() }
+                    runCatching { wv.onPause() }
+                    runCatching { wv.loadUrl("about:blank") }
+                    runCatching { (wv.parent as? ViewGroup)?.removeView(wv) }
+                    runCatching { wv.destroy() }
+                }
+            }
+        )
+    }
 }

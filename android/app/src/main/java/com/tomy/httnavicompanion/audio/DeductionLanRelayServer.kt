@@ -89,13 +89,13 @@ class DeductionLanRelayServer(
 
     private val hosting = AtomicBoolean(false)
     private val scanning = AtomicBoolean(false)
-    private var serverSocket: ServerSocket? = null
-    private var udpAdvSocket: DatagramSocket? = null
-    private var udpScanSocket: DatagramSocket? = null
-    private var multicastLock: WifiManager.MulticastLock? = null
-    private var nsdManager: NsdManager? = null
-    private var nsdRegListener: NsdManager.RegistrationListener? = null
-    private var nsdDiscListener: NsdManager.DiscoveryListener? = null
+    @Volatile private var serverSocket: ServerSocket? = null
+    @Volatile private var udpAdvSocket: DatagramSocket? = null
+    @Volatile private var udpScanSocket: DatagramSocket? = null
+    @Volatile private var multicastLock: WifiManager.MulticastLock? = null
+    @Volatile private var nsdManager: NsdManager? = null
+    @Volatile private var nsdRegListener: NsdManager.RegistrationListener? = null
+    @Volatile private var nsdDiscListener: NsdManager.DiscoveryListener? = null
 
     private val clients = CopyOnWriteArrayList<WsClient>()
     private val discovered = ConcurrentHashMap<String, DiscoveredRoom>()

@@ -250,9 +250,14 @@ object KOnAndroidMusicCache {
     fun getCacheStatsMB(context: Context): Pair<Double, Double> {
         val lruDir = File(context.cacheDir, "KOnAudioLRU")
         val legacyMusicDir = File(context.cacheDir, "MusicLRU")
+        val ytCacheBytes = context.cacheDir.listFiles { _, name ->
+            name.startsWith("yt_") && (name.endsWith(".m4a") || name.endsWith(".webm") || name.endsWith(".tmp"))
+        }?.sumOf { it.length() } ?: 0L
         val voiceCacheDir = File(context.cacheDir, "voice_tmp")
-        val tempVoiceBytes = context.cacheDir.listFiles { _, name -> name.startsWith("htt_voice_") }?.sumOf { it.length() } ?: 0L
-        val mBytes = dirSize(lruDir) + dirSize(legacyMusicDir)
+        val tempVoiceBytes = context.cacheDir.listFiles { _, name ->
+            name.startsWith("htt_voice_") || name.startsWith("kon_music_") || name.startsWith("kon_ptt_rx_")
+        }?.sumOf { it.length() } ?: 0L
+        val mBytes = dirSize(lruDir) + dirSize(legacyMusicDir) + ytCacheBytes
         val vBytes = dirSize(voiceCacheDir) + tempVoiceBytes + dirSize(File(context.cacheDir, "osmdroid"))
         return (mBytes / 1048576.0) to (vBytes / 1048576.0)
     }
@@ -265,7 +270,12 @@ object KOnAndroidMusicCache {
                 dir.deleteRecursively()
             }
         }
-        context.cacheDir.listFiles { _, name -> name.startsWith("htt_voice_") }?.forEach { f ->
+        context.cacheDir.listFiles { _, name ->
+            name.startsWith("htt_voice_") ||
+                name.startsWith("kon_music_") ||
+                name.startsWith("kon_ptt_rx_") ||
+                (name.startsWith("yt_") && (name.endsWith(".m4a") || name.endsWith(".webm") || name.endsWith(".tmp")))
+        }?.forEach { f ->
             freed += f.length()
             runCatching { f.delete() }
         }

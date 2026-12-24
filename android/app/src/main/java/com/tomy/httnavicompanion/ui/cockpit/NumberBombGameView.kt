@@ -145,9 +145,13 @@ fun KOnNumberBombContent(llmManager: LocalLLMManager? = null) {
     lateinit var speakAndListen: (String) -> Unit
 
     fun startNewRound(announce: Boolean = true) {
-        currentLow = minBound
-        currentHigh = maxBound
-        secretBomb = Random.nextInt(minBound, maxBound + 1)
+        val lo = minOf(minBound, maxBound).coerceAtLeast(1)
+        val hi = maxOf(lo + 2, maxBound)
+        minBound = lo
+        maxBound = hi
+        currentLow = lo
+        currentHigh = hi
+        secretBomb = Random.nextInt(lo, hi + 1)
         explodedPlayer = ""
         history.clear()
         if (players.isNotEmpty()) turnIdx %= players.size
@@ -177,9 +181,11 @@ fun KOnNumberBombContent(llmManager: LocalLLMManager? = null) {
         if (guess < secretBomb) currentLow = guess + 1 else currentHigh = guess - 1
         if (currentLow >= currentHigh) {
             phase = 2
-            explodedPlayer = who.ifEmpty { "当前玩家" }
-            history.add(0, "💥 ${prefix}报 $guess → 仅剩炸弹 $secretBomb，当场引爆！")
-            speakAndListen("砰！范围已被压缩到只剩炸弹 $secretBomb！$explodedPlayer 当场引爆！说再来一局就可以继续玩！")
+            if (players.isNotEmpty()) turnIdx = (turnIdx + 1) % players.size
+            val forcedWho = currentWho().ifEmpty { "下一位玩家" }
+            explodedPlayer = forcedWho
+            history.add(0, "💥 ${prefix}报 $guess → 仅剩炸弹 $secretBomb，$forcedWho 无路可走被迫引爆！")
+            speakAndListen("砰！范围已被压缩到只剩炸弹 $secretBomb！$forcedWho 被迫引爆！说再来一局就可以继续玩！")
             return
         }
         history.add(0, "✅ ${prefix}报 $guess → 新范围 $currentLow-$currentHigh")
@@ -304,13 +310,17 @@ fun KOnNumberBombContent(llmManager: LocalLLMManager? = null) {
     }
 
     startListen = {
-        if (activeState.value) {
+        if (activeState.value && !isSpeaking) {
             val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             if (!granted) {
                 statusLine = "⚠️ 请先授予麦克风权限"
                 isHandsFree = false
+            } else if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+                statusLine = "⚠️ 当前设备未安装系统语音识别服务，请使用手动输入"
+                isHandsFree = false
             } else {
                 mainHandler.post {
+                    if (!activeState.value || isSpeaking) return@post
                     try {
                         if (srRef == null) {
                             srRef = SpeechRecognizer.createSpeechRecognizer(context).apply {
@@ -322,15 +332,22 @@ fun KOnNumberBombContent(llmManager: LocalLLMManager? = null) {
                                     override fun onEndOfSpeech() { isListening = false }
                                     override fun onError(error: Int) {
                                         isListening = false
-                                        if (activeState.value) {
-                                            mainHandler.postDelayed({ startListen() }, 150)
+                                        val isFatal = error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ||
+                                            error == SpeechRecognizer.ERROR_AUDIO ||
+                                            error == SpeechRecognizer.ERROR_CLIENT
+                                        if (isFatal) {
+                                            isHandsFree = false
+                                            statusLine = "⚠️ 语音识别暂停（错误码 $error），可改用手动输入或重试"
+                                        } else if (activeState.value && !isSpeaking) {
+                                            val backoff = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 900L else 450L
+                                            mainHandler.postDelayed({ startListen() }, backoff)
                                         }
                                     }
                                     override fun onResults(results: Bundle?) {
                                         isListening = false
                                         val txt = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                                         if (txt.isNotBlank()) handleSpoken(txt)
-                                        else if (activeState.value) mainHandler.postDelayed({ startListen() }, 150)
+                                        else if (activeState.value && !isSpeaking) mainHandler.postDelayed({ startListen() }, 350L)
                                     }
                                     override fun onPartialResults(partialResults: Bundle?) {
                                         val p = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
@@ -347,6 +364,7 @@ fun KOnNumberBombContent(llmManager: LocalLLMManager? = null) {
                         }
                         srRef?.startListening(intent)
                     } catch (e: Exception) {
+                        isHandsFree = false
                         statusLine = "语音监听启动失败: ${e.message}"
                     }
                 }
@@ -356,26 +374,36 @@ fun KOnNumberBombContent(llmManager: LocalLLMManager? = null) {
 
     speakAndListen = { text ->
         statusLine = text
+        stopListen()
         isSpeaking = true
         try {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            am?.mode = AudioManager.MODE_NORMAL
-            @Suppress("DEPRECATION")
-            am?.isSpeakerphoneOn = true
+            if (am != null) {
+                am.mode = AudioManager.MODE_NORMAL
+                @Suppress("DEPRECATION")
+                val hasExternalAudio = am.isBluetoothA2dpOn || am.isBluetoothScoOn || am.isWiredHeadsetOn
+                if (!hasExternalAudio) {
+                    @Suppress("DEPRECATION")
+                    am.isSpeakerphoneOn = true
+                }
+            }
         } catch (_: Exception) {}
         val llm = (context.applicationContext as? com.tomy.httnavicompanion.HTTNaviApp)?.localLLMManager
         if (llm != null && (llm.effectiveCloudTtsEndpoint().isNotBlank() || llm.activeVoicePackName.value.isNotBlank())) {
             llm.speakPartyLine(text)
-            isSpeaking = false
-            if (activeState.value && !isListening) mainHandler.postDelayed({ startListen() }, 150)
+            val estMs = (text.length * 145L).coerceIn(1200L, 5500L)
+            mainHandler.postDelayed({
+                isSpeaking = false
+                if (activeState.value && !isListening) startListen()
+            }, estMs)
         } else {
             val tts = ttsRef
             if (tts != null) {
+                // UtteranceProgressListener.onDone / onError will resume startListen() cleanly after TTS finishes
                 tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
-                if (activeState.value && !isListening) mainHandler.postDelayed({ startListen() }, 150)
             } else {
                 isSpeaking = false
-                if (activeState.value) mainHandler.postDelayed({ startListen() }, 150)
+                if (activeState.value) mainHandler.postDelayed({ startListen() }, 300L)
             }
         }
     }
@@ -389,14 +417,14 @@ fun KOnNumberBombContent(llmManager: LocalLLMManager? = null) {
                     override fun onDone(utteranceId: String?) {
                         mainHandler.post {
                             isSpeaking = false
-                            if (activeState.value) mainHandler.postDelayed({ startListen() }, 550)
+                            if (activeState.value) mainHandler.postDelayed({ startListen() }, 450L)
                         }
                     }
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
                         mainHandler.post {
                             isSpeaking = false
-                            if (activeState.value) mainHandler.postDelayed({ startListen() }, 350)
+                            if (activeState.value) mainHandler.postDelayed({ startListen() }, 350L)
                         }
                     }
                 })
@@ -405,8 +433,11 @@ fun KOnNumberBombContent(llmManager: LocalLLMManager? = null) {
         ttsRef = tts
         onDispose {
             isHandsFree = false
+            isSpeaking = false
+            mainHandler.removeCallbacksAndMessages(null)
             stopListen()
             try { srRef?.destroy() } catch (_: Exception) {}
+            srRef = null
             try { tts.stop(); tts.shutdown() } catch (_: Exception) {}
         }
     }
@@ -569,10 +600,17 @@ fun KOnNumberBombContent(llmManager: LocalLLMManager? = null) {
 
 @Composable
 fun KOnPartySheetDialog(manager: AudioPlayerManager, llmManager: LocalLLMManager? = null, onDismiss: () -> Unit) {
+    val partyCtx = LocalContext.current
     val lang by manager.language.collectAsState()
     var selectedPartyTab by remember { mutableIntStateOf(0) }
     var undercoverStopSignal by remember { mutableIntStateOf(0) }
     var castUrl by remember { mutableStateOf(if (KOnPartyLiveBoardServer.isRunning) "http://${KOnPartyLiveBoardServer.getLocalLanIp()}:${KOnPartyLiveBoardServer.boundPort}" else "") }
+    DisposableEffect(Unit) {
+        onDispose {
+            KOnCreativeSpeechHelper.stop(partyCtx)
+            KOnPartyLiveBoardServer.stop()
+        }
+    }
     fun tr(s: String, t: String, e: String) = when (lang) {
         AppLanguage.ZH_HANS -> s
         AppLanguage.ZH_HANT -> t

@@ -578,8 +578,30 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                                                 if (ck.isNotBlank()) musicMgr.saveKugouLogin(ck)
                                             }
                                         } else {
-                                            val ck = CookieManager.getInstance().getCookie("https://music.youtube.com") ?: ""
-                                            val sap = Regex("(?:__Secure-3PAPISID|SAPISID)=([^;]+)").find(ck)?.groupValues?.get(1) ?: ""
+                                            val cm = CookieManager.getInstance()
+                                            cm.flush()
+                                            val mergedMap = LinkedHashMap<String, String>()
+                                            for (domainUrl in listOf(
+                                                "https://accounts.google.com",
+                                                "https://www.youtube.com",
+                                                "https://m.youtube.com",
+                                                "https://music.youtube.com"
+                                            )) {
+                                                val raw = cm.getCookie(domainUrl) ?: continue
+                                                for (part in raw.split(";")) {
+                                                    val eq = part.indexOf('=')
+                                                    if (eq > 0) {
+                                                        val k = part.substring(0, eq).trim()
+                                                        val v = part.substring(eq + 1).trim()
+                                                        if (k.isNotEmpty()) mergedMap[k] = v
+                                                    }
+                                                }
+                                            }
+                                            val ck = mergedMap.entries.joinToString("; ") { "${it.key}=${it.value}" }
+                                            val sap = mergedMap["__Secure-3PAPISID"]
+                                                ?: mergedMap["SAPISID"]
+                                                ?: mergedMap["__Secure-1PAPISID"]
+                                                ?: ""
                                             musicMgr.saveYouTubeLogin(ck, sap)
                                         }
                                         showAuthSyncType = null
@@ -734,8 +756,30 @@ fun MusicLibrarySheetDialog(onDismiss: () -> Unit) {
                                                         } else if (authMode == "kg" && u.contains("kugou.com")) {
                                                             view?.evaluateJavascript("setTimeout(function(){var els=document.querySelectorAll('a,button,span,div');for(var i=0;i<els.length;i++){var t=(els[i].innerText||'').trim();if(t==='登录'||t==='立即登录'){els[i].click();break;}}},600);", null)
                                                         } else if (authMode == "yt" && u.contains("music.youtube.com")) {
-                                                            val ck = CookieManager.getInstance().getCookie("https://music.youtube.com") ?: ""
-                                                            val sap = Regex("(?:__Secure-3PAPISID|SAPISID)=([^;]+)").find(ck)?.groupValues?.get(1) ?: ""
+                                                            val cm = CookieManager.getInstance()
+                                                            cm.flush()
+                                                            val mergedMap = LinkedHashMap<String, String>()
+                                                            for (domainUrl in listOf(
+                                                                "https://accounts.google.com",
+                                                                "https://www.youtube.com",
+                                                                "https://m.youtube.com",
+                                                                "https://music.youtube.com"
+                                                            )) {
+                                                                val raw = cm.getCookie(domainUrl) ?: continue
+                                                                for (part in raw.split(";")) {
+                                                                    val eq = part.indexOf('=')
+                                                                    if (eq > 0) {
+                                                                        val k = part.substring(0, eq).trim()
+                                                                        val v = part.substring(eq + 1).trim()
+                                                                        if (k.isNotEmpty()) mergedMap[k] = v
+                                                                    }
+                                                                }
+                                                            }
+                                                            val ck = mergedMap.entries.joinToString("; ") { "${it.key}=${it.value}" }
+                                                            val sap = mergedMap["__Secure-3PAPISID"]
+                                                                ?: mergedMap["SAPISID"]
+                                                                ?: mergedMap["__Secure-1PAPISID"]
+                                                                ?: ""
                                                             if (sap.isNotBlank()) {
                                                                 musicMgr.saveYouTubeLogin(ck, sap)
                                                                 showAuthSyncType = null

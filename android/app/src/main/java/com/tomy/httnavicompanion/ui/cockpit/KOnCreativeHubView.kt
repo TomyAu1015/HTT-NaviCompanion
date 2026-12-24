@@ -92,7 +92,8 @@ import kotlin.math.*
 // ============================================================================
 object KOnCreativeSpeechHelper {
     private var fallbackTts: TextToSpeech? = null
-    private var fallbackReady = false
+    @Volatile private var fallbackReady = false
+    @Volatile private var pendingUtterance: String? = null
 
     fun speak(context: Context, text: String) {
         stop(context)
@@ -103,25 +104,39 @@ object KOnCreativeSpeechHelper {
         }
         try {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            am?.mode = AudioManager.MODE_NORMAL
-            @Suppress("DEPRECATION")
-            am?.isSpeakerphoneOn = true
+            if (am != null) {
+                am.mode = AudioManager.MODE_NORMAL
+                @Suppress("DEPRECATION")
+                val hasExternal = am.isBluetoothA2dpOn || am.isBluetoothScoOn || am.isWiredHeadsetOn
+                if (!hasExternal) {
+                    @Suppress("DEPRECATION")
+                    am.isSpeakerphoneOn = true
+                }
+            }
         } catch (_: Exception) {}
 
         if (fallbackTts == null) {
+            pendingUtterance = text
             fallbackTts = TextToSpeech(context.applicationContext) { st ->
                 if (st == TextToSpeech.SUCCESS) {
                     fallbackReady = true
                     fallbackTts?.language = Locale.SIMPLIFIED_CHINESE
-                    fallbackTts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
+                    val queued = pendingUtterance
+                    pendingUtterance = null
+                    if (!queued.isNullOrBlank()) {
+                        fallbackTts?.speak(queued, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
+                    }
                 }
             }
         } else if (fallbackReady) {
             fallbackTts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
+        } else {
+            pendingUtterance = text
         }
     }
 
     fun stop(context: Context? = null) {
+        pendingUtterance = null
         if (context != null) {
             try { (context.applicationContext as? HTTNaviApp)?.localLLMManager?.stopAllSpeech() } catch (_: Exception) {}
         }
@@ -176,20 +191,24 @@ object KOnPartyLiveBoardServer {
 
     fun start(): String {
         if (isRunning && serverSocket != null) return "http://${getLocalLanIp()}:$boundPort"
-        var port = 8765
+        var boundOk = false
         for (p in listOf(8765, 8766, 8768, 18765)) {
             try {
-                val ss = ServerSocket(p)
+                val ss = ServerSocket().apply {
+                    reuseAddress = true
+                    bind(java.net.InetSocketAddress(p))
+                }
                 serverSocket = ss
                 boundPort = p
-                port = p
                 isRunning = true
+                boundOk = true
                 thread(isDaemon = true) {
                     while (isRunning) {
                         try {
                             val client = ss.accept()
                             thread(isDaemon = true) {
                                 try {
+                                    client.soTimeout = 4000
                                     client.getInputStream().read(ByteArray(1024))
                                     val html = buildHtml().toByteArray(Charsets.UTF_8)
                                     val header = ("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${html.size}\r\nConnection: close\r\n\r\n").toByteArray(Charsets.UTF_8)
@@ -206,7 +225,7 @@ object KOnPartyLiveBoardServer {
                 break
             } catch (_: Exception) {}
         }
-        return "http://${getLocalLanIp()}:$port"
+        return if (boundOk) "http://${getLocalLanIp()}:$boundPort" else ""
     }
 
     fun stop() {
@@ -273,13 +292,17 @@ fun KOnPartyPunishmentWheelDialog(
     }
 
     LaunchedEffect(isSpinning) {
-        if (!isSpinning || wheelItems.isEmpty()) return@LaunchedEffect
+        if (!isSpinning) return@LaunchedEffect
+        val snap = wheelItems.toList()
+        if (snap.isEmpty()) { isSpinning = false; return@LaunchedEffect }
         val totalSteps = (18..28).random()
+        var finalIdx = 0
         for (step in 0 until totalSteps) {
-            highlightedIdx = step % wheelItems.size
+            finalIdx = step % snap.size
+            highlightedIdx = finalIdx
             delay(55L + (step * 10L))
         }
-        val picked = wheelItems[highlightedIdx]
+        val picked = snap[finalIdx]
         val who = if (targetPlayer.isBlank()) "受罚玩家" else targetPlayer
         resultText = "🎯 $who 抽中惩罚：$picked"
         KOnPartyLiveBoardServer.lastPunishment = resultText
@@ -403,17 +426,18 @@ object KOnHomeWeatherManager {
         val now = System.currentTimeMillis()
         val movedDist = lastFetchedCoord?.let { CoordinateConverter.distanceMeters(it, coord) } ?: 99999.0
         if (!force && movedDist < 2000.0 && now - lastFetchMs < 600_000L) return
-        lastFetchMs = now
-        lastFetchedCoord = coord
         if (force) {
             isRefreshing = true
             summaryText = "刷新天气中..."
         }
         thread(isDaemon = true) {
+            var conn: HttpURLConnection? = null
             try {
                 val url = "https://api.open-meteo.com/v1/forecast?latitude=${coord.latitude}&longitude=${coord.longitude}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset&timezone=auto&forecast_days=1"
-                val conn = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 5500; readTimeout = 5500 }
-                val root = JSONObject(conn.inputStream.bufferedReader().readText())
+                conn = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 5500; readTimeout = 5500 }
+                val root = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                lastFetchMs = System.currentTimeMillis()
+                lastFetchedCoord = coord
                 val cur = root.getJSONObject("current")
                 val t = cur.getDouble("temperature_2m").roundToInt()
                 val appT = cur.optDouble("apparent_temperature", t.toDouble()).roundToInt()
@@ -437,7 +461,7 @@ object KOnHomeWeatherManager {
                     val temps = hourly.optJSONArray("temperature_2m")
                     val codes = hourly.optJSONArray("weather_code")
                     if (times != null && temps != null && codes != null) {
-                        val nowPrefix = SimpleDateFormat("yyyy-MM-dd'T'HH:00", Locale.getDefault()).format(Date())
+                        val nowPrefix = SimpleDateFormat("yyyy-MM-dd'T'HH:00", Locale.US).format(Date())
                         var startIdx = 0
                         for (i in 0 until times.length()) {
                             if (times.getString(i) >= nowPrefix) { startIdx = i; break }
@@ -449,7 +473,7 @@ object KOnHomeWeatherManager {
                         }
                     }
                 }
-                val nowHm = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+                val nowHm = SimpleDateFormat("HH:mm", Locale.US).format(Date())
 
                 Handler(Looper.getMainLooper()).post {
                     isRefreshing = false
@@ -496,6 +520,8 @@ object KOnHomeWeatherManager {
                         tipText = e.localizedMessage ?: "请检查网络后重试"
                     }
                 }
+            } finally {
+                conn?.disconnect()
             }
         }
     }
@@ -671,9 +697,10 @@ fun KOnTransitNapDialog(manager: AudioPlayerManager, onDismiss: () -> Unit) {
                     onClick = {
                         if (KOnTransitNapManager.isArmed) {
                             KOnTransitNapManager.disarm()
+                        } else if (destCoord == null) {
+                            KOnTransitNapManager.statusLine = "⚠️ 请先在主地图选择下车/导航终点，再开启防坐过站守护"
                         } else {
-                            val target = destCoord ?: LatLng(userCoord.latitude + 0.005, userCoord.longitude + 0.005)
-                            KOnTransitNapManager.arm(context, stationInput, target.latitude, target.longitude, radiusMeters)
+                            KOnTransitNapManager.arm(context, stationInput, destCoord.latitude, destCoord.longitude, radiusMeters)
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = if (KOnTransitNapManager.isArmed) Color(0xFFE53935) else Color(0xFFFAD048)),
@@ -873,10 +900,17 @@ object KOnConvoyManager {
         if (!shouldStayConnected) return
 
         val targetWsUrl = com.tomy.httnavicompanion.data.ServerConfig.savedGameWsUrl(context)
+        if (!com.tomy.httnavicompanion.data.ServerConfig.isUsableUrl(targetWsUrl)) {
+            handler.post { statusText = "⚠️ 请先填写有效的车队联机服务器地址（ws:// 或 wss://）" }
+            return
+        }
         if (isReconnect) {
             handler.post { statusText = "🔄 车队 #$roomCode 正在自动重连..." }
         }
-        val req = Request.Builder().url(targetWsUrl).build()
+        val req = runCatching { Request.Builder().url(targetWsUrl).build() }.getOrElse {
+            handler.post { statusText = "⚠️ 车队服务器地址格式无效，请检查后重试" }
+            return
+        }
         val createdWs = client.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (myGen != wsGen) return
@@ -1131,6 +1165,10 @@ object KOnConvoyManager {
             var rec: AudioRecord? = null
             try {
                 val minBuf = AudioRecord.getMinBufferSize(sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                if (minBuf <= 0) {
+                    handler.post { isRecordingPtt = false; pttHint = "⚠️ 设备不支持 8kHz 麦克风采样，对讲启动失败" }
+                    return@thread
+                }
                 val chunkBytes = 4000 // 2000 samples = 250ms @ 8kHz 16-bit mono
                 val recBufSize = maxOf(minBuf * 2, chunkBytes * 2)
                 rec = AudioRecord(
@@ -1389,12 +1427,15 @@ object KOnConvoyManager {
 
     fun leaveRoom(clearStatus: Boolean = true) {
         shouldStayConnected = false
+        ++wsGen
         reconnectRunnable?.let { handler.removeCallbacks(it) }
         reconnectRunnable = null
         cancelPtt()
         rxTimeoutRunnable?.let { handler.removeCallbacks(it) }
         rxTimeoutRunnable = null
         rxExecutor.execute { releaseRxTrack() }
+        runCatching { legacyPttPlayer?.stop(); legacyPttPlayer?.release(); legacyPttPlayer = null }
+        com.tomy.httnavicompanion.data.AudioFocusCoordinator.releaseDuck("convoy_ptt")
         releaseKeepAliveWakeLock()
         if (isSocketOpen) {
             savedManager?.let { sendPayload(it, "leaveRoom", "", forceKind = "leaveRoom") }
@@ -1891,7 +1932,28 @@ private fun KOnPilgrimageTab(manager: AudioPlayerManager, onDismiss: () -> Unit)
     }
     var stamped by remember { mutableStateOf(prefs.getStringSet("stamped", emptySet())?.toSet() ?: emptySet()) }
     var newSpotName by remember { mutableStateOf("") }
-    var customSpots by remember { mutableStateOf(listOf<List<String>>()) }
+    var customSpots by remember {
+        val loaded = runCatching {
+            val raw = prefs.getString("custom_spots_json", null)
+            if (raw.isNullOrBlank()) emptyList() else {
+                val arr = org.json.JSONArray(raw)
+                List(arr.length()) { i ->
+                    val inner = arr.getJSONArray(i)
+                    List(inner.length()) { j -> inner.getString(j) }
+                }.filter { it.size >= 7 }
+            }
+        }.getOrDefault(emptyList())
+        mutableStateOf(loaded)
+    }
+    fun persistCustomSpots(list: List<List<String>>) {
+        val outer = org.json.JSONArray()
+        list.forEach { sp ->
+            val inner = org.json.JSONArray()
+            sp.forEach { inner.put(it) }
+            outer.put(inner)
+        }
+        prefs.edit().putString("custom_spots_json", outer.toString()).apply()
+    }
     var statusText by remember { mutableStateOf("轻音圣地声纳已启动 · 实时追踪全球 8 大圣地与自建地标") }
     val userCoord by manager.userCoordinate.collectAsState()
     val allSpots = builtIn + customSpots
@@ -1936,7 +1998,9 @@ private fun KOnPilgrimageTab(manager: AudioPlayerManager, onDismiss: () -> Unit)
                 onClick = {
                     val n = newSpotName.trim()
                     if (n.isNotEmpty()) {
-                        customSpots = customSpots + listOf(listOf("c_${System.currentTimeMillis()}", n, "我的专属二次元巡礼地标", "${userCoord.latitude}", "${userCoord.longitude}", "平泽唯", "已抵达你的专属地标「$n」，巡礼打卡成功！"))
+                        val updated = customSpots + listOf(listOf("c_${System.currentTimeMillis()}", n, "我的专属二次元巡礼地标", "${userCoord.latitude}", "${userCoord.longitude}", "平泽唯", "已抵达你的专属地标「$n」，巡礼打卡成功！"))
+                        customSpots = updated
+                        persistCustomSpots(updated)
                         newSpotName = ""
                         statusText = "✅ 已收录当前位置为新巡礼地标：$n"
                     }
@@ -2016,26 +2080,50 @@ private fun KOnRehearsalTab() {
     val sigs = remember { listOf("2/4 拍" to 2, "3/4 拍" to 3, "4/4 拍" to 4, "6/8 拍" to 6) }
     val presets = remember { listOf("Don't say lazy" to 176, "ふわふわ時間" to 170, "U&I" to 156, "天使にふれたよ" to 108) }
 
+    val clickExecutor = remember { java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "KOnMetronome").apply { isDaemon = true } } }
+    val clickPcms = remember {
+        val sr = 44100
+        val n = (sr * 0.045).toInt()
+        fun makeTone(freq: Double): ShortArray {
+            val pcm = ShortArray(n)
+            for (i in 0 until n) {
+                val env = exp(-i / (sr * 0.012))
+                pcm[i] = (sin(2.0 * PI * freq * i / sr) * env * 22000).toInt().toShort()
+            }
+            return pcm
+        }
+        Triple(makeTone(1320.0), makeTone(990.0), makeTone(760.0))
+    }
+    val reusableTrackHolder = remember { arrayOfNulls<AudioTrack>(1) }
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { reusableTrackHolder[0]?.stop(); reusableTrackHolder[0]?.release() }
+            reusableTrackHolder[0] = null
+            runCatching { clickExecutor.shutdownNow() }
+        }
+    }
+
     fun playClick(accent: Boolean, subAccent: Boolean) {
-        thread(isDaemon = true) {
+        clickExecutor.execute {
             try {
                 val sr = 44100
-                val n = (sr * 0.045).toInt()
-                val pcm = ShortArray(n)
-                val freq = if (accent) 1320.0 else if (subAccent) 990.0 else 760.0
-                for (i in 0 until n) {
-                    val env = exp(-i / (sr * 0.012))
-                    pcm[i] = (sin(2.0 * PI * freq * i / sr) * env * 22000).toInt().toShort()
+                val pcm = when {
+                    accent -> clickPcms.first
+                    subAccent -> clickPcms.second
+                    else -> clickPcms.third
                 }
-                val track = AudioTrack.Builder()
-                    .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-                    .setAudioFormat(AudioFormat.Builder().setSampleRate(sr).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-                    .setBufferSizeInBytes(pcm.size * 2)
-                    .setTransferMode(AudioTrack.MODE_STATIC).build()
+                var track = reusableTrackHolder[0]
+                if (track == null || track.state != AudioTrack.STATE_INITIALIZED) {
+                    val minBuf = AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(pcm.size * 2)
+                    track = AudioTrack.Builder()
+                        .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                        .setAudioFormat(AudioFormat.Builder().setSampleRate(sr).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                        .setBufferSizeInBytes(minBuf)
+                        .setTransferMode(AudioTrack.MODE_STREAM).build()
+                    track.play()
+                    reusableTrackHolder[0] = track
+                }
                 track.write(pcm, 0, pcm.size)
-                track.play()
-                Thread.sleep(70)
-                track.stop(); track.release()
             } catch (_: Exception) {}
         }
     }
@@ -2234,7 +2322,18 @@ private fun KOnJournalTab(manager: AudioPlayerManager) {
         p.style = Paint.Style.FILL; p.color = accentColor; p.textSize = 25f; p.isFakeBoldText = true
         c.drawText("📝 放课后茶会手记 · After School Diary", 78f, 792f, p)
         p.color = primaryText; p.textSize = 28f; p.isFakeBoldText = false
-        c.drawText(noteText, 78f, 854f, p)
+        val maxLineWidth = 804f
+        var lineY = 852f
+        val paragraphs = noteText.split("\n")
+        for (para in paragraphs) {
+            var idx = 0
+            while (idx < para.length && lineY <= 996f) {
+                val count = p.breakText(para, idx, para.length, true, maxLineWidth, null).coerceAtLeast(1)
+                c.drawText(para, idx, idx + count, 78f, lineY, p)
+                idx += count
+                lineY += 38f
+            }
+        }
 
         // 五线谱 & 日文名言
         p.color = accentColor; p.strokeWidth = 2f
@@ -2257,21 +2356,36 @@ private fun KOnJournalTab(manager: AudioPlayerManager) {
         c.drawText("認証済 ♪", 742f, 1318f, p)
 
         val fileName = "kon_journal_${System.currentTimeMillis()}.png"
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val cv = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
-                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/HTT-Navi")
+        statusMsg = "⏳ 正在后台渲染并保存手账长图..."
+        thread(isDaemon = true, name = "KOnJournalSave") {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val cv = ContentValues().apply {
+                        put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                        put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                        put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/HTT-Navi")
+                    }
+                    context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv)?.let { uri ->
+                        context.contentResolver.openOutputStream(uri)?.use { bmp.compress(Bitmap.CompressFormat.PNG, 95, it) }
+                    }
+                } else {
+                    val dir = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: context.filesDir
+                    if (!dir.exists()) dir.mkdirs()
+                    val out = File(dir, fileName)
+                    FileOutputStream(out).use { bmp.compress(Bitmap.CompressFormat.PNG, 95, it) }
+                }
+                Handler(Looper.getMainLooper()).post {
+                    statusMsg = "✅ 华丽轻音手账长图已保存到系统相册！"
+                    KOnCreativeSpeechHelper.speak(context, "放课后珍藏出行手账已经画好并保存到相册啦！")
+                }
+            } catch (e: Exception) {
+                Handler(Looper.getMainLooper()).post {
+                    statusMsg = "⚠️ 手账保存失败：${e.localizedMessage ?: "存储不可用"}"
+                }
+            } finally {
+                runCatching { bmp.recycle() }
             }
-            context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv)?.let { uri ->
-                context.contentResolver.openOutputStream(uri)?.use { bmp.compress(Bitmap.CompressFormat.PNG, 95, it) }
-            }
-        } else {
-            val out = File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), fileName)
-            FileOutputStream(out).use { bmp.compress(Bitmap.CompressFormat.PNG, 95, it) }
         }
-        statusMsg = "✅ 华丽轻音手账长图已保存到系统相册！"
-        KOnCreativeSpeechHelper.speak(context, "放课后珍藏出行手账已经画好并保存到相册啦！")
     }
 
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2479,16 +2593,23 @@ private fun KOnFoodBoxTab(manager: AudioPlayerManager, onDismiss: () -> Unit) {
                 }
             }
 
+            val nonFoodBlacklist = listOf("超市", "食材", "批发", "便利店", "菜市场", "农贸", "冻品", "配送", "物流", "五金", "药房", "药店", "停车场", "加油站", "银行", "医院", "物业", "公司", "工厂", "仓库", "电器", "家具")
+            fun pruneNonFood() {
+                found.removeAll { place -> nonFoodBlacklist.any { bad -> place.name.contains(bad) } }
+            }
+            pruneNonFood()
+
             // 1. Overpass real nearby POI (海外/兜底)
             if (found.size < 3) {
+            var ovConn: HttpURLConnection? = null
             try {
                 val qAmenity = if (cuisine in listOf("奶茶", "咖啡", "甜品")) "cafe|ice_cream|fast_food" else "restaurant|fast_food|cafe"
                 val q = "[out:json][timeout:6];(node(around:2500,$lat,$lon)[\"amenity\"~\"$qAmenity\"][\"name\"];way(around:2500,$lat,$lon)[\"amenity\"~\"$qAmenity\"][\"name\"];);out center 25;"
-                val conn = (URL("https://overpass-api.de/api/interpreter").openConnection() as HttpURLConnection).apply {
+                ovConn = (URL("https://overpass-api.de/api/interpreter").openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"; doOutput = true; connectTimeout = 6000; readTimeout = 6000
                 }
-                conn.outputStream.use { it.write(("data=" + URLEncoder.encode(q, "UTF-8")).toByteArray()) }
-                val root = JSONObject(conn.inputStream.bufferedReader().readText())
+                ovConn.outputStream.use { it.write(("data=" + URLEncoder.encode(q, "UTF-8")).toByteArray()) }
+                val root = JSONObject(ovConn.inputStream.bufferedReader().use { it.readText() })
                 val elems = root.optJSONArray("elements")
                 if (elems != null) {
                     for (i in 0 until elems.length()) {
@@ -2503,20 +2624,25 @@ private fun KOnFoodBoxTab(manager: AudioPlayerManager, onDismiss: () -> Unit) {
                         }
                     }
                 }
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            } finally {
+                ovConn?.disconnect()
+            }
+            pruneNonFood()
 
             // 2. Nominatim fallback
             if (found.size < 5) {
+                var nomConn: HttpURLConnection? = null
                 try {
                     val kw = if (cuisine == "全部") "餐厅 美食" else "$cuisine 美食"
                     val enc = URLEncoder.encode(kw, "UTF-8")
                     val d = 0.025
                     val url = "https://nominatim.openstreetmap.org/search?q=$enc&format=json&limit=15&accept-language=zh-CN&viewbox=${lon - d},${lat + d},${lon + d},${lat - d}&bounded=1"
-                    val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    nomConn = (URL(url).openConnection() as HttpURLConnection).apply {
                         setRequestProperty("User-Agent", "HTT-NaviCompanion/2.8")
                         connectTimeout = 5000; readTimeout = 5000
                     }
-                    val arr = org.json.JSONArray(conn.inputStream.bufferedReader().readText())
+                    val arr = org.json.JSONArray(nomConn.inputStream.bufferedReader().use { it.readText() })
                     for (i in 0 until arr.length()) {
                         val o = arr.getJSONObject(i)
                         val la = o.optString("lat").toDoubleOrNull() ?: continue
@@ -2524,7 +2650,11 @@ private fun KOnFoodBoxTab(manager: AudioPlayerManager, onDismiss: () -> Unit) {
                         val name = o.optString("name").ifBlank { o.optString("display_name").substringBefore(",") }
                         if (name.isNotBlank()) found.add(KOnFoodPlace(name, cuisine, la, lo, konHaversineMeters(lat, lon, la, lo).toInt()))
                     }
-                } catch (_: Exception) {}
+                } catch (_: Exception) {
+                } finally {
+                    nomConn?.disconnect()
+                }
+                pruneNonFood()
             }
 
             // 2.5 复用目的地搜索同款多源引擎（高德 + Photon + Nominatim + Android Geocoder，按品类多词扩搜真实餐馆）
@@ -2554,22 +2684,24 @@ private fun KOnFoodBoxTab(manager: AudioPlayerManager, onDismiss: () -> Unit) {
                         }
                     } catch (_: Exception) {}
                 }
+                pruneNonFood()
             }
 
             // 2.8 腾讯地图 Web 周边检索兜底（国内直连无滑块）
             if (found.size < 4) {
+                var txConn: HttpURLConnection? = null
                 try {
                     val gcjUser = CoordinateConverter.wgs84ToGCJ02(LatLng(lat, lon))
                     val kw = if (cuisine == "全部") "美食" else cuisine
                     val enc = URLEncoder.encode(kw, "UTF-8")
                     val txUrl = "https://apis.map.qq.com/ws/place/v1/suggestion/?keyword=$enc&location=${gcjUser.latitude},${gcjUser.longitude}&key=OB4BZ-D4W3U-B7VVO-4PJWW-6TKDJ-WPB77"
-                    val conn = (URL(txUrl).openConnection() as HttpURLConnection).apply {
+                    txConn = (URL(txUrl).openConnection() as HttpURLConnection).apply {
                         connectTimeout = 4000; readTimeout = 4000
                         setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)")
                         setRequestProperty("Referer", "https://lbs.qq.com/")
                     }
-                    if (conn.responseCode == 200) {
-                        val root = JSONObject(conn.inputStream.bufferedReader().readText())
+                    if (txConn.responseCode == 200) {
+                        val root = JSONObject(txConn.inputStream.bufferedReader().use { it.readText() })
                         val data = root.optJSONArray("data")
                         if (data != null) {
                             for (i in 0 until data.length()) {
@@ -2588,19 +2720,15 @@ private fun KOnFoodBoxTab(manager: AudioPlayerManager, onDismiss: () -> Unit) {
                             }
                         }
                     }
-                    conn.disconnect()
-                } catch (_: Exception) {}
+                } catch (_: Exception) {
+                } finally {
+                    txConn?.disconnect()
+                }
             }
 
             }
 
-            // 过滤超市/食材批发/便利店/市场等非堂食点，确保只保留真正可以吃喝的门店
-            val nonFoodBlacklist = listOf("超市", "食材", "批发", "便利店", "菜市场", "农贸", "冻品", "配送", "物流", "五金", "药房", "药店", "停车场", "加油站", "银行", "医院", "物业", "公司", "工厂", "仓库", "电器", "家具")
-            val filteredFood = found.filter { place ->
-                nonFoodBlacklist.none { bad -> place.name.contains(bad) }
-            }.toMutableList()
-            found.clear()
-            found.addAll(filteredFood)
+            pruneNonFood()
 
             // 3. 极端弱网/无POI区域保底推荐（基于当前定位附近生成，确保盲盒 100% 可用不报错）
             if (found.isEmpty()) {
@@ -2735,13 +2863,17 @@ fun KOnPartyPunishmentWheelContent(initialTargetPlayer: String = "") {
     }
 
     LaunchedEffect(isSpinning) {
-        if (!isSpinning || wheelItems.isEmpty()) return@LaunchedEffect
+        if (!isSpinning) return@LaunchedEffect
+        val snap = wheelItems.toList()
+        if (snap.isEmpty()) { isSpinning = false; return@LaunchedEffect }
         val totalSteps = (18..28).random()
+        var finalIdx = 0
         for (step in 0 until totalSteps) {
-            highlightedIdx = step % wheelItems.size
+            finalIdx = step % snap.size
+            highlightedIdx = finalIdx
             delay(55L + (step * 10L))
         }
-        val picked = wheelItems[highlightedIdx]
+        val picked = snap[finalIdx]
         val who = if (targetPlayer.isBlank()) "受罚玩家" else targetPlayer
         resultText = "🎯 $who 抽中惩罚：$picked"
         KOnPartyLiveBoardServer.lastPunishment = resultText
