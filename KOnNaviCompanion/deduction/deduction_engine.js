@@ -3061,7 +3061,10 @@
     var psp = getPspEntry(showChar);
     var moving = Math.hypot(p.vx, p.vy) > 12;
     var frameIdx = moving ? (Math.floor(p.animPhase) % 6) : 0;
-    var spriteCanvas = psp ? (moving ? (p.dir >= 0 ? psp.walkR[frameIdx] : psp.walkL[frameIdx]) : psp.idle) : null;
+    var spriteCanvas = null;
+    if (!window.HTT_PSP_BAKER || !window.HTT_PSP_BAKER.drawSprite) {
+      spriteCanvas = psp ? (moving ? (p.dir >= 0 ? (psp.walkR && psp.walkR[frameIdx]) : (psp.walkL && psp.walkL[frameIdx])) : psp.idle) : null;
+    }
 
     ctx.save();
     var isGhost = !p.alive || (isLocal && state.astralActive);

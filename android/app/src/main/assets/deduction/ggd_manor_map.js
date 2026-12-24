@@ -1748,6 +1748,11 @@
     computeVisibilityPolygon: computeVisibilityPolygon,
     getManorFloorCanvas: function () { return manorFloorCanvas || buildManorFloorCache(); },
     getLobbyFloorCanvas: function () { return lobbyFloorCanvas || buildLobbyFloorCache(); },
+    releaseCaches: function () {
+      if (manorFloorCanvas) { manorFloorCanvas.width = 1; manorFloorCanvas.height = 1; manorFloorCanvas = null; }
+      if (lobbyFloorCanvas) { lobbyFloorCanvas.width = 1; lobbyFloorCanvas.height = 1; lobbyFloorCanvas = null; }
+      if (shadowCanvas) { shadowCanvas.width = 1; shadowCanvas.height = 1; shadowCanvas = null; }
+    },
     drawProp: drawProp,
     drawWallTops: drawWallTops,
     renderVisibilityShadow: renderVisibilityShadow,

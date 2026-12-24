@@ -1020,6 +1020,8 @@
     }
     disconnectWs(true);
     stopNativeLan();
+    if (MAP && MAP.releaseCaches) { try { MAP.releaseCaches(); } catch (e) {} }
+    if (window.HTT_PSP_BAKER && window.HTT_PSP_BAKER.release) { try { window.HTT_PSP_BAKER.release(); } catch (e) {} }
   });
 
   function handleWsMsg(obj) {
@@ -3005,10 +3007,11 @@
   // ── Main Canvas & Rendering Engine (Pure 2D Layered + Y-Sorted + Raycast LoS!) ──
   var canvas = document.getElementById("game-canvas");
   var ctx = canvas.getContext("2d");
-  var dpr = Math.min(2, window.devicePixelRatio || 1);
+  var maxDpr = (state.platform === "ios") ? 1.5 : 2;
+  var dpr = Math.min(maxDpr, window.devicePixelRatio || 1);
 
   function resizeCanvas(optW, optH) {
-    dpr = Math.min(2, window.devicePixelRatio || 1);
+    dpr = Math.min(maxDpr, window.devicePixelRatio || 1);
     var w = (typeof optW === "number" && optW > 10) ? optW : (window.innerWidth || 844);
     var h = (typeof optH === "number" && optH > 10) ? optH : (window.innerHeight || 390);
     canvas.width = Math.max(1, Math.floor(w * dpr));
@@ -3058,7 +3061,10 @@
     var psp = getPspEntry(showChar);
     var moving = Math.hypot(p.vx, p.vy) > 12;
     var frameIdx = moving ? (Math.floor(p.animPhase) % 6) : 0;
-    var spriteCanvas = psp ? (moving ? (p.dir >= 0 ? psp.walkR[frameIdx] : psp.walkL[frameIdx]) : psp.idle) : null;
+    var spriteCanvas = null;
+    if (!window.HTT_PSP_BAKER || !window.HTT_PSP_BAKER.drawSprite) {
+      spriteCanvas = psp ? (moving ? (p.dir >= 0 ? (psp.walkR && psp.walkR[frameIdx]) : (psp.walkL && psp.walkL[frameIdx])) : psp.idle) : null;
+    }
 
     ctx.save();
     var isGhost = !p.alive || (isLocal && state.astralActive);
@@ -3075,8 +3081,13 @@
 
     // Draw crisp Retina-baked PSP Ho-kago Live!! 3D character anchored at foot center (p.x, p.y) — ZERO CLIPPING!
     var size = 94;
-    if (spriteCanvas) {
-      ctx.drawImage(spriteCanvas, p.x - size * 0.5, p.y - size + 10 + floatY, size, size);
+    var drawX = p.x - size * 0.5;
+    var drawY = p.y - size + 10 + floatY;
+    var poseName = moving ? (p.dir >= 0 ? "walkR" : "walkL") : "idle";
+    if (window.HTT_PSP_BAKER && window.HTT_PSP_BAKER.drawSprite) {
+      window.HTT_PSP_BAKER.drawSprite(ctx, showChar, poseName, frameIdx, drawX, drawY, size, size);
+    } else if (spriteCanvas) {
+      ctx.drawImage(spriteCanvas, drawX, drawY, size, size);
     }
 
     // Bomb ticking icon over head
@@ -3112,7 +3123,9 @@
     ctx.fillStyle = "rgba(185, 28, 28, 0.84)";
     ctx.beginPath(); ctx.ellipse(b.x, b.y + 4, 30, 14, 0, 0, Math.PI * 2); ctx.fill();
     var psp = getPspEntry(b.charKey);
-    if (psp && psp.dead) {
+    if (window.HTT_PSP_BAKER && window.HTT_PSP_BAKER.drawSprite) {
+      window.HTT_PSP_BAKER.drawSprite(ctx, b.charKey, "dead", 0, b.x - 42, b.y - 46, 84, 84);
+    } else if (psp && psp.dead) {
       ctx.drawImage(psp.dead, b.x - 42, b.y - 46, 84, 84);
     }
     ctx.font = "900 10.5px sans-serif"; ctx.textAlign = "center";

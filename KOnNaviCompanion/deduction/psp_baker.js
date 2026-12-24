@@ -3,10 +3,12 @@
  * - Drives all 8 original PSP 3D models from `window.HTT_PSP_MODELS`
  *   (yui, mio, ritsu, mugi, azusa, ui, sawako, nodoka) with 15-bone articulation
  * - Bakes crisp Retina offscreen sprites (idle, portrait, 6-frame walkR/walkL,
- *   downed/dead pose) via Three.js WebGL for ZERO-CLIPPING Y-sorted 2D Mallard
- *   Manor rendering + real-time 2D raycast LoS shadows!
- * - Zero desktop-pet fallback: even without WebGL, falls back to direct 3D
- *   projection of `HTT_PSP_MODELS` meshes & authentic PSP textures.
+ *   downed/dead pose) via Three.js WebGL into 8 single-sheet canvases (1 per
+ *   character) for ZERO-CLIPPING Y-sorted 2D Mallard Manor rendering +
+ *   real-time 2D raycast LoS shadows!
+ * - Zero desktop-pet fallback: even without WebGL (or when `?sw3d=1` is set),
+ *   falls back to direct software 3D compositing of authentic `HTT_PSP_MODELS`
+ *   textures (face + hair + body + downed pose).
  * ============================================================================ */
 (function (global) {
   "use strict";
@@ -99,13 +101,22 @@
   }
 
   // Frame slot indices in each character's single horizontal sprite sheet (15 frames x 128px = 1920x128)
-  // Packing all 15 poses per character into 1 canvas reduces iOS WKWebView IOSurface allocations
-  // from 120 canvases down to 8 canvases (93% fewer GPU surfaces) and prevents Sideload/TrollStore Jetsam OOM!
+  // Packing all 15 poses per character into 1 canvas reduces iOS WKWebView IOSurface & Android WebView
+  // allocations from 120 canvases down to 8 canvases (93% fewer GPU surfaces) and prevents Jetsam/OOM!
   var FRAME_SIZE = 128;
   var FRAME_COUNT = 15; // 0:idle, 1:portrait, 2..7:walkR[0..5], 8..13:walkL[0..5], 14:dead
 
   function yieldFrame() {
     return new Promise(function (resolve) { setTimeout(resolve, 0); });
+  }
+
+  function wantsSoftware3D() {
+    try {
+      var q = (global.location && global.location.search) ? global.location.search : "";
+      return /[?&]sw3d=1(&|$)/.test(q);
+    } catch (e) {
+      return false;
+    }
   }
 
   function makeScratchCanvas(w, h) {
@@ -120,10 +131,13 @@
       if (renderer.renderLists && renderer.renderLists.dispose) renderer.renderLists.dispose();
       var gl = renderer.getContext ? renderer.getContext() : null;
       renderer.dispose();
-      if (renderer.forceContextLoss) renderer.forceContextLoss();
-      if (gl) {
-        var loseExt = gl.getExtension("WEBGL_lose_context");
-        if (loseExt && loseExt.loseContext) loseExt.loseContext();
+      if (gl && (!gl.isContextLost || !gl.isContextLost())) {
+        var loseExt = gl.getExtension ? gl.getExtension("WEBGL_lose_context") : null;
+        if (loseExt && loseExt.loseContext) {
+          loseExt.loseContext();
+        } else if (renderer.forceContextLoss) {
+          renderer.forceContextLoss();
+        }
       }
       if (renderer.domElement) {
         renderer.domElement.width = 1;
@@ -134,8 +148,10 @@
 
   // Build crisp WebGL baked sprite sheets for all 8 authentic PSP Ho-kago Live 3D characters
   async function bakeAllWebGL() {
+    if (wantsSoftware3D()) return false;
     if (!global.THREE || !global.HTT_PSP_MODELS) return false;
     var renderer = null;
+    var contextLost = false;
     try {
       renderer = new THREE.WebGLRenderer({
         alpha: true,
@@ -149,6 +165,12 @@
       // Fixed 128x128 backbuffer: ZERO FBO reallocations across all 120 poses!
       renderer.setSize(FRAME_SIZE, FRAME_SIZE, false);
       renderer.setClearColor(0x000000, 0);
+      if (renderer.domElement && renderer.domElement.addEventListener) {
+        renderer.domElement.addEventListener("webglcontextlost", function (ev) {
+          contextLost = true;
+          if (ev && ev.preventDefault) ev.preventDefault();
+        }, false);
+      }
     } catch (e) {
       return false;
     }
@@ -180,25 +202,36 @@
     var urlCanvas = makeScratchCanvas(88, 88);
     var urlCtx = urlCanvas.getContext("2d");
 
+    function makeTex(im) {
+      if (!im) return null;
+      var t = new THREE.Texture(im);
+      t.magFilter = THREE.LinearFilter;
+      t.minFilter = THREE.LinearFilter;
+      t.generateMipmaps = false;
+      t.needsUpdate = true;
+      return t;
+    }
+
     try {
       for (var ci = 0; ci < CHAR_KEYS.length; ci++) {
+        if (contextLost) break;
         var ck = CHAR_KEYS[ci];
         var raw = global.HTT_PSP_MODELS[ck];
         if (!raw || !raw.tex) continue;
 
-        // Load ONLY 1 character's 3 textures at a time to keep peak iOS WKWebView RAM minimal
+        // Load ONLY 1 character's 3 textures at a time to keep peak mobile WebView RAM minimal
         var imgs = await Promise.all([loadImg(raw.tex.face), loadImg(raw.tex.hair), loadImg(raw.tex.body)]);
-        if (!imgs || !imgs[0] || !imgs[1] || !imgs[2]) {
-          continue;
+        if (contextLost) {
+          if (imgs[0]) imgs[0].src = "";
+          if (imgs[1]) imgs[1].src = "";
+          if (imgs[2]) imgs[2].src = "";
+          break;
         }
-
-        function makeTex(im) {
-          var t = new THREE.Texture(im);
-          t.magFilter = THREE.LinearFilter;
-          t.minFilter = THREE.LinearFilter;
-          t.generateMipmaps = false;
-          t.needsUpdate = true;
-          return t;
+        if (!imgs || !imgs[0] || !imgs[1] || !imgs[2]) {
+          if (imgs && imgs[0]) imgs[0].src = "";
+          if (imgs && imgs[1]) imgs[1].src = "";
+          if (imgs && imgs[2]) imgs[2].src = "";
+          continue;
         }
 
         var faceDec = decodePart(raw.face);
@@ -301,63 +334,97 @@
         matBody.color.setHex(0xffd0d0);
         renderToSlot(14, camDead, 0.35, -Math.PI * 0.48, 0.52, 0.25, -0.25, 0.16, -0.16, 0);
 
-        ATLAS[ck] = {
-          sheet: sheet,
-          frameSize: FRAME_SIZE,
-          idleUrl: exportSlotDataUrl(0),
-          portraitUrl: exportSlotDataUrl(1)
-        };
+        if (!contextLost) {
+          ATLAS[ck] = {
+            sheet: sheet,
+            frameSize: FRAME_SIZE,
+            idleUrl: exportSlotDataUrl(0),
+            portraitUrl: exportSlotDataUrl(1)
+          };
+        } else {
+          sheet.width = 1;
+          sheet.height = 1;
+        }
 
         scene.remove(root);
         faceGeo.dispose(); hairGeo.dispose(); bodyGeo.dispose();
-        texFace.dispose(); texHair.dispose(); texBody.dispose();
+        if (texFace) texFace.dispose();
+        if (texHair) texHair.dispose();
+        if (texBody) texBody.dispose();
         matFace.dispose(); matHair.dispose(); matBody.dispose();
         // Release decoded HTMLImageElement buffers promptly
         imgs[0].src = ""; imgs[1].src = ""; imgs[2].src = "";
 
-        // Yield between characters so iOS WebKit main thread & GPU watchdog never stall
+        // Yield between characters so mobile WebKit/WebView GPU flushes and never OOMs or stalls
         await yieldFrame();
       }
     } catch (e) {
-      // Fall back to software 3D raster below if WebGL context is lost mid-bake
+      contextLost = true;
     } finally {
       urlCanvas.width = 1; urlCanvas.height = 1;
       disposeRendererCompletely(renderer);
     }
 
-    return Object.keys(ATLAS).length >= CHAR_KEYS.length;
+    return !contextLost && Object.keys(ATLAS).length >= CHAR_KEYS.length;
   }
 
   // Zero-WebGL Software 3D Raster Fallback directly from authentic HTT_PSP_MODELS (NEVER desktop pets!)
   async function bakeAllSoftware3D() {
     if (!global.HTT_PSP_MODELS) return;
-    for (var ci = 0; ci < CHAR_KEYS.length; ci++) {
-      var ck = CHAR_KEYS[ci];
-      if (ATLAS[ck] && ATLAS[ck].sheet) continue;
-      var raw = global.HTT_PSP_MODELS[ck];
-      if (!raw || !raw.tex) continue;
-      var faceIm = await loadImg(raw.tex.face);
-      var bodyIm = await loadImg(raw.tex.body);
-      var sheet = document.createElement("canvas");
-      sheet.width = FRAME_SIZE;
-      sheet.height = FRAME_SIZE;
-      var g = sheet.getContext("2d");
-      if (g) {
-        if (bodyIm) g.drawImage(bodyIm, 22, 58, 84, 64);
-        if (faceIm) g.drawImage(faceIm, 28, 10, 72, 66);
+    var urlCanvas = makeScratchCanvas(88, 88);
+    var urlCtx = urlCanvas.getContext("2d");
+    try {
+      for (var ci = 0; ci < CHAR_KEYS.length; ci++) {
+        var ck = CHAR_KEYS[ci];
+        if (ATLAS[ck] && ATLAS[ck].sheet) continue;
+        var raw = global.HTT_PSP_MODELS[ck];
+        if (!raw || !raw.tex) continue;
+        var imgs = await Promise.all([loadImg(raw.tex.face), loadImg(raw.tex.hair), loadImg(raw.tex.body)]);
+        var faceIm = imgs[0], hairIm = imgs[1], bodyIm = imgs[2];
+
+        // Single 2-slot horizontal sheet (slot 0: standing, slot 1: rotated downed pose) -> still 1 canvas/char!
+        var sheet = document.createElement("canvas");
+        sheet.width = FRAME_SIZE * 2;
+        sheet.height = FRAME_SIZE;
+        var g = sheet.getContext("2d");
+        if (g) {
+          // Slot 0: authentic PSP body + face + hair
+          if (bodyIm) g.drawImage(bodyIm, 22, 58, 84, 64);
+          if (faceIm) g.drawImage(faceIm, 28, 12, 72, 66);
+          if (hairIm) g.drawImage(hairIm, 24, 6, 80, 60);
+
+          // Slot 1: downed / KO rotated pose
+          g.save();
+          g.beginPath();
+          g.rect(FRAME_SIZE, 0, FRAME_SIZE, FRAME_SIZE);
+          g.clip();
+          g.translate(FRAME_SIZE + 64, 72);
+          g.rotate(-Math.PI * 0.45);
+          g.drawImage(sheet, 0, 0, FRAME_SIZE, FRAME_SIZE, -48, -48, 96, 96);
+          g.restore();
+        }
+
+        var url = "";
+        if (urlCtx) {
+          urlCtx.clearRect(0, 0, urlCanvas.width, urlCanvas.height);
+          urlCtx.drawImage(sheet, 0, 0, FRAME_SIZE, FRAME_SIZE, 0, 0, urlCanvas.width, urlCanvas.height);
+          try { url = urlCanvas.toDataURL("image/png"); } catch (e) {}
+        }
+
+        ATLAS[ck] = {
+          sheet: sheet,
+          frameSize: FRAME_SIZE,
+          twoFrame: true,
+          idleUrl: url,
+          portraitUrl: url
+        };
+        if (faceIm) faceIm.src = "";
+        if (hairIm) hairIm.src = "";
+        if (bodyIm) bodyIm.src = "";
+        await yieldFrame();
       }
-      var url = "";
-      try { url = sheet.toDataURL("image/png"); } catch (e) {}
-      ATLAS[ck] = {
-        sheet: sheet,
-        frameSize: FRAME_SIZE,
-        singleFrame: true,
-        idleUrl: url,
-        portraitUrl: url
-      };
-      if (faceIm) faceIm.src = "";
-      if (bodyIm) bodyIm.src = "";
-      await yieldFrame();
+    } finally {
+      urlCanvas.width = 1; urlCanvas.height = 1;
     }
   }
 
@@ -366,7 +433,9 @@
     if (!ent || !ent.sheet) return false;
     var fs = ent.frameSize || FRAME_SIZE;
     var slot = 0;
-    if (!ent.singleFrame) {
+    if (ent.twoFrame) {
+      slot = (pose === "dead") ? 1 : 0;
+    } else if (!ent.singleFrame) {
       if (pose === "portrait") slot = 1;
       else if (pose === "walkR") slot = 2 + (Math.abs(frameIdx | 0) % 6);
       else if (pose === "walkL") slot = 8 + (Math.abs(frameIdx | 0) % 6);
@@ -393,6 +462,8 @@
     if (READY_CBS.length > 1) return;
     bakeAllWebGL().then(function (ok) {
       if (!ok) return bakeAllSoftware3D();
+    }).catch(function () {
+      return bakeAllSoftware3D();
     }).then(function () {
       READY = true;
       global.HTT_PSP_ATLAS = ATLAS;
