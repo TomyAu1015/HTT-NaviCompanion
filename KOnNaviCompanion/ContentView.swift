@@ -11771,10 +11771,16 @@ struct KOnGameRoomSheetView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selectedGame: Int = 0
     @ObservedObject private var qqBinder = KOnQQCoinBinder.shared
-    @State private var showQQBindSheet: Bool = false
-    @State private var showAudioSettings: Bool = false
+    private enum GameRoomModalSheet: String, Identifiable {
+        case audioSettings
+        case qqBind
+        var id: String { rawValue }
+    }
+
+    @State private var activeGameRoomSheet: GameRoomModalSheet? = nil
     @State private var qqInputText: String = KOnQQCoinBinder.shared.qqUid
     @State private var qqCodeText: String = ""  // 0 = 放课后斗地主(3人), 1 = 广东红中麻将(4人), 2 = 拉密数字牌(2-4人)
+    private let coinRefreshTimer = Timer.publish(every: 12, on: .main, in: .common).autoconnect()
 
     private let httGold = Color(red: 0.88, green: 0.68, blue: 0.24)
 
@@ -11847,7 +11853,7 @@ struct KOnGameRoomSheetView: View {
                         HStack(spacing: 6) {
                             Button(action: {
                                 grAudio.playSfx(.uiClick)
-                                showAudioSettings = true
+                                activeGameRoomSheet = .audioSettings
                             }) {
                                 Text(grAudio.bgmEnabled ? "🎵" : "🔇")
                                     .font(.system(size: 12, weight: .black))
@@ -11863,7 +11869,7 @@ struct KOnGameRoomSheetView: View {
                             Button(action: {
                                 qqInputText = qqBinder.qqUid
                                 qqBinder.refreshCoins(manual: true)
-                                showQQBindSheet = true
+                                activeGameRoomSheet = .qqBind
                             }) {
                                 Text(qqBinder.isBound ? "🪙 \(qqBinder.coins)" : "🪙 绑定QQ")
                                     .font(.system(size: 11, weight: .black))
@@ -11901,7 +11907,7 @@ struct KOnGameRoomSheetView: View {
                     } else {
                         Button(action: {
                             grAudio.playSfx(.uiClick)
-                            showAudioSettings = true
+                            activeGameRoomSheet = .audioSettings
                         }) {
                             HStack(spacing: 3) {
                                 Text(grAudio.bgmEnabled ? "🎵" : "🔇")
@@ -12075,91 +12081,93 @@ struct KOnGameRoomSheetView: View {
             AppDelegate.setOrientation(inGame ? .landscape : .all, preferred: inGame ? .landscapeRight : .portrait)
         }
         .httDefersSystemGestures()
-        .sheet(isPresented: $showAudioSettings) {
-            VStack(spacing: 14) {
-                Text(tr("🎵 放课后棋牌室音频设置", "🎵 放課後棋牌室音頻設置", "🎵 Game Room Audio Settings"))
-                    .font(.title3.bold())
-                Text(tr("棋牌室已关闭角色语音播报，播放《轻音少女》BGM 与牌桌音效。", "棋牌室已關閉角色語音播報，播放《輕音少女》BGM 與牌桌音效。", "Character voices are disabled in Game Room; playing K-ON! BGM & table SFX."))
-                    .font(.caption).foregroundColor(.secondary).multilineTextAlignment(.center)
-                Toggle(tr("《轻音少女》背景音乐 (BGM)", "《輕音少女》背景音樂 (BGM)", "K-ON! Background Music"), isOn: $grAudio.bgmEnabled)
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(tr("BGM 音量", "BGM 音量", "BGM Volume")).font(.subheadline.bold())
-                        Spacer()
-                        Text("\(Int(round(grAudio.bgmVolume * 100)))%").font(.caption.monospacedDigit()).foregroundColor(.secondary)
-                    }
-                    Slider(value: $grAudio.bgmVolume, in: 0...1)
-                }
-                HStack {
-                    Text(grAudio.currentTrackTitle.isEmpty ? tr("当前曲目：轻音少女 BGM", "當前曲目：輕音少女 BGM", "Track: K-ON! BGM") : grAudio.currentTrackTitle)
-                        .font(.caption.bold()).foregroundColor(.orange).lineLimit(1)
-                    Spacer()
-                    Button(tr("下一首 ⏭", "下一首 ⏭", "Next ⏭")) {
-                        grAudio.nextTrack()
-                    }
-                    .buttonStyle(.bordered)
-                }
-                Divider()
-                Toggle(tr("牌桌游戏音效 (SFX)", "牌桌遊戲音效 (SFX)", "Table Sound Effects (SFX)"), isOn: $grAudio.sfxEnabled)
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(tr("音效音量", "音效音量", "SFX Volume")).font(.subheadline.bold())
-                        Spacer()
-                        Text("\(Int(round(grAudio.sfxVolume * 100)))%").font(.caption.monospacedDigit()).foregroundColor(.secondary)
-                    }
-                    Slider(value: $grAudio.sfxVolume, in: 0...1)
-                }
-                Button(tr("完成", "完成", "Done")) { showAudioSettings = false }
-                    .buttonStyle(.borderedProminent)
-            }
-            .padding(20)
-        }
-        .sheet(isPresented: $showQQBindSheet) {
-            VStack(spacing: 14) {
-                Text("🪙 绑定 QQ 群金币").font(.title3.bold())
-                Text("仅「在线服务器联机且 ≥2 名真人」增减 QQ 群金币；金币不足将自动按练习局不扣不加。")
-                    .font(.caption).foregroundColor(.secondary).multilineTextAlignment(.center)
-                HStack(spacing: 6) {
-                    Text("房主联机底注:").font(.caption.bold()).lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                    ForEach([5, 10, 20, 50], id: \.self) { amt in
-                        Button(action: { qqBinder.coinAnte = amt; qqBinder.save() }) {
-                            Text("\(amt)🪙").font(.caption.bold()).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+        .sheet(item: $activeGameRoomSheet) { modal in
+            switch modal {
+            case .audioSettings:
+                VStack(spacing: 14) {
+                    Text(tr("🎵 放课后棋牌室音频设置", "🎵 放課後棋牌室音頻設置", "🎵 Game Room Audio Settings"))
+                        .font(.title3.bold())
+                    Text(tr("棋牌室已关闭角色语音播报，播放《轻音少女》BGM 与牌桌音效。", "棋牌室已關閉角色語音播報，播放《輕音少女》BGM 與牌桌音效。", "Character voices are disabled in Game Room; playing K-ON! BGM & table SFX."))
+                        .font(.caption).foregroundColor(.secondary).multilineTextAlignment(.center)
+                    Toggle(tr("《轻音少女》背景音乐 (BGM)", "《輕音少女》背景音樂 (BGM)", "K-ON! Background Music"), isOn: $grAudio.bgmEnabled)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(tr("BGM 音量", "BGM 音量", "BGM Volume")).font(.subheadline.bold())
+                            Spacer()
+                            Text("\(Int(round(grAudio.bgmVolume * 100)))%").font(.caption.monospacedDigit()).foregroundColor(.secondary)
                         }
+                        Slider(value: $grAudio.bgmVolume, in: 0...1)
+                    }
+                    HStack {
+                        Text(grAudio.currentTrackTitle.isEmpty ? tr("当前曲目：轻音少女 BGM", "當前曲目：輕音少女 BGM", "Track: K-ON! BGM") : grAudio.currentTrackTitle)
+                            .font(.caption.bold()).foregroundColor(.orange).lineLimit(1)
+                        Spacer()
+                        Button(tr("下一首 ⏭", "下一首 ⏭", "Next ⏭")) {
+                            grAudio.nextTrack()
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    Divider()
+                    Toggle(tr("牌桌游戏音效 (SFX)", "牌桌遊戲音效 (SFX)", "Table Sound Effects (SFX)"), isOn: $grAudio.sfxEnabled)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(tr("音效音量", "音效音量", "SFX Volume")).font(.subheadline.bold())
+                            Spacer()
+                            Text("\(Int(round(grAudio.sfxVolume * 100)))%").font(.caption.monospacedDigit()).foregroundColor(.secondary)
+                        }
+                        Slider(value: $grAudio.sfxVolume, in: 0...1)
+                    }
+                    Button(tr("完成", "完成", "Done")) { activeGameRoomSheet = nil }
                         .buttonStyle(.borderedProminent)
-                        .tint(qqBinder.coinAnte == amt ? .orange : .gray.opacity(0.5))
-                    }
                 }
-                if qqBinder.isBound {
-                    Text("已绑定 QQ：\(qqBinder.qqUid) · 当前群金币：\(qqBinder.coins) 🪙").font(.subheadline.bold()).foregroundColor(.orange)
-                }
-                HStack {
-                    TextField("输入 QQ 号", text: $qqInputText).textFieldStyle(RoundedBorderTextFieldStyle()).keyboardType(.numberPad)
-                    Button("发验证码") { qqBinder.requestCode(qq: qqInputText) }
-                        .buttonStyle(.borderedProminent).disabled(qqBinder.isBusy)
-                }
-                HStack {
-                    TextField("输入机器人私聊 6 位验证码", text: $qqCodeText).textFieldStyle(RoundedBorderTextFieldStyle()).keyboardType(.numberPad)
-                    Button("确认绑定") {
-                        qqBinder.verifyCode(qq: qqInputText, code: qqCodeText) { ok in
-                            if ok { qqCodeText = ""; showQQBindSheet = false }
+                .padding(20)
+            case .qqBind:
+                VStack(spacing: 14) {
+                    Text("🪙 绑定 QQ 群金币").font(.title3.bold())
+                    Text("仅「在线服务器联机且 ≥2 名真人」增减 QQ 群金币；金币不足将自动按练习局不扣不加。")
+                        .font(.caption).foregroundColor(.secondary).multilineTextAlignment(.center)
+                    HStack(spacing: 6) {
+                        Text("房主联机底注:").font(.caption.bold()).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                        ForEach([5, 10, 20, 50], id: \.self) { amt in
+                            Button(action: { qqBinder.coinAnte = amt; qqBinder.save() }) {
+                                Text("\(amt)🪙").font(.caption.bold()).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(qqBinder.coinAnte == amt ? .orange : .gray.opacity(0.5))
                         }
                     }
-                    .buttonStyle(.borderedProminent).tint(.green).disabled(qqBinder.isBusy)
-                }
-                if !qqBinder.statusText.isEmpty {
-                    Text(qqBinder.statusText).font(.caption).foregroundColor(.orange)
-                }
-                HStack(spacing: 16) {
                     if qqBinder.isBound {
-                        Button("刷新金币") { qqBinder.refreshCoins(manual: true) }.buttonStyle(.bordered).disabled(qqBinder.isBusy)
-                        Button("解绑", role: .destructive) { qqBinder.unbind() }.buttonStyle(.bordered)
+                        Text("已绑定 QQ：\(qqBinder.qqUid) · 当前群金币：\(qqBinder.coins) 🪙").font(.subheadline.bold()).foregroundColor(.orange)
                     }
-                    Button("关闭") { showQQBindSheet = false }.buttonStyle(.bordered)
+                    HStack {
+                        TextField("输入 QQ 号", text: $qqInputText).textFieldStyle(RoundedBorderTextFieldStyle()).keyboardType(.numberPad)
+                        Button("发验证码") { qqBinder.requestCode(qq: qqInputText) }
+                            .buttonStyle(.borderedProminent).disabled(qqBinder.isBusy)
+                    }
+                    HStack {
+                        TextField("输入机器人私聊 6 位验证码", text: $qqCodeText).textFieldStyle(RoundedBorderTextFieldStyle()).keyboardType(.numberPad)
+                        Button("确认绑定") {
+                            qqBinder.verifyCode(qq: qqInputText, code: qqCodeText) { ok in
+                                if ok { qqCodeText = ""; activeGameRoomSheet = nil }
+                            }
+                        }
+                        .buttonStyle(.borderedProminent).tint(.green).disabled(qqBinder.isBusy)
+                    }
+                    if !qqBinder.statusText.isEmpty {
+                        Text(qqBinder.statusText).font(.caption).foregroundColor(.orange)
+                    }
+                    HStack(spacing: 16) {
+                        if qqBinder.isBound {
+                            Button("刷新金币") { qqBinder.refreshCoins(manual: true) }.buttonStyle(.bordered).disabled(qqBinder.isBusy)
+                            Button("解绑", role: .destructive) { qqBinder.unbind() }.buttonStyle(.bordered)
+                        }
+                        Button("关闭") { activeGameRoomSheet = nil }.buttonStyle(.bordered)
+                    }
                 }
+                .padding(20)
             }
-            .padding(20)
         }
-        .onReceive(Timer.publish(every: 12, on: .main, in: .common).autoconnect()) { _ in
+        .onReceive(coinRefreshTimer) { _ in
             if qqBinder.isBound { qqBinder.refreshCoins() }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in

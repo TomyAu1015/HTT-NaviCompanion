@@ -47,48 +47,52 @@ class PhoneSceneDelegate: UIResponder, UIWindowSceneDelegate {
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     var window: UIWindow?
-    static var orientationLock: UIInterfaceOrientationMask = .all
+    static var orientationLock: UIInterfaceOrientationMask = .allButUpsideDown
 
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        return AppDelegate.orientationLock
+        let lock = AppDelegate.orientationLock
+        return lock.isEmpty ? .allButUpsideDown : lock
     }
 
     static func setOrientation(_ mask: UIInterfaceOrientationMask, preferred: UIInterfaceOrientation) {
-        let apply = {
-            orientationLock = mask
+        let normalizedMask: UIInterfaceOrientationMask = (mask == .all || mask.isEmpty) ? .allButUpsideDown : mask
+        // Always defer UIKit orientation/geometry requests to the next main runloop turn so SwiftUI finishes
+        // committing .onChange / .fullScreenCover view transitions before UIKit mutates scene geometry.
+        DispatchQueue.main.async {
+            orientationLock = normalizedMask
             if #available(iOS 16.0, *) {
                 let targetMask: UIInterfaceOrientationMask = {
-                    if mask == .all {
+                    if normalizedMask == .allButUpsideDown {
                         switch preferred {
                         case .portrait: return .portrait
                         case .landscapeLeft: return .landscapeLeft
                         case .landscapeRight: return .landscapeRight
-                        default: return mask
+                        default: return .portrait
                         }
                     }
-                    return mask
+                    return normalizedMask
                 }()
                 for scene in UIApplication.shared.connectedScenes {
-                    if let windowScene = scene as? UIWindowScene {
-                        for win in windowScene.windows {
-                            var vc = win.rootViewController
-                            while let cur = vc {
-                                cur.setNeedsUpdateOfSupportedInterfaceOrientations()
-                                vc = cur.presentedViewController
-                            }
-                        }
-                        windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: targetMask)) { _ in }
+                    guard let windowScene = scene as? UIWindowScene,
+                          windowScene.session.role == .windowApplication,
+                          windowScene.activationState == .foregroundActive || windowScene.activationState == .foregroundInactive else {
+                        continue
+                    }
+                    // Target ONLY our app's main PhoneSceneDelegate UIWindow rootViewController — NEVER iterate
+                    // system windows (UITextEffectsWindow / UIInputWindowController) or walk presentedViewController
+                    // (SwiftUI PresentationHostingController), which triggers an immediate UIKit crash on rotation.
+                    let appWindow = (windowScene.delegate as? PhoneSceneDelegate)?.window
+                        ?? windowScene.windows.first(where: { $0.isKeyWindow && type(of: $0) == UIWindow.self })
+                        ?? windowScene.windows.first(where: { type(of: $0) == UIWindow.self })
+                    windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: targetMask)) { _ in }
+                    if let rootVC = appWindow?.rootViewController, rootVC.isViewLoaded, !rootVC.isBeingDismissed {
+                        rootVC.setNeedsUpdateOfSupportedInterfaceOrientations()
                     }
                 }
             } else {
                 UIDevice.current.setValue(preferred.rawValue, forKey: "orientation")
                 UIViewController.attemptRotationToDeviceOrientation()
             }
-        }
-        if Thread.isMainThread {
-            apply()
-        } else {
-            DispatchQueue.main.async(execute: apply)
         }
     }
     func application(_ application: UIApplication,
