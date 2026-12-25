@@ -2883,556 +2883,635 @@ struct KOnMusicLibraryView: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            
             VStack(spacing: 0) {
-                // 1. Navigation Header
-                HStack {
-                    HStack(spacing: 6) {
-                        Image(systemName: "music.note.list")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundColor(httGold)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("放课后茶会 · 轻音音乐馆")
-                                .font(.system(size: 15, weight: .black))
-                                .foregroundColor(httCream)
-                            Text("K-ON! 专属独立音乐库 (与导航音频独立)")
-                                .font(.system(size: 9, weight: .medium))
-                                .foregroundColor(.gray)
-                        }
-                    }
-                    
-                    Spacer()
-                    
-                    // Import Audio Files Button
-                    Button(action: {
-                        musicManager.showDocumentPicker = true
-                    }) {
-                        HStack(spacing: 3) {
-                            Image(systemName: "square.and.arrow.down.fill")
-                                .font(.system(size: 11, weight: .bold))
-                            Text("导入音乐")
-                                .font(.system(size: 11, weight: .black))
-                        }
-                        .foregroundColor(.black)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(httGold)
-                        .cornerRadius(8)
-                    }
-                    
-                    Button(action: {
-                        presentationMode.wrappedValue.dismiss()
-                    }) {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 20))
-                            .foregroundColor(.gray)
-                    }
-                    .padding(.leading, 6)
-                }
-                .padding(.horizontal, 14)
-                .padding(.top, 12)
-                .padding(.bottom, 8)
-                .background(httDarkPanel)
-                
+                KOnMusicLibraryHeaderView(
+                    musicManager: musicManager,
+                    onDismiss: { presentationMode.wrappedValue.dismiss() }
+                )
                 Divider().background(Color.white.opacity(0.15))
-                
-                // 2. Vinyl Turntable Player Top Area
-                VStack(spacing: 8) {
-                    HStack(spacing: 16) {
-                        // Spinning Vinyl Record
-                        ZStack {
-                            Circle()
-                                .fill(Color.black)
-                                .frame(width: 86, height: 86)
-                                .overlay(Circle().stroke(httGold.opacity(0.8), lineWidth: 2))
-                                .shadow(color: httGold.opacity(0.3), radius: 6)
-                            
-                            // Grooves
-                            Circle()
-                                .stroke(Color.white.opacity(0.12), lineWidth: 1)
-                                .frame(width: 72, height: 72)
-                            Circle()
-                                .stroke(Color.white.opacity(0.12), lineWidth: 1)
-                                .frame(width: 58, height: 58)
-                            
-                            // Center label
-                            Circle()
-                                .fill(httCrimson)
-                                .frame(width: 32, height: 32)
-                                .overlay(Circle().stroke(httGold, lineWidth: 1.5))
-                            
-                            Image(systemName: "music.note")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundColor(httCream)
-                        }
-                        .rotationEffect(.degrees(musicManager.discRotationDegrees))
-                        
-                        // Current song metadata & status
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(musicManager.currentSong?.title ?? "放课后茶会音乐全集")
-                                .font(.system(size: 15, weight: .black))
-                                .foregroundColor(httCream)
-                                .lineLimit(1)
-                            
-                            Text(musicManager.currentSong?.artist ?? "放课后茶会 / HTT")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundColor(httGold)
-                                .lineLimit(1)
-                            
-                            HStack(spacing: 6) {
-                                if let cur = musicManager.currentSong {
-                                    Text(cur.album)
-                                        .font(.system(size: 9, weight: .medium))
-                                        .foregroundColor(.gray)
-                                        .lineLimit(1)
-                                    
-                                    Text(cur.isAvailable ? "● 已就绪" : "○ 待导入")
-                                        .font(.system(size: 9, weight: .bold))
-                                        .foregroundColor(cur.isAvailable ? .green : .orange)
-                                }
-                            }
-                            
-                            if !musicManager.libraryStatusMessage.isEmpty {
-                                Text(musicManager.libraryStatusMessage)
-                                    .font(.system(size: 9, weight: .medium))
-                                    .foregroundColor(httGold.opacity(0.9))
-                                    .lineLimit(2)
-                            }
-                            HStack(spacing: 6) {
-                                Button(action: { musicManager.runMusicApiHealthCheck() }) {
-                                    Text(musicManager.isCheckingApiHealth ? "🩺 体检中..." : "🩺 接口体检")
-                                        .font(.system(size: 9, weight: .bold))
-                                        .foregroundColor(.black)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 3)
-                                        .background(Color.green.opacity(0.85))
-                                        .cornerRadius(6)
-                                }
-                                if !musicManager.apiHealthSummary.isEmpty {
-                                    Text(musicManager.apiHealthSummary)
-                                        .font(.system(size: 8, weight: .medium))
-                                        .foregroundColor(.white.opacity(0.85))
-                                        .lineLimit(1)
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.top, 8)
-                    
-                    // Scrubber progress slider
-                    VStack(spacing: 2) {
-                        Slider(value: Binding(
-                            get: { musicManager.progress },
-                            set: { musicManager.seek(to: $0) }
-                        ), in: 0...1)
-                        .accentColor(httGold)
-                        
-                        HStack {
-                            Text(musicManager.formatTime(musicManager.currentTime))
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundColor(.gray)
-                            Spacer()
-                            Text(musicManager.formatTime(musicManager.duration))
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundColor(.gray)
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    
-                    // Playback Controls Row
-                    HStack(spacing: 24) {
-                        // Play Mode (列表循环 / 单曲循环 / 随机播放)
-                        Button(action: {
-                            musicManager.togglePlayMode()
-                        }) {
-                            HStack(spacing: 3) {
-                                Image(systemName: musicManager.playMode.iconName)
-                                    .font(.system(size: 12, weight: .bold))
-                                Text(musicManager.playMode.rawValue)
-                                    .font(.system(size: 9, weight: .heavy))
-                            }
-                            .foregroundColor(httGold)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 4)
-                            .background(Color.white.opacity(0.08))
-                            .cornerRadius(6)
-                        }
-                        
-                        // Previous
-                        Button(action: {
-                            musicManager.previousTrack()
-                        }) {
-                            Image(systemName: "backward.fill")
-                                .font(.system(size: 20, weight: .bold))
-                                .foregroundColor(httCream)
-                        }
-                        
-                        // Big Play / Pause
-                        Button(action: {
-                            musicManager.playOrPause()
-                        }) {
-                            ZStack {
-                                Circle()
-                                    .fill(httCrimson)
-                                    .frame(width: 48, height: 48)
-                                    .overlay(Circle().stroke(httGold, lineWidth: 2))
-                                    .shadow(color: httGold.opacity(0.4), radius: 5)
-                                
-                                Image(systemName: musicManager.isPlaying ? "pause.fill" : "play.fill")
-                                    .font(.system(size: 20, weight: .black))
-                                    .foregroundColor(httCream)
-                            }
-                        }
-                        
-                        // Next
-                        Button(action: {
-                            musicManager.nextTrack()
-                        }) {
-                            Image(systemName: "forward.fill")
-                                .font(.system(size: 20, weight: .bold))
-                                .foregroundColor(httCream)
-                        }
-                        
-                        // Auto-ducking toggle
-                        Button(action: {
-                            musicManager.autoDuckEnabled.toggle()
-                        }) {
-                            HStack(spacing: 3) {
-                                Image(systemName: musicManager.autoDuckEnabled ? "speaker.slash.fill" : "speaker.fill")
-                                    .font(.system(size: 11, weight: .bold))
-                                Text(musicManager.autoDuckEnabled ? "避让开" : "避让关")
-                                    .font(.system(size: 9, weight: .heavy))
-                            }
-                            .foregroundColor(musicManager.autoDuckEnabled ? .green : .gray)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
-                            .background(Color.white.opacity(0.08))
-                            .cornerRadius(6)
-                        }
-                    }
-                    .padding(.bottom, 6)
-                }
-                .background(Color.black.opacity(0.85))
-                
+                KOnMusicTurntablePlayerView(musicManager: musicManager)
                 Divider().background(Color.white.opacity(0.15))
-                
-                // 3. Search and Category Filter
-                VStack(spacing: 6) {
-                    HStack {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundColor(.gray)
-                        TextField("搜索轻音名曲 / 角色 / 专辑...", text: $musicManager.searchKeyword)
-                            .font(.system(size: 12))
-                            .foregroundColor(.white)
-                        if !musicManager.searchKeyword.isEmpty {
-                            Button(action: { musicManager.searchKeyword = "" }) {
-                                Image(systemName: "xmark.circle.fill").foregroundColor(.gray)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Color.white.opacity(0.08))
-                    .cornerRadius(8)
-                    .padding(.horizontal, 12)
-                    
-                    // Filter tabs
-                    HStack(spacing: 6) {
-                        ForEach(MusicCategoryFilter.allCases) { cat in
-                            Button(action: {
-                                musicManager.selectedCategory = cat; musicManager.searchResultPage = 0; if cat == .all || cat == .ready || cat == .imported { musicManager.isSearchPaginationActive = false }
-                            }) {
-                                Text(cat.rawValue)
-                                    .font(.system(size: 11, weight: .bold))
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 4)
-                                    .background(musicManager.selectedCategory == cat ? httCrimson : Color.white.opacity(0.08))
-                                    .foregroundColor(musicManager.selectedCategory == cat ? httGold : .gray)
-                                    .cornerRadius(6)
-                            }
-                        }
-                        Spacer()
-                    }
-                    .padding(.horizontal, 12)
-                }
-                .padding(.vertical, 6)
-                .background(httDarkPanel)
-                
-                if musicManager.selectedCategory == .youtube || musicManager.selectedCategory == .netease || musicManager.selectedCategory == .kugou {
-                    VStack(spacing: 6) {
-                        HStack(spacing: 6) {
-                            TextField(
-                                musicManager.selectedCategory == .youtube ? "搜歌名/歌手 或 粘贴YT歌单链接" : (musicManager.selectedCategory == .kugou ? "搜酷狗歌名 / 歌手..." : "搜歌名/歌手 或 粘贴网易云歌单ID"),
-                                text: $musicManager.onlineInputText
-                            )
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12))
-                            Button(action: {
-                                if musicManager.selectedCategory == .youtube {
-                                    musicManager.fetchEmbeddedYouTubePlaylist(musicManager.onlineInputText)
-                                } else if musicManager.selectedCategory == .kugou {
-                                    musicManager.searchKugouSongs(musicManager.onlineInputText)
-                                } else {
-                                    musicManager.fetchEmbeddedNetease(musicManager.onlineInputText)
-                                }
-                            }) {
-                                Text(musicManager.isFetchingOnline ? "搜索中" : "搜歌/拉取")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .foregroundColor(.black)
-                                    .padding(.horizontal, 10).padding(.vertical, 7)
-                                    .background(httGold).cornerRadius(8)
-                            }
-                            .disabled(musicManager.isFetchingOnline)
-
-                            if musicManager.selectedCategory == .netease {
-                                Button(action: {
-                                    if musicManager.neteaseCookie.isEmpty { musicManager.showNeteaseLoginSheet = true }
-                                    else { musicManager.logoutNetease() }
-                                }) {
-                                    Text(musicManager.neteaseCookie.isEmpty ? "登录" : "已登")
-                                        .font(.system(size: 11, weight: .bold))
-                                        .foregroundColor(.white)
-                                        .padding(.horizontal, 9).padding(.vertical, 7)
-                                        .background(musicManager.neteaseCookie.isEmpty ? Color.red.opacity(0.85) : Color.green.opacity(0.75))
-                                        .cornerRadius(8)
-                                }
-                                .sheet(isPresented: $musicManager.showNeteaseLoginSheet) {
-                                    KOnNeteaseQRLoginSheet(musicManager: musicManager)
-                                }
-                            } else if musicManager.selectedCategory == .kugou {
-                                Button(action: {
-                                    if musicManager.kugouCookie.isEmpty { musicManager.showKugouLoginSheet = true }
-                                    else { musicManager.logoutKugou() }
-                                }) {
-                                    Text(musicManager.kugouCookie.isEmpty ? "登录" : "已登")
-                                        .font(.system(size: 11, weight: .bold))
-                                        .foregroundColor(.white)
-                                        .padding(.horizontal, 9).padding(.vertical, 7)
-                                        .background(musicManager.kugouCookie.isEmpty ? Color.red.opacity(0.85) : Color.green.opacity(0.75))
-                                        .cornerRadius(8)
-                                }
-                                .sheet(isPresented: $musicManager.showKugouLoginSheet) {
-                                    KOnKugouAuthSyncSheet(musicManager: musicManager)
-                                }
-                            } else {
-                                Button(action: {
-                                    if musicManager.ytSapisid.isEmpty { musicManager.showYouTubeLoginSheet = true }
-                                    else { musicManager.logoutYouTube() }
-                                }) {
-                                    Text(musicManager.ytSapisid.isEmpty ? "登录" : "已登")
-                                        .font(.system(size: 11, weight: .bold))
-                                        .foregroundColor(.white)
-                                        .padding(.horizontal, 9).padding(.vertical, 7)
-                                        .background(musicManager.ytSapisid.isEmpty ? Color.red.opacity(0.85) : Color.green.opacity(0.75))
-                                        .cornerRadius(8)
-                                }
-                                .sheet(isPresented: $musicManager.showYouTubeLoginSheet) {
-                                    KOnYouTubeAuthSyncSheet(musicManager: musicManager)
-                                }
-                            }
-                        }
-
-                        // Logged-in User Playlists Pills (tap to load directly into built-in player!)
-                        if musicManager.selectedCategory == .netease && !musicManager.neteaseUserPlaylists.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) {
-                                    ForEach(musicManager.neteaseUserPlaylists, id: \.id) { pl in
-                                        Button(action: { musicManager.fetchNeteasePlaylistById(pl.id) }) {
-                                            Text("📁 \(pl.name)")
-                                                .font(.system(size: 10, weight: .bold))
-                                                .foregroundColor(httGold)
-                                                .padding(.horizontal, 8).padding(.vertical, 4)
-                                                .background(Color.white.opacity(0.1)).cornerRadius(8)
-                                        }
-                                    }
-                                }
-                            }
-                        } else if musicManager.selectedCategory == .kugou && !musicManager.kugouUserPlaylists.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) {
-                                    ForEach(musicManager.kugouUserPlaylists, id: \.id) { pl in
-                                        Button(action: { musicManager.fetchKugouPlaylistById(pl.id) }) {
-                                            Text("📁 \(pl.name)")
-                                                .font(.system(size: 10, weight: .bold))
-                                                .foregroundColor(httGold)
-                                                .padding(.horizontal, 8).padding(.vertical, 4)
-                                                .background(Color.white.opacity(0.1)).cornerRadius(8)
-                                        }
-                                    }
-                                }
-                            }
-                        } else if musicManager.selectedCategory == .youtube && !musicManager.ytUserPlaylists.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) {
-                                    ForEach(musicManager.ytUserPlaylists, id: \.id) { pl in
-                                        Button(action: { musicManager.fetchEmbeddedYouTubePlaylist(pl.id) }) {
-                                            Text("📁 \(pl.name)")
-                                                .font(.system(size: 10, weight: .bold))
-                                                .foregroundColor(httGold)
-                                                .padding(.horizontal, 8).padding(.vertical, 4)
-                                                .background(Color.white.opacity(0.1)).cornerRadius(8)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 6)
-                }
-
-                // 4. Playlist (Search results paginated at 15/page; My Playlists stay full unpaginated)
-                let isPaginating = musicManager.isSearchPaginationActive &&
-                    (musicManager.selectedCategory == .youtube || musicManager.selectedCategory == .netease || musicManager.selectedCategory == .kugou) &&
-                    filteredPlaylist.count > musicManager.searchPageSize
-                let totalPages = max(1, (filteredPlaylist.count + musicManager.searchPageSize - 1) / musicManager.searchPageSize)
-                let safePage = min(max(0, musicManager.searchResultPage), totalPages - 1)
-                let displayedPlaylist: [KOnSongItem] = isPaginating
-                    ? Array(filteredPlaylist[(safePage * musicManager.searchPageSize)..<min(filteredPlaylist.count, (safePage + 1) * musicManager.searchPageSize)])
-                    : filteredPlaylist
-                ScrollView {
-                    LazyVStack(spacing: 4) {
-                        ForEach(displayedPlaylist) { song in
-                            HStack(spacing: 10) {
-                                Text(String(format: "%02d", song.trackNumber))
-                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                    .foregroundColor(song == musicManager.currentSong ? httGold : .gray)
-                                    .frame(width: 22)
-                                
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(song.title)
-                                        .font(.system(size: 13, weight: .bold))
-                                        .foregroundColor(song == musicManager.currentSong ? httGold : httCream)
-                                        .lineLimit(1)
-                                    Text("\(song.artist) · \(song.album)")
-                                        .font(.system(size: 10))
-                                        .foregroundColor(.gray)
-                                        .lineLimit(1)
-                                }
-                                
-                                Spacer()
-                                
-                                if song.isAvailable {
-                                    Text(song.durationFormatted)
-                                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                        .foregroundColor(.gray)
-                                    
-                                    if musicManager.selectedCategory == .ready {
-                                        Button(action: {
-                                            musicManager.removeSongCache(song)
-                                        }) {
-                                            Text("删除缓存")
-                                                .font(.system(size: 10, weight: .bold))
-                                                .foregroundColor(.white)
-                                                .padding(.horizontal, 7)
-                                                .padding(.vertical, 4)
-                                                .background(Color.red.opacity(0.75))
-                                                .cornerRadius(6)
-                                        }
-                                        .buttonStyle(PlainButtonStyle())
-                                    }
-
-                                    Button(action: {
-                                        musicManager.toggleOrPlaySong(song)
-                                    }) {
-                                        Image(systemName: (song == musicManager.currentSong && musicManager.isPlaying) ? "pause.circle.fill" : "play.circle.fill")
-                                            .font(.system(size: 22))
-                                            .foregroundColor(httGold)
-                                            .padding(.leading, 4)
-                                            .padding(.vertical, 2)
-                                    }
-                                    .buttonStyle(PlainButtonStyle())
-                                } else {
-                                    Text("待放入")
-                                        .font(.system(size: 9, weight: .bold))
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Color.white.opacity(0.08))
-                                        .foregroundColor(.gray)
-                                        .cornerRadius(4)
-                                }
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(song == musicManager.currentSong ? httCrimson.opacity(0.3) : Color.black.opacity(0.3))
-                            .cornerRadius(8)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                if song.isAvailable {
-                                    musicManager.toggleOrPlaySong(song)
-                                } else {
-                                    musicManager.libraryStatusMessage = "【\(song.title)】请先放入音频文件"
-                                }
-                            }
-                        }
-                        
-                        if isPaginating {
-                            HStack(spacing: 12) {
-                                Button(action: {
-                                    if safePage > 0 { musicManager.searchResultPage = safePage - 1 }
-                                }) {
-                                    Text("◀ 上一页")
-                                        .font(.system(size: 12, weight: .bold))
-                                        .foregroundColor(safePage > 0 ? .black : .gray)
-                                        .padding(.horizontal, 14).padding(.vertical, 7)
-                                        .background(safePage > 0 ? httGold : Color.white.opacity(0.08))
-                                        .cornerRadius(8)
-                                }
-                                .disabled(safePage == 0)
-
-                                Spacer()
-                                Text("第 \(safePage + 1) / \(totalPages) 页（共 \(filteredPlaylist.count) 首）")
-                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                    .foregroundColor(httGold)
-                                Spacer()
-
-                                Button(action: {
-                                    if safePage + 1 < totalPages { musicManager.searchResultPage = safePage + 1 }
-                                }) {
-                                    Text("下一页 ▶")
-                                        .font(.system(size: 12, weight: .bold))
-                                        .foregroundColor(safePage + 1 < totalPages ? .black : .gray)
-                                        .padding(.horizontal, 14).padding(.vertical, 7)
-                                        .background(safePage + 1 < totalPages ? httGold : Color.white.opacity(0.08))
-                                        .cornerRadius(8)
-                                }
-                                .disabled(safePage + 1 >= totalPages)
-                            }
-                            .padding(.top, 10)
-                            .padding(.horizontal, 4)
-                        }
-                        
-                        // 5. Help banner at bottom of list (local tabs only)
-                        if musicManager.selectedCategory != .youtube && musicManager.selectedCategory != .netease && musicManager.selectedCategory != .kugou {
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 4) {
-                                Image(systemName: "folder.fill")
-                                    .foregroundColor(httGold)
-                                Text("如何将「轻音音乐.7z」导入 App：")
-                                    .font(.system(size: 11, weight: .black))
-                                    .foregroundColor(httGold)
-                            }
-                            Text("① 解压电脑或手机上的「轻音音乐.7z」获得音频文件（.mp3 / .flac / .m4a）。\n② 打开手机「文件」App →「我的 iPhone」→ 找到「放课后茶会伴侣」目录，将解压后的音乐放入「Music」文件夹内。\n③ 或直接点击本页右上角「导入音乐」按钮，批量选择解压出的歌曲文件即可秒级载入！")
-                                .font(.system(size: 10))
-                                .foregroundColor(.gray)
-                                .lineSpacing(2)
-                        }
-                        .padding(10)
-                        .background(Color.white.opacity(0.05))
-                        .cornerRadius(8)
-                        .padding(.horizontal, 12)
-                        .padding(.top, 10)
-                        .padding(.bottom, 25)
-                        }
-                    }
-                    .padding(.vertical, 6)
-                }
+                KOnMusicSearchAndFilterBarView(musicManager: musicManager)
+                KOnMusicOnlineSearchSectionView(musicManager: musicManager)
+                KOnMusicPlaylistScrollSectionView(
+                    musicManager: musicManager,
+                    filteredPlaylist: filteredPlaylist
+                )
             }
         }
         .sheet(isPresented: $musicManager.showDocumentPicker) {
             AudioDocumentPicker(musicManager: musicManager)
+        }
+    }
+}
+
+private struct KOnMusicLibraryHeaderView: View {
+    @ObservedObject var musicManager: KOnMusicManager
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack {
+            HStack(spacing: 6) {
+                Image(systemName: "music.note.list")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(httGold)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("放课后茶会 · 轻音音乐馆")
+                        .font(.system(size: 15, weight: .black))
+                        .foregroundColor(httCream)
+                    Text("K-ON! 专属独立音乐库 (与导航音频独立)")
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundColor(.gray)
+                }
+            }
+            Spacer()
+            Button(action: { musicManager.showDocumentPicker = true }) {
+                HStack(spacing: 3) {
+                    Image(systemName: "square.and.arrow.down.fill")
+                        .font(.system(size: 11, weight: .bold))
+                    Text("导入音乐")
+                        .font(.system(size: 11, weight: .black))
+                }
+                .foregroundColor(.black)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(httGold)
+                .cornerRadius(8)
+            }
+            Button(action: onDismiss) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 20))
+                    .foregroundColor(.gray)
+            }
+            .padding(.leading, 6)
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+        .background(httDarkPanel)
+    }
+}
+
+private struct KOnMusicVinylDiscView: View {
+    let rotationDegrees: Double
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(Color.black)
+                .frame(width: 86, height: 86)
+                .overlay(Circle().stroke(httGold.opacity(0.8), lineWidth: 2))
+                .shadow(color: httGold.opacity(0.3), radius: 6)
+            Circle()
+                .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                .frame(width: 72, height: 72)
+            Circle()
+                .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                .frame(width: 58, height: 58)
+            Circle()
+                .fill(httCrimson)
+                .frame(width: 32, height: 32)
+                .overlay(Circle().stroke(httGold, lineWidth: 1.5))
+            Image(systemName: "music.note")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundColor(httCream)
+        }
+        .rotationEffect(.degrees(rotationDegrees))
+    }
+}
+
+private struct KOnMusicNowPlayingMetaView: View {
+    @ObservedObject var musicManager: KOnMusicManager
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(musicManager.currentSong?.title ?? "放课后茶会音乐全集")
+                .font(.system(size: 15, weight: .black))
+                .foregroundColor(httCream)
+                .lineLimit(1)
+            Text(musicManager.currentSong?.artist ?? "放课后茶会 / HTT")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(httGold)
+                .lineLimit(1)
+            if let cur = musicManager.currentSong {
+                HStack(spacing: 6) {
+                    Text(cur.album)
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundColor(.gray)
+                        .lineLimit(1)
+                    Text(cur.isAvailable ? "● 已就绪" : "○ 待导入")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundColor(cur.isAvailable ? .green : .orange)
+                }
+            }
+            if !musicManager.libraryStatusMessage.isEmpty {
+                Text(musicManager.libraryStatusMessage)
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundColor(httGold.opacity(0.9))
+                    .lineLimit(2)
+            }
+            KOnMusicApiHealthRowView(musicManager: musicManager)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct KOnMusicApiHealthRowView: View {
+    @ObservedObject var musicManager: KOnMusicManager
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button(action: { musicManager.runMusicApiHealthCheck() }) {
+                Text(musicManager.isCheckingApiHealth ? "🩺 体检中..." : "🩺 接口体检")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundColor(.black)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color.green.opacity(0.85))
+                    .cornerRadius(6)
+            }
+            if !musicManager.apiHealthSummary.isEmpty {
+                Text(musicManager.apiHealthSummary)
+                    .font(.system(size: 8, weight: .medium))
+                    .foregroundColor(.white.opacity(0.85))
+                    .lineLimit(1)
+            }
+        }
+    }
+}
+
+private struct KOnMusicPlaybackControlsRowView: View {
+    @ObservedObject var musicManager: KOnMusicManager
+
+    var body: some View {
+        HStack(spacing: 24) {
+            Button(action: { musicManager.togglePlayMode() }) {
+                HStack(spacing: 3) {
+                    Image(systemName: musicManager.playMode.iconName)
+                        .font(.system(size: 12, weight: .bold))
+                    Text(musicManager.playMode.rawValue)
+                        .font(.system(size: 9, weight: .heavy))
+                }
+                .foregroundColor(httGold)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(Color.white.opacity(0.08))
+                .cornerRadius(6)
+            }
+            Button(action: { musicManager.previousTrack() }) {
+                Image(systemName: "backward.fill")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundColor(httCream)
+            }
+            Button(action: { musicManager.playOrPause() }) {
+                ZStack {
+                    Circle()
+                        .fill(httCrimson)
+                        .frame(width: 48, height: 48)
+                        .overlay(Circle().stroke(httGold, lineWidth: 2))
+                        .shadow(color: httGold.opacity(0.4), radius: 5)
+                    Image(systemName: musicManager.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 20, weight: .black))
+                        .foregroundColor(httCream)
+                }
+            }
+            Button(action: { musicManager.nextTrack() }) {
+                Image(systemName: "forward.fill")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundColor(httCream)
+            }
+            Button(action: { musicManager.autoDuckEnabled.toggle() }) {
+                HStack(spacing: 3) {
+                    Image(systemName: musicManager.autoDuckEnabled ? "speaker.slash.fill" : "speaker.fill")
+                        .font(.system(size: 11, weight: .bold))
+                    Text(musicManager.autoDuckEnabled ? "避让开" : "避让关")
+                        .font(.system(size: 9, weight: .heavy))
+                }
+                .foregroundColor(musicManager.autoDuckEnabled ? .green : .gray)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(Color.white.opacity(0.08))
+                .cornerRadius(6)
+            }
+        }
+        .padding(.bottom, 6)
+    }
+}
+
+private struct KOnMusicTurntablePlayerView: View {
+    @ObservedObject var musicManager: KOnMusicManager
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 16) {
+                KOnMusicVinylDiscView(rotationDegrees: musicManager.discRotationDegrees)
+                KOnMusicNowPlayingMetaView(musicManager: musicManager)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 8)
+
+            VStack(spacing: 2) {
+                Slider(value: Binding(
+                    get: { musicManager.progress },
+                    set: { musicManager.seek(to: $0) }
+                ), in: 0...1)
+                .accentColor(httGold)
+                HStack {
+                    Text(musicManager.formatTime(musicManager.currentTime))
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundColor(.gray)
+                    Spacer()
+                    Text(musicManager.formatTime(musicManager.duration))
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundColor(.gray)
+                }
+            }
+            .padding(.horizontal, 14)
+
+            KOnMusicPlaybackControlsRowView(musicManager: musicManager)
+        }
+        .background(Color.black.opacity(0.85))
+    }
+}
+
+private struct KOnMusicSearchAndFilterBarView: View {
+    @ObservedObject var musicManager: KOnMusicManager
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack {
+                Image(systemName: "magnifyingglass")
+                    .foregroundColor(.gray)
+                TextField("搜索轻音名曲 / 角色 / 专辑...", text: $musicManager.searchKeyword)
+                    .font(.system(size: 12))
+                    .foregroundColor(.white)
+                if !musicManager.searchKeyword.isEmpty {
+                    Button(action: { musicManager.searchKeyword = "" }) {
+                        Image(systemName: "xmark.circle.fill").foregroundColor(.gray)
+                    }
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color.white.opacity(0.08))
+            .cornerRadius(8)
+            .padding(.horizontal, 12)
+
+            HStack(spacing: 6) {
+                ForEach(MusicCategoryFilter.allCases) { cat in
+                    Button(action: {
+                        musicManager.selectedCategory = cat
+                        musicManager.searchResultPage = 0
+                        if cat == .all || cat == .ready || cat == .imported {
+                            musicManager.isSearchPaginationActive = false
+                        }
+                    }) {
+                        Text(cat.rawValue)
+                            .font(.system(size: 11, weight: .bold))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(musicManager.selectedCategory == cat ? httCrimson : Color.white.opacity(0.08))
+                            .foregroundColor(musicManager.selectedCategory == cat ? httGold : .gray)
+                            .cornerRadius(6)
+                    }
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+        }
+        .padding(.vertical, 6)
+        .background(httDarkPanel)
+    }
+}
+
+private struct KOnMusicOnlineAuthButtonView: View {
+    @ObservedObject var musicManager: KOnMusicManager
+
+    var body: some View {
+        Group {
+            if musicManager.selectedCategory == .netease {
+                Button(action: {
+                    if musicManager.neteaseCookie.isEmpty { musicManager.showNeteaseLoginSheet = true }
+                    else { musicManager.logoutNetease() }
+                }) {
+                    Text(musicManager.neteaseCookie.isEmpty ? "登录" : "已登")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 9).padding(.vertical, 7)
+                        .background(musicManager.neteaseCookie.isEmpty ? Color.red.opacity(0.85) : Color.green.opacity(0.75))
+                        .cornerRadius(8)
+                }
+                .sheet(isPresented: $musicManager.showNeteaseLoginSheet) {
+                    KOnNeteaseQRLoginSheet(musicManager: musicManager)
+                }
+            } else if musicManager.selectedCategory == .kugou {
+                Button(action: {
+                    if musicManager.kugouCookie.isEmpty { musicManager.showKugouLoginSheet = true }
+                    else { musicManager.logoutKugou() }
+                }) {
+                    Text(musicManager.kugouCookie.isEmpty ? "登录" : "已登")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 9).padding(.vertical, 7)
+                        .background(musicManager.kugouCookie.isEmpty ? Color.red.opacity(0.85) : Color.green.opacity(0.75))
+                        .cornerRadius(8)
+                }
+                .sheet(isPresented: $musicManager.showKugouLoginSheet) {
+                    KOnKugouAuthSyncSheet(musicManager: musicManager)
+                }
+            } else {
+                Button(action: {
+                    if musicManager.ytSapisid.isEmpty { musicManager.showYouTubeLoginSheet = true }
+                    else { musicManager.logoutYouTube() }
+                }) {
+                    Text(musicManager.ytSapisid.isEmpty ? "登录" : "已登")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 9).padding(.vertical, 7)
+                        .background(musicManager.ytSapisid.isEmpty ? Color.red.opacity(0.85) : Color.green.opacity(0.75))
+                        .cornerRadius(8)
+                }
+                .sheet(isPresented: $musicManager.showYouTubeLoginSheet) {
+                    KOnYouTubeAuthSyncSheet(musicManager: musicManager)
+                }
+            }
+        }
+    }
+}
+
+private struct KOnMusicOnlinePlaylistsBarView: View {
+    @ObservedObject var musicManager: KOnMusicManager
+
+    private var playlists: [(id: String, name: String)] {
+        if musicManager.selectedCategory == .netease { return musicManager.neteaseUserPlaylists }
+        if musicManager.selectedCategory == .kugou { return musicManager.kugouUserPlaylists }
+        if musicManager.selectedCategory == .youtube { return musicManager.ytUserPlaylists }
+        return []
+    }
+
+    var body: some View {
+        if !playlists.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(playlists, id: \.id) { pl in
+                        Button(action: {
+                            if musicManager.selectedCategory == .netease {
+                                musicManager.fetchNeteasePlaylistById(pl.id)
+                            } else if musicManager.selectedCategory == .kugou {
+                                musicManager.fetchKugouPlaylistById(pl.id)
+                            } else {
+                                musicManager.fetchEmbeddedYouTubePlaylist(pl.id)
+                            }
+                        }) {
+                            Text("📁 \(pl.name)")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(httGold)
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(Color.white.opacity(0.1)).cornerRadius(8)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct KOnMusicOnlineSearchSectionView: View {
+    @ObservedObject var musicManager: KOnMusicManager
+
+    private var isOnlineCategory: Bool {
+        musicManager.selectedCategory == .youtube ||
+        musicManager.selectedCategory == .netease ||
+        musicManager.selectedCategory == .kugou
+    }
+
+    private var placeholder: String {
+        if musicManager.selectedCategory == .youtube { return "搜歌名/歌手 或 粘贴YT歌单链接" }
+        if musicManager.selectedCategory == .kugou { return "搜酷狗歌名 / 歌手..." }
+        return "搜歌名/歌手 或 粘贴网易云歌单ID"
+    }
+
+    var body: some View {
+        if isOnlineCategory {
+            VStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    TextField(placeholder, text: $musicManager.onlineInputText)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12))
+                    Button(action: {
+                        if musicManager.selectedCategory == .youtube {
+                            musicManager.fetchEmbeddedYouTubePlaylist(musicManager.onlineInputText)
+                        } else if musicManager.selectedCategory == .kugou {
+                            musicManager.searchKugouSongs(musicManager.onlineInputText)
+                        } else {
+                            musicManager.fetchEmbeddedNetease(musicManager.onlineInputText)
+                        }
+                    }) {
+                        Text(musicManager.isFetchingOnline ? "搜索中" : "搜歌/拉取")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(.black)
+                            .padding(.horizontal, 10).padding(.vertical, 7)
+                            .background(httGold).cornerRadius(8)
+                    }
+                    .disabled(musicManager.isFetchingOnline)
+                    KOnMusicOnlineAuthButtonView(musicManager: musicManager)
+                }
+                KOnMusicOnlinePlaylistsBarView(musicManager: musicManager)
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 6)
+        }
+    }
+}
+
+private struct KOnMusicSongRowView: View {
+    @ObservedObject var musicManager: KOnMusicManager
+    let song: KOnSongItem
+
+    private var isCurrent: Bool { song == musicManager.currentSong }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(String(format: "%02d", song.trackNumber))
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundColor(isCurrent ? httGold : .gray)
+                .frame(width: 22)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(song.title)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(isCurrent ? httGold : httCream)
+                    .lineLimit(1)
+                Text("\(song.artist) · \(song.album)")
+                    .font(.system(size: 10))
+                    .foregroundColor(.gray)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            if song.isAvailable {
+                KOnMusicAvailableSongActionsView(musicManager: musicManager, song: song)
+            } else {
+                Text("待放入")
+                    .font(.system(size: 9, weight: .bold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.white.opacity(0.08))
+                    .foregroundColor(.gray)
+                    .cornerRadius(4)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(isCurrent ? httCrimson.opacity(0.3) : Color.black.opacity(0.3))
+        .cornerRadius(8)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if song.isAvailable {
+                musicManager.toggleOrPlaySong(song)
+            } else {
+                musicManager.libraryStatusMessage = "【\(song.title)】请先放入音频文件"
+            }
+        }
+    }
+}
+
+private struct KOnMusicAvailableSongActionsView: View {
+    @ObservedObject var musicManager: KOnMusicManager
+    let song: KOnSongItem
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(song.durationFormatted)
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .foregroundColor(.gray)
+
+            if musicManager.selectedCategory == .ready {
+                Button(action: { musicManager.removeSongCache(song) }) {
+                    Text("删除缓存")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(Color.red.opacity(0.75))
+                        .cornerRadius(6)
+                }
+                .buttonStyle(PlainButtonStyle())
+            }
+
+            Button(action: { musicManager.toggleOrPlaySong(song) }) {
+                Image(systemName: (song == musicManager.currentSong && musicManager.isPlaying) ? "pause.circle.fill" : "play.circle.fill")
+                    .font(.system(size: 22))
+                    .foregroundColor(httGold)
+                    .padding(.leading, 4)
+                    .padding(.vertical, 2)
+            }
+            .buttonStyle(PlainButtonStyle())
+        }
+    }
+}
+
+private struct KOnMusicPaginationBarView: View {
+    @ObservedObject var musicManager: KOnMusicManager
+    let safePage: Int
+    let totalPages: Int
+    let totalCount: Int
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(action: {
+                if safePage > 0 { musicManager.searchResultPage = safePage - 1 }
+            }) {
+                Text("◀ 上一页")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(safePage > 0 ? .black : .gray)
+                    .padding(.horizontal, 14).padding(.vertical, 7)
+                    .background(safePage > 0 ? httGold : Color.white.opacity(0.08))
+                    .cornerRadius(8)
+            }
+            .disabled(safePage == 0)
+
+            Spacer()
+            Text("第 \(safePage + 1) / \(totalPages) 页（共 \(totalCount) 首）")
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundColor(httGold)
+            Spacer()
+
+            Button(action: {
+                if safePage + 1 < totalPages { musicManager.searchResultPage = safePage + 1 }
+            }) {
+                Text("下一页 ▶")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(safePage + 1 < totalPages ? .black : .gray)
+                    .padding(.horizontal, 14).padding(.vertical, 7)
+                    .background(safePage + 1 < totalPages ? httGold : Color.white.opacity(0.08))
+                    .cornerRadius(8)
+            }
+            .disabled(safePage + 1 >= totalPages)
+        }
+        .padding(.top, 10)
+        .padding(.horizontal, 4)
+    }
+}
+
+private struct KOnMusicImportHelpBannerView: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 4) {
+                Image(systemName: "folder.fill")
+                    .foregroundColor(httGold)
+                Text("如何将「轻音音乐.7z」导入 App：")
+                    .font(.system(size: 11, weight: .black))
+                    .foregroundColor(httGold)
+            }
+            Text("① 解压电脑或手机上的「轻音音乐.7z」获得音频文件（.mp3 / .flac / .m4a）。\n② 打开手机「文件」App →「我的 iPhone」→ 找到「放课后茶会伴侣」目录，将解压后的音乐放入「Music」文件夹内。\n③ 或直接点击本页右上角「导入音乐」按钮，批量选择解压出的歌曲文件即可秒级载入！")
+                .font(.system(size: 10))
+                .foregroundColor(.gray)
+                .lineSpacing(2)
+        }
+        .padding(10)
+        .background(Color.white.opacity(0.05))
+        .cornerRadius(8)
+        .padding(.horizontal, 12)
+        .padding(.top, 10)
+        .padding(.bottom, 25)
+    }
+}
+
+private struct KOnMusicPlaylistScrollSectionView: View {
+    @ObservedObject var musicManager: KOnMusicManager
+    let filteredPlaylist: [KOnSongItem]
+
+    var body: some View {
+        let isOnline = musicManager.selectedCategory == .youtube ||
+            musicManager.selectedCategory == .netease ||
+            musicManager.selectedCategory == .kugou
+        let isPaginating = musicManager.isSearchPaginationActive && isOnline && filteredPlaylist.count > musicManager.searchPageSize
+        let totalPages = max(1, (filteredPlaylist.count + musicManager.searchPageSize - 1) / musicManager.searchPageSize)
+        let safePage = min(max(0, musicManager.searchResultPage), totalPages - 1)
+        let displayedPlaylist: [KOnSongItem] = isPaginating
+            ? Array(filteredPlaylist[(safePage * musicManager.searchPageSize)..<min(filteredPlaylist.count, (safePage + 1) * musicManager.searchPageSize)])
+            : filteredPlaylist
+
+        ScrollView {
+            LazyVStack(spacing: 4) {
+                ForEach(displayedPlaylist) { song in
+                    KOnMusicSongRowView(musicManager: musicManager, song: song)
+                }
+                if isPaginating {
+                    KOnMusicPaginationBarView(
+                        musicManager: musicManager,
+                        safePage: safePage,
+                        totalPages: totalPages,
+                        totalCount: filteredPlaylist.count
+                    )
+                }
+                if !isOnline {
+                    KOnMusicImportHelpBannerView()
+                }
+            }
+            .padding(.vertical, 6)
         }
     }
 }
@@ -3696,58 +3775,18 @@ struct KOnNeteaseQRLoginSheet: View {
             Color(red: 0.08, green: 0.08, blue: 0.11).ignoresSafeArea()
             VStack(spacing: 14) {
                 Text("网易云音乐账号登录").font(.headline).foregroundColor(.white)
-                if useWebLogin {
-                    KOnNeteaseWebLoginView { cookieStr in
-                        musicManager.saveNeteaseLogin(cookie: cookieStr)
-                        musicManager.showNeteaseLoginSheet = false
-                        presentationMode.wrappedValue.dismiss()
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: 420)
-                    .cornerRadius(12)
-                    Button("返回扫码登录") { useWebLogin = false; controller.startQRLogin() }
-                        .foregroundColor(.yellow).font(.caption)
-                } else {
-                    if let img = controller.qrImage {
-                        Image(uiImage: img)
-                            .interpolation(.none)
-                            .resizable()
-                            .frame(width: 200, height: 200)
-                            .background(Color.white)
-                            .cornerRadius(12)
-                    } else {
-                        ProgressView().tint(.white)
-                    }
-                    Text(controller.tipText).font(.caption).foregroundColor(.yellow).multilineTextAlignment(.center)
-                }
-                HStack(spacing: 8) {
-                    if !useWebLogin {
-                        Button("🔄 刷新") { controller.startQRLogin() }
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 12).padding(.vertical, 8)
-                            .background(Color.blue).cornerRadius(10)
-                        Button("✅ 我已确认") { controller.checkNow() }
-                            .foregroundColor(.black)
-                            .padding(.horizontal, 12).padding(.vertical, 8)
-                            .background(Color.green).cornerRadius(10)
-                    }
-                    Button("网页登录") {
-                        controller.stopPolling()
-                        useWebLogin = true
-                    }
-                    .foregroundColor(.black)
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(Color.yellow).cornerRadius(10)
-
-                    Button("取消") {
-                        controller.stopPolling()
-                        musicManager.showNeteaseLoginSheet = false
-                        presentationMode.wrappedValue.dismiss()
-                    }
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(Color.white.opacity(0.15)).cornerRadius(10)
-                }
-                .font(.caption.bold())
+                KOnNeteaseQRLoginBodyContentView(
+                    musicManager: musicManager,
+                    controller: controller,
+                    useWebLogin: $useWebLogin,
+                    onDismiss: { presentationMode.wrappedValue.dismiss() }
+                )
+                KOnNeteaseQRLoginActionsRowView(
+                    musicManager: musicManager,
+                    controller: controller,
+                    useWebLogin: $useWebLogin,
+                    onDismiss: { presentationMode.wrappedValue.dismiss() }
+                )
             }
             .padding()
         }
@@ -3764,6 +3803,82 @@ struct KOnNeteaseQRLoginSheet: View {
             musicManager.showNeteaseLoginSheet = false
             presentationMode.wrappedValue.dismiss()
         }
+    }
+}
+
+private struct KOnNeteaseQRLoginBodyContentView: View {
+    @ObservedObject var musicManager: KOnMusicManager
+    @ObservedObject var controller: KOnNeteaseQRController
+    @Binding var useWebLogin: Bool
+    let onDismiss: () -> Void
+
+    var body: some View {
+        if useWebLogin {
+            VStack(spacing: 10) {
+                KOnNeteaseWebLoginView { cookieStr in
+                    musicManager.saveNeteaseLogin(cookie: cookieStr)
+                    musicManager.showNeteaseLoginSheet = false
+                    onDismiss()
+                }
+                .frame(maxWidth: .infinity, maxHeight: 420)
+                .cornerRadius(12)
+                Button("返回扫码登录") { useWebLogin = false; controller.startQRLogin() }
+                    .foregroundColor(.yellow).font(.caption)
+            }
+        } else {
+            VStack(spacing: 10) {
+                if let img = controller.qrImage {
+                    Image(uiImage: img)
+                        .interpolation(.none)
+                        .resizable()
+                        .frame(width: 200, height: 200)
+                        .background(Color.white)
+                        .cornerRadius(12)
+                } else {
+                    ProgressView().tint(.white)
+                }
+                Text(controller.tipText).font(.caption).foregroundColor(.yellow).multilineTextAlignment(.center)
+            }
+        }
+    }
+}
+
+private struct KOnNeteaseQRLoginActionsRowView: View {
+    @ObservedObject var musicManager: KOnMusicManager
+    @ObservedObject var controller: KOnNeteaseQRController
+    @Binding var useWebLogin: Bool
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if !useWebLogin {
+                Button("🔄 刷新") { controller.startQRLogin() }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(Color.blue).cornerRadius(10)
+                Button("✅ 我已确认") { controller.checkNow() }
+                    .foregroundColor(.black)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(Color.green).cornerRadius(10)
+            }
+            Button("网页登录") {
+                controller.stopPolling()
+                useWebLogin = true
+            }
+            .foregroundColor(.black)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(Color.yellow).cornerRadius(10)
+
+            Button("取消") {
+                controller.stopPolling()
+                musicManager.showNeteaseLoginSheet = false
+                onDismiss()
+            }
+            .foregroundColor(.white)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(Color.white.opacity(0.15)).cornerRadius(10)
+        }
+        .font(.caption.bold())
     }
 }
 

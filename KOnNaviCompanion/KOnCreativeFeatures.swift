@@ -265,75 +265,21 @@ struct KOnPartyPunishmentWheelView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 12) {
-                VStack(spacing: 8) {
-                    Text("🎡 放课后派对惩罚转盘")
-                        .font(.system(size: 16, weight: .heavy))
-                        .foregroundColor(httGold)
-                    Text(resultText)
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundColor(.white)
-                        .multilineTextAlignment(.center)
-                    TextField("受罚玩家昵称", text: $targetPlayer)
-                        .textFieldStyle(RoundedBorderTextFieldStyle())
-                        .foregroundColor(.primary)
-                    Button(action: spinWheel) {
-                        Text(isSpinning ? "🎰 转盘高速旋转中..." : "🎲 启动惩罚转盘")
-                            .font(.system(size: 15, weight: .heavy))
-                            .foregroundColor(.black)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 46)
-                            .background(httGold)
-                            .cornerRadius(12)
-                    }
-                    .disabled(isSpinning)
-                }
-                .padding(14)
-                .background(Color(red: 0.17, green: 0.08, blue: 0.27))
-                .cornerRadius(16)
-                .overlay(RoundedRectangle(cornerRadius: 16).stroke(httGold, lineWidth: 1.5))
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("📝 惩罚词条池（可自定义增删）")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(httGold)
-                    ForEach(Array(wheelItems.enumerated()), id: \.offset) { idx, item in
-                        HStack {
-                            Text("\(idx + 1). \(item)").font(.system(size: 12)).foregroundColor(.white)
-                            Spacer()
-                            if wheelItems.count > 2 {
-                                Button("✕") {
-                                    guard !isSpinning, wheelItems.indices.contains(idx) else { return }
-                                    wheelItems.remove(at: idx)
-                                    if highlightedIdx >= wheelItems.count { highlightedIdx = max(0, wheelItems.count - 1) }
-                                    UserDefaults.standard.set(wheelItems, forKey: kItemsKey)
-                                }
-                                .disabled(isSpinning)
-                                .foregroundColor(isSpinning ? .gray : .red)
-                                .font(.system(size: 12, weight: .bold))
-                            }
-                        }
-                        .padding(.horizontal, 10).padding(.vertical, 8)
-                        .background(idx == highlightedIdx ? Color.purple.opacity(0.75) : Color.white.opacity(0.06))
-                        .cornerRadius(10)
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(idx == highlightedIdx ? httGold : Color.clear, lineWidth: 1.5))
-                    }
-                    HStack(spacing: 8) {
-                        TextField("添加自定义惩罚词条", text: $customInput)
-                            .textFieldStyle(RoundedBorderTextFieldStyle())
-                            .foregroundColor(.primary)
-                        Button("添加") {
-                            let c = customInput.trimmingCharacters(in: .whitespacesAndNewlines)
-                            if !c.isEmpty && wheelItems.count < 20 {
-                                wheelItems.append(c)
-                                UserDefaults.standard.set(wheelItems, forKey: kItemsKey)
-                                customInput = ""
-                            }
-                        }
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .background(httGold).foregroundColor(.black).cornerRadius(8).font(.system(size: 12, weight: .bold))
-                    }
-                }
-                .padding(12).background(Color.white.opacity(0.08)).cornerRadius(14)
+                KOnPartyWheelHeaderCardView(
+                    httGold: httGold,
+                    resultText: resultText,
+                    targetPlayer: $targetPlayer,
+                    isSpinning: isSpinning,
+                    onSpin: spinWheel
+                )
+                KOnPartyWheelPoolCardView(
+                    httGold: httGold,
+                    wheelItems: $wheelItems,
+                    highlightedIdx: $highlightedIdx,
+                    customInput: $customInput,
+                    isSpinning: isSpinning,
+                    kItemsKey: kItemsKey
+                )
             }
             .padding(14)
         }
@@ -343,6 +289,119 @@ struct KOnPartyPunishmentWheelView: View {
             isSpinning = false
             KOnCreativeSpeechHelper.shared.stop()
         }
+    }
+}
+
+private struct KOnPartyWheelHeaderCardView: View {
+    let httGold: Color
+    let resultText: String
+    @Binding var targetPlayer: String
+    let isSpinning: Bool
+    let onSpin: () -> Void
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Text("🎡 放课后派对惩罚转盘")
+                .font(.system(size: 16, weight: .heavy))
+                .foregroundColor(httGold)
+            Text(resultText)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundColor(.white)
+                .multilineTextAlignment(.center)
+            TextField("受罚玩家昵称", text: $targetPlayer)
+                .textFieldStyle(RoundedBorderTextFieldStyle())
+                .foregroundColor(.primary)
+            Button(action: onSpin) {
+                Text(isSpinning ? "🎰 转盘高速旋转中..." : "🎲 启动惩罚转盘")
+                    .font(.system(size: 15, weight: .heavy))
+                    .foregroundColor(.black)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 46)
+                    .background(httGold)
+                    .cornerRadius(12)
+            }
+            .disabled(isSpinning)
+        }
+        .padding(14)
+        .background(Color(red: 0.17, green: 0.08, blue: 0.27))
+        .cornerRadius(16)
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(httGold, lineWidth: 1.5))
+    }
+}
+
+private struct KOnPartyWheelPoolCardView: View {
+    let httGold: Color
+    @Binding var wheelItems: [String]
+    @Binding var highlightedIdx: Int
+    @Binding var customInput: String
+    let isSpinning: Bool
+    let kItemsKey: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("📝 惩罚词条池（可自定义增删）")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundColor(httGold)
+            ForEach(Array(wheelItems.enumerated()), id: \.offset) { idx, item in
+                KOnPartyWheelItemRowView(
+                    idx: idx,
+                    item: item,
+                    isHighlighted: idx == highlightedIdx,
+                    canDelete: wheelItems.count > 2,
+                    isSpinning: isSpinning,
+                    httGold: httGold,
+                    onDelete: {
+                        guard !isSpinning, wheelItems.indices.contains(idx) else { return }
+                        wheelItems.remove(at: idx)
+                        if highlightedIdx >= wheelItems.count { highlightedIdx = max(0, wheelItems.count - 1) }
+                        UserDefaults.standard.set(wheelItems, forKey: kItemsKey)
+                    }
+                )
+            }
+            HStack(spacing: 8) {
+                TextField("添加自定义惩罚词条", text: $customInput)
+                    .textFieldStyle(RoundedBorderTextFieldStyle())
+                    .foregroundColor(.primary)
+                Button("添加") {
+                    let c = customInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !c.isEmpty && wheelItems.count < 20 {
+                        wheelItems.append(c)
+                        UserDefaults.standard.set(wheelItems, forKey: kItemsKey)
+                        customInput = ""
+                    }
+                }
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(httGold).foregroundColor(.black).cornerRadius(8).font(.system(size: 12, weight: .bold))
+            }
+        }
+        .padding(12).background(Color.white.opacity(0.08)).cornerRadius(14)
+    }
+}
+
+private struct KOnPartyWheelItemRowView: View {
+    let idx: Int
+    let item: String
+    let isHighlighted: Bool
+    let canDelete: Bool
+    let isSpinning: Bool
+    let httGold: Color
+    let onDelete: () -> Void
+
+    var body: some View {
+        HStack {
+            Text("\(idx + 1). \(item)").font(.system(size: 12)).foregroundColor(.white)
+            Spacer()
+            if canDelete {
+                Button("✕", action: onDelete)
+                    .disabled(isSpinning)
+                    .foregroundColor(isSpinning ? .gray : .red)
+                    .font(.system(size: 12, weight: .bold))
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(isHighlighted ? Color.purple.opacity(0.75) : Color.white.opacity(0.06))
+        .cornerRadius(10)
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(isHighlighted ? httGold : Color.clear, lineWidth: 1.5))
     }
 }
 
@@ -530,92 +589,120 @@ struct KOnTodayWeatherDetailSheet: View {
 
     var body: some View {
         NavigationView {
-            ZStack {
-                LinearGradient(colors: [Color(red: 0.08, green: 0.09, blue: 0.16), Color(red: 0.15, green: 0.10, blue: 0.22)], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
-                ScrollView {
-                    VStack(spacing: 14) {
-                        // 顶部实时温度卡
-                        VStack(spacing: 6) {
-                            Text(weatherMgr.emoji).font(.system(size: 48))
-                            Text(weatherMgr.tempText).font(.system(size: 44, weight: .black, design: .rounded)).foregroundColor(.white)
-                            Text("\(weatherMgr.conditionLabel) · 今日 \(weatherMgr.highLowText)")
-                                .font(.system(size: 14, weight: .bold)).foregroundColor(httGold)
-                            Text("体感 \(weatherMgr.feelsLikeText) · 更新于 \(weatherMgr.updateTimeText)")
-                                .font(.system(size: 11.5)).foregroundColor(.white.opacity(0.75))
-                        }
-                        .frame(maxWidth: .infinity).padding(16)
-                        .background(Color.white.opacity(0.07)).cornerRadius(18)
-                        .overlay(RoundedRectangle(cornerRadius: 18).stroke(httGold.opacity(0.45), lineWidth: 1.2))
-
-                        // 轻音部贴士
-                        HStack(spacing: 8) {
-                            Text("🎀").font(.system(size: 18))
-                            Text(weatherMgr.tipText).font(.system(size: 12.5, weight: .semibold)).foregroundColor(.white)
-                            Spacer()
-                        }
-                        .padding(12).background(Color.purple.opacity(0.24)).cornerRadius(12)
-
-                        // 四项指标网格
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                            weatherMetricCard("💧 相对湿度", weatherMgr.humidityText)
-                            weatherMetricCard("🌬️ 当前风速", weatherMgr.windText)
-                            weatherMetricCard("☔ 降水概率", weatherMgr.precipProbText)
-                            weatherMetricCard("🌅 日出 / 日落", "\(weatherMgr.sunriseText) / \(weatherMgr.sunsetText)")
-                        }
-
-                        // 今日逐小时预报
-                        if !weatherMgr.hourlyForecast.isEmpty {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("⏱️ 今日逐小时预报").font(.system(size: 13, weight: .heavy)).foregroundColor(httGold)
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(spacing: 10) {
-                                        ForEach(weatherMgr.hourlyForecast) { item in
-                                            VStack(spacing: 5) {
-                                                Text(item.time).font(.system(size: 10.5, weight: .bold)).foregroundColor(.white.opacity(0.78))
-                                                Text(item.emoji).font(.system(size: 20))
-                                                Text(item.tempText).font(.system(size: 13, weight: .black)).foregroundColor(.white)
-                                                Text(item.desc).font(.system(size: 9.5)).foregroundColor(httGold)
-                                            }
-                                            .frame(width: 64, height: 92)
-                                            .background(Color.white.opacity(0.08)).cornerRadius(12)
-                                        }
-                                    }
-                                }
-                            }
-                            .padding(12).background(Color.white.opacity(0.06)).cornerRadius(14)
-                        }
-
-                        Button(action: { weatherMgr.refreshIfNeeded(coord: coord, force: true) }) {
-                            HStack {
-                                if weatherMgr.isRefreshing { ProgressView().tint(.black) }
-                                Text(weatherMgr.isRefreshing ? "正在同步最新实况..." : "🔄 立即刷新定位天气")
-                                    .font(.system(size: 13.5, weight: .black))
-                            }
-                            .frame(maxWidth: .infinity).frame(height: 44)
-                            .background(httGold).foregroundColor(.black).cornerRadius(12)
-                        }
+            KOnTodayWeatherDetailContentView(weatherMgr: weatherMgr, coord: coord, httGold: httGold)
+                .navigationTitle("今日天气详情")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Button("关闭") { dismiss() }.foregroundColor(httGold)
                     }
-                    .padding(14)
                 }
-            }
-            .navigationTitle("今日天气详情")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("关闭") { dismiss() }.foregroundColor(httGold)
-                }
-            }
         }
         .navigationViewStyle(.stack)
     }
+}
 
-    private func weatherMetricCard(_ title: String, _ val: String) -> some View {
+private struct KOnTodayWeatherDetailContentView: View {
+    @ObservedObject var weatherMgr: KOnHomeWeatherManager
+    let coord: CLLocationCoordinate2D
+    let httGold: Color
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Color(red: 0.08, green: 0.09, blue: 0.16), Color(red: 0.15, green: 0.10, blue: 0.22)], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+            ScrollView {
+                VStack(spacing: 14) {
+                    KOnWeatherHeroCardView(weatherMgr: weatherMgr, httGold: httGold)
+                    HStack(spacing: 8) {
+                        Text("🎀").font(.system(size: 18))
+                        Text(weatherMgr.tipText).font(.system(size: 12.5, weight: .semibold)).foregroundColor(.white)
+                        Spacer()
+                    }
+                    .padding(12).background(Color.purple.opacity(0.24)).cornerRadius(12)
+
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                        KOnWeatherMetricCardView(title: "💧 相对湿度", val: weatherMgr.humidityText)
+                        KOnWeatherMetricCardView(title: "🌬️ 当前风速", val: weatherMgr.windText)
+                        KOnWeatherMetricCardView(title: "☔ 降水概率", val: weatherMgr.precipProbText)
+                        KOnWeatherMetricCardView(title: "🌅 日出 / 日落", val: "\(weatherMgr.sunriseText) / \(weatherMgr.sunsetText)")
+                    }
+
+                    KOnWeatherHourlyForecastCardView(items: weatherMgr.hourlyForecast, httGold: httGold)
+
+                    Button(action: { weatherMgr.refreshIfNeeded(coord: coord, force: true) }) {
+                        HStack {
+                            if weatherMgr.isRefreshing { ProgressView().tint(.black) }
+                            Text(weatherMgr.isRefreshing ? "正在同步最新实况..." : "🔄 立即刷新定位天气")
+                                .font(.system(size: 13.5, weight: .black))
+                        }
+                        .frame(maxWidth: .infinity).frame(height: 44)
+                        .background(httGold).foregroundColor(.black).cornerRadius(12)
+                    }
+                }
+                .padding(14)
+            }
+        }
+    }
+}
+
+private struct KOnWeatherHeroCardView: View {
+    @ObservedObject var weatherMgr: KOnHomeWeatherManager
+    let httGold: Color
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Text(weatherMgr.emoji).font(.system(size: 48))
+            Text(weatherMgr.tempText).font(.system(size: 44, weight: .black, design: .rounded)).foregroundColor(.white)
+            Text("\(weatherMgr.conditionLabel) · 今日 \(weatherMgr.highLowText)")
+                .font(.system(size: 14, weight: .bold)).foregroundColor(httGold)
+            Text("体感 \(weatherMgr.feelsLikeText) · 更新于 \(weatherMgr.updateTimeText)")
+                .font(.system(size: 11.5)).foregroundColor(.white.opacity(0.75))
+        }
+        .frame(maxWidth: .infinity).padding(16)
+        .background(Color.white.opacity(0.07)).cornerRadius(18)
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(httGold.opacity(0.45), lineWidth: 1.2))
+    }
+}
+
+private struct KOnWeatherMetricCardView: View {
+    let title: String
+    let val: String
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.system(size: 11, weight: .bold)).foregroundColor(.white.opacity(0.7))
             Text(val).font(.system(size: 15, weight: .black)).foregroundColor(.white)
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(12)
         .background(Color.white.opacity(0.07)).cornerRadius(12)
+    }
+}
+
+private struct KOnWeatherHourlyForecastCardView: View {
+    let items: [KOnHourlyWeatherItem]
+    let httGold: Color
+
+    var body: some View {
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("⏱️ 今日逐小时预报").font(.system(size: 13, weight: .heavy)).foregroundColor(httGold)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(items) { item in
+                            VStack(spacing: 5) {
+                                Text(item.time).font(.system(size: 10.5, weight: .bold)).foregroundColor(.white.opacity(0.78))
+                                Text(item.emoji).font(.system(size: 20))
+                                Text(item.tempText).font(.system(size: 13, weight: .black)).foregroundColor(.white)
+                                Text(item.desc).font(.system(size: 9.5)).foregroundColor(httGold)
+                            }
+                            .frame(width: 64, height: 92)
+                            .background(Color.white.opacity(0.08)).cornerRadius(12)
+                        }
+                    }
+                }
+            }
+            .padding(12).background(Color.white.opacity(0.06)).cornerRadius(14)
+        }
     }
 }
 
@@ -1730,12 +1817,31 @@ private struct KOnConvoyPanelBody: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
+            KOnConvoySetupControlsSectionView(convoy: convoy, httGold: httGold)
+            if convoy.isConnected {
+                KOnConvoyConnectedSectionView(
+                    manager: manager,
+                    convoy: convoy,
+                    shoutInput: $shoutInput,
+                    httGold: httGold,
+                    onOpenMainMap: onOpenMainMap
+                )
+            }
+        }
+    }
+}
+
+private struct KOnConvoySetupControlsSectionView: View {
+    @ObservedObject var convoy: KOnConvoyManager
+    let httGold: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
             Text("🚗 放课后车队 · 实时定位 + 对讲机（房号 1～99999）")
                 .font(.system(size: 14, weight: .heavy)).foregroundColor(httGold)
             Text(convoy.statusText)
                 .font(.system(size: 12)).foregroundColor(.white.opacity(0.88))
 
-            // 1. 车队服务器域名/地址配置（自动持久化，与棋牌室共用）
             VStack(alignment: .leading, spacing: 6) {
                 Text("🌐 车队联机服务器地址（自动保存，支持域名或 wss://.../ddz）")
                     .font(.system(size: 11, weight: .bold)).foregroundColor(httGold.opacity(0.95))
@@ -1754,7 +1860,6 @@ private struct KOnConvoyPanelBody: View {
             .background(Color.white.opacity(0.07))
             .cornerRadius(10)
 
-            // 2. 房号 & 昵称
             HStack(spacing: 8) {
                 TextField("房号 1-99999", text: $convoy.roomCode)
                     .keyboardType(.numberPad)
@@ -1779,151 +1884,199 @@ private struct KOnConvoyPanelBody: View {
                     .frame(maxWidth: .infinity).frame(height: 44)
                     .background(convoy.isConnected ? Color.red : httGold).cornerRadius(12)
             }
+        }
+    }
+}
 
-            if convoy.isConnected {
-                // 2.5 实时连接质量与延迟状态胶囊 (Ping RTT + roomAck)
-                HStack(spacing: 8) {
-                    let onlineTotal = max(convoy.members.count + 1, convoy.serverAckMembers)
-                    let dot = convoy.isSocketOpen ? (convoy.pingRttMs > 400 ? "🟡" : "🟢") : "🟠"
-                    let rttLabel = convoy.pingRttMs > 0 ? "\(convoy.pingRttMs)ms" : "已连通"
-                    Text(convoy.isSocketOpen
-                         ? "\(dot) \(rttLabel) · 房间 #\(convoy.roomCode) · 车队 \(onlineTotal) 人"
-                         : "🟠 正在后台自动重连房间 #\(convoy.roomCode)...")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(.white)
-                    Spacer()
+private struct KOnConvoyConnectedSectionView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject var convoy: KOnConvoyManager
+    @Binding var shoutInput: String
+    let httGold: Color
+    let onOpenMainMap: (() -> Void)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            KOnConvoyConnectionBadgeView(convoy: convoy)
+            KOnConvoyLiveMapView(
+                myCoord: manager.userCoordinate,
+                myNick: convoy.myNick,
+                members: Array(convoy.members.values),
+                focusedCoord: convoy.focusedCoordinate,
+                focusTrigger: convoy.focusTrigger
+            )
+            .frame(height: 210)
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(httGold.opacity(0.5), lineWidth: 1))
+
+            if let openMain = onOpenMainMap {
+                Button(action: openMain) {
+                    Text("🗺️ 返回主导航大地图查看车队")
+                        .font(.system(size: 13, weight: .heavy)).foregroundColor(.white)
+                        .frame(maxWidth: .infinity).frame(height: 38)
+                        .background(Color.green.opacity(0.85)).cornerRadius(10)
                 }
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(convoy.isSocketOpen ? Color.green.opacity(0.22) : Color.orange.opacity(0.28))
-                .cornerRadius(8)
+            }
 
-                // 3. 实时小地图：同屏看到自己 + 全部联机队友
-                KOnConvoyLiveMapView(
-                    myCoord: manager.userCoordinate,
-                    myNick: convoy.myNick,
-                    members: Array(convoy.members.values),
-                    focusedCoord: convoy.focusedCoordinate,
-                    focusTrigger: convoy.focusTrigger
+            KOnConvoyMyLocationCardView(manager: manager, convoy: convoy)
+            KOnConvoyPTTCardView(convoy: convoy, shoutInput: $shoutInput, httGold: httGold)
+            KOnConvoyMembersListView(manager: manager, convoy: convoy, httGold: httGold)
+        }
+    }
+}
+
+private struct KOnConvoyConnectionBadgeView: View {
+    @ObservedObject var convoy: KOnConvoyManager
+
+    var body: some View {
+        let onlineTotal = max(convoy.members.count + 1, convoy.serverAckMembers)
+        let dot = convoy.isSocketOpen ? (convoy.pingRttMs > 400 ? "🟡" : "🟢") : "🟠"
+        let rttLabel = convoy.pingRttMs > 0 ? "\(convoy.pingRttMs)ms" : "已连通"
+        HStack(spacing: 8) {
+            Text(convoy.isSocketOpen
+                 ? "\(dot) \(rttLabel) · 房间 #\(convoy.roomCode) · 车队 \(onlineTotal) 人"
+                 : "🟠 正在后台自动重连房间 #\(convoy.roomCode)...")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(.white)
+            Spacer()
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(convoy.isSocketOpen ? Color.green.opacity(0.22) : Color.orange.opacity(0.28))
+        .cornerRadius(8)
+    }
+}
+
+private struct KOnConvoyMyLocationCardView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject var convoy: KOnConvoyManager
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("📍 我的实时位置 · \(convoy.myNick) (\(manager.selectedCharacter.rawValue))")
+                    .font(.system(size: 12, weight: .heavy)).foregroundColor(.cyan)
+                Text(String(format: "经纬度 %.5f, %.5f · 车速 %d km/h",
+                            manager.userCoordinate.latitude,
+                            manager.userCoordinate.longitude,
+                            Int(manager.currentSpeedKmh)))
+                    .font(.system(size: 11, design: .monospaced)).foregroundColor(.white.opacity(0.88))
+            }
+            Spacer()
+            Button("🎯 定位我") { convoy.focusOn(coordinate: manager.userCoordinate) }
+                .font(.system(size: 11, weight: .bold)).foregroundColor(.black)
+                .padding(.horizontal, 9).padding(.vertical, 6)
+                .background(Color.cyan).cornerRadius(8)
+        }
+        .padding(10)
+        .background(Color.cyan.opacity(0.14))
+        .cornerRadius(10)
+    }
+}
+
+private struct KOnConvoyPTTCardView: View {
+    @ObservedObject var convoy: KOnConvoyManager
+    @Binding var shoutInput: String
+    let httGold: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("📻 车队实时对讲机").font(.system(size: 13, weight: .heavy)).foregroundColor(httGold)
+                Spacer()
+                if convoy.isPlayingPTT {
+                    Text("🔊 正在播放队友语音...").font(.system(size: 11, weight: .bold)).foregroundColor(.green)
+                }
+            }
+            Text(convoy.pttHint).font(.system(size: 11)).foregroundColor(.white.opacity(0.8))
+
+            Text(convoy.isRecordingPTT ? "🔴 实时发射中 · 队友正同步听您说话（松开即停）" : "🎙️ 按住实时对讲 · 对方立刻听到（松开停止）")
+                .font(.system(size: 15, weight: .heavy))
+                .foregroundColor(.white)
+                .frame(maxWidth: .infinity).frame(height: 54)
+                .background(convoy.isRecordingPTT ? Color.red : Color.orange)
+                .cornerRadius(14)
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.4), lineWidth: 1.5))
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { _ in if !convoy.isRecordingPTT { convoy.startPTT() } }
+                        .onEnded { _ in if convoy.isRecordingPTT { convoy.stopAndSendPTT() } }
                 )
-                .frame(height: 210)
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(httGold.opacity(0.5), lineWidth: 1))
 
-                if let openMain = onOpenMainMap {
-                    Button(action: openMain) {
-                        Text("🗺️ 返回主导航大地图查看车队")
-                            .font(.system(size: 13, weight: .heavy)).foregroundColor(.white)
-                            .frame(maxWidth: .infinity).frame(height: 38)
-                            .background(Color.green.opacity(0.85)).cornerRadius(10)
+            HStack(spacing: 8) {
+                TextField("快捷文字喊话（例：前方服务区集合）", text: $shoutInput)
+                    .textFieldStyle(RoundedBorderTextFieldStyle())
+                Button("发送") {
+                    convoy.sendShout(shoutInput)
+                    shoutInput = ""
+                }
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(Color.green).foregroundColor(.white).cornerRadius(8)
+                .font(.system(size: 12, weight: .bold))
+            }
+
+            if !convoy.pttLogs.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(convoy.pttLogs.prefix(4), id: \.self) { line in
+                        Text(line).font(.system(size: 11)).foregroundColor(.white.opacity(0.82))
                     }
                 }
+                .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.black.opacity(0.28)).cornerRadius(8)
+            }
+        }
+        .padding(10)
+        .background(Color.white.opacity(0.07))
+        .cornerRadius(12)
+    }
+}
 
-                // 4. 我的实时定位卡片
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("📍 我的实时位置 · \(convoy.myNick) (\(manager.selectedCharacter.rawValue))")
-                            .font(.system(size: 12, weight: .heavy)).foregroundColor(.cyan)
-                        Text(String(format: "经纬度 %.5f, %.5f · 车速 %d km/h",
-                                    manager.userCoordinate.latitude,
-                                    manager.userCoordinate.longitude,
-                                    Int(manager.currentSpeedKmh)))
-                            .font(.system(size: 11, design: .monospaced)).foregroundColor(.white.opacity(0.88))
-                    }
-                    Spacer()
-                    Button("🎯 定位我") { convoy.focusOn(coordinate: manager.userCoordinate) }
-                        .font(.system(size: 11, weight: .bold)).foregroundColor(.black)
-                        .padding(.horizontal, 9).padding(.vertical, 6)
-                        .background(Color.cyan).cornerRadius(8)
-                }
-                .padding(10)
-                .background(Color.cyan.opacity(0.14))
-                .cornerRadius(10)
+private struct KOnConvoyMembersListView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject var convoy: KOnConvoyManager
+    let httGold: Color
 
-                // 5. 真实按住对讲机（Push-to-Talk）+ 文字喊话
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("📻 车队实时对讲机").font(.system(size: 13, weight: .heavy)).foregroundColor(httGold)
-                        Spacer()
-                        if convoy.isPlayingPTT {
-                            Text("🔊 正在播放队友语音...").font(.system(size: 11, weight: .bold)).foregroundColor(.green)
-                        }
-                    }
-                    Text(convoy.pttHint).font(.system(size: 11)).foregroundColor(.white.opacity(0.8))
-
-                    Text(convoy.isRecordingPTT ? "🔴 实时发射中 · 队友正同步听您说话（松开即停）" : "🎙️ 按住实时对讲 · 对方立刻听到（松开停止）")
-                        .font(.system(size: 15, weight: .heavy))
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity).frame(height: 54)
-                        .background(convoy.isRecordingPTT ? Color.red : Color.orange)
-                        .cornerRadius(14)
-                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.4), lineWidth: 1.5))
-                        .gesture(
-                            DragGesture(minimumDistance: 0)
-                                .onChanged { _ in
-                                    if !convoy.isRecordingPTT { convoy.startPTT() }
-                                }
-                                .onEnded { _ in
-                                    if convoy.isRecordingPTT { convoy.stopAndSendPTT() }
-                                }
-                        )
-
-                    HStack(spacing: 8) {
-                        TextField("快捷文字喊话（例：前方服务区集合）", text: $shoutInput)
-                            .textFieldStyle(RoundedBorderTextFieldStyle())
-                        Button("发送") {
-                            convoy.sendShout(shoutInput)
-                            shoutInput = ""
-                        }
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .background(Color.green).foregroundColor(.white).cornerRadius(8)
-                        .font(.system(size: 12, weight: .bold))
-                    }
-
-                    if !convoy.pttLogs.isEmpty {
-                        VStack(alignment: .leading, spacing: 3) {
-                            ForEach(convoy.pttLogs.prefix(4), id: \.self) { line in
-                                Text(line).font(.system(size: 11)).foregroundColor(.white.opacity(0.82))
-                            }
-                        }
-                        .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.black.opacity(0.28)).cornerRadius(8)
-                    }
-                }
-                .padding(10)
-                .background(Color.white.opacity(0.07))
-                .cornerRadius(12)
-
-                // 6. 在线联机队友具体定位列表
-                Text("👥 在线联机队友（\(convoy.members.count) 人）")
-                    .font(.system(size: 13, weight: .bold)).foregroundColor(httGold)
-                if convoy.members.isEmpty {
-                    Text("房间 #\(convoy.roomCode) 暂无其他队友加入，分享房号给好友即可同屏查看位置与对讲♪")
-                        .font(.system(size: 11)).foregroundColor(.white.opacity(0.7))
-                        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.white.opacity(0.05)).cornerRadius(10)
-                } else {
-                    ForEach(Array(convoy.members.values).sorted(by: { $0.name < $1.name })) { m in
-                        let d = konHaversineMeters(manager.userCoordinate.latitude, manager.userCoordinate.longitude, m.lat, m.lon)
-                        let dStr = d < 1000 ? "\(Int(d))m" : String(format: "%.2fkm", d / 1000.0)
-                        HStack(alignment: .center, spacing: 8) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("🚗 \(m.name) (\(m.character))")
-                                    .foregroundColor(.white).font(.system(size: 12, weight: .heavy))
-                                Text(String(format: "📍 %.5f, %.5f · 距你 %@ · %d km/h", m.lat, m.lon, dStr, m.speed))
-                                    .foregroundColor(httGold).font(.system(size: 11, design: .monospaced))
-                            }
-                            Spacer()
-                            Button("📍 定位") {
-                                convoy.focusOn(coordinate: CLLocationCoordinate2D(latitude: m.lat, longitude: m.lon))
-                            }
-                            .font(.system(size: 11, weight: .bold)).foregroundColor(.black)
-                            .padding(.horizontal, 9).padding(.vertical, 6)
-                            .background(httGold).cornerRadius(8)
-                        }
-                        .padding(10).background(Color.white.opacity(0.08)).cornerRadius(10)
-                    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("👥 在线联机队友（\(convoy.members.count) 人）")
+                .font(.system(size: 13, weight: .bold)).foregroundColor(httGold)
+            if convoy.members.isEmpty {
+                Text("房间 #\(convoy.roomCode) 暂无其他队友加入，分享房号给好友即可同屏查看位置与对讲♪")
+                    .font(.system(size: 11)).foregroundColor(.white.opacity(0.7))
+                    .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.white.opacity(0.05)).cornerRadius(10)
+            } else {
+                ForEach(Array(convoy.members.values).sorted(by: { $0.name < $1.name })) { m in
+                    KOnConvoyMemberRowView(manager: manager, convoy: convoy, member: m, httGold: httGold)
                 }
             }
         }
+    }
+}
+
+private struct KOnConvoyMemberRowView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject var convoy: KOnConvoyManager
+    let member: KOnConvoyMember
+    let httGold: Color
+
+    var body: some View {
+        let d = konHaversineMeters(manager.userCoordinate.latitude, manager.userCoordinate.longitude, member.lat, member.lon)
+        let dStr = d < 1000 ? "\(Int(d))m" : String(format: "%.2fkm", d / 1000.0)
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("🚗 \(member.name) (\(member.character))")
+                    .foregroundColor(.white).font(.system(size: 12, weight: .heavy))
+                Text(String(format: "📍 %.5f, %.5f · 距你 %@ · %d km/h", member.lat, member.lon, dStr, member.speed))
+                    .foregroundColor(httGold).font(.system(size: 11, design: .monospaced))
+            }
+            Spacer()
+            Button("📍 定位") {
+                convoy.focusOn(coordinate: CLLocationCoordinate2D(latitude: member.lat, longitude: member.lon))
+            }
+            .font(.system(size: 11, weight: .bold)).foregroundColor(.black)
+            .padding(.horizontal, 9).padding(.vertical, 6)
+            .background(httGold).cornerRadius(8)
+        }
+        .padding(10).background(Color.white.opacity(0.08)).cornerRadius(10)
     }
 }
 
@@ -1973,33 +2126,9 @@ struct KOnCreativeHubSheetView: View {
                 ).ignoresSafeArea()
 
                 VStack(spacing: 0) {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(Array(tabs.enumerated()), id: \.offset) { idx, label in
-                                Button(action: { selectedTab = idx }) {
-                                    Text(label)
-                                        .font(.system(size: 12, weight: .bold))
-                                        .foregroundColor(selectedTab == idx ? .black : .white)
-                                        .padding(.horizontal, 12).padding(.vertical, 6)
-                                        .background(selectedTab == idx ? httGold : Color.white.opacity(0.1))
-                                        .cornerRadius(14)
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                    }
-                    .background(Color.black.opacity(0.25))
-
-                    Group {
-                        switch selectedTab {
-                        case 0: KOnPilgrimageRadarSubView(manager: manager, onDismiss: { dismiss() })
-                        case 1: KOnConvoyHubSubView(manager: manager, onDismiss: { dismiss() })
-                        case 2: KOnRehearsalStudioSubView()
-                        case 3: KOnTravelJournalSubView(manager: manager)
-                        default: KOnFoodBlindBoxSubView(manager: manager, onDismiss: { dismiss() })
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    KOnCreativeHubTabStripView(tabs: tabs, selectedTab: $selectedTab, httGold: httGold)
+                    KOnCreativeHubTabBodyView(manager: manager, selectedTab: selectedTab, onDismiss: { dismiss() })
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -2013,6 +2142,47 @@ struct KOnCreativeHubSheetView: View {
             }
         }
         .navigationViewStyle(.stack)
+    }
+}
+
+private struct KOnCreativeHubTabStripView: View {
+    let tabs: [String]
+    @Binding var selectedTab: Int
+    let httGold: Color
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(Array(tabs.enumerated()), id: \.offset) { idx, label in
+                    Button(action: { selectedTab = idx }) {
+                        Text(label)
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundColor(selectedTab == idx ? .black : .white)
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                            .background(selectedTab == idx ? httGold : Color.white.opacity(0.1))
+                            .cornerRadius(14)
+                    }
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+        }
+        .background(Color.black.opacity(0.25))
+    }
+}
+
+private struct KOnCreativeHubTabBodyView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    let selectedTab: Int
+    let onDismiss: () -> Void
+
+    var body: some View {
+        switch selectedTab {
+        case 0: KOnPilgrimageRadarSubView(manager: manager, onDismiss: onDismiss)
+        case 1: KOnConvoyHubSubView(manager: manager, onDismiss: onDismiss)
+        case 2: KOnRehearsalStudioSubView()
+        case 3: KOnTravelJournalSubView(manager: manager)
+        default: KOnFoodBlindBoxSubView(manager: manager, onDismiss: onDismiss)
+        }
     }
 }
 
@@ -2054,57 +2224,16 @@ private struct KOnPilgrimageRadarSubView: View {
         let progress = allSpots.isEmpty ? 0.0 : Double(stampedIds.count) / Double(allSpots.count)
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                // 顶部华丽动态雷达扫描仪卡片
-                ZStack {
-                    RoundedRectangle(cornerRadius: 18)
-                        .fill(LinearGradient(colors: [Color(red: 0.12, green: 0.06, blue: 0.22), Color(red: 0.22, green: 0.08, blue: 0.28), Color(red: 0.09, green: 0.05, blue: 0.16)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .overlay(RoundedRectangle(cornerRadius: 18).stroke(LinearGradient(colors: [httGold, httPink.opacity(0.75), httGold], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.5))
+                KOnPilgrimageRadarHeaderCardView(
+                    allSpots: allSpots,
+                    stampedIds: stampedIds,
+                    progress: progress,
+                    statusBanner: statusBanner,
+                    sweepAngle: sweepAngle,
+                    httGold: httGold,
+                    httPink: httPink
+                )
 
-                    HStack(spacing: 14) {
-                        // 动态同心圆雷达盘
-                        ZStack {
-                            Circle().stroke(httGold.opacity(0.25), lineWidth: 1).frame(width: 96, height: 96)
-                            Circle().stroke(httGold.opacity(0.35), lineWidth: 1).frame(width: 66, height: 66)
-                            Circle().stroke(httPink.opacity(0.45), lineWidth: 1).frame(width: 34, height: 34)
-                            // 扫描光束
-                            Circle()
-                                .trim(from: 0.0, to: 0.22)
-                                .stroke(AngularGradient(colors: [httGold.opacity(0.0), httGold.opacity(0.85)], center: .center), lineWidth: 46)
-                                .frame(width: 48, height: 48)
-                                .rotationEffect(.degrees(sweepAngle))
-                            // 圣地发光点
-                            ForEach(Array(allSpots.prefix(6).enumerated()), id: \.offset) { idx, sp in
-                                let ang = Double(idx) * 60.0 * .pi / 180.0
-                                let rad: CGFloat = idx % 2 == 0 ? 34 : 20
-                                Circle()
-                                    .fill(stampedIds.contains(sp.id) ? Color.green : httPink)
-                                    .frame(width: 6, height: 6)
-                                    .shadow(color: stampedIds.contains(sp.id) ? .green : httPink, radius: 4)
-                                    .offset(x: CGFloat(cos(ang)) * rad, y: CGFloat(sin(ang)) * rad)
-                            }
-                            Text("🎸").font(.system(size: 16))
-                        }
-                        .frame(width: 102, height: 102)
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("⛩️ HTT 圣地巡礼雷达")
-                                .font(.system(size: 15, weight: .black))
-                                .foregroundColor(httGold)
-                            Text("已收集纪念章：\(stampedIds.count) / \(allSpots.count) 枚")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundColor(.white)
-                            ProgressView(value: progress)
-                                .tint(httPink)
-                            Text(statusBanner)
-                                .font(.system(size: 10.5))
-                                .foregroundColor(.white.opacity(0.78))
-                                .lineLimit(2)
-                        }
-                    }
-                    .padding(14)
-                }
-
-                // 自定义二次元地标收录栏
                 HStack(spacing: 8) {
                     TextField("将当前位置收录为专属轻音地标", text: $newSpotName)
                         .textFieldStyle(RoundedBorderTextFieldStyle())
@@ -2120,68 +2249,23 @@ private struct KOnPilgrimageRadarSubView: View {
                     .padding(.horizontal, 12).padding(.vertical, 8).background(httGold).foregroundColor(.black).cornerRadius(8).font(.system(size: 12, weight: .bold))
                 }
 
-                // 圣地卡片列表
                 ForEach(allSpots) { spot in
-                    let distM = konHaversineMeters(manager.userCoordinate.latitude, manager.userCoordinate.longitude, spot.lat, spot.lon)
-                    let distStr = distM < 1000 ? "\(Int(distM)) m" : String(format: "%.1f km", distM / 1000.0)
-                    let stamped = stampedIds.contains(spot.id)
-                    VStack(alignment: .leading, spacing: 7) {
-                        HStack(alignment: .top) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text(stamped ? "💮" : "🌸")
-                                    Text(spot.name)
-                                        .font(.system(size: 13.5, weight: .heavy))
-                                        .foregroundColor(.white)
-                                }
-                                Text(spot.subtitle)
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .foregroundColor(httPink.opacity(0.95))
-                            }
-                            Spacer()
-                            VStack(alignment: .trailing, spacing: 3) {
-                                Text(distStr)
-                                    .font(.system(size: 12, weight: .black, design: .monospaced))
-                                    .foregroundColor(httGold)
-                                Text("🎀 \(spot.character)")
-                                    .font(.system(size: 9.5, weight: .bold))
-                                    .foregroundColor(.white.opacity(0.85))
-                                    .padding(.horizontal, 6).padding(.vertical, 2)
-                                    .background(Color.white.opacity(0.12)).cornerRadius(6)
-                            }
+                    KOnPilgrimageSpotCardView(
+                        manager: manager,
+                        spot: spot,
+                        stamped: stampedIds.contains(spot.id),
+                        httGold: httGold,
+                        httPink: httPink,
+                        onStamp: {
+                            stampedIds.insert(spot.id)
+                            UserDefaults.standard.set(Array(stampedIds), forKey: "htt_stamped_pilgrimage_v1")
+                            statusBanner = "💮 已点亮「\(spot.name)」轻音圣地纪念章！"
+                            KOnCreativeSpeechHelper.shared.speak(spot.voiceLine)
+                        },
+                        onNavigate: {
+                            manager.calculateAndStartRoute(to: CLLocationCoordinate2D(latitude: spot.lat, longitude: spot.lon), title: spot.name)
+                            onDismiss()
                         }
-
-                        Text("「\(spot.voiceLine)」")
-                            .font(.system(size: 11, design: .serif))
-                            .foregroundColor(.white.opacity(0.76))
-
-                        HStack(spacing: 8) {
-                            Button(stamped ? "💮 已盖章 · 重温语音" : "📸 巡礼盖章领印章") {
-                                stampedIds.insert(spot.id)
-                                UserDefaults.standard.set(Array(stampedIds), forKey: "htt_stamped_pilgrimage_v1")
-                                statusBanner = "💮 已点亮「\(spot.name)」轻音圣地纪念章！"
-                                KOnCreativeSpeechHelper.shared.speak(spot.voiceLine)
-                            }
-                            .padding(.horizontal, 11).padding(.vertical, 6)
-                            .background(stamped ? Color.green.opacity(0.8) : Color(red: 0.72, green: 0.25, blue: 0.56))
-                            .foregroundColor(.white).cornerRadius(8).font(.system(size: 11, weight: .bold))
-
-                            Button("🧭 一键导航") {
-                                manager.calculateAndStartRoute(to: CLLocationCoordinate2D(latitude: spot.lat, longitude: spot.lon), title: spot.name)
-                                onDismiss()
-                            }
-                            .padding(.horizontal, 11).padding(.vertical, 6)
-                            .background(httGold).foregroundColor(.black).cornerRadius(8).font(.system(size: 11, weight: .bold))
-                        }
-                    }
-                    .padding(13)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14)
-                            .fill(LinearGradient(colors: [Color.white.opacity(stamped ? 0.13 : 0.08), Color.purple.opacity(0.14)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14)
-                            .stroke(stamped ? httGold.opacity(0.75) : Color.white.opacity(0.14), lineWidth: stamped ? 1.5 : 1)
                     )
                 }
             }
@@ -2195,6 +2279,136 @@ private struct KOnPilgrimageRadarSubView: View {
                 sweepAngle = 360
             }
         }
+    }
+}
+
+private struct KOnPilgrimageRadarHeaderCardView: View {
+    let allSpots: [KOnPilgrimageSpot]
+    let stampedIds: Set<String>
+    let progress: Double
+    let statusBanner: String
+    let sweepAngle: Double
+    let httGold: Color
+    let httPink: Color
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 18)
+                .fill(LinearGradient(colors: [Color(red: 0.12, green: 0.06, blue: 0.22), Color(red: 0.22, green: 0.08, blue: 0.28), Color(red: 0.09, green: 0.05, blue: 0.16)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay(RoundedRectangle(cornerRadius: 18).stroke(LinearGradient(colors: [httGold, httPink.opacity(0.75), httGold], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.5))
+
+            HStack(spacing: 14) {
+                KOnPilgrimageRadarDialView(allSpots: allSpots, stampedIds: stampedIds, sweepAngle: sweepAngle, httGold: httGold, httPink: httPink)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("⛩️ HTT 圣地巡礼雷达")
+                        .font(.system(size: 15, weight: .black))
+                        .foregroundColor(httGold)
+                    Text("已收集纪念章：\(stampedIds.count) / \(allSpots.count) 枚")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(.white)
+                    ProgressView(value: progress).tint(httPink)
+                    Text(statusBanner)
+                        .font(.system(size: 10.5))
+                        .foregroundColor(.white.opacity(0.78))
+                        .lineLimit(2)
+                }
+            }
+            .padding(14)
+        }
+    }
+}
+
+private struct KOnPilgrimageRadarDialView: View {
+    let allSpots: [KOnPilgrimageSpot]
+    let stampedIds: Set<String>
+    let sweepAngle: Double
+    let httGold: Color
+    let httPink: Color
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(httGold.opacity(0.25), lineWidth: 1).frame(width: 96, height: 96)
+            Circle().stroke(httGold.opacity(0.35), lineWidth: 1).frame(width: 66, height: 66)
+            Circle().stroke(httPink.opacity(0.45), lineWidth: 1).frame(width: 34, height: 34)
+            Circle()
+                .trim(from: 0.0, to: 0.22)
+                .stroke(AngularGradient(colors: [httGold.opacity(0.0), httGold.opacity(0.85)], center: .center), lineWidth: 46)
+                .frame(width: 48, height: 48)
+                .rotationEffect(.degrees(sweepAngle))
+            ForEach(Array(allSpots.prefix(6).enumerated()), id: \.offset) { idx, sp in
+                let ang = Double(idx) * 60.0 * .pi / 180.0
+                let rad: CGFloat = idx % 2 == 0 ? 34 : 20
+                Circle()
+                    .fill(stampedIds.contains(sp.id) ? Color.green : httPink)
+                    .frame(width: 6, height: 6)
+                    .shadow(color: stampedIds.contains(sp.id) ? .green : httPink, radius: 4)
+                    .offset(x: CGFloat(cos(ang)) * rad, y: CGFloat(sin(ang)) * rad)
+            }
+            Text("🎸").font(.system(size: 16))
+        }
+        .frame(width: 102, height: 102)
+    }
+}
+
+private struct KOnPilgrimageSpotCardView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    let spot: KOnPilgrimageSpot
+    let stamped: Bool
+    let httGold: Color
+    let httPink: Color
+    let onStamp: () -> Void
+    let onNavigate: () -> Void
+
+    var body: some View {
+        let distM = konHaversineMeters(manager.userCoordinate.latitude, manager.userCoordinate.longitude, spot.lat, spot.lon)
+        let distStr = distM < 1000 ? "\(Int(distM)) m" : String(format: "%.1f km", distM / 1000.0)
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(stamped ? "💮" : "🌸")
+                        Text(spot.name)
+                            .font(.system(size: 13.5, weight: .heavy))
+                            .foregroundColor(.white)
+                    }
+                    Text(spot.subtitle)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundColor(httPink.opacity(0.95))
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(distStr)
+                        .font(.system(size: 12, weight: .black, design: .monospaced))
+                        .foregroundColor(httGold)
+                    Text("🎀 \(spot.character)")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundColor(.white.opacity(0.85))
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Color.white.opacity(0.12)).cornerRadius(6)
+                }
+            }
+            Text("「\(spot.voiceLine)」")
+                .font(.system(size: 11, design: .serif))
+                .foregroundColor(.white.opacity(0.76))
+            HStack(spacing: 8) {
+                Button(stamped ? "💮 已盖章 · 重温语音" : "📸 巡礼盖章领印章", action: onStamp)
+                    .padding(.horizontal, 11).padding(.vertical, 6)
+                    .background(stamped ? Color.green.opacity(0.8) : Color(red: 0.72, green: 0.25, blue: 0.56))
+                    .foregroundColor(.white).cornerRadius(8).font(.system(size: 11, weight: .bold))
+                Button("🧭 一键导航", action: onNavigate)
+                    .padding(.horizontal, 11).padding(.vertical, 6)
+                    .background(httGold).foregroundColor(.black).cornerRadius(8).font(.system(size: 11, weight: .bold))
+            }
+        }
+        .padding(13)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(LinearGradient(colors: [Color.white.opacity(stamped ? 0.13 : 0.08), Color.purple.opacity(0.14)], startPoint: .topLeading, endPoint: .bottomTrailing))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(stamped ? httGold.opacity(0.75) : Color.white.opacity(0.14), lineWidth: stamped ? 1.5 : 1)
+        )
     }
 }
 
@@ -2892,21 +3106,7 @@ private struct KOnFoodBlindBoxSubView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("🍜 今天吃什么 · 附近探店盲盒导航").font(.system(size: 14, weight: .heavy)).foregroundColor(httGold)
                 Text(statusText).font(.system(size: 12)).foregroundColor(.white.opacity(0.85))
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(["全部", "火锅", "拉面", "奶茶", "咖啡", "烧烤", "甜品"], id: \.self) { c in
-                            Button(action: { selectedCuisine = c; drawFood() }) {
-                                Text(c)
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundColor(selectedCuisine == c ? .black : .white)
-                                    .padding(.horizontal, 12).padding(.vertical, 6)
-                                    .background(selectedCuisine == c ? httGold : Color.white.opacity(0.12))
-                                    .cornerRadius(14)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
+                KOnFoodCuisineStripView(selectedCuisine: $selectedCuisine, httGold: httGold, onSelect: drawFood)
                 Button(action: drawFood) {
                     Text(isSearching ? "🎰 正在搜寻附近真实好店..." : "🎲 抽取今天吃什么盲盒")
                         .font(.system(size: 14, weight: .heavy)).foregroundColor(.black)
@@ -2915,40 +3115,93 @@ private struct KOnFoodBlindBoxSubView: View {
                 .disabled(isSearching)
 
                 if let p = drawn {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("🍽️ \(p.name)").font(.system(size: 16, weight: .heavy)).foregroundColor(httGold)
-                        Text("距离约 \(p.distMeters) 米 · 分类：\(p.cuisine)").font(.system(size: 12)).foregroundColor(.white.opacity(0.8))
-                        Button("🧭 立即一键导航前往") {
-                            manager.calculateAndStartRoute(to: CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon), title: p.name)
-                            onDismiss()
-                        }
-                        .frame(maxWidth: .infinity).padding(.vertical, 10)
-                        .background(Color.green.opacity(0.8)).foregroundColor(.white).cornerRadius(10).font(.system(size: 13, weight: .bold))
+                    KOnFoodDrawnResultCardView(place: p, httGold: httGold) {
+                        manager.calculateAndStartRoute(to: CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon), title: p.name)
+                        onDismiss()
                     }
-                    .padding(14).background(Color(red: 0.16, green: 0.09, blue: 0.26)).cornerRadius(14)
-                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(httGold, lineWidth: 1.5))
                 }
 
-                if !candidatesList.isEmpty {
-                    Text("📍 附近真店候选（点选可直接切换）").font(.system(size: 12, weight: .bold)).foregroundColor(httGold)
-                    ForEach(candidatesList, id: \.name) { item in
-                        Button(action: {
-                            drawn = item
-                            statusText = "✅ 已选定：「\(item.name)」（约 \(item.distMeters)m）"
-                        }) {
-                            HStack {
-                                Text(item.name).font(.system(size: 13, weight: .semibold)).foregroundColor(.white).lineLimit(1)
-                                Spacer()
-                                Text("\(item.distMeters)m").font(.system(size: 11)).foregroundColor(httGold)
-                            }
-                            .padding(.horizontal, 12).padding(.vertical, 8)
-                            .background(drawn?.name == item.name ? httGold.opacity(0.22) : Color.white.opacity(0.08))
-                            .cornerRadius(10)
-                        }
-                        .buttonStyle(.plain)
+                KOnFoodCandidatesListView(
+                    candidates: candidatesList,
+                    selectedName: drawn?.name,
+                    httGold: httGold,
+                    onPick: { item in
+                        drawn = item
+                        statusText = "✅ 已选定：「\(item.name)」（约 \(item.distMeters)m）"
                     }
+                )
+            }
+            .padding(14)
+        }
+    }
+}
+
+private struct KOnFoodCuisineStripView: View {
+    @Binding var selectedCuisine: String
+    let httGold: Color
+    let onSelect: () -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(["全部", "火锅", "拉面", "奶茶", "咖啡", "烧烤", "甜品"], id: \.self) { c in
+                    Button(action: { selectedCuisine = c; onSelect() }) {
+                        Text(c)
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundColor(selectedCuisine == c ? .black : .white)
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                            .background(selectedCuisine == c ? httGold : Color.white.opacity(0.12))
+                            .cornerRadius(14)
+                    }
+                    .buttonStyle(.plain)
                 }
-            }.padding(14)
+            }
+        }
+    }
+}
+
+private struct KOnFoodDrawnResultCardView: View {
+    let place: KOnFoodPlace
+    let httGold: Color
+    let onNavigate: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("🍽️ \(place.name)").font(.system(size: 16, weight: .heavy)).foregroundColor(httGold)
+            Text("距离约 \(place.distMeters) 米 · 分类：\(place.cuisine)").font(.system(size: 12)).foregroundColor(.white.opacity(0.8))
+            Button("🧭 立即一键导航前往", action: onNavigate)
+                .frame(maxWidth: .infinity).padding(.vertical, 10)
+                .background(Color.green.opacity(0.8)).foregroundColor(.white).cornerRadius(10).font(.system(size: 13, weight: .bold))
+        }
+        .padding(14).background(Color(red: 0.16, green: 0.09, blue: 0.26)).cornerRadius(14)
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(httGold, lineWidth: 1.5))
+    }
+}
+
+private struct KOnFoodCandidatesListView: View {
+    let candidates: [KOnFoodPlace]
+    let selectedName: String?
+    let httGold: Color
+    let onPick: (KOnFoodPlace) -> Void
+
+    var body: some View {
+        if !candidates.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("📍 附近真店候选（点选可直接切换）").font(.system(size: 12, weight: .bold)).foregroundColor(httGold)
+                ForEach(candidates, id: \.name) { item in
+                    Button(action: { onPick(item) }) {
+                        HStack {
+                            Text(item.name).font(.system(size: 13, weight: .semibold)).foregroundColor(.white).lineLimit(1)
+                            Spacer()
+                            Text("\(item.distMeters)m").font(.system(size: 11)).foregroundColor(httGold)
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(selectedName == item.name ? httGold.opacity(0.22) : Color.white.opacity(0.08))
+                        .cornerRadius(10)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
         }
     }
 }
