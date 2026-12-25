@@ -84,10 +84,10 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
                     let appWindow = (windowScene.delegate as? PhoneSceneDelegate)?.window
                         ?? windowScene.windows.first(where: { $0.isKeyWindow && type(of: $0) == UIWindow.self })
                         ?? windowScene.windows.first(where: { type(of: $0) == UIWindow.self })
-                    windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: targetMask)) { _ in }
                     if let rootVC = appWindow?.rootViewController, rootVC.isViewLoaded, !rootVC.isBeingDismissed {
                         rootVC.setNeedsUpdateOfSupportedInterfaceOrientations()
                     }
+                    windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: targetMask)) { _ in }
                 }
             } else {
                 UIDevice.current.setValue(preferred.rawValue, forKey: "orientation")

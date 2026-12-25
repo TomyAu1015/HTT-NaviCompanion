@@ -1399,238 +1399,116 @@ enum ActiveModalSheet: String, Identifiable {
     var id: String { self.rawValue }
 }
 
+private enum HTTCockpitTheme {
+    static let httCrimson = Color(red: 0.78, green: 0.18, blue: 0.22)
+    static let httCream = Color(red: 0.99, green: 0.96, blue: 0.90)
+    static let httGold = Color(red: 0.88, green: 0.68, blue: 0.24)
+    static let httDarkPanel = Color(red: 0.14, green: 0.12, blue: 0.13)
+
+    static func tr(_ manager: AudioPlayerManager, _ hans: String, _ hant: String, _ en: String) -> String {
+        switch manager.language {
+        case .zhHans: return hans
+        case .zhHant: return hant
+        case .en: return en
+        }
+    }
+
+    static func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        switch char {
+        case .yui: return Color(red: 0.90, green: 0.32, blue: 0.38)
+        case .mio: return Color(red: 0.25, green: 0.48, blue: 0.82)
+        case .ritsu: return Color(red: 0.85, green: 0.58, blue: 0.15)
+        case .mugi: return Color(red: 0.78, green: 0.52, blue: 0.68)
+        case .azusa: return Color(red: 0.22, green: 0.65, blue: 0.52)
+        case .all: return httCrimson
+        }
+    }
+
+    static func turnIconName(for text: String) -> String {
+        let lower = text.lowercased()
+        if lower.contains("调头") || lower.contains("掉头") || lower.contains("u-turn") { return "arrow.uturn.left" }
+        if lower.contains("稍向右") || lower.contains("右前方") || lower.contains("keep right") || lower.contains("slight right") { return "arrow.up.right" }
+        if lower.contains("稍向左") || lower.contains("左前方") || lower.contains("keep left") || lower.contains("slight left") { return "arrow.up.left" }
+        if lower.contains("右转") || lower.contains("右轉") || lower.contains("转右") || lower.contains("轉右") || lower.contains("向右") || lower.contains("turn right") { return "arrow.turn.up.right" }
+        if lower.contains("左转") || lower.contains("左轉") || lower.contains("转左") || lower.contains("轉左") || lower.contains("向左") || lower.contains("turn left") { return "arrow.turn.up.left" }
+        if lower.contains("右") && !lower.contains("左") { return "arrow.turn.up.right" }
+        if lower.contains("左") && !lower.contains("右") { return "arrow.turn.up.left" }
+        if lower.contains("出口") { return "arrow.right.to.line" }
+        return "arrow.up"
+    }
+}
+
 struct ContentView: View {
     @StateObject private var manager = AudioPlayerManager.shared
     @ObservedObject private var musicManager = KOnMusicManager.shared
     @ObservedObject private var convoyMgr = KOnConvoyManager.shared
     @ObservedObject private var napMgr = KOnTransitNapManager.shared
-    @ObservedObject private var weatherMgr = KOnHomeWeatherManager.shared
     @State private var activeModalSheet: ActiveModalSheet? = nil
     @State private var showGameRoomFullScreen: Bool = false
     @State private var showPartyFullScreen: Bool = false
     @State private var showCreativeHubFullScreen: Bool = false
     @State private var showDrivingSmartSheet: Bool = false
     @State private var showAIChatSheet: Bool = false
-    @State private var showSoundboardSheet: Bool = false
-    @State private var showSearchSheet: Bool = false
-    @State private var showAboutSheet: Bool = false
-    @State private var showAlbumSheet: Bool = false
     @State private var showOutfitPopup: Bool = false
-    @State private var showCautionSplash: Bool = false
     @State private var dragOffset: CGSize = .zero
-    
-    private let httCrimson = Color(red: 0.78, green: 0.18, blue: 0.22)
-    private let httCream = Color(red: 0.99, green: 0.96, blue: 0.90)
-    private func mjTr(_ hans: String, _ hant: String, _ en: String) -> String {
-        switch manager.language {
-        case .zhHans: return hans
-        case .zhHant: return hant
-        case .en: return en
-        }
-    }
 
-    private let httGold = Color(red: 0.88, green: 0.68, blue: 0.24)
-    private let httDarkPanel = Color(red: 0.14, green: 0.12, blue: 0.13)
-    
-    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
-        switch manager.language {
-        case .zhHans: return hans
-        case .zhHant: return hant
-        case .en: return en
-        }
-    }
-    
     var body: some View {
         GeometryReader { geo in
             let isLandscape = geo.size.width > geo.size.height
             ZStack {
-                // Background layer attached via .background() so it NEVER inflates ZStack or ScrollView frame size!
-                httDarkPanel
-                    .overlay(
-                        Group {
-                            if let themeBG = manager.getCurrentThemeBackground(), !manager.isMapEnlarged {
-                                Image(uiImage: themeBG)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .opacity(0.38)
-                            }
-                        }
-                    )
-                    .clipped()
-                    .ignoresSafeArea(.all)
-                
-                // CONDITIONAL 0: Pure Driving HUD Mode (Anti-Clutter >15 km/h Auto-Focus)
-                if manager.isPureDrivingMode {
-                    pureDrivingHUDOverlay(geo: geo)
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .scaleEffect(x: manager.isHUDMirrored ? -1 : 1, y: 1)
-                }
-                // CONDITIONAL 1: Prominent Enlarged Full-Screen Navigation View
-                else if manager.isMapEnlarged {
-                    enlargedNavigationHUDView(geo: geo, isLandscape: isLandscape)
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .scaleEffect(x: manager.isHUDMirrored ? -1 : 1, y: 1)
-                } else {
-                    // CONDITIONAL 2: Standard Classic Cockpit View
-                    // Universal Responsive Layout for:
-                    // - Small Screens (iPhone 7 / 8 / SE: 375x667 Portrait, 667x375 Landscape)
-                    // - Notch Screens (iPhone 13 / 13 Pro / 14: 390x844 Portrait, 844x390 Landscape)
-                    // - Dynamic Island (iPhone 15 / 16 Pro: 393x852 Portrait, 852x393 Landscape)
-                    // - Plus / Pro Max / Duo (430x932+ Portrait, 932x430+ Landscape)
-                    if isLandscape {
-                        // GeometryReader already respects left/right safeAreaInsets automatically!
-                        // Use clean 10pt symmetric side padding so there is ZERO wasted gap on the left!
-                        let sidePad: CGFloat = 10
-                        let usableW = max(320, geo.size.width - sidePad * 2)
-                        let colSpacing: CGFloat = max(8, usableW * 0.018)
-                        let leftColW = (usableW - colSpacing) * 0.46
-                        let rightColW = (usableW - colSpacing) * 0.54
-                        let isCompactH = geo.size.height < 400 // iPhone 7 (375pt) & iPhone 13 Pro (390pt)
-                        let landscapeStageH = max(124, min(175, geo.size.height * (isCompactH ? 0.36 : 0.40)))
-                        
-                        ScrollView((manager.showMapMode && !manager.isDraggingMascot) ? .vertical : [], showsIndicators: false) {
-                            VStack(spacing: isCompactH ? 5 : 7) {
-                                topBezelBar
-                                    .frame(width: usableW)
-                                if manager.hasActiveNavigation {
-                                    gaoDeFloatingReturnNavCard
-                                        .frame(width: usableW)
-                                }
-                                
-                                HStack(alignment: .top, spacing: colSpacing) {
-                                    // Left Column: Speedometer + Tactical Buttons + Cruise/Nav + Outfit/Camera/Gift + Author Bar!
-                                    VStack(spacing: isCompactH ? 5 : 7) {
-                                        speedometerCockpit(isCompact: true)
-                                        utilityControlGrid(isCompact: true)
-                                        outfitCameraGiftRow
-                                        
-                                        // Landscape Author & Feedback Bar (横屏左侧底部署名与反馈)
-                                        Button(action: { activeModalSheet = .about }) {
-                                            HStack(spacing: 5) {
-                                                Image(systemName: "sparkles")
-                                                    .font(.system(size: 9))
-                                                    .foregroundColor(httGold)
-                                                Text(manager.appAuthorLabel)
-                                                    .font(.system(size: 10, weight: .black))
-                                                    .foregroundColor(httGold)
-                                                    .lineLimit(1)
-                                                Text("·")
-                                                    .foregroundColor(.gray)
-                                                Text("v\(manager.appVersion)")
-                                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                                    .foregroundColor(.white.opacity(0.85))
-                                                Text("·")
-                                                    .foregroundColor(.gray)
-                                                HStack(spacing: 3) {
-                                                    Image(systemName: "ladybug.fill")
-                                                        .font(.system(size: 9))
-                                                        .foregroundColor(.orange)
-                                                    Text(tr("BUG反馈", "BUG反饋", "Feedback"))
-                                                        .font(.system(size: 10, weight: .bold))
-                                                        .foregroundColor(Color(red: 0.4, green: 0.8, blue: 1.0))
-                                                        .lineLimit(1)
-                                                }
-                                            }
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 4)
-                                            .frame(maxWidth: .infinity)
-                                            .background(Color.black.opacity(0.55))
-                                            .cornerRadius(8)
-                                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(httGold.opacity(0.45), lineWidth: 1))
-                                        }
-                                    }
-                                    .frame(width: leftColW)
-                                    
-                                    // Right Column: Map/Stage + Speech Bubble + Character Strip + Travel Modes Row
-                                    VStack(spacing: isCompactH ? 5 : 7) {
-                                        mainStageOrMapSection(stageWidth: rightColW, stageHeight: landscapeStageH)
-                                        characterSelectorStrip
-                                            .frame(width: rightColW)
-                                        travelModesRow
-                                            .frame(width: rightColW)
-                                    }
-                                    .frame(width: rightColW)
-                                }
-                                .frame(width: usableW)
-                            }
-                            .padding(.horizontal, sidePad)
-                            .padding(.top, 4)
-                            .padding(.bottom, max(geo.safeAreaInsets.bottom + 6, 18))
-                        }
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .scaleEffect(x: manager.isHUDMirrored ? -1 : 1, y: 1)
-                        .onAppear { manager.stageWalkBound = 85.0 }
-                    } else {
-                        // Portrait Mode: Adaptive for iPhone 7/SE (height ~647pt) up to iPhone 13/15/Pro Max/Duo!
-                        let isSmallPortrait = geo.size.height < 700
-                        let portraitStageH = isSmallPortrait
-                            ? max(155, geo.size.height * 0.24)
-                            : max(205, min(260, geo.size.height * 0.27))
-                        let contentW = max(280, geo.size.width - 20)
-                        
-                        ScrollView((manager.showMapMode && !manager.isDraggingMascot) ? .vertical : [], showsIndicators: false) {
-                            VStack(spacing: isSmallPortrait ? 6 : 8) {
-                                topBezelBar
-                                if manager.hasActiveNavigation {
-                                    gaoDeFloatingReturnNavCard
-                                }
-                                speedometerCockpit(isCompact: isSmallPortrait)
-                                mainStageOrMapSection(stageWidth: contentW, stageHeight: portraitStageH)
-                                characterSelectorStrip
-                                utilityControlGrid(isCompact: isSmallPortrait)
-                                portraitBottomCompanionDock
-                                
-                                // Prominent Author & Version Badge (优雅呈现作者与版本)
-                                Button(action: { activeModalSheet = .about }) {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "sparkles")
-                                            .font(.system(size: 9))
-                                            .foregroundColor(httGold)
-                                        Text(manager.appAuthorLabel)
-                                            .font(.system(size: 11, weight: .black))
-                                            .foregroundColor(httGold)
-                                        Text("·")
-                                            .foregroundColor(.gray)
-                                        Text("v\(manager.appVersion)")
-                                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                            .foregroundColor(.white.opacity(0.85))
-                                        Text("·")
-                                            .foregroundColor(.gray)
-                                        HStack(spacing: 3) {
-                                            Image(systemName: "ladybug.fill")
-                                                .font(.system(size: 9))
-                                                .foregroundColor(.orange)
-                                            Text(tr("BUG反馈", "BUG反饋", "Feedback"))
-                                                .font(.system(size: 11, weight: .bold))
-                                                .foregroundColor(Color(red: 0.4, green: 0.8, blue: 1.0))
-                                        }
-                                    }
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 5)
-                                    .frame(maxWidth: .infinity)
-                                    .background(Color.black.opacity(0.48))
-                                    .cornerRadius(8)
-                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(httGold.opacity(0.45), lineWidth: 1))
-                                }
-                                .padding(.top, 1)
-                            }
-                            .frame(width: contentW)
-                            .padding(.horizontal, 10)
-                            .padding(.top, 4)
-                            .padding(.bottom, max(geo.safeAreaInsets.bottom + 8, 16))
-                        }
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .scaleEffect(x: manager.isHUDMirrored ? -1 : 1, y: 1)
-                        .onAppear { manager.stageWalkBound = 65.0 }
-                    }
-                }
-                
-                // Long-Press RM-500HTT Beautified Outfit Quick Switcher Modal!
-                if showOutfitPopup {
-                    outfitQuickPickerModalOverlay
-                }
-                
+                HTTCockpitBackgroundView(manager: manager)
 
+                if manager.isPureDrivingMode {
+                    HTTPureDrivingHUDView(manager: manager, viewWidth: geo.size.width)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .scaleEffect(x: manager.isHUDMirrored ? -1 : 1, y: 1)
+                } else if manager.isMapEnlarged {
+                    HTTEnlargedNavigationHUDView(
+                        manager: manager,
+                        musicManager: musicManager,
+                        convoyMgr: convoyMgr,
+                        napMgr: napMgr,
+                        activeModalSheet: $activeModalSheet,
+                        viewWidth: geo.size.width,
+                        isLandscape: isLandscape
+                    )
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .scaleEffect(x: manager.isHUDMirrored ? -1 : 1, y: 1)
+                } else if isLandscape {
+                    HTTLandscapeCockpitView(
+                        manager: manager,
+                        musicManager: musicManager,
+                        activeModalSheet: $activeModalSheet,
+                        showAIChatSheet: $showAIChatSheet,
+                        showGameRoomFullScreen: $showGameRoomFullScreen,
+                        showPartyFullScreen: $showPartyFullScreen,
+                        showCreativeHubFullScreen: $showCreativeHubFullScreen,
+                        showDrivingSmartSheet: $showDrivingSmartSheet,
+                        showOutfitPopup: $showOutfitPopup,
+                        dragOffset: $dragOffset,
+                        viewSize: geo.size,
+                        bottomSafeInset: geo.safeAreaInsets.bottom
+                    )
+                } else {
+                    HTTPortraitCockpitView(
+                        manager: manager,
+                        musicManager: musicManager,
+                        activeModalSheet: $activeModalSheet,
+                        showAIChatSheet: $showAIChatSheet,
+                        showGameRoomFullScreen: $showGameRoomFullScreen,
+                        showPartyFullScreen: $showPartyFullScreen,
+                        showCreativeHubFullScreen: $showCreativeHubFullScreen,
+                        showDrivingSmartSheet: $showDrivingSmartSheet,
+                        showOutfitPopup: $showOutfitPopup,
+                        dragOffset: $dragOffset,
+                        viewSize: geo.size,
+                        bottomSafeInset: geo.safeAreaInsets.bottom
+                    )
+                }
+
+                if showOutfitPopup {
+                    HTTOutfitQuickPickerModalView(manager: manager, showOutfitPopup: $showOutfitPopup)
+                }
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .onChange(of: isLandscape) { newVal in
@@ -1681,32 +1559,7 @@ struct ContentView: View {
             }
         }
         .sheet(item: $activeModalSheet) { sheet in
-            switch sheet {
-            case .soundboard:
-                SoundboardSheetView(manager: manager)
-            case .music:
-                KOnMusicLibraryView(musicManager: musicManager)
-            case .search:
-                DestinationSearchSheetView(manager: manager)
-            case .about:
-                AboutAndFeedbackSheetView(manager: manager)
-            case .album:
-                RM500AlbumAndOutfitSheetView(manager: manager)
-            case .transitPlan:
-                InAppTransitPlanSheetView(manager: manager)
-            case .gaoDeWeb:
-                GaoDeLiveWebPortalSheetView(manager: manager)
-            case .flights:
-                InAppFlightTicketScheduleSheetView(manager: manager)
-            case .trains:
-                InAppTrainTicketScheduleSheetView(manager: manager)
-            case .departureTime:
-                RouteDepartureTimePickerSheetView(manager: manager)
-            case .vehicleSettings:
-                VehicleAndPlateSettingsSheetView(manager: manager)
-            case .gameRoom:
-                EmptyView()
-            }
+            HTTActiveModalSheetContentView(sheet: sheet, manager: manager, musicManager: musicManager)
         }
         .fullScreenCover(isPresented: $showGameRoomFullScreen) {
             KOnGameRoomSheetView(manager: manager)
@@ -1730,10 +1583,257 @@ struct ContentView: View {
             KOnDrivingSmartSheetView(audioManager: manager)
         }
     }
-    
-    // MARK: - PURE DRIVING HUD MODE (Anti-Clutter >15 km/h Auto-Focus Cockpit)
-    @ViewBuilder
-    private func pureDrivingHUDOverlay(geo: GeometryProxy) -> some View {
+}
+
+private struct HTTCockpitBackgroundView: View {
+    @ObservedObject var manager: AudioPlayerManager
+
+    var body: some View {
+        HTTCockpitTheme.httDarkPanel
+            .overlay(
+                Group {
+                    if let themeBG = manager.getCurrentThemeBackground(), !manager.isMapEnlarged {
+                        Image(uiImage: themeBG)
+                            .resizable()
+                            .scaledToFill()
+                            .opacity(0.38)
+                    }
+                }
+            )
+            .clipped()
+            .ignoresSafeArea(.all)
+    }
+}
+
+private struct HTTActiveModalSheetContentView: View {
+    let sheet: ActiveModalSheet
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject var musicManager: KOnMusicManager
+
+    var body: some View {
+        switch sheet {
+        case .soundboard:
+            SoundboardSheetView(manager: manager)
+        case .music:
+            KOnMusicLibraryView(musicManager: musicManager)
+        case .search:
+            DestinationSearchSheetView(manager: manager)
+        case .about:
+            AboutAndFeedbackSheetView(manager: manager)
+        case .album:
+            RM500AlbumAndOutfitSheetView(manager: manager)
+        case .transitPlan:
+            InAppTransitPlanSheetView(manager: manager)
+        case .gaoDeWeb:
+            GaoDeLiveWebPortalSheetView(manager: manager)
+        case .flights:
+            InAppFlightTicketScheduleSheetView(manager: manager)
+        case .trains:
+            InAppTrainTicketScheduleSheetView(manager: manager)
+        case .departureTime:
+            RouteDepartureTimePickerSheetView(manager: manager)
+        case .vehicleSettings:
+            VehicleAndPlateSettingsSheetView(manager: manager)
+        case .gameRoom:
+            EmptyView()
+        }
+    }
+}
+
+private struct HTTCockpitAuthorBarView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    let isLandscape: Bool
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: isLandscape ? 5 : 6) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 9))
+                    .foregroundColor(HTTCockpitTheme.httGold)
+                Text(manager.appAuthorLabel)
+                    .font(.system(size: isLandscape ? 10 : 11, weight: .black))
+                    .foregroundColor(HTTCockpitTheme.httGold)
+                    .lineLimit(1)
+                Text("·")
+                    .foregroundColor(.gray)
+                Text("v\(manager.appVersion)")
+                    .font(.system(size: isLandscape ? 10 : 11, weight: .bold, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.85))
+                Text("·")
+                    .foregroundColor(.gray)
+                HStack(spacing: 3) {
+                    Image(systemName: "ladybug.fill")
+                        .font(.system(size: 9))
+                        .foregroundColor(.orange)
+                    Text(HTTCockpitTheme.tr(manager, "BUG反馈", "BUG反饋", "Feedback"))
+                        .font(.system(size: isLandscape ? 10 : 11, weight: .bold))
+                        .foregroundColor(Color(red: 0.4, green: 0.8, blue: 1.0))
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, isLandscape ? 8 : 12)
+            .padding(.vertical, isLandscape ? 4 : 5)
+            .frame(maxWidth: .infinity)
+            .background(Color.black.opacity(isLandscape ? 0.55 : 0.48))
+            .cornerRadius(8)
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(HTTCockpitTheme.httGold.opacity(0.45), lineWidth: 1))
+        }
+    }
+}
+
+private struct HTTLandscapeCockpitView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject var musicManager: KOnMusicManager
+    @Binding var activeModalSheet: ActiveModalSheet?
+    @Binding var showAIChatSheet: Bool
+    @Binding var showGameRoomFullScreen: Bool
+    @Binding var showPartyFullScreen: Bool
+    @Binding var showCreativeHubFullScreen: Bool
+    @Binding var showDrivingSmartSheet: Bool
+    @Binding var showOutfitPopup: Bool
+    @Binding var dragOffset: CGSize
+    let viewSize: CGSize
+    let bottomSafeInset: CGFloat
+
+    var body: some View {
+        let sidePad: CGFloat = 10
+        let usableW = max(320, viewSize.width - sidePad * 2)
+        let colSpacing: CGFloat = max(8, usableW * 0.018)
+        let leftColW = (usableW - colSpacing) * 0.46
+        let rightColW = (usableW - colSpacing) * 0.54
+        let isCompactH = viewSize.height < 400
+        let landscapeStageH = max(124, min(175, viewSize.height * (isCompactH ? 0.36 : 0.40)))
+
+        ScrollView((manager.showMapMode && !manager.isDraggingMascot) ? .vertical : [], showsIndicators: false) {
+            VStack(spacing: isCompactH ? 5 : 7) {
+                HTTCockpitTopBezelBarView(
+                    manager: manager,
+                    musicManager: musicManager,
+                    activeModalSheet: $activeModalSheet,
+                    showAIChatSheet: $showAIChatSheet,
+                    showGameRoomFullScreen: $showGameRoomFullScreen,
+                    showPartyFullScreen: $showPartyFullScreen,
+                    showCreativeHubFullScreen: $showCreativeHubFullScreen,
+                    showDrivingSmartSheet: $showDrivingSmartSheet
+                )
+                .frame(width: usableW)
+
+                if manager.hasActiveNavigation {
+                    HTTGaoDeFloatingReturnNavCardView(manager: manager)
+                        .frame(width: usableW)
+                }
+
+                HStack(alignment: .top, spacing: colSpacing) {
+                    VStack(spacing: isCompactH ? 5 : 7) {
+                        HTTSpeedometerCockpitView(manager: manager, isCompact: true)
+                        HTTUtilityControlGridView(manager: manager, activeModalSheet: $activeModalSheet, isCompact: true)
+                        HTTOutfitCameraGiftRowView(manager: manager, showOutfitPopup: $showOutfitPopup)
+                        HTTCockpitAuthorBarView(manager: manager, isLandscape: true) {
+                            activeModalSheet = .about
+                        }
+                    }
+                    .frame(width: leftColW)
+
+                    VStack(spacing: isCompactH ? 5 : 7) {
+                        HTTMainStageOrMapSectionView(
+                            manager: manager,
+                            activeModalSheet: $activeModalSheet,
+                            dragOffset: $dragOffset,
+                            stageWidth: rightColW,
+                            stageHeight: landscapeStageH
+                        )
+                        HTTCharacterSelectorStripView(manager: manager)
+                            .frame(width: rightColW)
+                        HTTTravelModesRowView(manager: manager)
+                            .frame(width: rightColW)
+                    }
+                    .frame(width: rightColW)
+                }
+                .frame(width: usableW)
+            }
+            .padding(.horizontal, sidePad)
+            .padding(.top, 4)
+            .padding(.bottom, max(bottomSafeInset + 6, 18))
+        }
+        .frame(width: viewSize.width, height: viewSize.height)
+        .scaleEffect(x: manager.isHUDMirrored ? -1 : 1, y: 1)
+        .onAppear { manager.stageWalkBound = 85.0 }
+    }
+}
+
+private struct HTTPortraitCockpitView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject var musicManager: KOnMusicManager
+    @Binding var activeModalSheet: ActiveModalSheet?
+    @Binding var showAIChatSheet: Bool
+    @Binding var showGameRoomFullScreen: Bool
+    @Binding var showPartyFullScreen: Bool
+    @Binding var showCreativeHubFullScreen: Bool
+    @Binding var showDrivingSmartSheet: Bool
+    @Binding var showOutfitPopup: Bool
+    @Binding var dragOffset: CGSize
+    let viewSize: CGSize
+    let bottomSafeInset: CGFloat
+
+    var body: some View {
+        let isSmallPortrait = viewSize.height < 700
+        let portraitStageH = isSmallPortrait
+            ? max(155, viewSize.height * 0.24)
+            : max(205, min(260, viewSize.height * 0.27))
+        let contentW = max(280, viewSize.width - 20)
+
+        ScrollView((manager.showMapMode && !manager.isDraggingMascot) ? .vertical : [], showsIndicators: false) {
+            VStack(spacing: isSmallPortrait ? 6 : 8) {
+                HTTCockpitTopBezelBarView(
+                    manager: manager,
+                    musicManager: musicManager,
+                    activeModalSheet: $activeModalSheet,
+                    showAIChatSheet: $showAIChatSheet,
+                    showGameRoomFullScreen: $showGameRoomFullScreen,
+                    showPartyFullScreen: $showPartyFullScreen,
+                    showCreativeHubFullScreen: $showCreativeHubFullScreen,
+                    showDrivingSmartSheet: $showDrivingSmartSheet
+                )
+                if manager.hasActiveNavigation {
+                    HTTGaoDeFloatingReturnNavCardView(manager: manager)
+                }
+                HTTSpeedometerCockpitView(manager: manager, isCompact: isSmallPortrait)
+                HTTMainStageOrMapSectionView(
+                    manager: manager,
+                    activeModalSheet: $activeModalSheet,
+                    dragOffset: $dragOffset,
+                    stageWidth: contentW,
+                    stageHeight: portraitStageH
+                )
+                HTTCharacterSelectorStripView(manager: manager)
+                HTTUtilityControlGridView(manager: manager, activeModalSheet: $activeModalSheet, isCompact: isSmallPortrait)
+                VStack(spacing: 7) {
+                    HTTTravelModesRowView(manager: manager)
+                    HTTOutfitCameraGiftRowView(manager: manager, showOutfitPopup: $showOutfitPopup)
+                }
+                HTTCockpitAuthorBarView(manager: manager, isLandscape: false) {
+                    activeModalSheet = .about
+                }
+                .padding(.top, 1)
+            }
+            .frame(width: contentW)
+            .padding(.horizontal, 10)
+            .padding(.top, 4)
+            .padding(.bottom, max(bottomSafeInset + 8, 16))
+        }
+        .frame(width: viewSize.width, height: viewSize.height)
+        .scaleEffect(x: manager.isHUDMirrored ? -1 : 1, y: 1)
+        .onAppear { manager.stageWalkBound = 65.0 }
+    }
+}
+
+// MARK: - PURE DRIVING HUD MODE (Anti-Clutter >15 km/h Auto-Focus Cockpit)
+private struct HTTPureDrivingHUDView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    let viewWidth: CGFloat
+
+    var body: some View {
         let convoy = KOnConvoyManager.shared
         ZStack {
             Color(red: 0.04, green: 0.05, blue: 0.08).ignoresSafeArea()
@@ -1748,7 +1848,7 @@ struct ContentView: View {
                             .foregroundColor(manager.isOverspeeding ? .red : .white)
                     }
                     .padding(.horizontal, 12).padding(.vertical, 6)
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(manager.isOverspeeding ? Color.red : httGold, lineWidth: 2))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(manager.isOverspeeding ? Color.red : HTTCockpitTheme.httGold, lineWidth: 2))
 
                     Button(action: { manager.autoPureDrivingEnabled.toggle() }) {
                         Text(manager.autoPureDrivingEnabled ? "⚡ >15km/h 自动开" : "⚡ 自动已关")
@@ -1777,8 +1877,8 @@ struct ContentView: View {
 
                 VStack(spacing: 8) {
                     Text("\(Int(round(manager.currentSpeedKmh)))")
-                        .font(.system(size: min(geo.size.width * 0.28, 128), weight: .black, design: .rounded))
-                        .foregroundColor(manager.isOverspeeding ? .red : httGold)
+                        .font(.system(size: min(viewWidth * 0.28, 128), weight: .black, design: .rounded))
+                        .foregroundColor(manager.isOverspeeding ? .red : HTTCockpitTheme.httGold)
                         .minimumScaleFactor(0.5)
                     Text("km/h · \(manager.hasActiveNavigation ? "导航护航中" : "纯净巡航中")")
                         .font(.system(size: 16, weight: .bold))
@@ -1832,7 +1932,7 @@ struct ContentView: View {
                             }
                             .foregroundColor(.black)
                             .frame(maxWidth: .infinity, minHeight: 52)
-                            .background(httGold)
+                            .background(HTTCockpitTheme.httGold)
                             .cornerRadius(14)
                         }
                         Button(action: { KOnMusicManager.shared.nextTrack() }) {
@@ -1847,35 +1947,79 @@ struct ContentView: View {
             }
         }
     }
+}
 
-    // MARK: - ENLARGED FULL-SCREEN NAVIGATION HUD (Portrait 100% preserved; Landscape uses dedicated 2-Column Notch-Safe Non-Overlapping Layout!)
-    private func enlargedNavigationHUDView(geo: GeometryProxy, isLandscape: Bool) -> some View {
+// MARK: - ENLARGED FULL-SCREEN NAVIGATION HUD
+private struct HTTEnlargedNavigationHUDView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject var musicManager: KOnMusicManager
+    @ObservedObject var convoyMgr: KOnConvoyManager
+    @ObservedObject var napMgr: KOnTransitNapManager
+    @Binding var activeModalSheet: ActiveModalSheet?
+    let viewWidth: CGFloat
+    let isLandscape: Bool
+
+    var body: some View {
         ZStack {
-            // 1. Full Screen 3D Navigation Map
             HTTSmoothMapView(manager: manager)
                 .ignoresSafeArea()
-            
-            // 2. Overlays: Dedicated Landscape vs Portrait Layout
+
             if isLandscape {
+                HTTEnlargedNavLandscapeOverlayView(
+                    manager: manager,
+                    musicManager: musicManager,
+                    activeModalSheet: $activeModalSheet,
+                    viewWidth: viewWidth
+                )
+            } else {
+                HTTEnlargedNavPortraitOverlayView(
+                    manager: manager,
+                    musicManager: musicManager,
+                    convoyMgr: convoyMgr,
+                    napMgr: napMgr,
+                    activeModalSheet: $activeModalSheet
+                )
+            }
+        }
+    }
+}
+
+private struct HTTEnlargedNavLandscapeOverlayView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject var musicManager: KOnMusicManager
+    @Binding var activeModalSheet: ActiveModalSheet?
+    let viewWidth: CGFloat
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
+    var body: some View {
                 let leadingNotchPad: CGFloat = 10
                 let trailingSafePad: CGFloat = 10
-                let usableW = max(480, geo.size.width - leadingNotchPad - trailingSafePad)
+                let usableW = max(480, viewWidth - leadingNotchPad - trailingSafePad)
                 let leftPanelW = min(355, max(300, usableW * 0.46))
                 
                 HStack(alignment: .top, spacing: 10) {
                     // LEFT COLUMN (Compact Control Stack: Top Turn Card + Lanes/Lights + Travel Modes + SpeedCam/ServiceArea)
                     VStack(alignment: .leading, spacing: 5) {
                         if manager.hasActiveNavigation {
-                            topNavigationBannerCard
-                            laneGuidanceAndTrafficLightBar
+                            HTTTopNavigationBannerCardView(manager: manager)
+                            HTTLaneGuidanceAndTrafficLightBarView(manager: manager)
                         }
                         
                         if !manager.isNavigatingFocused {
-                            travelModeSelectorBar
+                            HTTTravelModeSelectorBarView(manager: manager)
                                 .zIndex(20)
                         }
                         
-                        electronicEyeAndHighwayHUDStrip
+                        HTTElectronicEyeAndHighwayHUDStripView(manager: manager)
                         
                         Spacer(minLength: 2)
                         
@@ -1884,7 +2028,7 @@ struct ContentView: View {
                         }
                         
                         // Speedometer + Speech Bubble + Mascot Compact Dock at Bottom-Left
-                        bottomEnlargedFloatingIsland(isLandscape: true)
+                        HTTBottomEnlargedFloatingIslandView(manager: manager, isLandscape: true)
                     }
                     .frame(width: leftPanelW)
                     
@@ -2015,10 +2159,10 @@ struct ContentView: View {
                         Spacer(minLength: 2)
                         
                         if manager.tappedMapCoord != nil {
-                            tappedMapPointNavigationCard
+                            HTTTappedMapPointNavigationCardView(manager: manager)
                         } else if !manager.isNavigatingFocused && (manager.activeRoute != nil || manager.activeAmapRoute != nil || manager.customTransitPolyline != nil || !manager.transitSegmentPolylines.isEmpty || !manager.candidateRoutes.isEmpty || !manager.candidateAmapRoutes.isEmpty) {
                             // Compact Bottom-Right Pre-Navigation Route Card
-                            landscapeCompactPreNavCard
+                            HTTLandscapeCompactPreNavCardView(manager: manager)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -2027,22 +2171,42 @@ struct ContentView: View {
                 .padding(.trailing, trailingSafePad)
                 .padding(.top, 6)
                 .padding(.bottom, 8)
-            } else {
+    }
+}
+
+private struct HTTEnlargedNavPortraitOverlayView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject var musicManager: KOnMusicManager
+    @ObservedObject var convoyMgr: KOnConvoyManager
+    @ObservedObject var napMgr: KOnTransitNapManager
+    @Binding var activeModalSheet: ActiveModalSheet?
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
+    var body: some View {
                 // PORTRAIT LAYOUT: Fixed Top Action Row + Non-Overlapping Travel Mode Bar (Zero Hit-Test Shift!)
                 VStack(spacing: 6) {
                     // Top Navigation Guidance Card & Lane Bar (ONLY shown when active navigation is running!)
                     if manager.hasActiveNavigation {
-                        topNavigationBannerCard
+                        HTTTopNavigationBannerCardView(manager: manager)
                             .padding(.horizontal, 12)
                             .padding(.top, 8)
                         
-                        laneGuidanceAndTrafficLightBar
+                        HTTLaneGuidanceAndTrafficLightBarView(manager: manager)
                             .padding(.horizontal, 12)
                     }
                     
                     // Show Travel Mode switcher bar ONLY before pressing [开始导航] (Dedicated row with high zIndex & vertical separation!)
                     if !manager.isNavigatingFocused {
-                        travelModeSelectorBar
+                        HTTTravelModeSelectorBarView(manager: manager)
                             .padding(.horizontal, 12)
                             .padding(.top, manager.hasActiveNavigation ? 0 : 6)
                             .zIndex(25)
@@ -2086,9 +2250,9 @@ struct ContentView: View {
                         .zIndex(24)
                     }
                     
-                    // Electronic Speed Camera + Traffic Status (Left) vs Right Side Tool Column (Separated below travelModeSelectorBar so [搜索] and [返回驾驶舱] never overlap [步行] or [公交/地铁]!)
+                    // Electronic Speed Camera + Traffic Status (Left) vs Right Side Tool Column (Separated below HTTTravelModeSelectorBarView(manager: manager) so [搜索] and [返回驾驶舱] never overlap [步行] or [公交/地铁]!)
                     HStack(alignment: .top, spacing: 6) {
-                        electronicEyeAndHighwayHUDStrip
+                        HTTElectronicEyeAndHighwayHUDStripView(manager: manager)
                         
                         Spacer(minLength: 4)
                         
@@ -2232,12 +2396,12 @@ struct ContentView: View {
                     
                     // GaoDe 1:1 Interactive System: If user taps ANY location on the map, ALWAYS show the GaoDe POI Detail Card!
                     if manager.tappedMapCoord != nil {
-                        tappedMapPointNavigationCard
+                        HTTTappedMapPointNavigationCardView(manager: manager)
                             .padding(.horizontal, 12)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else if !manager.isNavigatingFocused && (manager.activeRoute != nil || manager.activeAmapRoute != nil || manager.customTransitPolyline != nil || !manager.transitSegmentPolylines.isEmpty || !manager.candidateRoutes.isEmpty || !manager.candidateAmapRoutes.isEmpty) {
                         // When user taps [路线] or [导航], POI card is dismissed and route preview is displayed!
-                        bottomPreNavRouteSelectionCard
+                        HTTBottomPreNavRouteSelectionCardView(manager: manager)
                             .padding(.horizontal, 12)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
@@ -2250,15 +2414,26 @@ struct ContentView: View {
                     }
                     
                     // Bottom Floating Control Island (Speedometer + Speech Bubble + Bottom-Right Mascot!)
-                    bottomEnlargedFloatingIsland(isLandscape: false)
+                    HTTBottomEnlargedFloatingIslandView(manager: manager, isLandscape: false)
                         .padding(.horizontal, 12)
                         .padding(.bottom, 20)
                 }
-            }
-        }
     }
-    
-    // Compact Landscape Pre-Navigation Card (Fits in bottom-right of Landscape screen without any vertical overflow!)
+}
+
+private struct HTTLandscapeCompactPreNavCardView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
         private func landscapeRouteButton(route: MKRoute, index: Int) -> some View {
         let isSel = (manager.selectedRouteIndex == index)
         let estMins = manager.estimatedMinutes(for: route)
@@ -2282,16 +2457,16 @@ struct ContentView: View {
             .overlay(RoundedRectangle(cornerRadius: 7).stroke(isSel ? httGold : Color.clear, lineWidth: 1.2))
         }
     }
-    
-    private var landscapeCompactPreNavCard: some View {
+
+    var body: some View {
         VStack(spacing: 6) {
             if manager.travelMode == .driving {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 5) {
-                        drivingModeMenuPill
-                        departureTimeMenuButton
-                        drivingAvoidanceMenuButton
-                        vehicleSettingsPillButton
+                        HTTDrivingModeMenuPillView(manager: manager)
+                        HTTDepartureTimeMenuButtonView(manager: manager)
+                        HTTDrivingAvoidanceMenuButtonView(manager: manager)
+                        HTTVehicleSettingsPillButtonView(manager: manager)
                     }
                 }
             } else if manager.travelMode == .transit && manager.destinationCoord != nil {
@@ -2375,9 +2550,22 @@ struct ContentView: View {
         .cornerRadius(12)
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(httGold, lineWidth: 1.5))
     }
+}
 
-    // MARK: - Top Turn-by-Turn Instruction Banner Card (高德经典深海蓝磨砂风卡片)
-    private var topNavigationBannerCard: some View {
+private struct HTTTopNavigationBannerCardView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
+    var body: some View {
         let etaText = manager.estimatedArrivalTimeString(durationMinutes: max(1, manager.remainingRouteMinutes))
         let modeSpeedTag: String = {
             switch manager.travelMode {
@@ -2387,7 +2575,7 @@ struct ContentView: View {
             case .transit: return "公交地铁"
             }
         }()
-        return VStack(spacing: 6) {
+        VStack(spacing: 6) {
             HStack(alignment: .center, spacing: 10) {
                 // Left: GaoDe cyan-bordered large directional vector icon badge
                 ZStack {
@@ -2396,7 +2584,7 @@ struct ContentView: View {
                         .frame(width: 50, height: 50)
                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(red: 0.22, green: 0.74, blue: 0.97), lineWidth: 1.8))
 
-                    Image(systemName: (manager.travelMode == .transit && (manager.transitPhase == .inTransitVehicle || manager.currentStepInstruction.contains("地铁") || manager.currentStepInstruction.contains("号线"))) ? "tram.fill" : turnIconName(for: manager.currentStepInstruction))
+                    Image(systemName: (manager.travelMode == .transit && (manager.transitPhase == .inTransitVehicle || manager.currentStepInstruction.contains("地铁") || manager.currentStepInstruction.contains("号线"))) ? "tram.fill" : HTTCockpitTheme.turnIconName(for: manager.currentStepInstruction))
                         .font(.system(size: 25, weight: .bold))
                         .foregroundColor(.white)
                 }
@@ -2493,17 +2681,30 @@ struct ContentView: View {
                 .shadow(color: .black.opacity(0.55), radius: 8)
         )
     }
+}
 
-    // MARK: - GaoDe-Style Floating Mini Navigation Bar (Shown in Cockpit when shrinking map while actively navigating)
-    private var gaoDeFloatingReturnNavCard: some View {
+private struct HTTGaoDeFloatingReturnNavCardView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
+    var body: some View {
         let etaText = manager.estimatedArrivalTimeString(durationMinutes: max(1, manager.remainingRouteMinutes))
-        return HStack(spacing: 10) {
+        HStack(spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: 10)
                     .fill(Color(red: 0.06, green: 0.18, blue: 0.33))
                     .frame(width: 40, height: 40)
                     .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(red: 0.22, green: 0.74, blue: 0.97), lineWidth: 1.5))
-                Image(systemName: (manager.travelMode == .transit && manager.currentStepInstruction.contains("地铁")) ? "tram.fill" : turnIconName(for: manager.currentStepInstruction))
+                Image(systemName: (manager.travelMode == .transit && manager.currentStepInstruction.contains("地铁")) ? "tram.fill" : HTTCockpitTheme.turnIconName(for: manager.currentStepInstruction))
                     .font(.system(size: 19, weight: .bold))
                     .foregroundColor(.white)
             }
@@ -2552,6 +2753,20 @@ struct ContentView: View {
                 .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(red: 0.22, green: 0.74, blue: 0.97).opacity(0.75), lineWidth: 1.4))
         )
         .shadow(color: .black.opacity(0.45), radius: 8, x: 0, y: 4)
+    }
+}
+
+private struct HTTLaneGuidanceAndTrafficLightBarView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
     }
 
     private func drawGaoDeLaneArrow(lane: RoadLaneItem) -> some View {
@@ -2612,8 +2827,7 @@ struct ContentView: View {
         .frame(width: 24, height: 19)
     }
 
-    // MARK: - GaoDe-Style Multi-Lane Combined Indicator + Real-Time Traffic Light Countdown
-    private var laneGuidanceAndTrafficLightBar: some View {
+    var body: some View {
         HStack(spacing: 6) {
             if !manager.currentRoadLanes.isEmpty {
                 HStack(spacing: 0) {
@@ -2676,9 +2890,22 @@ struct ContentView: View {
             }
         }
     }
-    
-    // MARK: - Apple Maps 1:1 Driving & Transit Pre-Navigation Filter Pills & Multi-Route Cards
-    private var drivingModeMenuPill: some View {
+}
+
+private struct HTTDrivingModeMenuPillView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
+    var body: some View {
         Menu {
             ForEach(NavigationTravelMode.allCases) { mode in
                 let isSel = (manager.travelMode == mode)
@@ -2709,8 +2936,22 @@ struct ContentView: View {
             .cornerRadius(14)
         }
     }
-    
-    private var departureTimeMenuButton: some View {
+}
+
+private struct HTTDepartureTimeMenuButtonView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
+    var body: some View {
         Menu {
             Button(action: {
                 manager.applyDepartureTimeSelection(customDate: nil)
@@ -2759,9 +3000,22 @@ struct ContentView: View {
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(httGold.opacity(0.65), lineWidth: 1))
         }
     }
-    
-    // Driving Avoidance Menu Pill ([避开 ⌄]: 避开收费站 / 避开高速公路 / 避开禁行)
-    private var drivingAvoidanceMenuButton: some View {
+}
+
+private struct HTTDrivingAvoidanceMenuButtonView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
+    var body: some View {
         Menu {
             ForEach(DrivingAvoidanceOption.allCases) { opt in
                 let isChecked = manager.drivingAvoidOptions.contains(opt)
@@ -2800,9 +3054,22 @@ struct ContentView: View {
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(httGold.opacity(0.65), lineWidth: 1))
         }
     }
-    
-    // Vehicle & License Plate Pill ([粤AF17987 ⌄])
-    private var vehicleSettingsPillButton: some View {
+}
+
+private struct HTTVehicleSettingsPillButtonView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
+    var body: some View {
         Button(action: {
             manager.showVehicleSettingsSheet = true
         }) {
@@ -2823,8 +3090,22 @@ struct ContentView: View {
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(httGold.opacity(0.75), lineWidth: 1))
         }
     }
-    
-    private var transitPreferencesMenuButton: some View {
+}
+
+private struct HTTTransitPreferencesMenuButtonView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
+    var body: some View {
         Menu {
             ForEach(TransitVehicleMode.allCases) { vMode in
                 let isChecked = manager.preferredTransitVehicles.contains(vMode)
@@ -2861,8 +3142,22 @@ struct ContentView: View {
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(httGold.opacity(0.75), lineWidth: 1))
         }
     }
-    
-    private var transitSortStrategyMenuButton: some View {
+}
+
+private struct HTTTransitSortStrategyMenuButtonView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
+    var body: some View {
         Menu {
             ForEach(TransitSortStrategy.allCases) { strat in
                 let isSel = (manager.transitSortStrategy == strat)
@@ -2893,15 +3188,29 @@ struct ContentView: View {
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(httGold.opacity(0.75), lineWidth: 1))
         }
     }
-    
-    private var transitPreNavSection: some View {
+}
+
+private struct HTTTransitPreNavSectionView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 7) {
-                    drivingModeMenuPill
-                    departureTimeMenuButton
-                    transitPreferencesMenuButton
-                    transitSortStrategyMenuButton
+                    HTTDrivingModeMenuPillView(manager: manager)
+                    HTTDepartureTimeMenuButtonView(manager: manager)
+                    HTTTransitPreferencesMenuButtonView(manager: manager)
+                    HTTTransitSortStrategyMenuButtonView(manager: manager)
                 }
             }
             
@@ -3089,9 +3398,65 @@ struct ContentView: View {
             }
         }
     }
-    
-    // Apple Maps 1:1 Candidate Route Row (35 分钟 / 16 公里 · 最快 + Right Green [开始 / 開始] Button!)
-    // Tapping the card previews/highlights the route on the map; ONLY tapping [开始] starts navigation!
+}
+
+private struct HTTValhallaFallbackPreNavCardView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
+    var body: some View {
+        let mins = manager.remainingRouteMinutes
+        let distStr = String(format: "%.1f km", manager.remainingRouteDistanceKm)
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("\(mins) 分钟 · \(distStr)")
+                    .font(.system(size: 15, weight: .black))
+                    .foregroundColor(httGold)
+                Text(tr("Valhalla 云端路网推荐路线", "Valhalla 雲端路網推薦路線", "Valhalla Road Route"))
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(.cyan)
+            }
+            Spacer()
+            Button(action: {
+                manager.startFocusedNavigation()
+            }) {
+                Text(tr("开始导航", "開始導航", "Start"))
+                    .font(.system(size: 13, weight: .black))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Color.green)
+                    .foregroundColor(.black)
+                    .cornerRadius(10)
+            }
+        }
+        .padding(10)
+        .background(Color.white.opacity(0.08))
+        .cornerRadius(12)
+    }
+}
+
+private struct HTTBottomPreNavRouteSelectionCardView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
     private func appleMapsCandidateRouteCard(route: MKRoute, index: Int) -> some View {
         let isSel = (manager.selectedRouteIndex == index)
         let estMins: Int = manager.estimatedMinutes(for: route)
@@ -3152,9 +3517,8 @@ struct ContentView: View {
                 .stroke(isSel ? Color(red: 0.25, green: 0.68, blue: 1.0) : Color.white.opacity(0.14), lineWidth: isSel ? 2.0 : 1.0)
         )
     }
-    
-    // Apple Maps 1:1 Bottom Route Selection Sheet Card (Matches User Video d99b5e3c71bdce6a63a33fbaaa627035.mp4!)
-    private var bottomPreNavRouteSelectionCard: some View {
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             // 1. Header: 路线 (我的位置 -> 目的地) + Full Overview Zoom Button + Close [X]
             HStack(spacing: 8) {
@@ -3201,16 +3565,16 @@ struct ContentView: View {
             }
             
             if manager.travelMode == .transit {
-                transitPreNavSection
+                HTTTransitPreNavSectionView(manager: manager)
             } else {
                 // 2. Apple Maps 4-Pill Filter Bar: [🚗 驾驶 ⌄] [现在/日期时间 ⌄] [避开 ⌄] [粤AF17987 ⌄]
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 7) {
-                        drivingModeMenuPill
-                        departureTimeMenuButton
+                        HTTDrivingModeMenuPillView(manager: manager)
+                        HTTDepartureTimeMenuButtonView(manager: manager)
                         if manager.travelMode == .driving {
-                            drivingAvoidanceMenuButton
-                            vehicleSettingsPillButton
+                            HTTDrivingAvoidanceMenuButtonView(manager: manager)
+                            HTTVehicleSettingsPillButtonView(manager: manager)
                         }
                     }
                 }
@@ -3309,7 +3673,7 @@ struct ContentView: View {
                     }
                     .frame(maxHeight: 175)
                 } else if manager.customTransitPolyline != nil {
-                    valhallaFallbackPreNavCard
+                    HTTValhallaFallbackPreNavCardView(manager: manager)
                 }
             }
         }
@@ -3318,39 +3682,22 @@ struct ContentView: View {
         .cornerRadius(18)
         .overlay(RoundedRectangle(cornerRadius: 18).stroke(httGold, lineWidth: 1.8))
     }
-    
-    private var valhallaFallbackPreNavCard: some View {
-        let mins = manager.remainingRouteMinutes
-        let distStr = String(format: "%.1f km", manager.remainingRouteDistanceKm)
-        return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("\(mins) 分钟 · \(distStr)")
-                    .font(.system(size: 15, weight: .black))
-                    .foregroundColor(httGold)
-                Text(tr("Valhalla 云端路网推荐路线", "Valhalla 雲端路網推薦路線", "Valhalla Road Route"))
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(.cyan)
-            }
-            Spacer()
-            Button(action: {
-                manager.startFocusedNavigation()
-            }) {
-                Text(tr("开始导航", "開始導航", "Start"))
-                    .font(.system(size: 13, weight: .black))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(Color.green)
-                    .foregroundColor(.black)
-                    .cornerRadius(10)
-            }
-        }
-        .padding(10)
-        .background(Color.white.opacity(0.08))
-        .cornerRadius(12)
+}
+
+private struct HTTElectronicEyeAndHighwayHUDStripView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
     }
 
-    // Electronic Speed Camera (测速电子眼) + Congestion (路况拥堵) + Service Area (服务区) + Toll Station (收费站) HUD Strip
-    private var electronicEyeAndHighwayHUDStrip: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             // 1. Electronic Speed Camera Badge (测速电子眼 - 仅在驾车/骑车且当前实际道路有限速数据时显示，无限速则自动隐藏!)
             if manager.travelMode.supportsSpeedLimit && manager.upcomingCameraLimit > 0 {
@@ -3449,9 +3796,22 @@ struct ContentView: View {
             }
         }
     }
-    
-    // 4 Travel Modes + Camera Mode + Outfit Bar (Shown before pressing [开始导航])
-    private var travelModeSelectorBar: some View {
+}
+
+private struct HTTTravelModeSelectorBarView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
+    var body: some View {
         HStack(spacing: 5) {
             ForEach(NavigationTravelMode.allCases) { mode in
                 let isSelected = (manager.travelMode == mode)
@@ -3487,9 +3847,23 @@ struct ContentView: View {
             }
         }
     }
-    
-    // Bottom Floating Island in Enlarged Navigation View
-    private func bottomEnlargedFloatingIsland(isLandscape: Bool) -> some View {
+}
+
+private struct HTTBottomEnlargedFloatingIslandView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    let isLandscape: Bool
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
+    var body: some View {
         HStack(alignment: .bottom, spacing: 10) {
             // Floating Mini Speedometer
             VStack(alignment: .leading, spacing: 2) {
@@ -3556,22 +3930,30 @@ struct ContentView: View {
             }
         }
     }
-    
-    private func turnIconName(for text: String) -> String {
-        let lower = text.lowercased()
-        if lower.contains("调头") || lower.contains("掉头") || lower.contains("u-turn") { return "arrow.uturn.left" }
-        if lower.contains("稍向右") || lower.contains("右前方") || lower.contains("keep right") || lower.contains("slight right") { return "arrow.up.right" }
-        if lower.contains("稍向左") || lower.contains("左前方") || lower.contains("keep left") || lower.contains("slight left") { return "arrow.up.left" }
-        if lower.contains("右转") || lower.contains("右轉") || lower.contains("转右") || lower.contains("轉右") || lower.contains("向右") || lower.contains("turn right") { return "arrow.turn.up.right" }
-        if lower.contains("左转") || lower.contains("左轉") || lower.contains("转左") || lower.contains("轉左") || lower.contains("向左") || lower.contains("turn left") { return "arrow.turn.up.left" }
-        if lower.contains("右") && !lower.contains("左") { return "arrow.turn.up.right" }
-        if lower.contains("左") && !lower.contains("右") { return "arrow.turn.up.left" }
-        if lower.contains("出口") { return "arrow.right.to.line" }
-        return "arrow.up"
+}
+
+// MARK: - STANDARD COCKPIT COMPONENTS (Independent AttributeGraph View Structs)
+private struct HTTCockpitTopBezelBarView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject var musicManager: KOnMusicManager
+    @Binding var activeModalSheet: ActiveModalSheet?
+    @Binding var showAIChatSheet: Bool
+    @Binding var showGameRoomFullScreen: Bool
+    @Binding var showPartyFullScreen: Bool
+    @Binding var showCreativeHubFullScreen: Bool
+    @Binding var showDrivingSmartSheet: Bool
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
     }
-    
-    // MARK: - STANDARD COCKPIT COMPONENTS (When Not In Full Screen)
-    private var topBezelBar: some View {
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
+    var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
             Button(action: {
@@ -3828,8 +4210,43 @@ struct ContentView: View {
         }
         .frame(maxWidth: .infinity)
     }
-    
-    private func speedometerCockpit(isCompact: Bool = false) -> some View {
+}
+
+private struct HTTSpeedometerCockpitView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject private var weatherMgr = KOnHomeWeatherManager.shared
+    let isCompact: Bool
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
+    init(manager: AudioPlayerManager, isCompact: Bool = false) {
+        self.manager = manager
+        self.isCompact = isCompact
+    }
+
+    private func telemetryBadge(icon: String, label: String, value: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.caption2)
+                .foregroundColor(httGold)
+            Text(label)
+                .font(.caption2)
+                .foregroundColor(.gray)
+            Text(value)
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundColor(httCream)
+        }
+    }
+
+    var body: some View {
         VStack(spacing: isCompact ? 4 : 6) {
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -3931,31 +4348,52 @@ struct ContentView: View {
                 )
         )
     }
-    
-    private func telemetryBadge(icon: String, label: String, value: String) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: icon)
-                .font(.caption2)
-                .foregroundColor(httGold)
-            Text(label)
-                .font(.caption2)
-                .foregroundColor(.gray)
-            Text(value)
-                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                .foregroundColor(httCream)
-        }
-    }
-    
-    private func mainStageOrMapSection(stageWidth: CGFloat, stageHeight: CGFloat) -> some View {
+}
+
+private struct HTTMainStageOrMapSectionView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @Binding var activeModalSheet: ActiveModalSheet?
+    @Binding var dragOffset: CGSize
+    let stageWidth: CGFloat
+    let stageHeight: CGFloat
+
+    var body: some View {
         VStack(spacing: 6) {
             if manager.showMapMode {
-                ZStack {
-                    HTTSmoothMapView(manager: manager)
-                        .frame(height: stageHeight)
-                        .cornerRadius(16)
-                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(httGold, lineWidth: 2))
-                    
-                    VStack(spacing: 4) {
+                HTTMiniMapStageView(
+                    manager: manager,
+                    activeModalSheet: $activeModalSheet,
+                    stageHeight: stageHeight
+                )
+            } else {
+                HTTClubroomStageView(
+                    manager: manager,
+                    dragOffset: $dragOffset,
+                    stageWidth: stageWidth,
+                    stageHeight: stageHeight
+                )
+            }
+
+            HTTSpeechBubbleBoxView(manager: manager)
+        }
+    }
+}
+
+private struct HTTMiniMapTopToolbarView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @Binding var activeModalSheet: ActiveModalSheet?
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
+    var body: some View {
                         HStack(spacing: 4) {
                             Button(action: { activeModalSheet = .search }) {
                                 HStack(spacing: 4) {
@@ -4041,15 +4479,13 @@ struct ContentView: View {
                         }
                         .padding(.horizontal, 6)
                         .padding(.top, 6)
-                        
-                        if manager.isMapEnlarged && manager.tappedMapCoord != nil {
-                            tappedMapPointNavigationCard
-                                .padding(.horizontal, 6)
-                        }
-                        
-                        Spacer()
-                        
-                        // Mascot on map: Single member shown with irregular auto-switch when HTT is active!
+    }
+}
+
+private struct HTTMiniMapMascotOverlayView: View {
+    @ObservedObject var manager: AudioPlayerManager
+
+    var body: some View {
                         HStack(alignment: .bottom) {
                             let effectiveFrame = (manager.selectedCharacter == .all)
                                 ? (manager.allMemberFrames[manager.activeAllMemberChar.charId] ?? manager.currentSpriteFrame)
@@ -4069,19 +4505,76 @@ struct ContentView: View {
                         }
                         .padding(.horizontal, 10)
                         .padding(.bottom, 6)
-                    }
-                }
+    }
+}
+
+private struct HTTMiniMapStageView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @Binding var activeModalSheet: ActiveModalSheet?
+    let stageHeight: CGFloat
+
+    var body: some View {
+        ZStack {
+            HTTSmoothMapView(manager: manager)
                 .frame(height: stageHeight)
-                .clipped()
-            } else {
-                clubroomStageView(stageWidth: stageWidth, stageHeight: stageHeight)
+                .cornerRadius(16)
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(HTTCockpitTheme.httGold, lineWidth: 2))
+
+            VStack(spacing: 4) {
+                HTTMiniMapTopToolbarView(manager: manager, activeModalSheet: $activeModalSheet)
+
+                if manager.isMapEnlarged && manager.tappedMapCoord != nil {
+                    HTTTappedMapPointNavigationCardView(manager: manager)
+                        .padding(.horizontal, 6)
+                }
+
+                Spacer()
+
+                HTTMiniMapMascotOverlayView(manager: manager)
             }
-            
-            speechBubbleBox
+        }
+        .frame(height: stageHeight)
+        .clipped()
+    }
+}
+
+private struct HTTClubroomStageView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @Binding var dragOffset: CGSize
+    let stageWidth: CGFloat
+    let stageHeight: CGFloat
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
+    private func posePill(title: String, state: MascotActionState) -> some View {
+        Button(action: {
+            manager.selectStagePosePill(state)
+        }) {
+            Text(title)
+                .font(.system(size: 10, weight: .bold))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(manager.mascotAction == state ? httGold : Color.black.opacity(0.55))
+                .foregroundColor(manager.mascotAction == state ? .black : httCream)
+                .cornerRadius(6)
         }
     }
-    
-    private func clubroomStageView(stageWidth: CGFloat, stageHeight: CGFloat) -> some View {
+
+    var body: some View {
+        let isCompactStage = stageHeight < 175
+        let spriteHeight: CGFloat = isCompactStage ? 64 : 76
+        let teaSceneHeight: CGFloat = isCompactStage ? 82 : 96
+        let teaBottomPad: CGFloat = isCompactStage ? 12 : 18
+        let charBottomPad: CGFloat = isCompactStage ? 26 : 36
+
         ZStack(alignment: .bottom) {
             RoundedRectangle(cornerRadius: 16)
                 .fill(
@@ -4096,14 +4589,7 @@ struct ContentView: View {
                 )
                 .frame(height: stageHeight)
                 .overlay(RoundedRectangle(cornerRadius: 16).stroke(httGold, lineWidth: 2))
-            
-            let isCompactStage = stageHeight < 175
-            let spriteHeight: CGFloat = isCompactStage ? 64 : 76
-            // 288x160 tea scene height = spriteHeight * (160/128) so seated characters are 100% the exact same size as Idle!
-            let teaSceneHeight: CGFloat = isCompactStage ? 82 : 96
-            let teaBottomPad: CGFloat = isCompactStage ? 12 : 18
-            let charBottomPad: CGFloat = isCompactStage ? 26 : 36
-            
+
             VStack {
                 HStack(spacing: 5) {
                     posePill(title: tr("待机", "待機", "Idle"), state: .idle)
@@ -4126,12 +4612,71 @@ struct ContentView: View {
                 Spacer()
             }
             .zIndex(5)
-            
+
             if manager.selectedCharacter == .all {
                 if manager.mascotAction == .teaCake {
-                    // 5-Member Tea Time:
-                    // 1. Seated members (those NOT in unseatedTeaMemberIds and NOT currently being dragged) sit in their chairs at the wooden table.
-                    // 2. Any member lifted & dropped stays at her dropped position doing random Idle/Walk/Special until [喝下午茶] is pressed!
+                    HTTClubroomAllMembersTeaView(
+                        manager: manager,
+                        dragOffset: $dragOffset,
+                        stageWidth: stageWidth,
+                        spriteHeight: spriteHeight,
+                        teaSceneHeight: teaSceneHeight,
+                        teaBottomPad: teaBottomPad
+                    )
+                } else {
+                    HTTClubroomAllMembersStandView(
+                        manager: manager,
+                        dragOffset: $dragOffset,
+                        stageWidth: stageWidth,
+                        spriteHeight: spriteHeight,
+                        charBottomPad: charBottomPad
+                    )
+                }
+            } else {
+                if manager.mascotAction == .teaCake {
+                    HTTClubroomSingleMemberTeaView(
+                        manager: manager,
+                        dragOffset: $dragOffset,
+                        stageWidth: stageWidth,
+                        spriteHeight: spriteHeight,
+                        teaSceneHeight: teaSceneHeight,
+                        teaBottomPad: teaBottomPad
+                    )
+                } else {
+                    HTTClubroomSingleMemberStandView(
+                        manager: manager,
+                        dragOffset: $dragOffset,
+                        stageWidth: stageWidth,
+                        spriteHeight: spriteHeight,
+                        charBottomPad: charBottomPad
+                    )
+                }
+            }
+        }
+        .frame(height: stageHeight)
+        .clipped()
+    }
+}
+
+private struct HTTClubroomAllMembersTeaView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @Binding var dragOffset: CGSize
+    let stageWidth: CGFloat
+    let spriteHeight: CGFloat
+    let teaSceneHeight: CGFloat
+    let teaBottomPad: CGFloat
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
+    var body: some View {
                     let seatedOrder: [AudioPlayerManager.CharacterFilter] = [.mio, .ritsu, .yui, .mugi, .azusa]
                     let seatCenterXRatios: [CGFloat] = [0.12, 0.31, 0.50, 0.69, 0.88]
                     let walkShift: CGFloat = (manager.mascotOffsetX * 0.35)
@@ -4277,9 +4822,27 @@ struct ContentView: View {
                     }
                     .frame(width: stageWidth)
                     .zIndex(2)
-                } else {
-                    // Non-tea-time 5-member standing/walking/special mode:
-                    // Each member is anchored in a ZStack at a fixed slotX so lifting one member NEVER causes the other 4 to shift!
+    }
+}
+
+private struct HTTClubroomAllMembersStandView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @Binding var dragOffset: CGSize
+    let stageWidth: CGFloat
+    let spriteHeight: CGFloat
+    let charBottomPad: CGFloat
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
+    var body: some View {
                     let walkShift: CGFloat = (manager.mascotAction == .walkLeft || manager.mascotAction == .walkRight)
                         ? (manager.mascotOffsetX * 0.45)
                         : 0.0
@@ -4344,12 +4907,18 @@ struct ContentView: View {
                     .frame(width: stageWidth)
                     .padding(.bottom, charBottomPad)
                     .zIndex(2)
-                }
-            } else {
-                // Single-Character Stage Mode (Yui, Mio, Ritsu, Mugi, or Azusa)
-                if manager.mascotAction == .teaCake {
-                    // Single character seated right in her matching chair at the afternoon tea table!
-                    // When lifted & dropped, she stays at her dropped spot and switches randomly to Idle / Walk / Special!
+    }
+}
+
+private struct HTTClubroomSingleMemberTeaView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @Binding var dragOffset: CGSize
+    let stageWidth: CGFloat
+    let spriteHeight: CGFloat
+    let teaSceneHeight: CGFloat
+    let teaBottomPad: CGFloat
+
+    var body: some View {
                     let singleSeatedIds: Set<Int> = manager.isDraggingMascot ? [] : [manager.selectedCharacter.charId]
                     let singleTeaScene = manager.renderTeaPartySceneFrame(includedCharIds: singleSeatedIds)
                         ?? manager.teaPartyCompositedFrame
@@ -4426,7 +4995,18 @@ struct ContentView: View {
                         }
                     }
                     .zIndex(2)
-                } else if let sprite = manager.currentSpriteFrame {
+    }
+}
+
+private struct HTTClubroomSingleMemberStandView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @Binding var dragOffset: CGSize
+    let stageWidth: CGFloat
+    let spriteHeight: CGFloat
+    let charBottomPad: CGFloat
+
+    var body: some View {
+                if let sprite = manager.currentSpriteFrame {
                     Image(uiImage: sprite)
                         .interpolation(.none)
                         .resizable()
@@ -4465,13 +5045,23 @@ struct ContentView: View {
                         .padding(.bottom, charBottomPad)
                         .zIndex(2)
                 }
-            }
-        }
-        .frame(height: stageHeight)
-        .clipped()
     }
-    
-    private var speechBubbleBox: some View {
+}
+
+private struct HTTSpeechBubbleBoxView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
+    var body: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
@@ -4512,22 +5102,22 @@ struct ContentView: View {
         .cornerRadius(12)
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(httGold, lineWidth: 2))
     }
-    
-    private func posePill(title: String, state: MascotActionState) -> some View {
-        Button(action: {
-            manager.selectStagePosePill(state)
-        }) {
-            Text(title)
-                .font(.system(size: 10, weight: .bold))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 4)
-                .background(manager.mascotAction == state ? httGold : Color.black.opacity(0.55))
-                .foregroundColor(manager.mascotAction == state ? .black : httCream)
-                .cornerRadius(6)
-        }
+}
+
+private struct HTTCharacterSelectorStripView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
     }
-    
-    private var characterSelectorStrip: some View {
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
+    var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 7) {
                 ForEach(AudioPlayerManager.CharacterFilter.allCases) { char in
@@ -4563,8 +5153,53 @@ struct ContentView: View {
             }
         }
     }
-    
-    private func utilityControlGrid(isCompact: Bool = false) -> some View {
+}
+
+private struct HTTUtilityControlGridView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @Binding var activeModalSheet: ActiveModalSheet?
+    let isCompact: Bool
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
+    private func tacticalButton(title: String, subtitle: String, icon: String, color: Color, isCompact: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: isCompact ? 1.5 : 3) {
+                Image(systemName: icon)
+                    .font(.system(size: isCompact ? 12 : 14, weight: .bold))
+                    .foregroundColor(httCream)
+                Text(title)
+                    .font(.system(size: isCompact ? 10.5 : 12, weight: .heavy))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+                Text(subtitle)
+                    .font(.system(size: isCompact ? 8 : 9))
+                    .foregroundColor(httCream.opacity(0.85))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, isCompact ? 5 : 7)
+            .padding(.horizontal, 3)
+            .background(color)
+            .cornerRadius(11)
+            .overlay(
+                RoundedRectangle(cornerRadius: 11)
+                    .stroke(httGold.opacity(0.8), lineWidth: 1.4)
+            )
+        }
+    }
+
+    var body: some View {
         VStack(spacing: isCompact ? 5 : 7) {
             HStack(spacing: isCompact ? 5 : 7) {
                 tacticalButton(
@@ -4696,9 +5331,21 @@ struct ContentView: View {
             }
         }
     }
-    
+}
 
-    // MARK: - Interactive GaoDe-Style Merchant & POI Detail Card (1:1 复刻高德图5：营业时间/电话/评分/推荐菜/高德打车/路线/导航/实时资料库同步)
+private struct HTTTappedMapPointNavigationCardView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
         private func poiDishCardButton(dish: DishItem) -> some View {
         Button(action: {
             manager.selectedDishItem = dish
@@ -4736,7 +5383,7 @@ struct ContentView: View {
         }
     }
 
-    private var tappedMapPointNavigationCard: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             // Header Row: Title + V Badge + Expand/Collapse + Close Button
             HStack(alignment: .center, spacing: 6) {
@@ -4924,9 +5571,23 @@ struct ContentView: View {
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(httGold.opacity(0.85), lineWidth: 1.5))
         .shadow(color: .black.opacity(0.55), radius: 10)
     }
+}
 
-    // MARK: - Beautified RM-500HTT Long-Press Outfit Picker Modal Overlay
-    private var outfitQuickPickerModalOverlay: some View {
+private struct HTTOutfitQuickPickerModalView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @Binding var showOutfitPopup: Bool
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
+    var body: some View {
         ZStack {
             Color.black.opacity(0.65)
                 .ignoresSafeArea()
@@ -5061,10 +5722,22 @@ struct ContentView: View {
             .padding(20)
         }
     }
+}
 
-    // MARK: - Portrait & Landscape Bottom RM-500HTT Quick Feature Dock
-        // Row 1: 4 Travel Modes Direct Switcher (Car / e-Bike / Walk / Transit)
-    private var travelModesRow: some View {
+private struct HTTTravelModesRowView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
+    var body: some View {
         HStack(spacing: 5) {
             ForEach(NavigationTravelMode.allCases) { mode in
                 let isSelected = (manager.travelMode == mode)
@@ -5099,9 +5772,23 @@ struct ContentView: View {
             }
         }
     }
+}
 
-    // Row 2: RM-500HTT Outfit + Camera Mode + Birthday Special
-    private var outfitCameraGiftRow: some View {
+private struct HTTOutfitCameraGiftRowView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @Binding var showOutfitPopup: Bool
+    private var httCrimson: Color { HTTCockpitTheme.httCrimson }
+    private var httCream: Color { HTTCockpitTheme.httCream }
+    private var httGold: Color { HTTCockpitTheme.httGold }
+    private var httDarkPanel: Color { HTTCockpitTheme.httDarkPanel }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
+        HTTCockpitTheme.characterThemeColor(char)
+    }
+
+    var body: some View {
         HStack(spacing: 5) {
             // Outfit Button: Tap to cycle, Long-press to open Beautified Wardrobe Popup!
             HStack(spacing: 4) {
@@ -5192,54 +5879,6 @@ struct ContentView: View {
                 .cornerRadius(10)
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(httGold.opacity(0.65), lineWidth: 1.2))
             }
-        }
-    }
-
-    // Portrait Combined Dock (竖屏保持原样不动)
-    private var portraitBottomCompanionDock: some View {
-        VStack(spacing: 7) {
-            travelModesRow
-            outfitCameraGiftRow
-        }
-    }
-
-    private func tacticalButton(title: String, subtitle: String, icon: String, color: Color, isCompact: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: isCompact ? 1.5 : 3) {
-                Image(systemName: icon)
-                    .font(.system(size: isCompact ? 12 : 14, weight: .bold))
-                    .foregroundColor(httCream)
-                Text(title)
-                    .font(.system(size: isCompact ? 10.5 : 12, weight: .heavy))
-                    .foregroundColor(.white)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.72)
-                Text(subtitle)
-                    .font(.system(size: isCompact ? 8 : 9))
-                    .foregroundColor(httCream.opacity(0.85))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.72)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, isCompact ? 5 : 7)
-            .padding(.horizontal, 3)
-            .background(color)
-            .cornerRadius(11)
-            .overlay(
-                RoundedRectangle(cornerRadius: 11)
-                    .stroke(httGold.opacity(0.8), lineWidth: 1.4)
-            )
-        }
-    }
-    
-    private func characterThemeColor(_ char: AudioPlayerManager.CharacterFilter) -> Color {
-        switch char {
-        case .yui: return Color(red: 0.90, green: 0.32, blue: 0.38)
-        case .mio: return Color(red: 0.25, green: 0.48, blue: 0.82)
-        case .ritsu: return Color(red: 0.85, green: 0.58, blue: 0.15)
-        case .mugi: return Color(red: 0.78, green: 0.52, blue: 0.68)
-        case .azusa: return Color(red: 0.22, green: 0.65, blue: 0.52)
-        case .all: return httCrimson
         }
     }
 }
@@ -9104,46 +9743,22 @@ struct KOnDoudizhuSheetView: View {
     @ObservedObject var manager: AudioPlayerManager
     var embeddedInGameRoom: Bool = false
     @ObservedObject private var ddz = KOnDoudizhuManager.shared
-    @ObservedObject private var qqBinder = KOnQQCoinBinder.shared
     @Environment(\.dismiss) private var dismiss
-    @State private var showServerConfig: Bool = false
-    @State private var dealtVisibleCount: Int = 99
-    @State private var dealingUnsortedOrder: [DoudizhuCard] = []
-    @State private var isDealingPhase: Bool = false
-    @State private var dealingRoundKey: String = ""
-    @State private var dealingWorkItems: [DispatchWorkItem] = []
-    
+
     private let httGold = Color(red: 0.88, green: 0.68, blue: 0.24)
-    private let httCrimson = Color(red: 0.78, green: 0.18, blue: 0.22)
     private let httCream = Color(red: 0.99, green: 0.96, blue: 0.90)
     private let tableFeltDark = Color(red: 0.09, green: 0.28, blue: 0.20)
     private let tableFeltLight = Color(red: 0.14, green: 0.38, blue: 0.26)
-    
+
+    init(manager: AudioPlayerManager, embeddedInGameRoom: Bool = false) {
+        self.manager = manager
+        self.embeddedInGameRoom = embeddedInGameRoom
+    }
+
     private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
-        switch manager.language {
-        case .zhHans: return hans
-        case .zhHant: return hant
-        case .en: return en
-        }
+        HTTCockpitTheme.tr(manager, hans, hant, en)
     }
 
-    private func ddzDeltaText(_ delta: Int) -> String {
-        if delta > 0 { return "+\(delta) " + tr("金币", "金幣", "coins") }
-        if delta < 0 { return "\(delta) " + tr("金币", "金幣", "coins") }
-        return "0 " + tr("金币", "金幣", "coins")
-    }
-
-    private func ddzSeatCoinLabel(_ seat: DoudizhuPlayerSeat) -> String {
-        if seat.isAI {
-            return "🪙 1000 " + tr("金币", "金幣", "coins")
-        }
-        let bal = (seat.id == ddz.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : (seat.qqCoins ?? 1000)
-        let isMultiHuman = ddz.seats.filter { !$0.isAI }.count > 1
-        let delta = isMultiHuman ? (seat.sessionCoinDelta ?? 0) : 0
-        let deltaStr = delta == 0 ? "" : " (\(delta > 0 ? "+\(delta)" : "\(delta)"))"
-        return "🪙 \(bal) " + tr("金币", "金幣", "coins") + deltaStr
-    }
-    
     var body: some View {
         ZStack {
             LinearGradient(
@@ -9225,11 +9840,11 @@ struct KOnDoudizhuSheetView: View {
                 .cornerRadius(8)
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(httGold.opacity(0.6), lineWidth: 1))
                 .padding(.horizontal, 10)
-                
+
                 if ddz.phase == .lobby {
-                    lobbyContentView
+                    KOnDoudizhuLobbyView(manager: manager)
                 } else {
-                    gameTableContentView
+                    KOnDoudizhuTableView(manager: manager)
                 }
             }
         }
@@ -9242,9 +9857,114 @@ struct KOnDoudizhuSheetView: View {
             ddz.leaveCurrentRoomAndReset()
         }
     }
-    
-    // MARK: - 1. Scrollable Lobby View (Fixed Sheet + Scrollable Cards)
-    private var ddzLobbyTopSection: some View {
+}
+
+private struct KOnDoudizhuLobbyView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject private var ddz = KOnDoudizhuManager.shared
+    @ObservedObject private var qqBinder = KOnQQCoinBinder.shared
+    private var httGold: Color { Color(red: 0.88, green: 0.68, blue: 0.24) }
+    private var httCrimson: Color { Color(red: 0.78, green: 0.18, blue: 0.22) }
+    private var httCream: Color { Color(red: 0.99, green: 0.96, blue: 0.90) }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func ddzDeltaText(_ delta: Int) -> String {
+        if delta > 0 { return "+\(delta) " + tr("金币", "金幣", "coins") }
+        if delta < 0 { return "\(delta) " + tr("金币", "金幣", "coins") }
+        return "0 " + tr("金币", "金幣", "coins")
+    }
+    private func ddzSeatCoinLabel(_ seat: DoudizhuPlayerSeat) -> String {
+        if seat.isAI {
+            return "🪙 1000 " + tr("金币", "金幣", "coins")
+        }
+        let bal = (seat.id == ddz.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : (seat.qqCoins ?? 1000)
+        let isMultiHuman = ddz.seats.filter { !$0.isAI }.count > 1
+        let delta = isMultiHuman ? (seat.sessionCoinDelta ?? 0) : 0
+        let deltaStr = delta == 0 ? "" : " (\(delta > 0 ? "+\(delta)" : "\(delta)"))"
+        return "🪙 \(bal) " + tr("金币", "金幣", "coins") + deltaStr
+    }
+
+    init(manager: AudioPlayerManager) {
+        self.manager = manager
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 8) {
+                    KOnDoudizhuLobbyTopSectionView(manager: manager)
+                    KOnDoudizhuLobbyBottomSectionView(manager: manager)
+                }
+                .padding(.bottom, 6)
+            }
+
+            // Prominent Start Game Button (Guest waits for Host)
+            let isGuestWaiting = !ddz.isRoomAuthority && (ddz.isOnlineConnected || !ddz.connectedPeerNames.isEmpty)
+            Button(action: {
+                if !isGuestWaiting { ddz.startNewRound() }
+            }) {
+                HStack(spacing: 6) {
+                    Image(systemName: isGuestWaiting ? "hourglass" : "play.fill")
+                        .font(.subheadline)
+                    Text(isGuestWaiting
+                         ? tr("⏳ 等待1号房主开始牌局...", "⏳ 等待1號房主開始牌局...", "Waiting for Host...")
+                         : (ddz.connectedPeerNames.isEmpty
+                            ? tr("立即开始牌局 (\(ddz.totalRounds == 0 ? "无限局" : "\(ddz.totalRounds)局制") · 底分 \(ddz.baseScore))", "立即開始牌局", "Start Game Now")
+                            : tr("👑 房主开始发牌 (已连 \(ddz.connectedPeerNames.count + 1)/3 人)", "👑 房主開始發牌", "Deal Cards Now")))
+                        .font(.system(size: 14, weight: .black))
+                }
+                .frame(maxWidth: .infinity, minHeight: 42)
+                .background(
+                    LinearGradient(
+                        colors: isGuestWaiting ? [Color.gray, Color.gray.opacity(0.7)] : [httCrimson, Color(red: 0.90, green: 0.30, blue: 0.18)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+                .foregroundColor(.white)
+                .cornerRadius(10)
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(httGold, lineWidth: 1.5))
+            }
+            .buttonStyle(PlainButtonStyle())
+            .disabled(isGuestWaiting)
+        }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 6)
+    }
+}
+
+private struct KOnDoudizhuLobbyTopSectionView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject private var ddz = KOnDoudizhuManager.shared
+    @ObservedObject private var qqBinder = KOnQQCoinBinder.shared
+    private var httGold: Color { Color(red: 0.88, green: 0.68, blue: 0.24) }
+    private var httCrimson: Color { Color(red: 0.78, green: 0.18, blue: 0.22) }
+    private var httCream: Color { Color(red: 0.99, green: 0.96, blue: 0.90) }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func ddzDeltaText(_ delta: Int) -> String {
+        if delta > 0 { return "+\(delta) " + tr("金币", "金幣", "coins") }
+        if delta < 0 { return "\(delta) " + tr("金币", "金幣", "coins") }
+        return "0 " + tr("金币", "金幣", "coins")
+    }
+    private func ddzSeatCoinLabel(_ seat: DoudizhuPlayerSeat) -> String {
+        if seat.isAI {
+            return "🪙 1000 " + tr("金币", "金幣", "coins")
+        }
+        let bal = (seat.id == ddz.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : (seat.qqCoins ?? 1000)
+        let isMultiHuman = ddz.seats.filter { !$0.isAI }.count > 1
+        let delta = isMultiHuman ? (seat.sessionCoinDelta ?? 0) : 0
+        let deltaStr = delta == 0 ? "" : " (\(delta > 0 ? "+\(delta)" : "\(delta)"))"
+        return "🪙 \(bal) " + tr("金币", "金幣", "coins") + deltaStr
+    }
+
+    init(manager: AudioPlayerManager) {
+        self.manager = manager
+    }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             // Network Mode Selector: Face-to-Face P2P vs Online Server
             HStack(spacing: 8) {
@@ -9495,8 +10215,63 @@ struct KOnDoudizhuSheetView: View {
             
         }
     }
+}
 
-    private var ddzLobbyBottomSection: some View {
+private struct KOnDoudizhuLobbyBottomSectionView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject private var ddz = KOnDoudizhuManager.shared
+    @ObservedObject private var qqBinder = KOnQQCoinBinder.shared
+    private var httGold: Color { Color(red: 0.88, green: 0.68, blue: 0.24) }
+    private var httCrimson: Color { Color(red: 0.78, green: 0.18, blue: 0.22) }
+    private var httCream: Color { Color(red: 0.99, green: 0.96, blue: 0.90) }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func ddzDeltaText(_ delta: Int) -> String {
+        if delta > 0 { return "+\(delta) " + tr("金币", "金幣", "coins") }
+        if delta < 0 { return "\(delta) " + tr("金币", "金幣", "coins") }
+        return "0 " + tr("金币", "金幣", "coins")
+    }
+    private func ddzSeatCoinLabel(_ seat: DoudizhuPlayerSeat) -> String {
+        if seat.isAI {
+            return "🪙 1000 " + tr("金币", "金幣", "coins")
+        }
+        let bal = (seat.id == ddz.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : (seat.qqCoins ?? 1000)
+        let isMultiHuman = ddz.seats.filter { !$0.isAI }.count > 1
+        let delta = isMultiHuman ? (seat.sessionCoinDelta ?? 0) : 0
+        let deltaStr = delta == 0 ? "" : " (\(delta > 0 ? "+\(delta)" : "\(delta)"))"
+        return "🪙 \(bal) " + tr("金币", "金幣", "coins") + deltaStr
+    }
+
+    init(manager: AudioPlayerManager) {
+        self.manager = manager
+    }
+
+    private func ddzRuleRow(label: String, options: [(Int, String)], selected: Int, activeColor: Color, enabled: Bool, onSelect: @escaping (Int) -> Void) -> some View {
+        HStack(spacing: 5) {
+            Text(label)
+                .font(.system(size: 10, weight: .bold))
+                .foregroundColor(.gray)
+                .frame(width: 54, alignment: .leading)
+            ForEach(options, id: \.0) { val, title in
+                Button(action: {
+                    if enabled { onSelect(val) }
+                }) {
+                    Text(title)
+                        .font(.system(size: 10, weight: .bold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                        .background(selected == val ? activeColor : Color.white.opacity(0.12))
+                        .foregroundColor(.white)
+                        .cornerRadius(6)
+                }
+                .buttonStyle(PlainButtonStyle())
+                .disabled(!enabled)
+            }
+        }
+    }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             // 3. Host Room Rules Settings (局数 / 底分 / 封顶 / 倒计时 / AI难度)
             let canEditRules = ddz.isRoomAuthority || (!ddz.isHostingRoom && !ddz.isOnlineConnected && ddz.connectedPeerNames.isEmpty)
@@ -9604,52 +10379,227 @@ struct KOnDoudizhuSheetView: View {
             .cornerRadius(10)
         }
     }
+}
 
-    private var lobbyContentView: some View {
-        VStack(spacing: 6) {
-            ScrollView(.vertical, showsIndicators: true) {
-                VStack(alignment: .leading, spacing: 8) {
-                    ddzLobbyTopSection
-                    ddzLobbyBottomSection                }
-                .padding(.bottom, 6)
-            }
-            
-            // Prominent Start Game Button (Guest waits for Host)
-            let isGuestWaiting = !ddz.isRoomAuthority && (ddz.isOnlineConnected || !ddz.connectedPeerNames.isEmpty)
-            Button(action: {
-                if !isGuestWaiting { ddz.startNewRound() }
-            }) {
-                HStack(spacing: 6) {
-                    Image(systemName: isGuestWaiting ? "hourglass" : "play.fill")
-                        .font(.subheadline)
-                    Text(isGuestWaiting
-                         ? tr("⏳ 等待1号房主开始牌局...", "⏳ 等待1號房主開始牌局...", "Waiting for Host...")
-                         : (ddz.connectedPeerNames.isEmpty
-                            ? tr("立即开始牌局 (\(ddz.totalRounds == 0 ? "无限局" : "\(ddz.totalRounds)局制") · 底分 \(ddz.baseScore))", "立即開始牌局", "Start Game Now")
-                            : tr("👑 房主开始发牌 (已连 \(ddz.connectedPeerNames.count + 1)/3 人)", "👑 房主開始發牌", "Deal Cards Now")))
-                        .font(.system(size: 14, weight: .black))
-                }
-                .frame(maxWidth: .infinity, minHeight: 42)
-                .background(
-                    LinearGradient(
-                        colors: isGuestWaiting ? [Color.gray, Color.gray.opacity(0.7)] : [httCrimson, Color(red: 0.90, green: 0.30, blue: 0.18)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-                .foregroundColor(.white)
-                .cornerRadius(10)
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(httGold, lineWidth: 1.5))
-            }
-            .buttonStyle(PlainButtonStyle())
-            .disabled(isGuestWaiting)
-        }
-        .padding(.horizontal, 10)
-        .padding(.bottom, 6)
+private struct KOnDoudizhuActionControlBarView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject private var ddz = KOnDoudizhuManager.shared
+    @ObservedObject private var qqBinder = KOnQQCoinBinder.shared
+    private var httGold: Color { Color(red: 0.88, green: 0.68, blue: 0.24) }
+    private var httCrimson: Color { Color(red: 0.78, green: 0.18, blue: 0.22) }
+    private var httCream: Color { Color(red: 0.99, green: 0.96, blue: 0.90) }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
     }
-    
-    // MARK: - 2. Active Doudizhu Game Table View
-    private var gameTableContentView: some View {
+    private func ddzDeltaText(_ delta: Int) -> String {
+        if delta > 0 { return "+\(delta) " + tr("金币", "金幣", "coins") }
+        if delta < 0 { return "\(delta) " + tr("金币", "金幣", "coins") }
+        return "0 " + tr("金币", "金幣", "coins")
+    }
+    private func ddzSeatCoinLabel(_ seat: DoudizhuPlayerSeat) -> String {
+        if seat.isAI {
+            return "🪙 1000 " + tr("金币", "金幣", "coins")
+        }
+        let bal = (seat.id == ddz.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : (seat.qqCoins ?? 1000)
+        let isMultiHuman = ddz.seats.filter { !$0.isAI }.count > 1
+        let delta = isMultiHuman ? (seat.sessionCoinDelta ?? 0) : 0
+        let deltaStr = delta == 0 ? "" : " (\(delta > 0 ? "+\(delta)" : "\(delta)"))"
+        return "🪙 \(bal) " + tr("金币", "金幣", "coins") + deltaStr
+    }
+
+    init(manager: AudioPlayerManager) {
+        self.manager = manager
+    }
+
+    var body: some View {
+        if ddz.phase == .bidding {
+            if ddz.currentTurnSeat == ddz.mySeatIndex {
+                HStack(spacing: 8) {
+                    Button(action: { ddz.submitBid(0) }) {
+                        Text(tr("不叫", "不叫", "Pass"))
+                            .font(.system(size: 14, weight: .black))
+                            .frame(maxWidth: .infinity, minHeight: 38)
+                            .background(Color.gray.opacity(0.75))
+                            .foregroundColor(.white)
+                            .cornerRadius(10)
+                    }
+                    .buttonStyle(PlainButtonStyle())
+                    
+                    ForEach([1, 2, 3], id: \.self) { score in
+                        let canBid = score > ddz.highestBid
+                        Button(action: {
+                            if canBid { ddz.submitBid(score) }
+                        }) {
+                            Text(tr("\(score) 分", "\(score) 分", "\(score) pt"))
+                                .font(.system(size: 14, weight: .black))
+                                .frame(maxWidth: .infinity, minHeight: 38)
+                                .background(canBid ? httCrimson : Color.white.opacity(0.12))
+                                .foregroundColor(canBid ? .white : .gray)
+                                .cornerRadius(10)
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(canBid ? httGold : Color.clear, lineWidth: 1.2))
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                        .disabled(!canBid)
+                    }
+                }
+            } else {
+                Text(tr("等待其他玩家叫地主...", "等待其他玩家叫地主...", "Waiting for other players to bid..."))
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(httGold)
+                    .padding(.vertical, 6)
+            }
+        } else if ddz.phase == .playing {
+            if ddz.currentTurnSeat == ddz.mySeatIndex {
+                let canPass = (ddz.lastPlaySeat != ddz.mySeatIndex && ddz.lastPlaySeat != -1)
+                HStack(spacing: 8) {
+                    if canPass {
+                        Button(action: { ddz.passTurn() }) {
+                            Text(tr("不出", "不出", "Pass"))
+                                .font(.system(size: 14, weight: .black))
+                                .padding(.horizontal, 14)
+                                .frame(height: 38)
+                                .background(Color.gray.opacity(0.8))
+                                .foregroundColor(.white)
+                                .cornerRadius(10)
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                    }
+                    
+                    Button(action: { ddz.clearSelectedCards() }) {
+                        Text(tr("重选", "重選", "Clear"))
+                            .font(.system(size: 13, weight: .bold))
+                            .padding(.horizontal, 12)
+                            .frame(height: 38)
+                            .background(Color.white.opacity(0.18))
+                            .foregroundColor(httCream)
+                            .cornerRadius(10)
+                    }
+                    .buttonStyle(PlainButtonStyle())
+                    
+                    Button(action: { ddz.triggerSmartHint() }) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "lightbulb.fill")
+                            Text(tr("提示", "提示", "Hint"))
+                        }
+                        .font(.system(size: 13, weight: .black))
+                        .padding(.horizontal, 14)
+                        .frame(height: 38)
+                        .background(Color.blue.opacity(0.85))
+                        .foregroundColor(.white)
+                        .cornerRadius(10)
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(httGold.opacity(0.7), lineWidth: 1))
+                    }
+                    .buttonStyle(PlainButtonStyle())
+                    
+                    Button(action: { ddz.playSelectedCards() }) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "hand.point.up.left.fill")
+                            Text(tr("出牌", "出牌", "Play"))
+                        }
+                        .font(.system(size: 15, weight: .black))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 38)
+                        .background(Color(red: 0.20, green: 0.78, blue: 0.35))
+                        .foregroundColor(.white)
+                        .cornerRadius(10)
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(httGold, lineWidth: 1.5))
+                    }
+                    .buttonStyle(PlainButtonStyle())
+                }
+            } else {
+                Text(tr("等待 [\(ddz.seats[ddz.currentTurnSeat].name)] 出牌...", "等待 [\(ddz.seats[ddz.currentTurnSeat].name)] 出牌...", "Waiting for opponent..."))
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(httGold)
+                    .padding(.vertical, 6)
+            }
+        } else if ddz.phase == .roundOver {
+            let inRoom = ddz.isOnlineConnected || ddz.isHostingRoom || !ddz.connectedPeerNames.isEmpty
+            let isGuestWaiting = inRoom && !ddz.isRoomAuthority
+            HStack(spacing: 10) {
+                Button(action: {
+                    if !isGuestWaiting { ddz.startNewRound() }
+                }) {
+                    HStack(spacing: 5) {
+                        Image(systemName: isGuestWaiting ? "hourglass" : "play.fill")
+                        Text(isGuestWaiting
+                             ? tr("⏳ 等待1号房主开启下一局...", "⏳ 等待1號房主開啟下一局...", "Waiting for Host...")
+                             : tr("再来一局", "再來一局", "Play Again"))
+                    }
+                    .font(.system(size: 14, weight: .black))
+                    .frame(maxWidth: .infinity, minHeight: 42)
+                    .background(isGuestWaiting ? Color.gray.opacity(0.75) : httCrimson)
+                    .foregroundColor(.white)
+                    .cornerRadius(10)
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(httGold, lineWidth: 1.5))
+                }
+                .buttonStyle(PlainButtonStyle())
+                .disabled(isGuestWaiting)
+                
+                if inRoom && ddz.isRoomAuthority {
+                    Button(action: { ddz.returnRoomToLobby() }) {
+                        Text(tr("房间设置", "房間設置", "Settings"))
+                            .font(.system(size: 13, weight: .bold))
+                            .padding(.horizontal, 14)
+                            .frame(height: 42)
+                            .background(Color.black.opacity(0.55))
+                            .foregroundColor(httGold)
+                            .cornerRadius(10)
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(httGold.opacity(0.6), lineWidth: 1))
+                    }
+                    .buttonStyle(PlainButtonStyle())
+                } else {
+                    Button(action: { ddz.leaveCurrentRoomAndReset() }) {
+                        Text(tr("退出房间", "退出房間", "Leave"))
+                            .font(.system(size: 13, weight: .bold))
+                            .padding(.horizontal, 14)
+                            .frame(height: 42)
+                            .background(Color.black.opacity(0.55))
+                            .foregroundColor(httGold)
+                            .cornerRadius(10)
+                    }
+                    .buttonStyle(PlainButtonStyle())
+                }
+            }
+        }
+    }
+}
+
+private struct KOnDoudizhuTableView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject private var ddz = KOnDoudizhuManager.shared
+    @ObservedObject private var qqBinder = KOnQQCoinBinder.shared
+    @State private var dealtVisibleCount: Int = 99
+    @State private var dealingUnsortedOrder: [DoudizhuCard] = []
+    @State private var isDealingPhase: Bool = false
+    @State private var dealingRoundKey: String = ""
+    @State private var dealingWorkItems: [DispatchWorkItem] = []
+    private var httGold: Color { Color(red: 0.88, green: 0.68, blue: 0.24) }
+    private var httCrimson: Color { Color(red: 0.78, green: 0.18, blue: 0.22) }
+    private var httCream: Color { Color(red: 0.99, green: 0.96, blue: 0.90) }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func ddzDeltaText(_ delta: Int) -> String {
+        if delta > 0 { return "+\(delta) " + tr("金币", "金幣", "coins") }
+        if delta < 0 { return "\(delta) " + tr("金币", "金幣", "coins") }
+        return "0 " + tr("金币", "金幣", "coins")
+    }
+    private func ddzSeatCoinLabel(_ seat: DoudizhuPlayerSeat) -> String {
+        if seat.isAI {
+            return "🪙 1000 " + tr("金币", "金幣", "coins")
+        }
+        let bal = (seat.id == ddz.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : (seat.qqCoins ?? 1000)
+        let isMultiHuman = ddz.seats.filter { !$0.isAI }.count > 1
+        let delta = isMultiHuman ? (seat.sessionCoinDelta ?? 0) : 0
+        let deltaStr = delta == 0 ? "" : " (\(delta > 0 ? "+\(delta)" : "\(delta)"))"
+        return "🪙 \(bal) " + tr("金币", "金幣", "coins") + deltaStr
+    }
+
+    init(manager: AudioPlayerManager) {
+        self.manager = manager
+    }
+
+    var body: some View {
         GeometryReader { geo in
             let isLandscape = geo.size.width > geo.size.height
             let isCompact = !isLandscape && geo.size.width < 395
@@ -9924,7 +10874,7 @@ struct KOnDoudizhuSheetView: View {
                             Spacer(minLength: 4)
 
                             // Action Control Bar inline next to player badge
-                            playerActionControlBar
+                            KOnDoudizhuActionControlBarView(manager: manager)
                         }
                         .padding(.horizontal, 12)
 
@@ -9970,8 +10920,7 @@ struct KOnDoudizhuSheetView: View {
             }
         }
     }
-    
-    // MARK: - 竖屏/横屏全可见自适应手牌扇形区（竖屏 >10 张自动双排居中叠放，<=10 张或横屏单排动态步进）
+
     private func triggerDdzDealingAnimation(hand: [DoudizhuCard]) {
         dealingWorkItems.forEach { $0.cancel() }
         dealingWorkItems.removeAll()
@@ -10056,160 +11005,7 @@ struct KOnDoudizhuSheetView: View {
         .frame(width: totalWidth, height: cardH + 16, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .center)
     }
-    
-    @ViewBuilder
-    private var playerActionControlBar: some View {
-        if ddz.phase == .bidding {
-            if ddz.currentTurnSeat == ddz.mySeatIndex {
-                HStack(spacing: 8) {
-                    Button(action: { ddz.submitBid(0) }) {
-                        Text(tr("不叫", "不叫", "Pass"))
-                            .font(.system(size: 14, weight: .black))
-                            .frame(maxWidth: .infinity, minHeight: 38)
-                            .background(Color.gray.opacity(0.75))
-                            .foregroundColor(.white)
-                            .cornerRadius(10)
-                    }
-                    .buttonStyle(PlainButtonStyle())
-                    
-                    ForEach([1, 2, 3], id: \.self) { score in
-                        let canBid = score > ddz.highestBid
-                        Button(action: {
-                            if canBid { ddz.submitBid(score) }
-                        }) {
-                            Text(tr("\(score) 分", "\(score) 分", "\(score) pt"))
-                                .font(.system(size: 14, weight: .black))
-                                .frame(maxWidth: .infinity, minHeight: 38)
-                                .background(canBid ? httCrimson : Color.white.opacity(0.12))
-                                .foregroundColor(canBid ? .white : .gray)
-                                .cornerRadius(10)
-                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(canBid ? httGold : Color.clear, lineWidth: 1.2))
-                        }
-                        .buttonStyle(PlainButtonStyle())
-                        .disabled(!canBid)
-                    }
-                }
-            } else {
-                Text(tr("等待其他玩家叫地主...", "等待其他玩家叫地主...", "Waiting for other players to bid..."))
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundColor(httGold)
-                    .padding(.vertical, 6)
-            }
-        } else if ddz.phase == .playing {
-            if ddz.currentTurnSeat == ddz.mySeatIndex {
-                let canPass = (ddz.lastPlaySeat != ddz.mySeatIndex && ddz.lastPlaySeat != -1)
-                HStack(spacing: 8) {
-                    if canPass {
-                        Button(action: { ddz.passTurn() }) {
-                            Text(tr("不出", "不出", "Pass"))
-                                .font(.system(size: 14, weight: .black))
-                                .padding(.horizontal, 14)
-                                .frame(height: 38)
-                                .background(Color.gray.opacity(0.8))
-                                .foregroundColor(.white)
-                                .cornerRadius(10)
-                        }
-                        .buttonStyle(PlainButtonStyle())
-                    }
-                    
-                    Button(action: { ddz.clearSelectedCards() }) {
-                        Text(tr("重选", "重選", "Clear"))
-                            .font(.system(size: 13, weight: .bold))
-                            .padding(.horizontal, 12)
-                            .frame(height: 38)
-                            .background(Color.white.opacity(0.18))
-                            .foregroundColor(httCream)
-                            .cornerRadius(10)
-                    }
-                    .buttonStyle(PlainButtonStyle())
-                    
-                    Button(action: { ddz.triggerSmartHint() }) {
-                        HStack(spacing: 3) {
-                            Image(systemName: "lightbulb.fill")
-                            Text(tr("提示", "提示", "Hint"))
-                        }
-                        .font(.system(size: 13, weight: .black))
-                        .padding(.horizontal, 14)
-                        .frame(height: 38)
-                        .background(Color.blue.opacity(0.85))
-                        .foregroundColor(.white)
-                        .cornerRadius(10)
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(httGold.opacity(0.7), lineWidth: 1))
-                    }
-                    .buttonStyle(PlainButtonStyle())
-                    
-                    Button(action: { ddz.playSelectedCards() }) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "hand.point.up.left.fill")
-                            Text(tr("出牌", "出牌", "Play"))
-                        }
-                        .font(.system(size: 15, weight: .black))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 38)
-                        .background(Color(red: 0.20, green: 0.78, blue: 0.35))
-                        .foregroundColor(.white)
-                        .cornerRadius(10)
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(httGold, lineWidth: 1.5))
-                    }
-                    .buttonStyle(PlainButtonStyle())
-                }
-            } else {
-                Text(tr("等待 [\(ddz.seats[ddz.currentTurnSeat].name)] 出牌...", "等待 [\(ddz.seats[ddz.currentTurnSeat].name)] 出牌...", "Waiting for opponent..."))
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundColor(httGold)
-                    .padding(.vertical, 6)
-            }
-        } else if ddz.phase == .roundOver {
-            let inRoom = ddz.isOnlineConnected || ddz.isHostingRoom || !ddz.connectedPeerNames.isEmpty
-            let isGuestWaiting = inRoom && !ddz.isRoomAuthority
-            HStack(spacing: 10) {
-                Button(action: {
-                    if !isGuestWaiting { ddz.startNewRound() }
-                }) {
-                    HStack(spacing: 5) {
-                        Image(systemName: isGuestWaiting ? "hourglass" : "play.fill")
-                        Text(isGuestWaiting
-                             ? tr("⏳ 等待1号房主开启下一局...", "⏳ 等待1號房主開啟下一局...", "Waiting for Host...")
-                             : tr("再来一局", "再來一局", "Play Again"))
-                    }
-                    .font(.system(size: 14, weight: .black))
-                    .frame(maxWidth: .infinity, minHeight: 42)
-                    .background(isGuestWaiting ? Color.gray.opacity(0.75) : httCrimson)
-                    .foregroundColor(.white)
-                    .cornerRadius(10)
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(httGold, lineWidth: 1.5))
-                }
-                .buttonStyle(PlainButtonStyle())
-                .disabled(isGuestWaiting)
-                
-                if inRoom && ddz.isRoomAuthority {
-                    Button(action: { ddz.returnRoomToLobby() }) {
-                        Text(tr("房间设置", "房間設置", "Settings"))
-                            .font(.system(size: 13, weight: .bold))
-                            .padding(.horizontal, 14)
-                            .frame(height: 42)
-                            .background(Color.black.opacity(0.55))
-                            .foregroundColor(httGold)
-                            .cornerRadius(10)
-                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(httGold.opacity(0.6), lineWidth: 1))
-                    }
-                    .buttonStyle(PlainButtonStyle())
-                } else {
-                    Button(action: { ddz.leaveCurrentRoomAndReset() }) {
-                        Text(tr("退出房间", "退出房間", "Leave"))
-                            .font(.system(size: 13, weight: .bold))
-                            .padding(.horizontal, 14)
-                            .frame(height: 42)
-                            .background(Color.black.opacity(0.55))
-                            .foregroundColor(httGold)
-                            .cornerRadius(10)
-                    }
-                    .buttonStyle(PlainButtonStyle())
-                }
-            }
-        }
-    }
-    
+
     @ViewBuilder
     private func ddzSeatPlayedPile(seat: DoudizhuPlayerSeat, label: String, maxW: CGFloat, alignRight: Bool) -> some View {
         VStack(alignment: alignRight ? .trailing : .leading, spacing: 2) {
@@ -10440,30 +11236,6 @@ struct KOnDoudizhuSheetView: View {
         .clipShape(RoundedRectangle(cornerRadius: 4))
         .overlay(RoundedRectangle(cornerRadius: 4).stroke(httGold, lineWidth: 1))
     }
-    
-    private func ddzRuleRow(label: String, options: [(Int, String)], selected: Int, activeColor: Color, enabled: Bool, onSelect: @escaping (Int) -> Void) -> some View {
-        HStack(spacing: 5) {
-            Text(label)
-                .font(.system(size: 10, weight: .bold))
-                .foregroundColor(.gray)
-                .frame(width: 54, alignment: .leading)
-            ForEach(options, id: \.0) { val, title in
-                Button(action: {
-                    if enabled { onSelect(val) }
-                }) {
-                    Text(title)
-                        .font(.system(size: 10, weight: .bold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 5)
-                        .background(selected == val ? activeColor : Color.white.opacity(0.12))
-                        .foregroundColor(.white)
-                        .cornerRadius(6)
-                }
-                .buttonStyle(PlainButtonStyle())
-                .disabled(!enabled)
-            }
-        }
-    }
 }
 
 // MARK: - Guangdong Hongzhong Laizi Mahjong Sheet View (广东红中麻将 · 红中赖子 · 不能吃 · 可碰杠)
@@ -10471,48 +11243,20 @@ struct KOnMahjongSheetView: View {
     @ObservedObject var manager: AudioPlayerManager
     var embeddedInGameRoom: Bool = false
     @ObservedObject private var mj = KOnMahjongManager.shared
-    @ObservedObject private var qqBinder = KOnQQCoinBinder.shared
     @Environment(\.dismiss) private var dismiss
-    @State private var showTingPopup: Bool = false
-    @State private var lastMjDealtRound: Int = -1
-    @State private var mjDealtCount: Int = 99
-    @State private var mjDealingOrder: [MahjongTile] = []
-    @State private var isMjDealing: Bool = false
-    @State private var mjFlightProgress: CGFloat = 0
 
     private let httGold = Color(red: 0.88, green: 0.68, blue: 0.24)
-    private let httCrimson = Color(red: 0.78, green: 0.18, blue: 0.22)
     private let httCream = Color(red: 0.99, green: 0.96, blue: 0.90)
     private let tableFeltDark = Color(red: 0.05, green: 0.24, blue: 0.16)
     private let tableFeltLight = Color(red: 0.09, green: 0.34, blue: 0.22)
 
+    init(manager: AudioPlayerManager, embeddedInGameRoom: Bool = false) {
+        self.manager = manager
+        self.embeddedInGameRoom = embeddedInGameRoom
+    }
+
     private func mjTr(_ hans: String, _ hant: String, _ en: String) -> String {
-        switch manager.language {
-        case .zhHans: return hans
-        case .zhHant: return hant
-        case .en: return en
-        }
-    }
-
-    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
-        mjTr(hans, hant, en)
-    }
-
-    private func mjDeltaText(_ delta: Int) -> String {
-        if delta > 0 { return "+\(delta) " + mjTr("金币", "金幣", "coins") }
-        if delta < 0 { return "\(delta) " + mjTr("金币", "金幣", "coins") }
-        return "0 " + mjTr("金币", "金幣", "coins")
-    }
-
-    private func mjSeatCoinLabel(_ seat: MahjongSeat) -> String {
-        if seat.isAI {
-            return "🪙 1000 " + mjTr("金币", "金幣", "coins")
-        }
-        let bal = (seat.id == mj.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : (seat.qqCoins ?? 1000)
-        let isMultiHuman = mj.seats.filter { !$0.isAI }.count > 1
-        let delta = isMultiHuman ? (seat.sessionCoinDelta ?? 0) : 0
-        let deltaStr = delta == 0 ? "" : " (\(delta > 0 ? "+\(delta)" : "\(delta)"))"
-        return "🪙 \(bal) " + mjTr("金币", "金幣", "coins") + deltaStr
+        HTTCockpitTheme.tr(manager, hans, hant, en)
     }
 
     var body: some View {
@@ -10588,9 +11332,9 @@ struct KOnMahjongSheetView: View {
                 .padding(.horizontal, 10)
 
                 if mj.phase == .lobby {
-                    mjLobbyView
+                    KOnMahjongLobbyView(manager: manager)
                 } else {
-                    mjTableView
+                    KOnMahjongTableView(manager: manager)
                 }
             }
         }
@@ -10601,8 +11345,42 @@ struct KOnMahjongSheetView: View {
             mj.leaveCurrentRoomAndReset()
         }
     }
+}
 
-    private var mjLobbyView: some View {
+private struct KOnMahjongLobbyView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject private var mj = KOnMahjongManager.shared
+    @ObservedObject private var qqBinder = KOnQQCoinBinder.shared
+    private var httGold: Color { Color(red: 0.88, green: 0.68, blue: 0.24) }
+    private var httCrimson: Color { Color(red: 0.78, green: 0.18, blue: 0.22) }
+    private var httCream: Color { Color(red: 0.99, green: 0.96, blue: 0.90) }
+    private func mjTr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        mjTr(hans, hant, en)
+    }
+    private func mjDeltaText(_ delta: Int) -> String {
+        if delta > 0 { return "+\(delta) " + mjTr("金币", "金幣", "coins") }
+        if delta < 0 { return "\(delta) " + mjTr("金币", "金幣", "coins") }
+        return "0 " + mjTr("金币", "金幣", "coins")
+    }
+    private func mjSeatCoinLabel(_ seat: MahjongSeat) -> String {
+        if seat.isAI {
+            return "🪙 1000 " + mjTr("金币", "金幣", "coins")
+        }
+        let bal = (seat.id == mj.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : (seat.qqCoins ?? 1000)
+        let isMultiHuman = mj.seats.filter { !$0.isAI }.count > 1
+        let delta = isMultiHuman ? (seat.sessionCoinDelta ?? 0) : 0
+        let deltaStr = delta == 0 ? "" : " (\(delta > 0 ? "+\(delta)" : "\(delta)"))"
+        return "🪙 \(bal) " + mjTr("金币", "金幣", "coins") + deltaStr
+    }
+
+    init(manager: AudioPlayerManager) {
+        self.manager = manager
+    }
+
+    var body: some View {
         VStack(spacing: 6) {
             ScrollView(.vertical, showsIndicators: true) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -10827,363 +11605,42 @@ struct KOnMahjongSheetView: View {
         .padding(.horizontal, 10)
         .padding(.bottom, 6)
     }
+}
 
-    private var mjTableView: some View {
-        GeometryReader { geo in
-            let oppIdx = (mj.mySeatIndex + 2) % 4
-            let leftIdx = (mj.mySeatIndex + 3) % 4
-            let rightIdx = (mj.mySeatIndex + 1) % 4
-            let usableW = max(280, geo.size.width - 16)
-
-            let midH = max(130.0, geo.size.height - 138.0)
-            ZStack(alignment: .bottom) {
-            VStack(spacing: 3) {
-                // Top Row: Opposite Seat with Standing Tile Wall + Info
-                HStack(spacing: 10) {
-                    if oppIdx < mj.seats.count {
-                        let opp = mj.seats[oppIdx]
-                        mjCompactSeatBadge(seat: opp, isTurn: mj.currentTurnSeat == oppIdx)
-                        HStack(spacing: 1.5) {
-                            ForEach(0..<min(14, max(0, opp.hand.count)), id: \.self) { _ in
-                                mjTileBackView(width: 14, height: 22)
-                            }
-                        }
-                        .padding(.horizontal, 6).padding(.vertical, 3)
-                        .background(Color.black.opacity(0.35)).cornerRadius(6)
-                    }
-                    Spacer()
-                    HStack(spacing: 6) {
-                        // Visual 3D stacked un-drawn wall tiles (牌山)
-                        HStack(spacing: 1) {
-                            ForEach(0..<min(8, max(1, (mj.wallCount + 14) / 15)), id: \.self) { _ in
-                                VStack(spacing: -11) {
-                                    mjTileBackView(width: 11, height: 15)
-                                    mjTileBackView(width: 11, height: 15)
-                                }
-                            }
-                        }
-                        Text(mjTr("余 \(mj.wallCount) 张", "餘 \(mj.wallCount) 張", "Left: \(mj.wallCount)")).font(.system(size: 11, weight: .black, design: .monospaced)).foregroundColor(httGold)
-                        Text(mjTr("第\(mj.currentRound)局", "第\(mj.currentRound)局", "R\(mj.currentRound)")).font(.system(size: 11, weight: .bold)).foregroundColor(httCream)
-                        Text("⏱ \(mj.turnRemainingSeconds)s").font(.system(size: 11, weight: .black, design: .monospaced))
-                            .foregroundColor(mj.turnRemainingSeconds <= 5 ? .red : .green)
-                    }
-                    .padding(.horizontal, 10).padding(.vertical, 4)
-                    .background(Color.black.opacity(0.5)).cornerRadius(8)
-                }
-                .padding(.horizontal, 8)
-
-                // Bounded Middle Arena (Opp River + Compass + My River) with guaranteed vertical room for Opp & My rivers!
-                VStack(spacing: 2) {
-                if oppIdx < mj.seats.count {
-                    HStack(spacing: 6) {
-                        mjSeatMelds(seat: mj.seats[oppIdx])
-                        mjSeatDiscardRiver(seat: mj.seats[oppIdx], maxWidth: usableW * 0.78, isHorizontalSeat: true)
-                    }
-                    .padding(.horizontal, 8)
-                    .layoutPriority(2)
-                }
-
-                // Middle Row: Left Standing Wall + River | Center Compass Hub | Right River + Standing Wall
-                HStack(alignment: .center, spacing: 8) {
-                    if leftIdx < mj.seats.count {
-                        let lSeat = mj.seats[leftIdx]
-                        HStack(spacing: 5) {
-                            VStack(spacing: 1) {
-                                ForEach(0..<min(10, max(0, lSeat.hand.count)), id: \.self) { _ in
-                                    mjTileBackView(width: 18, height: 9)
-                                }
-                            }
-                            .padding(3).background(Color.black.opacity(0.32)).cornerRadius(5)
-                            VStack(alignment: .leading, spacing: 3) {
-                                mjCompactSeatBadge(seat: lSeat, isTurn: mj.currentTurnSeat == leftIdx)
-                                mjSeatMelds(seat: lSeat)
-                                mjSeatDiscardRiver(seat: lSeat, maxWidth: usableW * 0.28)
-                            }
-                        }
-                        .frame(maxWidth: usableW * 0.36, alignment: .leading)
-                    }
-
-                    // Tencent-Style Center 4-Direction Wind Compass + Countdown + Ting Button
-                    let tingList = mj.mySeatIndex < mj.seats.count ? MahjongEvaluator.readyTiles(hand: mj.seats[mj.mySeatIndex].hand, meldsCount: mj.seats[mj.mySeatIndex].melds.count) : []
-                    ZStack {
-                        VStack(spacing: 4) {
-                            if let cl = mj.pendingClaim {
-                                VStack(spacing: 2) {
-                                    Text(mjTr("⚡ 响应牌", "⚡ 響應牌", "⚡ Claim")).font(.system(size: 11, weight: .black)).foregroundColor(httGold)
-                                    mjTileView(tile: cl.tile, width: 34, height: 48, isSelected: false, isHighlight: true)
-                                }
-                                .id("mj_claim_\(cl.tile.id)")
-                                .transition(.scale(scale: 0.65).combined(with: .opacity))
-                                .animation(.spring(response: 0.28, dampingFraction: 0.70), value: cl.tile.id)
-                            } else if mj.phase == .roundOver {
-                                let isSeriesDone = (mj.totalRounds > 0 && mj.currentRound >= mj.totalRounds)
-                                let isMultiHuman = mj.seats.filter { !$0.isAI }.count > 1
-                                let humanRanked = mj.seats.filter { !$0.isAI }.sorted { ($0.sessionCoinDelta ?? 0) > ($1.sessionCoinDelta ?? 0) }
-                                VStack(spacing: 2) {
-                                    if isMultiHuman {
-                                        Text(isSeriesDone
-                                             ? mjTr("🏆 整场金币排名", "🏆 整場金幣排名", "🏆 Coins Ranking")
-                                             : (mj.winnerSeat != nil ? mjTr("🀄 胡! · 真人金币结算", "🀄 糊! · 真人金幣結算", "🀄 Win! · Coins") : mjTr("🌊 流局 · 不扣金币", "🌊 流局 · 不扣金幣", "🌊 Draw")))
-                                            .font(.system(size: isSeriesDone ? 12 : 16, weight: .black))
-                                            .foregroundColor(.yellow)
-                                            .shadow(color: httCrimson, radius: 6)
-                                        ForEach(Array(humanRanked.enumerated()), id: \.element.id) { idx, rs in
-                                            let d = isSeriesDone ? (rs.sessionCoinDelta ?? 0) : (rs.lastRoundCoinDelta ?? 0)
-                                            let bal = (rs.id == mj.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : (rs.qqCoins ?? 1000)
-                                            Text("\(idx == 0 ? "🥇" : (idx == 1 ? "🥈" : (idx == 2 ? "🥉" : "4."))) \(rs.name): \(mjDeltaText(d)) · 🪙\(bal)")
-                                                .font(.system(size: 9, weight: .bold)).foregroundColor(.white).lineLimit(1)
-                                        }
-                                    } else {
-                                        let myBal = qqBinder.isBound ? qqBinder.coins : (mj.mySeatIndex < mj.seats.count ? (mj.seats[mj.mySeatIndex].qqCoins ?? 1000) : 1000)
-                                        Text(isSeriesDone
-                                             ? mjTr("🏆 整场结束 · 🪙\(myBal)金币", "🏆 整場結束 · 🪙\(myBal)金幣", "🏆 Finished · 🪙\(myBal)")
-                                             : (mj.winnerSeat != nil ? mjTr("🀄 胡牌!", "🀄 糊牌!", "🀄 Win!") : mjTr("🌊 流局", "🌊 流局", "🌊 Draw")))
-                                            .font(.system(size: isSeriesDone ? 12 : 18, weight: .black))
-                                            .foregroundColor(.yellow)
-                                            .shadow(color: httCrimson, radius: 6)
-                                        if let w = mj.winnerSeat, w < mj.seats.count {
-                                            Text("\(mj.seats[w].name) · \(mj.winReason)")
-                                                .font(.system(size: 9.5, weight: .bold)).foregroundColor(.white).multilineTextAlignment(.center)
-                                        }
-                                    }
-                                }
-                                .transition(.scale(scale: 0.5).combined(with: .opacity))
-                            } else {
-                                // 4-Direction Compass Hub (东/南/西/北 + Center Countdown)
-                                VStack(spacing: 1) {
-                                    Text(mjTr("北", "北", "N"))
-                                        .font(.system(size: 9, weight: .black))
-                                        .foregroundColor(mj.currentTurnSeat == oppIdx ? .yellow : .white.opacity(0.45))
-                                        .padding(.horizontal, 10).padding(.vertical, 1)
-                                        .background(mj.currentTurnSeat == oppIdx ? httCrimson : Color.clear).cornerRadius(3)
-                                    HStack(spacing: 6) {
-                                        Text(mjTr("西", "西", "W"))
-                                            .font(.system(size: 9, weight: .black))
-                                            .foregroundColor(mj.currentTurnSeat == leftIdx ? .yellow : .white.opacity(0.45))
-                                            .padding(.horizontal, 4).padding(.vertical, 6)
-                                            .background(mj.currentTurnSeat == leftIdx ? httCrimson : Color.clear).cornerRadius(3)
-                                        ZStack {
-                                            Circle()
-                                                .fill(LinearGradient(colors: [Color(red: 0.04, green: 0.28, blue: 0.36), Color(red: 0.02, green: 0.14, blue: 0.20)], startPoint: .top, endPoint: .bottom))
-                                                .frame(width: 34, height: 34)
-                                                .overlay(Circle().stroke(httGold.opacity(0.75), lineWidth: 1.5))
-                                            Text("\(mj.turnRemainingSeconds)")
-                                                .font(.system(size: 15, weight: .black, design: .monospaced))
-                                                .foregroundColor(mj.turnRemainingSeconds <= 5 ? .red : .cyan)
-                                        }
-                                        Text(mjTr("东", "東", "E"))
-                                            .font(.system(size: 9, weight: .black))
-                                            .foregroundColor(mj.currentTurnSeat == rightIdx ? .yellow : .white.opacity(0.45))
-                                            .padding(.horizontal, 4).padding(.vertical, 6)
-                                            .background(mj.currentTurnSeat == rightIdx ? httCrimson : Color.clear).cornerRadius(3)
-                                    }
-                                    Text(mjTr("南", "南", "S"))
-                                        .font(.system(size: 9, weight: .black))
-                                        .foregroundColor(mj.currentTurnSeat == mj.mySeatIndex ? .yellow : .white.opacity(0.45))
-                                        .padding(.horizontal, 10).padding(.vertical, 1)
-                                        .background(mj.currentTurnSeat == mj.mySeatIndex ? httCrimson : Color.clear).cornerRadius(3)
-                                }
-                                .padding(5)
-                                .background(Color(red: 0.03, green: 0.18, blue: 0.22).opacity(0.92))
-                                .cornerRadius(10)
-                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(httGold.opacity(0.65), lineWidth: 1.5))
-
-                                if !tingList.isEmpty {
-                                    Button(action: { withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) { showTingPopup.toggle() } }) {
-                                        Text(mjTr("💡 听牌 (\(tingList.count))", "💡 聽牌 (\(tingList.count))", "💡 Ready (\(tingList.count))"))
-                                            .font(.system(size: 10, weight: .black))
-                                            .foregroundColor(.black)
-                                            .padding(.horizontal, 8).padding(.vertical, 3)
-                                            .background(httGold).cornerRadius(6)
-                                    }.buttonStyle(PlainButtonStyle())
-                                }
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 72)
-
-                    if rightIdx < mj.seats.count {
-                        let rSeat = mj.seats[rightIdx]
-                        HStack(spacing: 5) {
-                            VStack(alignment: .trailing, spacing: 3) {
-                                mjCompactSeatBadge(seat: rSeat, isTurn: mj.currentTurnSeat == rightIdx)
-                                mjSeatMelds(seat: rSeat)
-                                mjSeatDiscardRiver(seat: rSeat, maxWidth: usableW * 0.28)
-                            }
-                            VStack(spacing: 1) {
-                                ForEach(0..<min(10, max(0, rSeat.hand.count)), id: \.self) { _ in
-                                    mjTileBackView(width: 18, height: 9)
-                                }
-                            }
-                            .padding(3).background(Color.black.opacity(0.32)).cornerRadius(5)
-                        }
-                        .frame(maxWidth: usableW * 0.36, alignment: .trailing)
-                    }
-                }
-                .padding(.horizontal, 8)
-
-                // My Own Discard River (strictly discards only — melds stay at bottom-left next to hand, never clipped!)
-                if mj.mySeatIndex < mj.seats.count && !mj.seats[mj.mySeatIndex].discards.isEmpty {
-                    mjSeatDiscardRiver(seat: mj.seats[mj.mySeatIndex], maxWidth: usableW * 0.86, isHorizontalSeat: true)
-                        .padding(.horizontal, 8)
-                        .layoutPriority(2)
-                }
-                }
-                .frame(width: geo.size.width, height: midH, alignment: .center)
-
-                // My Badge + Action Bar in One Compact Row, followed by Melds + Hand Tiles in One Row
-                if mj.mySeatIndex < mj.seats.count {
-                    let me = mj.seats[mj.mySeatIndex]
-                    HStack(spacing: 8) {
-                        HStack(spacing: 5) {
-                            if let sprite = manager.allMemberFrames[me.characterId] {
-                                Image(uiImage: sprite).interpolation(.none).resizable().scaledToFit().frame(width: 24, height: 28)
-                            }
-                            Text(HTTGameRoomLocalizer.localize(me.name, manager.language) + " · " + mjSeatCoinLabel(me)).font(.system(size: 11, weight: .black)).foregroundColor(.white).lineLimit(1)
-                            if me.isDealer {
-                                Text(mjTr("庄", "莊", "D")).font(.system(size: 9, weight: .black)).padding(.horizontal, 4).padding(.vertical, 1).background(httCrimson).foregroundColor(.white).cornerRadius(3)
-                            }
-                        }
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(Color.black.opacity(0.55)).cornerRadius(8)
-
-                        mjActionBar
-
-                        Spacer()
-                        if mj.currentTurnSeat == mj.mySeatIndex && mj.phase == .playing {
-                            Text(mjTr("👉 请出牌", "👉 請出牌", "👉 Your Turn")).font(.system(size: 10, weight: .black)).padding(.horizontal, 7).padding(.vertical, 3).background(Color.green).foregroundColor(.white).cornerRadius(6)
-                        }
-                    }
-                    .padding(.horizontal, 8)
-
-                    // Melds + Hand Tiles side-by-side on the bottom row so all tile faces are 100% visible!
-                    HStack(alignment: .bottom, spacing: 8) {
-                        if !me.melds.isEmpty {
-                            HStack(spacing: 4) {
-                                ForEach(me.melds) { m in
-                                    HStack(spacing: 1) {
-                                        ForEach(0..<(m.kind == .pong ? 3 : 4), id: \.self) { idx in
-                                            if m.kind == .concealedKong && idx != 2 {
-                                                mjTileBackView(width: 24, height: 34)
-                                            } else {
-                                                mjTileView(tile: m.tile, width: 24, height: 34, isSelected: false, isHighlight: false)
-                                            }
-                                        }
-                                    }
-                                    .padding(2).background(Color.black.opacity(0.38)).cornerRadius(5)
-                                }
-                            }
-                        }
-                        let displayedTiles: [MahjongTile] = isMjDealing ? Array(mjDealingOrder.prefix(mjDealtCount)) : me.hand
-                        mjMyHandView(hand: displayedTiles, usableWidth: usableW - CGFloat(me.melds.count * 90), maxTileH: 50)
-                            .onAppear {
-                                if mj.phase == .playing && !me.hand.isEmpty && lastMjDealtRound != mj.currentRound {
-                                    lastMjDealtRound = mj.currentRound
-                                    triggerMjDealingAnimation(hand: me.hand)
-                                }
-                            }
-                            .onChange(of: mj.phase) { newP in
-                                if newP == .playing && !me.hand.isEmpty && lastMjDealtRound != mj.currentRound {
-                                    lastMjDealtRound = mj.currentRound
-                                    triggerMjDealingAnimation(hand: me.hand)
-                                } else if newP == .lobby {
-                                    lastMjDealtRound = -1
-                                    isMjDealing = false
-                                    mjDealingOrder = []
-                                }
-                            }
-                            .onChange(of: mj.currentRound) { newR in
-                                if mj.phase == .playing && !me.hand.isEmpty && lastMjDealtRound != newR {
-                                    lastMjDealtRound = newR
-                                    triggerMjDealingAnimation(hand: me.hand)
-                                }
-                            }
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.top, 2)
-                    .padding(.bottom, max(12, geo.safeAreaInsets.bottom + 4))
-                }
-            }
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
-
-            // Animated Pong / Kong / Hu Callout Banner (so player always sees WHO claimed WHAT)
-            if let ev = mj.lastClaimEvent {
-                VStack {
-                    HStack(spacing: 8) {
-                        if let sp = manager.allMemberFrames[ev.characterId] {
-                            Image(uiImage: sp).interpolation(.none).resizable().scaledToFit().frame(width: 30, height: 34)
-                        }
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(ev.seatName).font(.system(size: 10, weight: .bold)).foregroundColor(httCream).lineLimit(1)
-                            Text("💥 \(ev.actionLabel) \(ev.tile.fullName)!").font(.system(size: 14, weight: .black)).foregroundColor(.yellow)
-                        }
-                        mjTileView(tile: ev.tile, width: 26, height: 36, isSelected: false, isHighlight: true)
-                    }
-                    .padding(.horizontal, 14).padding(.vertical, 7)
-                    .background(httCrimson.opacity(0.95)).cornerRadius(12)
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(httGold, lineWidth: 2))
-                    .shadow(color: .black.opacity(0.55), radius: 10)
-                    .padding(.top, 42)
-                    Spacer()
-                }
-                .id("mj_claim_banner_\(ev.id)")
-                .transition(.scale(scale: 0.72).combined(with: .opacity))
-                .animation(.spring(response: 0.30, dampingFraction: 0.65), value: ev.id)
-                .allowsHitTesting(false)
-            }
-
-            // 4-Seat Discard Flight Animation Overlay (flies from discarding player's seat into their discard river!)
-            if let flight = mj.activeDiscardFlight {
-                mjDiscardFlightOverlay(flight: flight)
-            }
-
-            // Celebratory Winner & 4/6 Horse Tiles Settlement Overlay when Round Over
-            if mj.phase == .roundOver && mj.winnerSeat != nil {
-                mjRoundOverSettlementOverlay(usableW: usableW)
-            }
-
-            // Floating Ting Card Popup Panel (like Tencent Happy Mahjong)
-            if showTingPopup {
-                let tingTiles = mj.mySeatIndex < mj.seats.count ? MahjongEvaluator.readyTiles(hand: mj.seats[mj.mySeatIndex].hand, meldsCount: mj.seats[mj.mySeatIndex].melds.count) : []
-                Color.black.opacity(0.35)
-                    .ignoresSafeArea()
-                    .onTapGesture { withAnimation { showTingPopup = false } }
-                VStack(spacing: 8) {
-                    HStack {
-                        Text(mjTr("💡 听牌提示 (共\(tingTiles.count)种)", "💡 聽牌提示 (共\(tingTiles.count)種)", "💡 Ready Tiles (\(tingTiles.count))"))
-                            .font(.system(size: 12, weight: .black)).foregroundColor(Color(red: 0.12, green: 0.35, blue: 0.22))
-                        Spacer()
-                        Button(action: { withAnimation { showTingPopup = false } }) {
-                            Image(systemName: "xmark.circle.fill").font(.system(size: 16)).foregroundColor(.gray)
-                        }.buttonStyle(PlainButtonStyle())
-                    }
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: min(6, max(1, tingTiles.count))), spacing: 6) {
-                        ForEach(tingTiles) { tt in
-                            let rem = mjRemainingTileCount(for: tt)
-                            VStack(spacing: 2) {
-                                mjTileView(tile: tt, width: 30, height: 42, isSelected: false, isHighlight: rem > 0)
-                                    .opacity(rem == 0 ? 0.45 : 1.0)
-                                Text(mjTr("余\(rem)张", "餘\(rem)張", "\(rem) left"))
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundColor(rem == 0 ? .gray : Color(red: 0.78, green: 0.18, blue: 0.22))
-                            }
-                        }
-                    }
-                }
-                .padding(12)
-                .frame(maxWidth: min(usableW * 0.82, 340))
-                .background(Color(red: 0.94, green: 0.98, blue: 0.96))
-                .cornerRadius(14)
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(httGold, lineWidth: 2))
-                .shadow(color: .black.opacity(0.45), radius: 14)
-                .transition(.scale(scale: 0.85).combined(with: .opacity))
-            }
-            }
+private struct KOnMahjongActionBarView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject private var mj = KOnMahjongManager.shared
+    @ObservedObject private var qqBinder = KOnQQCoinBinder.shared
+    private var httGold: Color { Color(red: 0.88, green: 0.68, blue: 0.24) }
+    private var httCrimson: Color { Color(red: 0.78, green: 0.18, blue: 0.22) }
+    private var httCream: Color { Color(red: 0.99, green: 0.96, blue: 0.90) }
+    private func mjTr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        mjTr(hans, hant, en)
+    }
+    private func mjDeltaText(_ delta: Int) -> String {
+        if delta > 0 { return "+\(delta) " + mjTr("金币", "金幣", "coins") }
+        if delta < 0 { return "\(delta) " + mjTr("金币", "金幣", "coins") }
+        return "0 " + mjTr("金币", "金幣", "coins")
+    }
+    private func mjSeatCoinLabel(_ seat: MahjongSeat) -> String {
+        if seat.isAI {
+            return "🪙 1000 " + mjTr("金币", "金幣", "coins")
         }
+        let bal = (seat.id == mj.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : (seat.qqCoins ?? 1000)
+        let isMultiHuman = mj.seats.filter { !$0.isAI }.count > 1
+        let delta = isMultiHuman ? (seat.sessionCoinDelta ?? 0) : 0
+        let deltaStr = delta == 0 ? "" : " (\(delta > 0 ? "+\(delta)" : "\(delta)"))"
+        return "🪙 \(bal) " + mjTr("金币", "金幣", "coins") + deltaStr
     }
 
-    @ViewBuilder
-    private var mjActionBar: some View {
+    init(manager: AudioPlayerManager) {
+        self.manager = manager
+    }
+
+    var body: some View {
         if mj.phase == .claimWindow, let cl = mj.pendingClaim {
             let canHu = cl.eligibleHuSeats.contains(mj.mySeatIndex) && !cl.passedSeats.contains(mj.mySeatIndex)
             let canKong = cl.eligibleKongSeats.contains(mj.mySeatIndex) && !cl.passedSeats.contains(mj.mySeatIndex)
@@ -11258,185 +11715,83 @@ struct KOnMahjongSheetView: View {
             }
         }
     }
+}
 
-    private func mjRemainingTileCount(for tile: MahjongTile) -> Int {
-        var seen = 0
-        for s in mj.seats {
-            for d in s.discards where d.suit == tile.suit && d.rank == tile.rank {
-                seen += 1
-            }
+private struct KOnMahjongRoundOverOverlayView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject private var mj = KOnMahjongManager.shared
+    @ObservedObject private var qqBinder = KOnQQCoinBinder.shared
+    let usableW: CGFloat
+    private var httGold: Color { Color(red: 0.88, green: 0.68, blue: 0.24) }
+    private var httCrimson: Color { Color(red: 0.78, green: 0.18, blue: 0.22) }
+    private var httCream: Color { Color(red: 0.99, green: 0.96, blue: 0.90) }
+    private func mjTr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        mjTr(hans, hant, en)
+    }
+    private func mjDeltaText(_ delta: Int) -> String {
+        if delta > 0 { return "+\(delta) " + mjTr("金币", "金幣", "coins") }
+        if delta < 0 { return "\(delta) " + mjTr("金币", "金幣", "coins") }
+        return "0 " + mjTr("金币", "金幣", "coins")
+    }
+    private func mjSeatCoinLabel(_ seat: MahjongSeat) -> String {
+        if seat.isAI {
+            return "🪙 1000 " + mjTr("金币", "金幣", "coins")
         }
-        if mj.mySeatIndex < mj.seats.count {
-            for h in mj.seats[mj.mySeatIndex].hand where h.suit == tile.suit && h.rank == tile.rank {
-                seen += 1
-            }
-        }
-        return max(0, 4 - seen)
+        let bal = (seat.id == mj.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : (seat.qqCoins ?? 1000)
+        let isMultiHuman = mj.seats.filter { !$0.isAI }.count > 1
+        let delta = isMultiHuman ? (seat.sessionCoinDelta ?? 0) : 0
+        let deltaStr = delta == 0 ? "" : " (\(delta > 0 ? "+\(delta)" : "\(delta)"))"
+        return "🪙 \(bal) " + mjTr("金币", "金幣", "coins") + deltaStr
     }
 
-    private func mjCompactSeatBadge(seat: MahjongSeat, isTurn: Bool) -> some View {
-        HStack(spacing: 4) {
-            if let sprite = manager.allMemberFrames[seat.characterId] {
-                Image(uiImage: sprite).interpolation(.none).resizable().scaledToFit().frame(width: 24, height: 28)
-            }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(HTTGameRoomLocalizer.localize(seat.name, manager.language)).font(.system(size: 9, weight: .black)).foregroundColor(.white).lineLimit(1)
-                Text(mjSeatCoinLabel(seat) + mjTr(" · \(seat.hand.count)张", " · \(seat.hand.count)張", " · \(seat.hand.count)")).font(.system(size: 8, design: .monospaced)).foregroundColor(seat.isAI && mj.isOnlineMultiHumanCoinMatch ? Color.gray : httGold).lineLimit(1)
-            }
-        }
-        .padding(.horizontal, 6).padding(.vertical, 4)
-        .background(Color.black.opacity(0.45)).cornerRadius(8)
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(isTurn ? httGold : Color.white.opacity(0.2), lineWidth: isTurn ? 1.5 : 0.8))
+    init(manager: AudioPlayerManager, usableW: CGFloat) {
+        self.manager = manager
+        self.usableW = usableW
     }
 
-    @ViewBuilder
-    private func mjSeatMelds(seat: MahjongSeat) -> some View {
-        if !seat.melds.isEmpty {
-            HStack(spacing: 3) {
-                ForEach(seat.melds) { m in
-                    HStack(spacing: 1) {
-                        let cnt = (m.kind == .pong ? 3 : 4)
-                        ForEach(0..<cnt, id: \.self) { idx in
-                            if m.kind == .concealedKong && idx != 2 {
-                                mjTileBackView(width: 15, height: 21)
-                            } else {
-                                mjTileView(tile: m.tile, width: 15, height: 21, isSelected: false, isHighlight: false)
-                            }
-                        }
+    private func mjTileView(tile: MahjongTile, width: CGFloat, height: CGFloat, isSelected: Bool, isHighlight: Bool) -> some View {
+        let tileImg = mj.tileImage(for: tile)
+        return ZStack(alignment: .topTrailing) {
+            Group {
+                if let img = tileImg {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: width, height: height)
+                        .clipped()
+                } else {
+                    VStack(spacing: 0) {
+                        Text(tile.shortLabel)
+                            .font(.system(size: max(10, width * 0.42), weight: .black))
+                            .foregroundColor(.black)
                     }
-                    .padding(2)
-                    .background(Color.black.opacity(0.42))
-                    .cornerRadius(4)
+                    .frame(width: width, height: height)
+                    .background(Color.white)
                 }
+            }
+            .cornerRadius(4)
+            .overlay(
+                RoundedRectangle(cornerRadius: 4)
+                    .stroke(isSelected ? httGold : (isHighlight ? Color.green : Color(red: 0.75, green: 0.70, blue: 0.60)), lineWidth: isSelected ? 2.2 : 1)
+            )
+            .offset(y: isSelected ? -7 : 0)
+
+            if tile.isLaizi {
+                Text(mjTr("赖", "賴", "W"))
+                    .font(.system(size: max(6, width * 0.22), weight: .black))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 2)
+                    .background(httGold)
+                    .cornerRadius(2)
+                    .offset(x: 1, y: isSelected ? -8 : -1)
             }
         }
     }
 
-    private func mjSeatDiscardRiver(seat: MahjongSeat, maxWidth: CGFloat, isHorizontalSeat: Bool = false) -> some View {
-        let count = seat.discards.count
-        let cols = isHorizontalSeat ? max(11, Int(maxWidth / 21)) : max(6, Int(maxWidth / 21))
-        let multiRow = count > cols
-        let tileW: CGFloat = isHorizontalSeat ? (multiRow ? 17.5 : 20.0) : (multiRow ? 18.0 : 20.0)
-        let tileH: CGFloat = isHorizontalSeat ? (multiRow ? 23.5 : 27.0) : (multiRow ? 24.5 : 27.0)
-        let visibleDiscards = count > cols * 3 ? Array(seat.discards.suffix(cols * 3)) : seat.discards
-        let rows = stride(from: 0, to: visibleDiscards.count, by: cols).map { Array(visibleDiscards[$0..<min($0 + cols, visibleDiscards.count)]) }
-        return VStack(alignment: isHorizontalSeat ? .center : .leading, spacing: 1.5) {
-            ForEach(0..<rows.count, id: \.self) { rIdx in
-                HStack(spacing: 1.5) {
-                    ForEach(rows[rIdx]) { t in
-                        let isLatest = (t.id == seat.discards.last?.id)
-                        mjTileView(tile: t, width: tileW, height: tileH, isSelected: false, isHighlight: isLatest)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 3)
-                                    .stroke(isLatest ? Color.orange : Color.clear, lineWidth: isLatest ? 1.8 : 0)
-                            )
-                    }
-                }
-            }
-        }
-    }
-
-    private func triggerMjDealingAnimation(hand: [MahjongTile]) {
-        mjDealingOrder = hand.shuffled()
-        mjDealtCount = 0
-        isMjDealing = true
-        let total = hand.count
-        for i in 1...max(1, total) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.04) {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.74)) {
-                    mjDealtCount = i
-                }
-                if i == total {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-                        withAnimation(.spring(response: 0.40, dampingFraction: 0.74)) {
-                            isMjDealing = false
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func mjMyHandView(hand: [MahjongTile], usableWidth: CGFloat, maxTileH: CGFloat = 50.0) -> some View {
-        // Compute constant tile width from full screen width (15-slot baseline: 13 tiles + 1 gap + 1 drawn tile) so Pong/Kong never shrinks or shifts tile size!
-        let fullTableW = max(360.0, UIScreen.main.bounds.width - 28.0)
-        let maxW = maxTileH / 1.4
-        let tileW = min(maxW, max(30.0, fullTableW / 16.2))
-        let tileH = tileW * 1.4
-        return AnyView(mjTileRow(tiles: hand, tileW: tileW, tileH: tileH))
-    }
-
-    @ViewBuilder
-    private func mjDiscardFlightOverlay(flight: MahjongDiscardFlight) -> some View {
-        let rel = (flight.seatIndex - mj.mySeatIndex + 4) % 4
-        GeometryReader { fGeo in
-            let w = fGeo.size.width
-            let h = fGeo.size.height
-            let startOff: CGSize = {
-                switch rel {
-                case 0: return CGSize(width: 0, height: h * 0.34)
-                case 1: return CGSize(width: w * 0.35, height: 0)
-                case 2: return CGSize(width: 0, height: -h * 0.32)
-                default: return CGSize(width: -w * 0.35, height: 0)
-                }
-            }()
-            let endOff: CGSize = {
-                switch rel {
-                case 0: return CGSize(width: 0, height: h * 0.10)
-                case 1: return CGSize(width: w * 0.14, height: 0)
-                case 2: return CGSize(width: 0, height: -h * 0.11)
-                default: return CGSize(width: -w * 0.14, height: 0)
-                }
-            }()
-            let curX = startOff.width + (endOff.width - startOff.width) * mjFlightProgress
-            let curY = startOff.height + (endOff.height - startOff.height) * mjFlightProgress
-            let curScale: CGFloat = 1.24 - 0.24 * mjFlightProgress
-
-            ZStack {
-                VStack(spacing: 3) {
-                    HStack(spacing: 4) {
-                        if let sp = manager.allMemberFrames[flight.characterId] {
-                            Image(uiImage: sp).interpolation(.none).resizable().scaledToFit().frame(width: 18, height: 20)
-                        }
-                        Text(HTTGameRoomLocalizer.localize("\(flight.seatName) 打出 \(flight.tile.fullName)", manager.language))
-                            .font(.system(size: 10, weight: .black))
-                            .foregroundColor(.yellow)
-                    }
-                    .padding(.horizontal, 8).padding(.vertical, 2)
-                    .background(Color.black.opacity(0.78))
-                    .cornerRadius(6)
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(httGold, lineWidth: 1))
-
-                    mjTileView(tile: flight.tile, width: 34, height: 48, isSelected: false, isHighlight: true)
-                        .shadow(color: httGold.opacity(0.9), radius: 8)
-                }
-                .scaleEffect(curScale)
-                .offset(x: curX, y: curY)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .id("mj_flight_\(flight.id)")
-            .onAppear {
-                mjFlightProgress = 0
-                DispatchQueue.main.async {
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.76)) {
-                        mjFlightProgress = 1.0
-                    }
-                }
-            }
-            .onChange(of: flight.id) { _ in
-                mjFlightProgress = 0
-                DispatchQueue.main.async {
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.76)) {
-                        mjFlightProgress = 1.0
-                    }
-                }
-            }
-        }
-        .allowsHitTesting(false)
-    }
-
-    @ViewBuilder
-    private func mjRoundOverSettlementOverlay(usableW: CGFloat) -> some View {
+    var body: some View {
         if let wIdx = mj.winnerSeat, wIdx < mj.seats.count {
             let winner = mj.seats[wIdx]
             let horses = mj.horseTiles
@@ -11664,6 +12019,576 @@ struct KOnMahjongSheetView: View {
             .transition(.scale(scale: 0.78).combined(with: .opacity))
             .animation(.spring(response: 0.34, dampingFraction: 0.76), value: mj.winnerSeat)
         }
+    }
+}
+
+private struct KOnMahjongTableView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject private var mj = KOnMahjongManager.shared
+    @ObservedObject private var qqBinder = KOnQQCoinBinder.shared
+    @State private var showTingPopup: Bool = false
+    @State private var lastMjDealtRound: Int = -1
+    @State private var mjDealtCount: Int = 99
+    @State private var mjDealingOrder: [MahjongTile] = []
+    @State private var isMjDealing: Bool = false
+    @State private var mjFlightProgress: CGFloat = 0
+    private var httGold: Color { Color(red: 0.88, green: 0.68, blue: 0.24) }
+    private var httCrimson: Color { Color(red: 0.78, green: 0.18, blue: 0.22) }
+    private var httCream: Color { Color(red: 0.99, green: 0.96, blue: 0.90) }
+    private func mjTr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        mjTr(hans, hant, en)
+    }
+    private func mjDeltaText(_ delta: Int) -> String {
+        if delta > 0 { return "+\(delta) " + mjTr("金币", "金幣", "coins") }
+        if delta < 0 { return "\(delta) " + mjTr("金币", "金幣", "coins") }
+        return "0 " + mjTr("金币", "金幣", "coins")
+    }
+    private func mjSeatCoinLabel(_ seat: MahjongSeat) -> String {
+        if seat.isAI {
+            return "🪙 1000 " + mjTr("金币", "金幣", "coins")
+        }
+        let bal = (seat.id == mj.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : (seat.qqCoins ?? 1000)
+        let isMultiHuman = mj.seats.filter { !$0.isAI }.count > 1
+        let delta = isMultiHuman ? (seat.sessionCoinDelta ?? 0) : 0
+        let deltaStr = delta == 0 ? "" : " (\(delta > 0 ? "+\(delta)" : "\(delta)"))"
+        return "🪙 \(bal) " + mjTr("金币", "金幣", "coins") + deltaStr
+    }
+
+    init(manager: AudioPlayerManager) {
+        self.manager = manager
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let oppIdx = (mj.mySeatIndex + 2) % 4
+            let leftIdx = (mj.mySeatIndex + 3) % 4
+            let rightIdx = (mj.mySeatIndex + 1) % 4
+            let usableW = max(280, geo.size.width - 16)
+
+            let midH = max(130.0, geo.size.height - 138.0)
+            ZStack(alignment: .bottom) {
+            VStack(spacing: 3) {
+                // Top Row: Opposite Seat with Standing Tile Wall + Info
+                HStack(spacing: 10) {
+                    if oppIdx < mj.seats.count {
+                        let opp = mj.seats[oppIdx]
+                        mjCompactSeatBadge(seat: opp, isTurn: mj.currentTurnSeat == oppIdx)
+                        HStack(spacing: 1.5) {
+                            ForEach(0..<min(14, max(0, opp.hand.count)), id: \.self) { _ in
+                                mjTileBackView(width: 14, height: 22)
+                            }
+                        }
+                        .padding(.horizontal, 6).padding(.vertical, 3)
+                        .background(Color.black.opacity(0.35)).cornerRadius(6)
+                    }
+                    Spacer()
+                    HStack(spacing: 6) {
+                        // Visual 3D stacked un-drawn wall tiles (牌山)
+                        HStack(spacing: 1) {
+                            ForEach(0..<min(8, max(1, (mj.wallCount + 14) / 15)), id: \.self) { _ in
+                                VStack(spacing: -11) {
+                                    mjTileBackView(width: 11, height: 15)
+                                    mjTileBackView(width: 11, height: 15)
+                                }
+                            }
+                        }
+                        Text(mjTr("余 \(mj.wallCount) 张", "餘 \(mj.wallCount) 張", "Left: \(mj.wallCount)")).font(.system(size: 11, weight: .black, design: .monospaced)).foregroundColor(httGold)
+                        Text(mjTr("第\(mj.currentRound)局", "第\(mj.currentRound)局", "R\(mj.currentRound)")).font(.system(size: 11, weight: .bold)).foregroundColor(httCream)
+                        Text("⏱ \(mj.turnRemainingSeconds)s").font(.system(size: 11, weight: .black, design: .monospaced))
+                            .foregroundColor(mj.turnRemainingSeconds <= 5 ? .red : .green)
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(Color.black.opacity(0.5)).cornerRadius(8)
+                }
+                .padding(.horizontal, 8)
+
+                // Bounded Middle Arena (Opp River + Compass + My River) with guaranteed vertical room for Opp & My rivers!
+                VStack(spacing: 2) {
+                if oppIdx < mj.seats.count {
+                    HStack(spacing: 6) {
+                        mjSeatMelds(seat: mj.seats[oppIdx])
+                        mjSeatDiscardRiver(seat: mj.seats[oppIdx], maxWidth: usableW * 0.78, isHorizontalSeat: true)
+                    }
+                    .padding(.horizontal, 8)
+                    .layoutPriority(2)
+                }
+
+                // Middle Row: Left Standing Wall + River | Center Compass Hub | Right River + Standing Wall
+                HStack(alignment: .center, spacing: 8) {
+                    if leftIdx < mj.seats.count {
+                        let lSeat = mj.seats[leftIdx]
+                        HStack(spacing: 5) {
+                            VStack(spacing: 1) {
+                                ForEach(0..<min(10, max(0, lSeat.hand.count)), id: \.self) { _ in
+                                    mjTileBackView(width: 18, height: 9)
+                                }
+                            }
+                            .padding(3).background(Color.black.opacity(0.32)).cornerRadius(5)
+                            VStack(alignment: .leading, spacing: 3) {
+                                mjCompactSeatBadge(seat: lSeat, isTurn: mj.currentTurnSeat == leftIdx)
+                                mjSeatMelds(seat: lSeat)
+                                mjSeatDiscardRiver(seat: lSeat, maxWidth: usableW * 0.28)
+                            }
+                        }
+                        .frame(maxWidth: usableW * 0.36, alignment: .leading)
+                    }
+
+                    // Tencent-Style Center 4-Direction Wind Compass + Countdown + Ting Button
+                    let tingList = mj.mySeatIndex < mj.seats.count ? MahjongEvaluator.readyTiles(hand: mj.seats[mj.mySeatIndex].hand, meldsCount: mj.seats[mj.mySeatIndex].melds.count) : []
+                    ZStack {
+                        VStack(spacing: 4) {
+                            if let cl = mj.pendingClaim {
+                                VStack(spacing: 2) {
+                                    Text(mjTr("⚡ 响应牌", "⚡ 響應牌", "⚡ Claim")).font(.system(size: 11, weight: .black)).foregroundColor(httGold)
+                                    mjTileView(tile: cl.tile, width: 34, height: 48, isSelected: false, isHighlight: true)
+                                }
+                                .id("mj_claim_\(cl.tile.id)")
+                                .transition(.scale(scale: 0.65).combined(with: .opacity))
+                                .animation(.spring(response: 0.28, dampingFraction: 0.70), value: cl.tile.id)
+                            } else if mj.phase == .roundOver {
+                                let isSeriesDone = (mj.totalRounds > 0 && mj.currentRound >= mj.totalRounds)
+                                let isMultiHuman = mj.seats.filter { !$0.isAI }.count > 1
+                                let humanRanked = mj.seats.filter { !$0.isAI }.sorted { ($0.sessionCoinDelta ?? 0) > ($1.sessionCoinDelta ?? 0) }
+                                VStack(spacing: 2) {
+                                    if isMultiHuman {
+                                        Text(isSeriesDone
+                                             ? mjTr("🏆 整场金币排名", "🏆 整場金幣排名", "🏆 Coins Ranking")
+                                             : (mj.winnerSeat != nil ? mjTr("🀄 胡! · 真人金币结算", "🀄 糊! · 真人金幣結算", "🀄 Win! · Coins") : mjTr("🌊 流局 · 不扣金币", "🌊 流局 · 不扣金幣", "🌊 Draw")))
+                                            .font(.system(size: isSeriesDone ? 12 : 16, weight: .black))
+                                            .foregroundColor(.yellow)
+                                            .shadow(color: httCrimson, radius: 6)
+                                        ForEach(Array(humanRanked.enumerated()), id: \.element.id) { idx, rs in
+                                            let d = isSeriesDone ? (rs.sessionCoinDelta ?? 0) : (rs.lastRoundCoinDelta ?? 0)
+                                            let bal = (rs.id == mj.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : (rs.qqCoins ?? 1000)
+                                            Text("\(idx == 0 ? "🥇" : (idx == 1 ? "🥈" : (idx == 2 ? "🥉" : "4."))) \(rs.name): \(mjDeltaText(d)) · 🪙\(bal)")
+                                                .font(.system(size: 9, weight: .bold)).foregroundColor(.white).lineLimit(1)
+                                        }
+                                    } else {
+                                        let myBal = qqBinder.isBound ? qqBinder.coins : (mj.mySeatIndex < mj.seats.count ? (mj.seats[mj.mySeatIndex].qqCoins ?? 1000) : 1000)
+                                        Text(isSeriesDone
+                                             ? mjTr("🏆 整场结束 · 🪙\(myBal)金币", "🏆 整場結束 · 🪙\(myBal)金幣", "🏆 Finished · 🪙\(myBal)")
+                                             : (mj.winnerSeat != nil ? mjTr("🀄 胡牌!", "🀄 糊牌!", "🀄 Win!") : mjTr("🌊 流局", "🌊 流局", "🌊 Draw")))
+                                            .font(.system(size: isSeriesDone ? 12 : 18, weight: .black))
+                                            .foregroundColor(.yellow)
+                                            .shadow(color: httCrimson, radius: 6)
+                                        if let w = mj.winnerSeat, w < mj.seats.count {
+                                            Text("\(mj.seats[w].name) · \(mj.winReason)")
+                                                .font(.system(size: 9.5, weight: .bold)).foregroundColor(.white).multilineTextAlignment(.center)
+                                        }
+                                    }
+                                }
+                                .transition(.scale(scale: 0.5).combined(with: .opacity))
+                            } else {
+                                // 4-Direction Compass Hub (东/南/西/北 + Center Countdown)
+                                VStack(spacing: 1) {
+                                    Text(mjTr("北", "北", "N"))
+                                        .font(.system(size: 9, weight: .black))
+                                        .foregroundColor(mj.currentTurnSeat == oppIdx ? .yellow : .white.opacity(0.45))
+                                        .padding(.horizontal, 10).padding(.vertical, 1)
+                                        .background(mj.currentTurnSeat == oppIdx ? httCrimson : Color.clear).cornerRadius(3)
+                                    HStack(spacing: 6) {
+                                        Text(mjTr("西", "西", "W"))
+                                            .font(.system(size: 9, weight: .black))
+                                            .foregroundColor(mj.currentTurnSeat == leftIdx ? .yellow : .white.opacity(0.45))
+                                            .padding(.horizontal, 4).padding(.vertical, 6)
+                                            .background(mj.currentTurnSeat == leftIdx ? httCrimson : Color.clear).cornerRadius(3)
+                                        ZStack {
+                                            Circle()
+                                                .fill(LinearGradient(colors: [Color(red: 0.04, green: 0.28, blue: 0.36), Color(red: 0.02, green: 0.14, blue: 0.20)], startPoint: .top, endPoint: .bottom))
+                                                .frame(width: 34, height: 34)
+                                                .overlay(Circle().stroke(httGold.opacity(0.75), lineWidth: 1.5))
+                                            Text("\(mj.turnRemainingSeconds)")
+                                                .font(.system(size: 15, weight: .black, design: .monospaced))
+                                                .foregroundColor(mj.turnRemainingSeconds <= 5 ? .red : .cyan)
+                                        }
+                                        Text(mjTr("东", "東", "E"))
+                                            .font(.system(size: 9, weight: .black))
+                                            .foregroundColor(mj.currentTurnSeat == rightIdx ? .yellow : .white.opacity(0.45))
+                                            .padding(.horizontal, 4).padding(.vertical, 6)
+                                            .background(mj.currentTurnSeat == rightIdx ? httCrimson : Color.clear).cornerRadius(3)
+                                    }
+                                    Text(mjTr("南", "南", "S"))
+                                        .font(.system(size: 9, weight: .black))
+                                        .foregroundColor(mj.currentTurnSeat == mj.mySeatIndex ? .yellow : .white.opacity(0.45))
+                                        .padding(.horizontal, 10).padding(.vertical, 1)
+                                        .background(mj.currentTurnSeat == mj.mySeatIndex ? httCrimson : Color.clear).cornerRadius(3)
+                                }
+                                .padding(5)
+                                .background(Color(red: 0.03, green: 0.18, blue: 0.22).opacity(0.92))
+                                .cornerRadius(10)
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(httGold.opacity(0.65), lineWidth: 1.5))
+
+                                if !tingList.isEmpty {
+                                    Button(action: { withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) { showTingPopup.toggle() } }) {
+                                        Text(mjTr("💡 听牌 (\(tingList.count))", "💡 聽牌 (\(tingList.count))", "💡 Ready (\(tingList.count))"))
+                                            .font(.system(size: 10, weight: .black))
+                                            .foregroundColor(.black)
+                                            .padding(.horizontal, 8).padding(.vertical, 3)
+                                            .background(httGold).cornerRadius(6)
+                                    }.buttonStyle(PlainButtonStyle())
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 72)
+
+                    if rightIdx < mj.seats.count {
+                        let rSeat = mj.seats[rightIdx]
+                        HStack(spacing: 5) {
+                            VStack(alignment: .trailing, spacing: 3) {
+                                mjCompactSeatBadge(seat: rSeat, isTurn: mj.currentTurnSeat == rightIdx)
+                                mjSeatMelds(seat: rSeat)
+                                mjSeatDiscardRiver(seat: rSeat, maxWidth: usableW * 0.28)
+                            }
+                            VStack(spacing: 1) {
+                                ForEach(0..<min(10, max(0, rSeat.hand.count)), id: \.self) { _ in
+                                    mjTileBackView(width: 18, height: 9)
+                                }
+                            }
+                            .padding(3).background(Color.black.opacity(0.32)).cornerRadius(5)
+                        }
+                        .frame(maxWidth: usableW * 0.36, alignment: .trailing)
+                    }
+                }
+                .padding(.horizontal, 8)
+
+                // My Own Discard River (strictly discards only — melds stay at bottom-left next to hand, never clipped!)
+                if mj.mySeatIndex < mj.seats.count && !mj.seats[mj.mySeatIndex].discards.isEmpty {
+                    mjSeatDiscardRiver(seat: mj.seats[mj.mySeatIndex], maxWidth: usableW * 0.86, isHorizontalSeat: true)
+                        .padding(.horizontal, 8)
+                        .layoutPriority(2)
+                }
+                }
+                .frame(width: geo.size.width, height: midH, alignment: .center)
+
+                // My Badge + Action Bar in One Compact Row, followed by Melds + Hand Tiles in One Row
+                if mj.mySeatIndex < mj.seats.count {
+                    let me = mj.seats[mj.mySeatIndex]
+                    HStack(spacing: 8) {
+                        HStack(spacing: 5) {
+                            if let sprite = manager.allMemberFrames[me.characterId] {
+                                Image(uiImage: sprite).interpolation(.none).resizable().scaledToFit().frame(width: 24, height: 28)
+                            }
+                            Text(HTTGameRoomLocalizer.localize(me.name, manager.language) + " · " + mjSeatCoinLabel(me)).font(.system(size: 11, weight: .black)).foregroundColor(.white).lineLimit(1)
+                            if me.isDealer {
+                                Text(mjTr("庄", "莊", "D")).font(.system(size: 9, weight: .black)).padding(.horizontal, 4).padding(.vertical, 1).background(httCrimson).foregroundColor(.white).cornerRadius(3)
+                            }
+                        }
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(Color.black.opacity(0.55)).cornerRadius(8)
+
+                        KOnMahjongActionBarView(manager: manager)
+
+                        Spacer()
+                        if mj.currentTurnSeat == mj.mySeatIndex && mj.phase == .playing {
+                            Text(mjTr("👉 请出牌", "👉 請出牌", "👉 Your Turn")).font(.system(size: 10, weight: .black)).padding(.horizontal, 7).padding(.vertical, 3).background(Color.green).foregroundColor(.white).cornerRadius(6)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+
+                    // Melds + Hand Tiles side-by-side on the bottom row so all tile faces are 100% visible!
+                    HStack(alignment: .bottom, spacing: 8) {
+                        if !me.melds.isEmpty {
+                            HStack(spacing: 4) {
+                                ForEach(me.melds) { m in
+                                    HStack(spacing: 1) {
+                                        ForEach(0..<(m.kind == .pong ? 3 : 4), id: \.self) { idx in
+                                            if m.kind == .concealedKong && idx != 2 {
+                                                mjTileBackView(width: 24, height: 34)
+                                            } else {
+                                                mjTileView(tile: m.tile, width: 24, height: 34, isSelected: false, isHighlight: false)
+                                            }
+                                        }
+                                    }
+                                    .padding(2).background(Color.black.opacity(0.38)).cornerRadius(5)
+                                }
+                            }
+                        }
+                        let displayedTiles: [MahjongTile] = isMjDealing ? Array(mjDealingOrder.prefix(mjDealtCount)) : me.hand
+                        mjMyHandView(hand: displayedTiles, usableWidth: usableW - CGFloat(me.melds.count * 90), maxTileH: 50)
+                            .onAppear {
+                                if mj.phase == .playing && !me.hand.isEmpty && lastMjDealtRound != mj.currentRound {
+                                    lastMjDealtRound = mj.currentRound
+                                    triggerMjDealingAnimation(hand: me.hand)
+                                }
+                            }
+                            .onChange(of: mj.phase) { newP in
+                                if newP == .playing && !me.hand.isEmpty && lastMjDealtRound != mj.currentRound {
+                                    lastMjDealtRound = mj.currentRound
+                                    triggerMjDealingAnimation(hand: me.hand)
+                                } else if newP == .lobby {
+                                    lastMjDealtRound = -1
+                                    isMjDealing = false
+                                    mjDealingOrder = []
+                                }
+                            }
+                            .onChange(of: mj.currentRound) { newR in
+                                if mj.phase == .playing && !me.hand.isEmpty && lastMjDealtRound != newR {
+                                    lastMjDealtRound = newR
+                                    triggerMjDealingAnimation(hand: me.hand)
+                                }
+                            }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.top, 2)
+                    .padding(.bottom, max(12, geo.safeAreaInsets.bottom + 4))
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+
+            // Animated Pong / Kong / Hu Callout Banner (so player always sees WHO claimed WHAT)
+            if let ev = mj.lastClaimEvent {
+                VStack {
+                    HStack(spacing: 8) {
+                        if let sp = manager.allMemberFrames[ev.characterId] {
+                            Image(uiImage: sp).interpolation(.none).resizable().scaledToFit().frame(width: 30, height: 34)
+                        }
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(ev.seatName).font(.system(size: 10, weight: .bold)).foregroundColor(httCream).lineLimit(1)
+                            Text("💥 \(ev.actionLabel) \(ev.tile.fullName)!").font(.system(size: 14, weight: .black)).foregroundColor(.yellow)
+                        }
+                        mjTileView(tile: ev.tile, width: 26, height: 36, isSelected: false, isHighlight: true)
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 7)
+                    .background(httCrimson.opacity(0.95)).cornerRadius(12)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(httGold, lineWidth: 2))
+                    .shadow(color: .black.opacity(0.55), radius: 10)
+                    .padding(.top, 42)
+                    Spacer()
+                }
+                .id("mj_claim_banner_\(ev.id)")
+                .transition(.scale(scale: 0.72).combined(with: .opacity))
+                .animation(.spring(response: 0.30, dampingFraction: 0.65), value: ev.id)
+                .allowsHitTesting(false)
+            }
+
+            // 4-Seat Discard Flight Animation Overlay (flies from discarding player's seat into their discard river!)
+            if let flight = mj.activeDiscardFlight {
+                mjDiscardFlightOverlay(flight: flight)
+            }
+
+            // Celebratory Winner & 4/6 Horse Tiles Settlement Overlay when Round Over
+            if mj.phase == .roundOver && mj.winnerSeat != nil {
+                KOnMahjongRoundOverOverlayView(manager: manager, usableW: usableW)
+            }
+
+            // Floating Ting Card Popup Panel (like Tencent Happy Mahjong)
+            if showTingPopup {
+                let tingTiles = mj.mySeatIndex < mj.seats.count ? MahjongEvaluator.readyTiles(hand: mj.seats[mj.mySeatIndex].hand, meldsCount: mj.seats[mj.mySeatIndex].melds.count) : []
+                Color.black.opacity(0.35)
+                    .ignoresSafeArea()
+                    .onTapGesture { withAnimation { showTingPopup = false } }
+                VStack(spacing: 8) {
+                    HStack {
+                        Text(mjTr("💡 听牌提示 (共\(tingTiles.count)种)", "💡 聽牌提示 (共\(tingTiles.count)種)", "💡 Ready Tiles (\(tingTiles.count))"))
+                            .font(.system(size: 12, weight: .black)).foregroundColor(Color(red: 0.12, green: 0.35, blue: 0.22))
+                        Spacer()
+                        Button(action: { withAnimation { showTingPopup = false } }) {
+                            Image(systemName: "xmark.circle.fill").font(.system(size: 16)).foregroundColor(.gray)
+                        }.buttonStyle(PlainButtonStyle())
+                    }
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: min(6, max(1, tingTiles.count))), spacing: 6) {
+                        ForEach(tingTiles) { tt in
+                            let rem = mjRemainingTileCount(for: tt)
+                            VStack(spacing: 2) {
+                                mjTileView(tile: tt, width: 30, height: 42, isSelected: false, isHighlight: rem > 0)
+                                    .opacity(rem == 0 ? 0.45 : 1.0)
+                                Text(mjTr("余\(rem)张", "餘\(rem)張", "\(rem) left"))
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundColor(rem == 0 ? .gray : Color(red: 0.78, green: 0.18, blue: 0.22))
+                            }
+                        }
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: min(usableW * 0.82, 340))
+                .background(Color(red: 0.94, green: 0.98, blue: 0.96))
+                .cornerRadius(14)
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(httGold, lineWidth: 2))
+                .shadow(color: .black.opacity(0.45), radius: 14)
+                .transition(.scale(scale: 0.85).combined(with: .opacity))
+            }
+            }
+        }
+    }
+
+    private func mjRemainingTileCount(for tile: MahjongTile) -> Int {
+        var seen = 0
+        for s in mj.seats {
+            for d in s.discards where d.suit == tile.suit && d.rank == tile.rank {
+                seen += 1
+            }
+        }
+        if mj.mySeatIndex < mj.seats.count {
+            for h in mj.seats[mj.mySeatIndex].hand where h.suit == tile.suit && h.rank == tile.rank {
+                seen += 1
+            }
+        }
+        return max(0, 4 - seen)
+    }
+
+    private func mjCompactSeatBadge(seat: MahjongSeat, isTurn: Bool) -> some View {
+        HStack(spacing: 4) {
+            if let sprite = manager.allMemberFrames[seat.characterId] {
+                Image(uiImage: sprite).interpolation(.none).resizable().scaledToFit().frame(width: 24, height: 28)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(HTTGameRoomLocalizer.localize(seat.name, manager.language)).font(.system(size: 9, weight: .black)).foregroundColor(.white).lineLimit(1)
+                Text(mjSeatCoinLabel(seat) + mjTr(" · \(seat.hand.count)张", " · \(seat.hand.count)張", " · \(seat.hand.count)")).font(.system(size: 8, design: .monospaced)).foregroundColor(seat.isAI && mj.isOnlineMultiHumanCoinMatch ? Color.gray : httGold).lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 6).padding(.vertical, 4)
+        .background(Color.black.opacity(0.45)).cornerRadius(8)
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(isTurn ? httGold : Color.white.opacity(0.2), lineWidth: isTurn ? 1.5 : 0.8))
+    }
+
+    @ViewBuilder
+    private func mjSeatMelds(seat: MahjongSeat) -> some View {
+        if !seat.melds.isEmpty {
+            HStack(spacing: 3) {
+                ForEach(seat.melds) { m in
+                    HStack(spacing: 1) {
+                        let cnt = (m.kind == .pong ? 3 : 4)
+                        ForEach(0..<cnt, id: \.self) { idx in
+                            if m.kind == .concealedKong && idx != 2 {
+                                mjTileBackView(width: 15, height: 21)
+                            } else {
+                                mjTileView(tile: m.tile, width: 15, height: 21, isSelected: false, isHighlight: false)
+                            }
+                        }
+                    }
+                    .padding(2)
+                    .background(Color.black.opacity(0.42))
+                    .cornerRadius(4)
+                }
+            }
+        }
+    }
+
+    private func mjSeatDiscardRiver(seat: MahjongSeat, maxWidth: CGFloat, isHorizontalSeat: Bool = false) -> some View {
+        let count = seat.discards.count
+        let cols = isHorizontalSeat ? max(11, Int(maxWidth / 21)) : max(6, Int(maxWidth / 21))
+        let multiRow = count > cols
+        let tileW: CGFloat = isHorizontalSeat ? (multiRow ? 17.5 : 20.0) : (multiRow ? 18.0 : 20.0)
+        let tileH: CGFloat = isHorizontalSeat ? (multiRow ? 23.5 : 27.0) : (multiRow ? 24.5 : 27.0)
+        let visibleDiscards = count > cols * 3 ? Array(seat.discards.suffix(cols * 3)) : seat.discards
+        let rows = stride(from: 0, to: visibleDiscards.count, by: cols).map { Array(visibleDiscards[$0..<min($0 + cols, visibleDiscards.count)]) }
+        return VStack(alignment: isHorizontalSeat ? .center : .leading, spacing: 1.5) {
+            ForEach(0..<rows.count, id: \.self) { rIdx in
+                HStack(spacing: 1.5) {
+                    ForEach(rows[rIdx]) { t in
+                        let isLatest = (t.id == seat.discards.last?.id)
+                        mjTileView(tile: t, width: tileW, height: tileH, isSelected: false, isHighlight: isLatest)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 3)
+                                    .stroke(isLatest ? Color.orange : Color.clear, lineWidth: isLatest ? 1.8 : 0)
+                            )
+                    }
+                }
+            }
+        }
+    }
+
+    private func triggerMjDealingAnimation(hand: [MahjongTile]) {
+        mjDealingOrder = hand.shuffled()
+        mjDealtCount = 0
+        isMjDealing = true
+        let total = hand.count
+        for i in 1...max(1, total) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.04) {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.74)) {
+                    mjDealtCount = i
+                }
+                if i == total {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                        withAnimation(.spring(response: 0.40, dampingFraction: 0.74)) {
+                            isMjDealing = false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func mjMyHandView(hand: [MahjongTile], usableWidth: CGFloat, maxTileH: CGFloat = 50.0) -> some View {
+        // Compute constant tile width from full screen width (15-slot baseline: 13 tiles + 1 gap + 1 drawn tile) so Pong/Kong never shrinks or shifts tile size!
+        let fullTableW = max(360.0, UIScreen.main.bounds.width - 28.0)
+        let maxW = maxTileH / 1.4
+        let tileW = min(maxW, max(30.0, fullTableW / 16.2))
+        let tileH = tileW * 1.4
+        return AnyView(mjTileRow(tiles: hand, tileW: tileW, tileH: tileH))
+    }
+
+    @ViewBuilder
+    private func mjDiscardFlightOverlay(flight: MahjongDiscardFlight) -> some View {
+        let rel = (flight.seatIndex - mj.mySeatIndex + 4) % 4
+        GeometryReader { fGeo in
+            let w = fGeo.size.width
+            let h = fGeo.size.height
+            let startOff: CGSize = {
+                switch rel {
+                case 0: return CGSize(width: 0, height: h * 0.34)
+                case 1: return CGSize(width: w * 0.35, height: 0)
+                case 2: return CGSize(width: 0, height: -h * 0.32)
+                default: return CGSize(width: -w * 0.35, height: 0)
+                }
+            }()
+            let endOff: CGSize = {
+                switch rel {
+                case 0: return CGSize(width: 0, height: h * 0.10)
+                case 1: return CGSize(width: w * 0.14, height: 0)
+                case 2: return CGSize(width: 0, height: -h * 0.11)
+                default: return CGSize(width: -w * 0.14, height: 0)
+                }
+            }()
+            let curX = startOff.width + (endOff.width - startOff.width) * mjFlightProgress
+            let curY = startOff.height + (endOff.height - startOff.height) * mjFlightProgress
+            let curScale: CGFloat = 1.24 - 0.24 * mjFlightProgress
+
+            ZStack {
+                VStack(spacing: 3) {
+                    HStack(spacing: 4) {
+                        if let sp = manager.allMemberFrames[flight.characterId] {
+                            Image(uiImage: sp).interpolation(.none).resizable().scaledToFit().frame(width: 18, height: 20)
+                        }
+                        Text(HTTGameRoomLocalizer.localize("\(flight.seatName) 打出 \(flight.tile.fullName)", manager.language))
+                            .font(.system(size: 10, weight: .black))
+                            .foregroundColor(.yellow)
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 2)
+                    .background(Color.black.opacity(0.78))
+                    .cornerRadius(6)
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(httGold, lineWidth: 1))
+
+                    mjTileView(tile: flight.tile, width: 34, height: 48, isSelected: false, isHighlight: true)
+                        .shadow(color: httGold.opacity(0.9), radius: 8)
+                }
+                .scaleEffect(curScale)
+                .offset(x: curX, y: curY)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .id("mj_flight_\(flight.id)")
+            .onAppear {
+                mjFlightProgress = 0
+                DispatchQueue.main.async {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.76)) {
+                        mjFlightProgress = 1.0
+                    }
+                }
+            }
+            .onChange(of: flight.id) { _ in
+                mjFlightProgress = 0
+                DispatchQueue.main.async {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.76)) {
+                        mjFlightProgress = 1.0
+                    }
+                }
+            }
+        }
+        .allowsHitTesting(false)
     }
 
     private func mjTileRow(tiles: [MahjongTile], tileW: CGFloat, tileH: CGFloat) -> some View {
@@ -12084,6 +13009,43 @@ struct KOnGameRoomSheetView: View {
         .sheet(item: $activeGameRoomSheet) { modal in
             switch modal {
             case .audioSettings:
+                KOnGameRoomAudioSettingsSheetView(manager: manager, onDismiss: { activeGameRoomSheet = nil })
+            case .qqBind:
+                KOnGameRoomQQBindSheetView(qqInputText: $qqInputText, qqCodeText: $qqCodeText, onDismiss: { activeGameRoomSheet = nil })
+            }
+        }
+        .onReceive(coinRefreshTimer) { _ in
+            if qqBinder.isBound { qqBinder.refreshCoins() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            if qqBinder.isBound { qqBinder.refreshCoins() }
+        }
+        .onAppear {
+            qqBinder.refreshCoins()
+            grAudio.enterGameRoom()
+        }
+        .onDisappear {
+            grAudio.exitGameRoom()
+            AppDelegate.setOrientation(.all, preferred: .portrait)
+        }
+    }
+}
+
+private struct KOnGameRoomAudioSettingsSheetView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject private var grAudio = KOnGameRoomAudioEngine.shared
+    let onDismiss: () -> Void
+
+    init(manager: AudioPlayerManager, onDismiss: @escaping () -> Void) {
+        self.manager = manager
+        self.onDismiss = onDismiss
+    }
+
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+
+    var body: some View {
                 VStack(spacing: 14) {
                     Text(tr("🎵 放课后棋牌室音频设置", "🎵 放課後棋牌室音頻設置", "🎵 Game Room Audio Settings"))
                         .font(.title3.bold())
@@ -12117,11 +13079,26 @@ struct KOnGameRoomSheetView: View {
                         }
                         Slider(value: $grAudio.sfxVolume, in: 0...1)
                     }
-                    Button(tr("完成", "完成", "Done")) { activeGameRoomSheet = nil }
+                    Button(tr("完成", "完成", "Done")) { onDismiss() }
                         .buttonStyle(.borderedProminent)
                 }
                 .padding(20)
-            case .qqBind:
+    }
+}
+
+private struct KOnGameRoomQQBindSheetView: View {
+    @ObservedObject private var qqBinder = KOnQQCoinBinder.shared
+    @Binding var qqInputText: String
+    @Binding var qqCodeText: String
+    let onDismiss: () -> Void
+
+    init(qqInputText: Binding<String>, qqCodeText: Binding<String>, onDismiss: @escaping () -> Void) {
+        self._qqInputText = qqInputText
+        self._qqCodeText = qqCodeText
+        self.onDismiss = onDismiss
+    }
+
+    var body: some View {
                 VStack(spacing: 14) {
                     Text("🪙 绑定 QQ 群金币").font(.title3.bold())
                     Text("仅「在线服务器联机且 ≥2 名真人」增减 QQ 群金币；金币不足将自动按练习局不扣不加。")
@@ -12148,7 +13125,7 @@ struct KOnGameRoomSheetView: View {
                         TextField("输入机器人私聊 6 位验证码", text: $qqCodeText).textFieldStyle(RoundedBorderTextFieldStyle()).keyboardType(.numberPad)
                         Button("确认绑定") {
                             qqBinder.verifyCode(qq: qqInputText, code: qqCodeText) { ok in
-                                if ok { qqCodeText = ""; activeGameRoomSheet = nil }
+                                if ok { qqCodeText = ""; onDismiss() }
                             }
                         }
                         .buttonStyle(.borderedProminent).tint(.green).disabled(qqBinder.isBusy)
@@ -12161,26 +13138,10 @@ struct KOnGameRoomSheetView: View {
                             Button("刷新金币") { qqBinder.refreshCoins(manual: true) }.buttonStyle(.bordered).disabled(qqBinder.isBusy)
                             Button("解绑", role: .destructive) { qqBinder.unbind() }.buttonStyle(.bordered)
                         }
-                        Button("关闭") { activeGameRoomSheet = nil }.buttonStyle(.bordered)
+                        Button("关闭") { onDismiss() }.buttonStyle(.bordered)
                     }
                 }
                 .padding(20)
-            }
-        }
-        .onReceive(coinRefreshTimer) { _ in
-            if qqBinder.isBound { qqBinder.refreshCoins() }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
-            if qqBinder.isBound { qqBinder.refreshCoins() }
-        }
-        .onAppear {
-            qqBinder.refreshCoins()
-            grAudio.enterGameRoom()
-        }
-        .onDisappear {
-            grAudio.exitGameRoom()
-            AppDelegate.setOrientation(.all, preferred: .portrait)
-        }
     }
 }
 
@@ -12211,31 +13172,41 @@ private struct RmkSeatFramesPrefKey: PreferenceKey {
 struct KOnRummikubSheetView: View {
     @ObservedObject var manager: AudioPlayerManager
     @ObservedObject private var rmk = RummikubEngine.shared
-    @ObservedObject private var qqBinder = KOnQQCoinBinder.shared
 
-    private let httGold = Color(red: 0.91, green: 0.72, blue: 0.28)
-    private let httCrimson = Color(red: 0.80, green: 0.18, blue: 0.23)
-
-    private func rmkTr(_ hans: String, _ hant: String, _ en: String) -> String {
-        switch manager.language {
-        case .zhHans: return hans
-        case .zhHant: return hant
-        case .en: return en
-        }
+    init(manager: AudioPlayerManager) {
+        self.manager = manager
     }
 
+    var body: some View {
+        if rmk.phase == .lobby {
+            KOnRummikubLobbyView(manager: manager)
+        } else {
+            KOnRummikubTableView(manager: manager)
+        }
+    }
+}
+
+private struct KOnRummikubLobbyView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject private var rmk = RummikubEngine.shared
+    @ObservedObject private var qqBinder = KOnQQCoinBinder.shared
+    private var httGold: Color { Color(red: 0.91, green: 0.72, blue: 0.28) }
+    private var httCrimson: Color { Color(red: 0.80, green: 0.18, blue: 0.23) }
+    private func rmkTr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func mjTr(_ hans: String, _ hant: String, _ en: String) -> String { rmkTr(hans, hant, en) }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String { rmkTr(hans, hant, en) }
     private func rmkDeltaText(_ delta: Int) -> String {
         if delta > 0 { return "+\(delta) " + rmkTr("金币", "金幣", "coins") }
         if delta < 0 { return "\(delta) " + rmkTr("金币", "金幣", "coins") }
         return "0 " + rmkTr("金币", "金幣", "coins")
     }
-
     private func rmkSeatCoinBalance(_ seat: RmkSeat) -> Int {
         if seat.isAI { return 1000 }
         if seat.id == rmk.mySeatIndex && qqBinder.isBound { return qqBinder.coins }
         return seat.qqCoins ?? 1000
     }
-
     private func rmkSeatCoinLabel(_ seat: RmkSeat) -> String {
         if seat.isAI {
             return "🪙 1000 " + rmkTr("金币", "金幣", "coins")
@@ -12246,158 +13217,23 @@ struct KOnRummikubSheetView: View {
         let deltaStr = delta == 0 ? "" : " (\(delta > 0 ? "+\(delta)" : "\(delta)"))"
         return "🪙 \(bal) " + rmkTr("金币", "金幣", "coins") + deltaStr
     }
-
-    private func mjTr(_ hans: String, _ hant: String, _ en: String) -> String {
-        rmkTr(hans, hant, en)
+    private var orderedVerticalSeats: [RmkSeat] {
+        guard !rmk.seats.isEmpty else { return [] }
+        var opponents: [RmkSeat] = []
+        var meOpt: RmkSeat? = nil
+        for s in rmk.seats {
+            if s.id == rmk.mySeatIndex { meOpt = s }
+            else { opponents.append(s) }
+        }
+        if let me = meOpt { opponents.append(me) }
+        return opponents
     }
 
-    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
-        rmkTr(hans, hant, en)
-    }
-
-    private func computeAutoScaledRmkRows(melds: [RmkMeld], availW: CGFloat, availH: CGFloat) -> (rows: [[RmkMeld]], tileW: CGFloat, tileH: CGFloat) {
-        guard !melds.isEmpty else { return ([], 40, 56) }
-        for candW in stride(from: CGFloat(42.0), through: CGFloat(22.0), by: -2.0) {
-            let candH = candW * 1.38
-            var rows: [[RmkMeld]] = []
-            var curRow: [RmkMeld] = []
-            var curX: CGFloat = 0
-            for m in melds {
-                let mW = CGFloat(max(1, m.tiles.count)) * (candW + 1.5) + 8
-                if !curRow.isEmpty && curX + mW > availW {
-                    rows.append(curRow)
-                    curRow = [m]
-                    curX = mW + 10
-                } else {
-                    curRow.append(m)
-                    curX += mW + 10
-                }
-            }
-            if !curRow.isEmpty { rows.append(curRow) }
-            let totalH = CGFloat(rows.count) * (candH + 8) + CGFloat(max(0, rows.count - 1)) * 6
-            if totalH <= availH || candW <= 22.0 {
-                return (rows, candW, candH)
-            }
-        }
-        return ([melds], 24, 33)
-    }
-
-    private func areTilesCompatibleForSnap(_ existing: [RmkTile], _ incoming: [RmkTile]) -> Bool {
-        guard !incoming.isEmpty else { return true }
-        let comb = existing + incoming
-        if RmkEvaluator.evaluateMeld(comb) != nil { return true }
-        if RmkEvaluator.autoSplitMeldTiles(comb).count > 1 { return true }
-        let norms = comb.filter { !$0.isJoker }
-        if norms.count <= 1 { return true }
-        let sameNum = norms.allSatisfy { $0.number == norms[0].number } && Set(norms.map { $0.color }).count == norms.count && comb.count <= 4
-        if sameNum { return true }
-        let sameCol = norms.allSatisfy { $0.color == norms[0].color }
-        if sameCol {
-            let nums = norms.map { $0.number }
-            if Set(nums).count == nums.count, let minN = nums.min(), let maxN = nums.max(), (maxN - minN) <= max(3, comb.count) {
-                return true
-            }
-        }
-        return false
-    }
-
-    /// Magnetic Meld Hit-Testing + Exact Open-Space Insertion Index:
-    /// - Captures drops directly on a meld OR within 0.45x tileW of its left/right ends when compatible (so open space between melds stays open!).
-    /// - When dropped in open space (`meldId == nil`), finds the closest row vertically and the exact horizontal slot within that row so the tile NEVER jumps to the end!
-    private func findTargetMeldHit(
-        at globalPt: CGPoint,
-        excludingId: String? = nil,
-        draggedTiles: [RmkTile] = [],
-        displayMelds: [RmkMeld],
-        layout: (rows: [[RmkMeld]], tileW: CGFloat, tileH: CGFloat)
-    ) -> (meldId: String?, preferLeading: Bool, insertIndex: Int?) {
-        let snapX = max(12, layout.tileW * 0.45)
-        let snapY = max(6, layout.tileH * 0.16)
-        var candidates: [(meld: RmkMeld, rect: CGRect, directHit: Bool, compatible: Bool, dist: CGFloat)] = []
-
-        for m in displayMelds where m.id != excludingId {
-            if let rect = meldGlobalFrames[m.id], rect.width > 4 {
-                let directRect = rect.insetBy(dx: -3, dy: -3)
-                let edgeRect = rect.insetBy(dx: -snapX, dy: -snapY)
-                if edgeRect.contains(globalPt) {
-                    let isDirect = directRect.contains(globalPt)
-                    let compat = areTilesCompatibleForSnap(m.tiles, draggedTiles)
-                    if isDirect || compat {
-                        let dx = max(0, abs(globalPt.x - rect.midX) - rect.width * 0.38)
-                        let dy = abs(globalPt.y - rect.midY) * 1.6
-                        candidates.append((m, rect, isDirect, compat, hypot(dx, dy)))
-                    }
-                }
-            }
-        }
-
-        if let best = candidates.sorted(by: { a, b in
-            if a.directHit != b.directHit { return a.directHit && !b.directHit }
-            if a.compatible != b.compatible { return a.compatible && !b.compatible }
-            return a.dist < b.dist
-        }).first {
-            let preferLead = globalPt.x < best.rect.midX
-            return (best.meld.id, preferLead, nil)
-        }
-
-        // Open-space drop: find the closest row vertically and insert at the exact horizontal position in that row!
-        guard !layout.rows.isEmpty else { return (nil, false, 0) }
-        var rowStartIndices: [Int] = []
-        var running = 0
-        for r in layout.rows {
-            rowStartIndices.append(running)
-            running += r.count
-        }
-
-        var rowBounds: [(rowIdx: Int, minY: CGFloat, maxY: CGFloat, midY: CGFloat)] = []
-        for (rIdx, rowMelds) in layout.rows.enumerated() {
-            let rects = rowMelds.compactMap { meldGlobalFrames[$0.id] }.filter { $0.width > 4 }
-            if !rects.isEmpty {
-                let minY = rects.map { $0.minY }.min()!
-                let maxY = rects.map { $0.maxY }.max()!
-                rowBounds.append((rIdx, minY, maxY, (minY + maxY) * 0.5))
-            } else {
-                let estMinY = tableAreaGlobalFrame.minY + 6 + CGFloat(rIdx) * (layout.tileH + 12)
-                let estMaxY = estMinY + layout.tileH
-                rowBounds.append((rIdx, estMinY, estMaxY, (estMinY + estMaxY) * 0.5))
-            }
-        }
-
-        if let firstRow = rowBounds.first, globalPt.y < firstRow.minY - layout.tileH * 0.45 {
-            return (nil, false, 0)
-        }
-        if let lastRow = rowBounds.last, globalPt.y > lastRow.maxY + layout.tileH * 0.55 {
-            return (nil, false, displayMelds.count)
-        }
-
-        let targetRow = rowBounds.min(by: { abs(globalPt.y - $0.midY) < abs(globalPt.y - $1.midY) })?.rowIdx ?? (layout.rows.count - 1)
-        let rowMelds = layout.rows[targetRow]
-        let baseFlatIdx = rowStartIndices[targetRow]
-        for (colIdx, m) in rowMelds.enumerated() {
-            if let r = meldGlobalFrames[m.id], r.width > 4 {
-                if globalPt.x < r.midX {
-                    return (nil, false, baseFlatIdx + colIdx)
-                }
-            }
-        }
-        return (nil, false, baseFlatIdx + rowMelds.count)
-    }
-
-    private func tileColor(_ c: RmkColor) -> Color {
-        switch c {
-        case .red: return Color(red: 0.86, green: 0.16, blue: 0.20)
-        case .blue: return Color(red: 0.12, green: 0.48, blue: 0.90)
-        case .yellow: return Color(red: 0.90, green: 0.58, blue: 0.05)
-        case .black: return Color(red: 0.13, green: 0.57, blue: 0.38)
-        case .joker: return Color(red: 0.50, green: 0.28, blue: 0.78)
-        }
+    init(manager: AudioPlayerManager) {
+        self.manager = manager
     }
 
     var body: some View {
-        if rmk.phase == .lobby { lobbyView } else { tableView }
-    }
-
-    private var lobbyView: some View {
         VStack(spacing: 8) {
             HStack(spacing: 6) {
                 if let ic = RummikubEngine.tileImage(for: "icon_rummikub") {
@@ -12605,68 +13441,40 @@ struct KOnRummikubSheetView: View {
         }
         .padding(.horizontal, 10).padding(.bottom, 6)
     }
+}
 
-    private func tileChip(
-        _ tile: RmkTile,
-        selected: Bool,
-        highlighted: Bool = false,
-        compact: Bool = false,
-        customW: CGFloat? = nil,
-        customH: CGFloat? = nil
-    ) -> some View {
-        let w: CGFloat = customW ?? (compact ? 42 : 46)
-        let h: CGFloat = customH ?? (compact ? 58 : 62)
-        let borderColor: Color = selected
-            ? Color.cyan
-            : (highlighted ? Color(red: 1.0, green: 0.56, blue: 0.12) : Color.gray.opacity(0.38))
-        let borderWidth: CGFloat = (selected || highlighted) ? 2.6 : 1.0
-
-        return Group {
-            if let img = RummikubEngine.tileImage(for: tile.assetKey) {
-                Image(uiImage: img)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: w, height: h)
-                    .background(Color(red: 0.99, green: 0.98, blue: 0.95))
-                    .cornerRadius(7)
-            } else {
-                VStack(spacing: 1) {
-                    Text(tile.isJoker ? "JOKER" : "\(tile.number)")
-                        .font(.system(size: compact ? 16 : 18, weight: .black, design: .rounded))
-                        .foregroundColor(tileColor(tile.color))
-                    Text(tile.isJoker ? "百搭" : tile.color.labelZh)
-                        .font(.system(size: compact ? 8 : 9, weight: .bold))
-                        .foregroundColor(tileColor(tile.color).opacity(0.85))
-                }
-                .frame(width: w, height: h)
-                .background(Color(red: 0.99, green: 0.98, blue: 0.95))
-                .cornerRadius(7)
-            }
-        }
-        .shadow(color: highlighted ? Color.orange.opacity(0.65) : .black.opacity(0.42), radius: highlighted ? 4 : 2, y: 2)
-        .overlay(RoundedRectangle(cornerRadius: 7).stroke(borderColor, lineWidth: borderWidth))
-        .scaleEffect(selected ? 1.06 : 1.0)
-        .offset(y: selected ? -9 : 0)
+private struct KOnRummikubLeftSeatsColumnView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject private var rmk = RummikubEngine.shared
+    @ObservedObject private var qqBinder = KOnQQCoinBinder.shared
+    @Binding var seatGlobalFrames: [Int: CGRect]
+    private var httGold: Color { Color(red: 0.91, green: 0.72, blue: 0.28) }
+    private var httCrimson: Color { Color(red: 0.80, green: 0.18, blue: 0.23) }
+    private func rmkTr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
     }
-
-    @State private var dragSlotIndex: Int? = nil
-    @State private var dragOffset: CGSize = .zero
-    @State private var dragGlobalLocation: CGPoint = .zero
-    @State private var dragTableSource: (meldId: String, tileId: String)? = nil
-    @State private var dragTableOffset: CGSize = .zero
-    @State private var dragTableGlobalLocation: CGPoint = .zero
-    @State private var hoveredTargetMeldId: String? = nil
-    @State private var meldGlobalFrames: [String: CGRect] = [:]
-    @State private var rackSlotGlobalFrames: [Int: CGRect] = [:]
-    @State private var seatGlobalFrames: [Int: CGRect] = [:]
-    @State private var tableAreaGlobalFrame: CGRect = .zero
-    @State private var rackAreaGlobalFrame: CGRect = .zero
-    @State private var drawButtonGlobalFrame: CGRect = .zero
-    @State private var drawAnimProgress: CGFloat = 0.0
-    @State private var oppDrawAnimProgress: CGFloat = 0.0
-    @State private var oppPlayAnimProgress: CGFloat = 0.0
-
-    // Order seats so opponents are at top-left and local player (me) is anchored at bottom-left next to the rack (1:1 like video!)
+    private func mjTr(_ hans: String, _ hant: String, _ en: String) -> String { rmkTr(hans, hant, en) }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String { rmkTr(hans, hant, en) }
+    private func rmkDeltaText(_ delta: Int) -> String {
+        if delta > 0 { return "+\(delta) " + rmkTr("金币", "金幣", "coins") }
+        if delta < 0 { return "\(delta) " + rmkTr("金币", "金幣", "coins") }
+        return "0 " + rmkTr("金币", "金幣", "coins")
+    }
+    private func rmkSeatCoinBalance(_ seat: RmkSeat) -> Int {
+        if seat.isAI { return 1000 }
+        if seat.id == rmk.mySeatIndex && qqBinder.isBound { return qqBinder.coins }
+        return seat.qqCoins ?? 1000
+    }
+    private func rmkSeatCoinLabel(_ seat: RmkSeat) -> String {
+        if seat.isAI {
+            return "🪙 1000 " + rmkTr("金币", "金幣", "coins")
+        }
+        let bal = rmkSeatCoinBalance(seat)
+        let isMultiHuman = rmk.seats.filter { !$0.isAI }.count > 1
+        let delta = isMultiHuman ? (seat.sessionCoinDelta ?? 0) : 0
+        let deltaStr = delta == 0 ? "" : " (\(delta > 0 ? "+\(delta)" : "\(delta)"))"
+        return "🪙 \(bal) " + rmkTr("金币", "金幣", "coins") + deltaStr
+    }
     private var orderedVerticalSeats: [RmkSeat] {
         guard !rmk.seats.isEmpty else { return [] }
         var opponents: [RmkSeat] = []
@@ -12679,39 +13487,12 @@ struct KOnRummikubSheetView: View {
         return opponents
     }
 
-    private var tableView: some View {
-        let myTurn = (rmk.currentTurnSeat == rmk.mySeatIndex && rmk.phase == .playing)
-        let displayMelds = rmk.isEditingTable ? rmk.workingMelds : rmk.tableMelds
-        let cols = max(10, rmk.rackCols)
+    init(manager: AudioPlayerManager, seatGlobalFrames: Binding<[Int: CGRect]>) {
+        self.manager = manager
+        self._seatGlobalFrames = seatGlobalFrames
+    }
 
-        return ZStack {
-            // Deep Royal-Blue & K-ON! Star Felt Table Background (1:1 Rummikub Video Aesthetic)
-            LinearGradient(
-                colors: [
-                    Color(red: 0.05, green: 0.16, blue: 0.36),
-                    Color(red: 0.08, green: 0.24, blue: 0.48),
-                    Color(red: 0.04, green: 0.13, blue: 0.30)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
-
-            // Subtle K-ON! HTT Watermark in Center of Table
-            VStack(spacing: 2) {
-                Text("放課後ティータイム")
-                    .font(.system(size: 13, weight: .heavy, design: .rounded))
-                    .foregroundColor(Color.white.opacity(0.07))
-                Text("K-ON! Rummikub")
-                    .font(.system(size: 28, weight: .black, design: .serif))
-                    .foregroundColor(Color.white.opacity(0.08))
-            }
-            .offset(y: -48)
-            .allowsHitTesting(false)
-
-            // Main 3-Column Layout: [Left Vertical Player Avatars] + [Center Table & Bottom Rack] + [Right Action Column]
-            HStack(spacing: 6) {
-                // 1. LEFT VERTICAL PLAYER COLUMN
+    var body: some View {
                 VStack(spacing: 8) {
                     ForEach(orderedVerticalSeats, id: \.id) { s in
                         let isTurn = (rmk.currentTurnSeat == s.id && rmk.phase == .playing)
@@ -12816,8 +13597,921 @@ struct KOnRummikubSheetView: View {
                 .onPreferenceChange(RmkSeatFramesPrefKey.self) { frames in
                     seatGlobalFrames = frames
                 }
+    }
+}
 
-                // 2. CENTER COLUMN: Full-Height Large-Tile Table + Bottom Fixed 2-Row Wooden Rack
+private struct KOnRummikubRightControlColumnView: View {
+    @ObservedObject private var rmk = RummikubEngine.shared
+    let myTurn: Bool
+    @Binding var drawAnimProgress: CGFloat
+    @Binding var drawButtonGlobalFrame: CGRect
+
+    init(myTurn: Bool, drawAnimProgress: Binding<CGFloat>, drawButtonGlobalFrame: Binding<CGRect>) {
+        self.myTurn = myTurn
+        self._drawAnimProgress = drawAnimProgress
+        self._drawButtonGlobalFrame = drawButtonGlobalFrame
+    }
+
+    var body: some View {
+                VStack(spacing: 8) {
+                    Button(action: {
+                        rmk.leaveCurrentRoomAndReset()
+                    }) {
+                        Text("«")
+                            .font(.system(size: 20, weight: .black, design: .rounded))
+                            .foregroundColor(.white.opacity(0.9))
+                            .frame(width: 44, height: 34)
+                            .background(Color.white.opacity(0.12))
+                            .clipShape(Capsule())
+                            .overlay(Capsule().stroke(Color.white.opacity(0.25), lineWidth: 1))
+                    }
+                    .buttonStyle(PlainButtonStyle())
+
+                    Spacer()
+
+                    VStack(spacing: 0) {
+                        Button(action: {
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.8)) {
+                                rmk.organizeRack(preferRuns: true)
+                            }
+                        }) {
+                            Text("789")
+                                .font(.system(size: 14, weight: .black, design: .rounded))
+                                .frame(width: 58, height: 38)
+                                .background(rmk.sortByColor ? Color(red: 0.16, green: 0.46, blue: 0.92) : Color(red: 0.11, green: 0.22, blue: 0.42))
+                                .foregroundColor(.white)
+                        }
+                        .buttonStyle(PlainButtonStyle())
+
+                        Rectangle()
+                            .fill(Color.white.opacity(0.22))
+                            .frame(width: 58, height: 1)
+
+                        Button(action: {
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.8)) {
+                                rmk.organizeRack(preferRuns: false)
+                            }
+                        }) {
+                            Text("777")
+                                .font(.system(size: 14, weight: .black, design: .rounded))
+                                .frame(width: 58, height: 38)
+                                .background(!rmk.sortByColor ? Color(red: 0.16, green: 0.46, blue: 0.92) : Color(red: 0.11, green: 0.22, blue: 0.42))
+                                .foregroundColor(.white)
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.cyan.opacity(0.65), lineWidth: 1.5))
+                    .shadow(color: .black.opacity(0.35), radius: 3, y: 2)
+
+                    Spacer()
+
+                    // Bottom-Right Dynamic Action Area: ONLY shows `↺` + `✓` when tiles have actually been moved to/on the table (`hasUncommittedTableChanges`)!
+                    if rmk.hasUncommittedTableChanges && myTurn {
+                        VStack(spacing: 8) {
+                            Button(action: {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                                    rmk.restoreWorkspaceSnapshot()
+                                }
+                            }) {
+                                Image(systemName: "arrow.counterclockwise")
+                                    .font(.system(size: 20, weight: .black))
+                                    .foregroundColor(Color(red: 1.0, green: 0.36, blue: 0.28))
+                                    .frame(width: 48, height: 48)
+                                    .background(Color(red: 0.12, green: 0.22, blue: 0.42))
+                                    .clipShape(Circle())
+                                    .overlay(Circle().stroke(Color(red: 1.0, green: 0.36, blue: 0.28), lineWidth: 2))
+                                    .shadow(color: .black.opacity(0.4), radius: 3, y: 2)
+                            }
+                            .buttonStyle(PlainButtonStyle())
+
+                            Button(action: {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                                    rmk.commitMyTurn()
+                                }
+                            }) {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 26, weight: .black))
+                                    .foregroundColor(Color(red: 0.28, green: 0.95, blue: 0.52))
+                                    .frame(width: 58, height: 84)
+                                    .background(
+                                        LinearGradient(
+                                            colors: [Color(red: 0.14, green: 0.32, blue: 0.48), Color(red: 0.09, green: 0.22, blue: 0.36)],
+                                            startPoint: .top,
+                                            endPoint: .bottom
+                                        )
+                                    )
+                                    .cornerRadius(14)
+                                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(red: 0.28, green: 0.95, blue: 0.52), lineWidth: 2))
+                                    .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
+                            }
+                            .buttonStyle(PlainButtonStyle())
+                        }
+                    } else {
+                        Button(action: {
+                            if myTurn && !rmk.isDrawingAnimation {
+                                drawAnimProgress = 0.0
+                                rmk.drawTilePassTapped()
+                            }
+                        }) {
+                            VStack(spacing: 10) {
+                                Text("+")
+                                    .font(.system(size: 32, weight: .bold, design: .rounded))
+                                    .foregroundColor(myTurn ? Color.orange : Color.white.opacity(0.45))
+                                HStack(spacing: 3) {
+                                    Image(systemName: "rectangle.portrait.on.rectangle.portrait.fill")
+                                        .font(.system(size: 10))
+                                    Text("\(rmk.poolCount)")
+                                        .font(.system(size: 12, weight: .black, design: .monospaced))
+                                }
+                                .foregroundColor(.white.opacity(0.9))
+                            }
+                            .frame(width: 58, height: 104)
+                            .background(
+                                GeometryReader { btnGeo in
+                                    LinearGradient(
+                                        colors: myTurn
+                                            ? [Color(red: 0.22, green: 0.36, blue: 0.58), Color(red: 0.12, green: 0.22, blue: 0.40)]
+                                            : [Color(red: 0.12, green: 0.21, blue: 0.38), Color(red: 0.08, green: 0.15, blue: 0.28)],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                    .onAppear { drawButtonGlobalFrame = btnGeo.frame(in: .global) }
+                                    .onChange(of: rmk.poolCount) { _ in drawButtonGlobalFrame = btnGeo.frame(in: .global) }
+                                }
+                            )
+                            .cornerRadius(14)
+                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(myTurn ? Color.orange : Color.white.opacity(0.25), lineWidth: myTurn ? 2.2 : 1))
+                            .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                        .disabled(!myTurn || rmk.isDrawingAnimation)
+                    }
+                }
+                .padding(.vertical, 8)
+                .padding(.trailing, 6)
+    }
+}
+
+private struct KOnRummikubRoundOverOverlayView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject private var rmk = RummikubEngine.shared
+    @ObservedObject private var qqBinder = KOnQQCoinBinder.shared
+    private var httGold: Color { Color(red: 0.91, green: 0.72, blue: 0.28) }
+    private var httCrimson: Color { Color(red: 0.80, green: 0.18, blue: 0.23) }
+    private func rmkTr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func mjTr(_ hans: String, _ hant: String, _ en: String) -> String { rmkTr(hans, hant, en) }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String { rmkTr(hans, hant, en) }
+    private func rmkDeltaText(_ delta: Int) -> String {
+        if delta > 0 { return "+\(delta) " + rmkTr("金币", "金幣", "coins") }
+        if delta < 0 { return "\(delta) " + rmkTr("金币", "金幣", "coins") }
+        return "0 " + rmkTr("金币", "金幣", "coins")
+    }
+    private func rmkSeatCoinBalance(_ seat: RmkSeat) -> Int {
+        if seat.isAI { return 1000 }
+        if seat.id == rmk.mySeatIndex && qqBinder.isBound { return qqBinder.coins }
+        return seat.qqCoins ?? 1000
+    }
+    private func rmkSeatCoinLabel(_ seat: RmkSeat) -> String {
+        if seat.isAI {
+            return "🪙 1000 " + rmkTr("金币", "金幣", "coins")
+        }
+        let bal = rmkSeatCoinBalance(seat)
+        let isMultiHuman = rmk.seats.filter { !$0.isAI }.count > 1
+        let delta = isMultiHuman ? (seat.sessionCoinDelta ?? 0) : 0
+        let deltaStr = delta == 0 ? "" : " (\(delta > 0 ? "+\(delta)" : "\(delta)"))"
+        return "🪙 \(bal) " + rmkTr("金币", "金幣", "coins") + deltaStr
+    }
+    private var orderedVerticalSeats: [RmkSeat] {
+        guard !rmk.seats.isEmpty else { return [] }
+        var opponents: [RmkSeat] = []
+        var meOpt: RmkSeat? = nil
+        for s in rmk.seats {
+            if s.id == rmk.mySeatIndex { meOpt = s }
+            else { opponents.append(s) }
+        }
+        if let me = meOpt { opponents.append(me) }
+        return opponents
+    }
+
+    init(manager: AudioPlayerManager) {
+        self.manager = manager
+    }
+
+    var body: some View {
+                let isMultiHuman = rmk.seats.filter { !$0.isAI }.count > 1
+                let inRoom = rmk.isOnlineConnected || rmk.isHostingRoom || !rmk.connectedPeerNames.isEmpty
+                let isGuestWaiting = inRoom && !rmk.isRoomAuthority
+                ZStack {
+                    Color.black.opacity(0.58).ignoresSafeArea()
+                    VStack(spacing: 10) {
+                        Text(isMultiHuman ? rmkTr("🏆 整场金币排名", "🏆 整場金幣排名", "🏆 Coins Ranking") : rmkTr("游戏结束 · 金币战绩", "遊戲結束 · 金幣戰績", "Round Over · Coins"))
+                            .font(.system(size: 18, weight: .black))
+                            .foregroundColor(.white)
+                            .padding(.top, 4)
+
+                        let ranked = rmk.seats.sorted { a, b in
+                            if a.hand.count != b.hand.count { return a.hand.count < b.hand.count }
+                            return (a.lastRoundCoinDelta ?? 0) > (b.lastRoundCoinDelta ?? 0)
+                        }
+                        VStack(spacing: 6) {
+                            ForEach(Array(ranked.enumerated()), id: \.element.id) { idx, s in
+                                let bal = rmkSeatCoinBalance(s)
+                                let rDelta = s.lastRoundCoinDelta ?? 0
+                                HStack(spacing: 8) {
+                                    Text("\(idx + 1)")
+                                        .font(.system(size: 14, weight: .black, design: .monospaced))
+                                        .foregroundColor(idx == 0 ? httGold : .white.opacity(0.8))
+                                        .frame(width: 20)
+                                    if let sprite = manager.allMemberFrames[s.characterId] {
+                                        Image(uiImage: sprite).interpolation(.none).resizable().scaledToFit().frame(width: 24, height: 26)
+                                    }
+                                    Text(HTTGameRoomLocalizer.localize(s.name, manager.language))
+                                        .font(.system(size: 12.5, weight: .bold))
+                                        .foregroundColor(idx == 0 ? Color.green : .white)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    if isMultiHuman {
+                                        if s.isAI {
+                                            Text("🪙 1000 " + rmkTr("金币(不结算)", "金幣(不結算)", "coins(AI)"))
+                                                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                                .foregroundColor(.white.opacity(0.75))
+                                        } else {
+                                            Text("\(rmkDeltaText(rDelta)) · 🪙\(bal)")
+                                                .font(.system(size: 11.5, weight: .black, design: .monospaced))
+                                                .foregroundColor(rDelta > 0 ? Color.green : (rDelta < 0 ? Color(red: 1.0, green: 0.65, blue: 0.65) : httGold))
+                                        }
+                                    } else {
+                                        Text("🪙 \(bal) " + rmkTr("金币 (余\(s.hand.count)张)", "金幣 (餘\(s.hand.count)張)", "coins (\(s.hand.count) left)"))
+                                            .font(.system(size: 11.5, weight: .black, design: .monospaced))
+                                            .foregroundColor(idx == 0 ? httGold : .white.opacity(0.88))
+                                    }
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(idx == 0 ? Color.white.opacity(0.14) : Color.black.opacity(0.28))
+                                .cornerRadius(8)
+                            }
+                        }
+
+                        if isMultiHuman && rmk.seats.contains(where: { $0.isAI }) {
+                            Text(rmkTr("AI 玩家默认 1000 金币 · 多人真人局不增减 AI 金币", "AI 玩家默認 1000 金幣 · 多人真人局不增減 AI 金幣", "AI defaults to 1000 coins & does not settle in multi-human matches"))
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundColor(httGold.opacity(0.85))
+                        }
+
+                        HStack(spacing: 16) {
+                            Button(action: {
+                                if !isGuestWaiting {
+                                    rmk.currentRound += 1
+                                    rmk.startNewRound()
+                                }
+                            }) {
+                                Text(isGuestWaiting ? rmkTr("⏳ 等待房主...", "⏳ 等待房主...", "⏳ Host Only") : rmkTr("再玩一次", "再玩一次", "Play Again"))
+                                    .font(.system(size: 14, weight: .black))
+                                    .foregroundColor(.white)
+                                    .frame(width: 136, height: 38)
+                                    .background(
+                                        LinearGradient(colors: isGuestWaiting ? [Color.gray, Color.gray.opacity(0.75)] : [Color(red: 0.20, green: 0.62, blue: 0.42), Color(red: 0.12, green: 0.42, blue: 0.28)], startPoint: .top, endPoint: .bottom)
+                                    )
+                                    .clipShape(Capsule())
+                                    .overlay(Capsule().stroke(isGuestWaiting ? Color.white.opacity(0.35) : Color.green.opacity(0.8), lineWidth: 1.5))
+                            }
+                            .buttonStyle(PlainButtonStyle())
+                            .disabled(isGuestWaiting)
+
+                            Button(action: {
+                                rmk.leaveCurrentRoomAndReset()
+                            }) {
+                                Text(rmkTr("返回菜单", "返回菜單", "Back to Lobby"))
+                                    .font(.system(size: 14, weight: .black))
+                                    .foregroundColor(.white)
+                                    .frame(width: 130, height: 38)
+                                    .background(
+                                        LinearGradient(colors: [Color(red: 0.24, green: 0.36, blue: 0.58), Color(red: 0.14, green: 0.22, blue: 0.38)], startPoint: .top, endPoint: .bottom)
+                                    )
+                                    .clipShape(Capsule())
+                                    .overlay(Capsule().stroke(Color.cyan.opacity(0.7), lineWidth: 1.5))
+                            }
+                            .buttonStyle(PlainButtonStyle())
+                        }
+                        .padding(.bottom, 4)
+                    }
+                    .padding(18)
+                    .frame(width: 390)
+                    .background(Color(red: 0.08, green: 0.16, blue: 0.32).opacity(0.96))
+                    .cornerRadius(16)
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.35), lineWidth: 1.5))
+                    .shadow(color: .black.opacity(0.7), radius: 14)
+                }
+    }
+}
+
+private struct KOnRummikubFlightOverlaysView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject private var rmk = RummikubEngine.shared
+    @ObservedObject private var qqBinder = KOnQQCoinBinder.shared
+    let displayMelds: [RmkMeld]
+    let cols: Int
+    let dragTableSource: (meldId: String, tileId: String)?
+    let dragTableGlobalLocation: CGPoint
+    let dragSlotIndex: Int?
+    let dragGlobalLocation: CGPoint
+    let drawButtonGlobalFrame: CGRect
+    let rackSlotGlobalFrames: [Int: CGRect]
+    let seatGlobalFrames: [Int: CGRect]
+    let meldGlobalFrames: [String: CGRect]
+    let tableAreaGlobalFrame: CGRect
+    let rackAreaGlobalFrame: CGRect
+    private var httGold: Color { Color(red: 0.91, green: 0.72, blue: 0.28) }
+    private var httCrimson: Color { Color(red: 0.80, green: 0.18, blue: 0.23) }
+    private func rmkTr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func mjTr(_ hans: String, _ hant: String, _ en: String) -> String { rmkTr(hans, hant, en) }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String { rmkTr(hans, hant, en) }
+    private func rmkDeltaText(_ delta: Int) -> String {
+        if delta > 0 { return "+\(delta) " + rmkTr("金币", "金幣", "coins") }
+        if delta < 0 { return "\(delta) " + rmkTr("金币", "金幣", "coins") }
+        return "0 " + rmkTr("金币", "金幣", "coins")
+    }
+    private func rmkSeatCoinBalance(_ seat: RmkSeat) -> Int {
+        if seat.isAI { return 1000 }
+        if seat.id == rmk.mySeatIndex && qqBinder.isBound { return qqBinder.coins }
+        return seat.qqCoins ?? 1000
+    }
+    private func rmkSeatCoinLabel(_ seat: RmkSeat) -> String {
+        if seat.isAI {
+            return "🪙 1000 " + rmkTr("金币", "金幣", "coins")
+        }
+        let bal = rmkSeatCoinBalance(seat)
+        let isMultiHuman = rmk.seats.filter { !$0.isAI }.count > 1
+        let delta = isMultiHuman ? (seat.sessionCoinDelta ?? 0) : 0
+        let deltaStr = delta == 0 ? "" : " (\(delta > 0 ? "+\(delta)" : "\(delta)"))"
+        return "🪙 \(bal) " + rmkTr("金币", "金幣", "coins") + deltaStr
+    }
+    private var orderedVerticalSeats: [RmkSeat] {
+        guard !rmk.seats.isEmpty else { return [] }
+        var opponents: [RmkSeat] = []
+        var meOpt: RmkSeat? = nil
+        for s in rmk.seats {
+            if s.id == rmk.mySeatIndex { meOpt = s }
+            else { opponents.append(s) }
+        }
+        if let me = meOpt { opponents.append(me) }
+        return opponents
+    }
+
+    private func tileColor(_ c: RmkColor) -> Color {
+        switch c {
+        case .red: return Color(red: 0.86, green: 0.16, blue: 0.20)
+        case .blue: return Color(red: 0.12, green: 0.48, blue: 0.90)
+        case .yellow: return Color(red: 0.90, green: 0.58, blue: 0.05)
+        case .black: return Color(red: 0.13, green: 0.57, blue: 0.38)
+        case .joker: return Color(red: 0.50, green: 0.28, blue: 0.78)
+        }
+    }
+
+    private func tileChip(
+        _ tile: RmkTile,
+        selected: Bool,
+        highlighted: Bool = false,
+        compact: Bool = false,
+        customW: CGFloat? = nil,
+        customH: CGFloat? = nil
+    ) -> some View {
+        let w: CGFloat = customW ?? (compact ? 42 : 46)
+        let h: CGFloat = customH ?? (compact ? 58 : 62)
+        let borderColor: Color = selected
+            ? Color.cyan
+            : (highlighted ? Color(red: 1.0, green: 0.56, blue: 0.12) : Color.gray.opacity(0.38))
+        let borderWidth: CGFloat = (selected || highlighted) ? 2.6 : 1.0
+
+        return Group {
+            if let img = RummikubEngine.tileImage(for: tile.assetKey) {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: w, height: h)
+                    .background(Color(red: 0.99, green: 0.98, blue: 0.95))
+                    .cornerRadius(7)
+            } else {
+                VStack(spacing: 1) {
+                    Text(tile.isJoker ? "JOKER" : "\(tile.number)")
+                        .font(.system(size: compact ? 16 : 18, weight: .black, design: .rounded))
+                        .foregroundColor(tileColor(tile.color))
+                    Text(tile.isJoker ? "百搭" : tile.color.labelZh)
+                        .font(.system(size: compact ? 8 : 9, weight: .bold))
+                        .foregroundColor(tileColor(tile.color).opacity(0.85))
+                }
+                .frame(width: w, height: h)
+                .background(Color(red: 0.99, green: 0.98, blue: 0.95))
+                .cornerRadius(7)
+            }
+        }
+        .shadow(color: highlighted ? Color.orange.opacity(0.65) : .black.opacity(0.42), radius: highlighted ? 4 : 2, y: 2)
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(borderColor, lineWidth: borderWidth))
+        .scaleEffect(selected ? 1.06 : 1.0)
+        .offset(y: selected ? -9 : 0)
+    }
+
+    init(
+        manager: AudioPlayerManager,
+        displayMelds: [RmkMeld],
+        cols: Int,
+        dragTableSource: (meldId: String, tileId: String)?,
+        dragTableGlobalLocation: CGPoint,
+        dragSlotIndex: Int?,
+        dragGlobalLocation: CGPoint,
+        drawButtonGlobalFrame: CGRect,
+        rackSlotGlobalFrames: [Int: CGRect],
+        seatGlobalFrames: [Int: CGRect],
+        meldGlobalFrames: [String: CGRect],
+        tableAreaGlobalFrame: CGRect,
+        rackAreaGlobalFrame: CGRect
+    ) {
+        self.manager = manager
+        self.displayMelds = displayMelds
+        self.cols = cols
+        self.dragTableSource = dragTableSource
+        self.dragTableGlobalLocation = dragTableGlobalLocation
+        self.dragSlotIndex = dragSlotIndex
+        self.dragGlobalLocation = dragGlobalLocation
+        self.drawButtonGlobalFrame = drawButtonGlobalFrame
+        self.rackSlotGlobalFrames = rackSlotGlobalFrames
+        self.seatGlobalFrames = seatGlobalFrames
+        self.meldGlobalFrames = meldGlobalFrames
+        self.tableAreaGlobalFrame = tableAreaGlobalFrame
+        self.rackAreaGlobalFrame = rackAreaGlobalFrame
+    }
+
+    var body: some View {
+        ZStack {
+            // A. Top-Level Zero-Clipping Floating Drag Layer (Table Tile Drag & Multi-Tile Rack Group Drag)
+            GeometryReader { dragGeo in
+                let overlayGlobal = dragGeo.frame(in: .global)
+                ZStack {
+                    if let tblSrc = dragTableSource,
+                       let srcMeld = displayMelds.first(where: { $0.id == tblSrc.meldId }),
+                       let draggedTile = srcMeld.tiles.first(where: { $0.id == tblSrc.tileId }) {
+                        tileChip(draggedTile, selected: true, highlighted: true, compact: false, customW: 40, customH: 54)
+                            .position(
+                                x: dragTableGlobalLocation.x - overlayGlobal.minX,
+                                y: dragTableGlobalLocation.y - overlayGlobal.minY - 10
+                            )
+                            .shadow(color: .black.opacity(0.65), radius: 10, y: 4)
+                    }
+
+                    if let rSlot = dragSlotIndex,
+                       rSlot < rmk.rackSlots.count,
+                       let primaryTile = rmk.rackSlots[rSlot] {
+                        let floatingGroup: [RmkTile] = rmk.selectedTileIds.contains(primaryTile.id)
+                            ? RmkEvaluator.sortMeldForDisplay(rmk.rackSlots.compactMap { $0 }.filter { rmk.selectedTileIds.contains($0.id) })
+                            : [primaryTile]
+                        HStack(spacing: 2) {
+                            ForEach(floatingGroup) { ft in
+                                tileChip(ft, selected: true, highlighted: true, compact: false, customW: 38, customH: 52)
+                            }
+                        }
+                        .position(
+                            x: dragGlobalLocation.x - overlayGlobal.minX,
+                            y: dragGlobalLocation.y - overlayGlobal.minY - 12
+                        )
+                        .shadow(color: .black.opacity(0.65), radius: 10, y: 4)
+                    }
+                }
+            }
+            .zIndex(950)
+            .allowsHitTesting(false)
+
+            // B. Initial 14-Tile Dealing Flight Animation (60fps TimelineView: White Tile Backs Flying from `+` to Opponents & Player Rack!)
+            if rmk.isDealingAnimation && rmk.dealingVisibleCount >= 1 && rmk.dealingVisibleCount <= 14 {
+                TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { tlContext in
+                    GeometryReader { dealGeo in
+                        let overlayGlobal = dealGeo.frame(in: .global)
+                        let startPt = drawButtonGlobalFrame.width > 5
+                            ? CGPoint(x: drawButtonGlobalFrame.midX - overlayGlobal.minX, y: drawButtonGlobalFrame.midY - overlayGlobal.minY)
+                            : CGPoint(x: overlayGlobal.width - 36, y: overlayGlobal.height - 62)
+                        let elapsed = tlContext.date.timeIntervalSince(rmk.dealAnimStartTime)
+                        let rawT = max(0.0, min(1.0, elapsed / 0.105))
+                        let stepPhase = CGFloat(1.0 - pow(1.0 - rawT, 2.2))
+                        ZStack {
+                            ForEach(orderedVerticalSeats, id: \.id) { seat in
+                                let endPt: CGPoint = {
+                                    if seat.id == rmk.mySeatIndex {
+                                        if let rRect = rackSlotGlobalFrames[max(0, rmk.dealingVisibleCount - 1)] {
+                                            return CGPoint(x: rRect.midX - overlayGlobal.minX, y: rRect.midY - overlayGlobal.minY)
+                                        }
+                                        return CGPoint(x: overlayGlobal.width * 0.48, y: overlayGlobal.height - 55)
+                                    } else if let sRect = seatGlobalFrames[seat.id] {
+                                        return CGPoint(x: sRect.midX - overlayGlobal.minX, y: sRect.midY - overlayGlobal.minY)
+                                    } else {
+                                        return CGPoint(x: 42, y: CGFloat(60 + seat.id * 70))
+                                    }
+                                }()
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(Color(red: 0.96, green: 0.95, blue: 0.92))
+                                    .frame(width: 30, height: 42)
+                                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.gray.opacity(0.45), lineWidth: 1))
+                                    .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
+                                    .position(
+                                        x: startPt.x + (endPt.x - startPt.x) * stepPhase,
+                                        y: startPt.y + (endPt.y - startPt.y) * stepPhase - sin(stepPhase * .pi) * 24.0
+                                    )
+                            }
+                        }
+                    }
+                }
+                .zIndex(920)
+                .allowsHitTesting(false)
+            }
+
+            // C. Player Draw Flight Animation (60fps TimelineView: `+` Button -> Target Empty Rack Slot!)
+            if rmk.isDrawingAnimation, let animTile = rmk.drawingAnimatedTile {
+                TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { tlContext in
+                    GeometryReader { overlayGeo in
+                        let overlayGlobal = overlayGeo.frame(in: .global)
+                        let startGlobal = drawButtonGlobalFrame.width > 5
+                            ? CGPoint(x: drawButtonGlobalFrame.midX, y: drawButtonGlobalFrame.midY)
+                            : CGPoint(x: overlayGlobal.maxX - 36, y: overlayGlobal.maxY - 62)
+                        let targetSlotRect = rackSlotGlobalFrames[rmk.drawnTargetSlotIndex]
+                        let endGlobal: CGPoint = {
+                            if let rect = targetSlotRect, rect.width > 5 {
+                                return CGPoint(x: rect.midX, y: rect.midY)
+                            }
+                            let tRow = rmk.drawnTargetSlotIndex / max(1, cols)
+                            let tCol = rmk.drawnTargetSlotIndex % max(1, cols)
+                            let baseRack = rackAreaGlobalFrame.width > 5 ? rackAreaGlobalFrame : CGRect(x: 90, y: overlayGlobal.maxY - 110, width: overlayGlobal.width - 160, height: 104)
+                            let sW = baseRack.width / CGFloat(cols)
+                            return CGPoint(
+                                x: baseRack.minX + (CGFloat(tCol) + 0.5) * sW,
+                                y: baseRack.minY + (tRow == 0 ? 28 : 80)
+                            )
+                        }()
+                        let elapsed = tlContext.date.timeIntervalSince(rmk.drawAnimStartTime)
+                        let rawT = max(0.0, min(1.0, elapsed / 0.42))
+                        let prog = CGFloat(1.0 - pow(1.0 - rawT, 3.0))
+                        let curX = (startGlobal.x - overlayGlobal.minX) + ((endGlobal.x - startGlobal.x) * prog)
+                        let curY = (startGlobal.y - overlayGlobal.minY) + ((endGlobal.y - startGlobal.y) * prog) - sin(prog * .pi) * 38.0
+                        let targetW = max(28, (targetSlotRect?.width ?? 42) - 2)
+                        let targetH = max(40, (targetSlotRect?.height ?? 48) - 2)
+
+                        tileChip(animTile, selected: false, highlighted: true, compact: true, customW: targetW, customH: targetH)
+                            .position(x: curX, y: curY)
+                            .shadow(color: httGold.opacity(0.9), radius: 8)
+                    }
+                }
+                .zIndex(930)
+                .allowsHitTesting(false)
+            }
+
+            // D. Opponent Draw Flight Animation (60fps TimelineView: `+` Button -> Opponent Avatar on Left, 1:1 like Video!)
+            if let oppSeat = rmk.opponentDrawingSeatIndex {
+                TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { tlContext in
+                    GeometryReader { oppGeo in
+                        let overlayGlobal = oppGeo.frame(in: .global)
+                        let startGlobal = drawButtonGlobalFrame.width > 5
+                            ? CGPoint(x: drawButtonGlobalFrame.midX, y: drawButtonGlobalFrame.midY)
+                            : CGPoint(x: overlayGlobal.maxX - 36, y: overlayGlobal.maxY - 62)
+                        let endGlobal: CGPoint = {
+                            if let sRect = seatGlobalFrames[oppSeat], sRect.width > 5 {
+                                return CGPoint(x: sRect.midX, y: sRect.midY)
+                            }
+                            return CGPoint(x: overlayGlobal.minX + 42, y: overlayGlobal.minY + CGFloat(55 + oppSeat * 80))
+                        }()
+                        let elapsed = tlContext.date.timeIntervalSince(rmk.oppDrawAnimStartTime)
+                        let rawT = max(0.0, min(1.0, elapsed / 0.42))
+                        let prog = CGFloat(1.0 - pow(1.0 - rawT, 3.0))
+                        let curX = (startGlobal.x - overlayGlobal.minX) + ((endGlobal.x - startGlobal.x) * prog)
+                        let curY = (startGlobal.y - overlayGlobal.minY) + ((endGlobal.y - startGlobal.y) * prog) - sin(prog * .pi) * 32.0
+
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(Color(red: 0.95, green: 0.94, blue: 0.90))
+                            .frame(width: 32, height: 44)
+                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.7), lineWidth: 1.2))
+                            .shadow(color: .black.opacity(0.55), radius: 6, y: 2)
+                            .position(x: curX, y: curY)
+                    }
+                }
+                .zIndex(935)
+                .allowsHitTesting(false)
+            }
+
+            // E. Opponent Step-by-Step Play Flight Animation (60fps TimelineView: Opponent Avatar on Left -> Target Table Meld, 1:1 like Video!)
+            if let playSeat = rmk.opponentPlayingSeatIndex, let playTile = rmk.opponentPlayingTile {
+                TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { tlContext in
+                    GeometryReader { playGeo in
+                        let overlayGlobal = playGeo.frame(in: .global)
+                        let startGlobal: CGPoint = {
+                            if let sRect = seatGlobalFrames[playSeat], sRect.width > 5 {
+                                return CGPoint(x: sRect.midX, y: sRect.midY)
+                            }
+                            return CGPoint(x: overlayGlobal.minX + 42, y: overlayGlobal.minY + CGFloat(55 + playSeat * 80))
+                        }()
+                        let endGlobal: CGPoint = {
+                            if let tId = rmk.opponentPlayingTargetMeldId, let mRect = meldGlobalFrames[tId], mRect.width > 5 {
+                                return CGPoint(x: mRect.maxX, y: mRect.midY)
+                            }
+                            if tableAreaGlobalFrame.width > 10 {
+                                return CGPoint(x: tableAreaGlobalFrame.midX, y: tableAreaGlobalFrame.midY)
+                            }
+                            return CGPoint(x: overlayGlobal.width * 0.50, y: overlayGlobal.height * 0.42)
+                        }()
+                        let elapsed = tlContext.date.timeIntervalSince(rmk.oppPlayAnimStartTime)
+                        let rawT = max(0.0, min(1.0, elapsed / 0.34))
+                        let prog = CGFloat(1.0 - pow(1.0 - rawT, 3.0))
+                        let curX = (startGlobal.x - overlayGlobal.minX) + ((endGlobal.x - startGlobal.x) * prog)
+                        let curY = (startGlobal.y - overlayGlobal.minY) + ((endGlobal.y - startGlobal.y) * prog) - sin(prog * .pi) * 26.0
+
+                        tileChip(playTile, selected: false, highlighted: true, compact: false, customW: 36, customH: 50)
+                            .position(x: curX, y: curY)
+                            .shadow(color: .orange.opacity(0.85), radius: 8, y: 3)
+                    }
+                }
+                .zIndex(940)
+                .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
+private struct KOnRummikubTableView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject private var rmk = RummikubEngine.shared
+    @ObservedObject private var qqBinder = KOnQQCoinBinder.shared
+    @State private var dragSlotIndex: Int? = nil
+    @State private var dragOffset: CGSize = .zero
+    @State private var dragGlobalLocation: CGPoint = .zero
+    @State private var dragTableSource: (meldId: String, tileId: String)? = nil
+    @State private var dragTableOffset: CGSize = .zero
+    @State private var dragTableGlobalLocation: CGPoint = .zero
+    @State private var hoveredTargetMeldId: String? = nil
+    @State private var meldGlobalFrames: [String: CGRect] = [:]
+    @State private var rackSlotGlobalFrames: [Int: CGRect] = [:]
+    @State private var seatGlobalFrames: [Int: CGRect] = [:]
+    @State private var tableAreaGlobalFrame: CGRect = .zero
+    @State private var rackAreaGlobalFrame: CGRect = .zero
+    @State private var drawButtonGlobalFrame: CGRect = .zero
+    @State private var drawAnimProgress: CGFloat = 0.0
+    @State private var oppDrawAnimProgress: CGFloat = 0.0
+    @State private var oppPlayAnimProgress: CGFloat = 0.0
+    private var httGold: Color { Color(red: 0.91, green: 0.72, blue: 0.28) }
+    private var httCrimson: Color { Color(red: 0.80, green: 0.18, blue: 0.23) }
+    private func rmkTr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+    private func mjTr(_ hans: String, _ hant: String, _ en: String) -> String { rmkTr(hans, hant, en) }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String { rmkTr(hans, hant, en) }
+    private func rmkDeltaText(_ delta: Int) -> String {
+        if delta > 0 { return "+\(delta) " + rmkTr("金币", "金幣", "coins") }
+        if delta < 0 { return "\(delta) " + rmkTr("金币", "金幣", "coins") }
+        return "0 " + rmkTr("金币", "金幣", "coins")
+    }
+    private func rmkSeatCoinBalance(_ seat: RmkSeat) -> Int {
+        if seat.isAI { return 1000 }
+        if seat.id == rmk.mySeatIndex && qqBinder.isBound { return qqBinder.coins }
+        return seat.qqCoins ?? 1000
+    }
+    private func rmkSeatCoinLabel(_ seat: RmkSeat) -> String {
+        if seat.isAI {
+            return "🪙 1000 " + rmkTr("金币", "金幣", "coins")
+        }
+        let bal = rmkSeatCoinBalance(seat)
+        let isMultiHuman = rmk.seats.filter { !$0.isAI }.count > 1
+        let delta = isMultiHuman ? (seat.sessionCoinDelta ?? 0) : 0
+        let deltaStr = delta == 0 ? "" : " (\(delta > 0 ? "+\(delta)" : "\(delta)"))"
+        return "🪙 \(bal) " + rmkTr("金币", "金幣", "coins") + deltaStr
+    }
+    private var orderedVerticalSeats: [RmkSeat] {
+        guard !rmk.seats.isEmpty else { return [] }
+        var opponents: [RmkSeat] = []
+        var meOpt: RmkSeat? = nil
+        for s in rmk.seats {
+            if s.id == rmk.mySeatIndex { meOpt = s }
+            else { opponents.append(s) }
+        }
+        if let me = meOpt { opponents.append(me) }
+        return opponents
+    }
+
+    init(manager: AudioPlayerManager) {
+        self.manager = manager
+    }
+
+    private func computeAutoScaledRmkRows(melds: [RmkMeld], availW: CGFloat, availH: CGFloat) -> (rows: [[RmkMeld]], tileW: CGFloat, tileH: CGFloat) {
+        guard !melds.isEmpty else { return ([], 40, 56) }
+        for candW in stride(from: CGFloat(42.0), through: CGFloat(22.0), by: -2.0) {
+            let candH = candW * 1.38
+            var rows: [[RmkMeld]] = []
+            var curRow: [RmkMeld] = []
+            var curX: CGFloat = 0
+            for m in melds {
+                let mW = CGFloat(max(1, m.tiles.count)) * (candW + 1.5) + 8
+                if !curRow.isEmpty && curX + mW > availW {
+                    rows.append(curRow)
+                    curRow = [m]
+                    curX = mW + 10
+                } else {
+                    curRow.append(m)
+                    curX += mW + 10
+                }
+            }
+            if !curRow.isEmpty { rows.append(curRow) }
+            let totalH = CGFloat(rows.count) * (candH + 8) + CGFloat(max(0, rows.count - 1)) * 6
+            if totalH <= availH || candW <= 22.0 {
+                return (rows, candW, candH)
+            }
+        }
+        return ([melds], 24, 33)
+    }
+
+    private func areTilesCompatibleForSnap(_ existing: [RmkTile], _ incoming: [RmkTile]) -> Bool {
+        guard !incoming.isEmpty else { return true }
+        let comb = existing + incoming
+        if RmkEvaluator.evaluateMeld(comb) != nil { return true }
+        if RmkEvaluator.autoSplitMeldTiles(comb).count > 1 { return true }
+        let norms = comb.filter { !$0.isJoker }
+        if norms.count <= 1 { return true }
+        let sameNum = norms.allSatisfy { $0.number == norms[0].number } && Set(norms.map { $0.color }).count == norms.count && comb.count <= 4
+        if sameNum { return true }
+        let sameCol = norms.allSatisfy { $0.color == norms[0].color }
+        if sameCol {
+            let nums = norms.map { $0.number }
+            if Set(nums).count == nums.count, let minN = nums.min(), let maxN = nums.max(), (maxN - minN) <= max(3, comb.count) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Magnetic Meld Hit-Testing + Exact Open-Space Insertion Index:
+    /// - Captures drops directly on a meld OR within 0.45x tileW of its left/right ends when compatible (so open space between melds stays open!).
+    /// - When dropped in open space (`meldId == nil`), finds the closest row vertically and the exact horizontal slot within that row so the tile NEVER jumps to the end!
+    private func findTargetMeldHit(
+        at globalPt: CGPoint,
+        excludingId: String? = nil,
+        draggedTiles: [RmkTile] = [],
+        displayMelds: [RmkMeld],
+        layout: (rows: [[RmkMeld]], tileW: CGFloat, tileH: CGFloat)
+    ) -> (meldId: String?, preferLeading: Bool, insertIndex: Int?) {
+        let snapX = max(12, layout.tileW * 0.45)
+        let snapY = max(6, layout.tileH * 0.16)
+        var candidates: [(meld: RmkMeld, rect: CGRect, directHit: Bool, compatible: Bool, dist: CGFloat)] = []
+
+        for m in displayMelds where m.id != excludingId {
+            if let rect = meldGlobalFrames[m.id], rect.width > 4 {
+                let directRect = rect.insetBy(dx: -3, dy: -3)
+                let edgeRect = rect.insetBy(dx: -snapX, dy: -snapY)
+                if edgeRect.contains(globalPt) {
+                    let isDirect = directRect.contains(globalPt)
+                    let compat = areTilesCompatibleForSnap(m.tiles, draggedTiles)
+                    if isDirect || compat {
+                        let dx = max(0, abs(globalPt.x - rect.midX) - rect.width * 0.38)
+                        let dy = abs(globalPt.y - rect.midY) * 1.6
+                        candidates.append((m, rect, isDirect, compat, hypot(dx, dy)))
+                    }
+                }
+            }
+        }
+
+        if let best = candidates.sorted(by: { a, b in
+            if a.directHit != b.directHit { return a.directHit && !b.directHit }
+            if a.compatible != b.compatible { return a.compatible && !b.compatible }
+            return a.dist < b.dist
+        }).first {
+            let preferLead = globalPt.x < best.rect.midX
+            return (best.meld.id, preferLead, nil)
+        }
+
+        // Open-space drop: find the closest row vertically and insert at the exact horizontal position in that row!
+        guard !layout.rows.isEmpty else { return (nil, false, 0) }
+        var rowStartIndices: [Int] = []
+        var running = 0
+        for r in layout.rows {
+            rowStartIndices.append(running)
+            running += r.count
+        }
+
+        var rowBounds: [(rowIdx: Int, minY: CGFloat, maxY: CGFloat, midY: CGFloat)] = []
+        for (rIdx, rowMelds) in layout.rows.enumerated() {
+            let rects = rowMelds.compactMap { meldGlobalFrames[$0.id] }.filter { $0.width > 4 }
+            if !rects.isEmpty {
+                let minY = rects.map { $0.minY }.min()!
+                let maxY = rects.map { $0.maxY }.max()!
+                rowBounds.append((rIdx, minY, maxY, (minY + maxY) * 0.5))
+            } else {
+                let estMinY = tableAreaGlobalFrame.minY + 6 + CGFloat(rIdx) * (layout.tileH + 12)
+                let estMaxY = estMinY + layout.tileH
+                rowBounds.append((rIdx, estMinY, estMaxY, (estMinY + estMaxY) * 0.5))
+            }
+        }
+
+        if let firstRow = rowBounds.first, globalPt.y < firstRow.minY - layout.tileH * 0.45 {
+            return (nil, false, 0)
+        }
+        if let lastRow = rowBounds.last, globalPt.y > lastRow.maxY + layout.tileH * 0.55 {
+            return (nil, false, displayMelds.count)
+        }
+
+        let targetRow = rowBounds.min(by: { abs(globalPt.y - $0.midY) < abs(globalPt.y - $1.midY) })?.rowIdx ?? (layout.rows.count - 1)
+        let rowMelds = layout.rows[targetRow]
+        let baseFlatIdx = rowStartIndices[targetRow]
+        for (colIdx, m) in rowMelds.enumerated() {
+            if let r = meldGlobalFrames[m.id], r.width > 4 {
+                if globalPt.x < r.midX {
+                    return (nil, false, baseFlatIdx + colIdx)
+                }
+            }
+        }
+        return (nil, false, baseFlatIdx + rowMelds.count)
+    }
+
+    private func tileColor(_ c: RmkColor) -> Color {
+        switch c {
+        case .red: return Color(red: 0.86, green: 0.16, blue: 0.20)
+        case .blue: return Color(red: 0.12, green: 0.48, blue: 0.90)
+        case .yellow: return Color(red: 0.90, green: 0.58, blue: 0.05)
+        case .black: return Color(red: 0.13, green: 0.57, blue: 0.38)
+        case .joker: return Color(red: 0.50, green: 0.28, blue: 0.78)
+        }
+    }
+
+    private func tileChip(
+        _ tile: RmkTile,
+        selected: Bool,
+        highlighted: Bool = false,
+        compact: Bool = false,
+        customW: CGFloat? = nil,
+        customH: CGFloat? = nil
+    ) -> some View {
+        let w: CGFloat = customW ?? (compact ? 42 : 46)
+        let h: CGFloat = customH ?? (compact ? 58 : 62)
+        let borderColor: Color = selected
+            ? Color.cyan
+            : (highlighted ? Color(red: 1.0, green: 0.56, blue: 0.12) : Color.gray.opacity(0.38))
+        let borderWidth: CGFloat = (selected || highlighted) ? 2.6 : 1.0
+
+        return Group {
+            if let img = RummikubEngine.tileImage(for: tile.assetKey) {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: w, height: h)
+                    .background(Color(red: 0.99, green: 0.98, blue: 0.95))
+                    .cornerRadius(7)
+            } else {
+                VStack(spacing: 1) {
+                    Text(tile.isJoker ? "JOKER" : "\(tile.number)")
+                        .font(.system(size: compact ? 16 : 18, weight: .black, design: .rounded))
+                        .foregroundColor(tileColor(tile.color))
+                    Text(tile.isJoker ? "百搭" : tile.color.labelZh)
+                        .font(.system(size: compact ? 8 : 9, weight: .bold))
+                        .foregroundColor(tileColor(tile.color).opacity(0.85))
+                }
+                .frame(width: w, height: h)
+                .background(Color(red: 0.99, green: 0.98, blue: 0.95))
+                .cornerRadius(7)
+            }
+        }
+        .shadow(color: highlighted ? Color.orange.opacity(0.65) : .black.opacity(0.42), radius: highlighted ? 4 : 2, y: 2)
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(borderColor, lineWidth: borderWidth))
+        .scaleEffect(selected ? 1.06 : 1.0)
+        .offset(y: selected ? -9 : 0)
+    }
+
+    var body: some View {
+        let myTurn = (rmk.currentTurnSeat == rmk.mySeatIndex && rmk.phase == .playing)
+        let displayMelds = rmk.isEditingTable ? rmk.workingMelds : rmk.tableMelds
+        let cols = max(10, rmk.rackCols)
+
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.05, green: 0.16, blue: 0.36),
+                    Color(red: 0.08, green: 0.24, blue: 0.48),
+                    Color(red: 0.04, green: 0.13, blue: 0.30)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
+
+            VStack(spacing: 2) {
+                Text("放課後ティータイム")
+                    .font(.system(size: 13, weight: .heavy, design: .rounded))
+                    .foregroundColor(Color.white.opacity(0.07))
+                Text("K-ON! Rummikub")
+                    .font(.system(size: 28, weight: .black, design: .serif))
+                    .foregroundColor(Color.white.opacity(0.08))
+            }
+            .offset(y: -48)
+            .allowsHitTesting(false)
+
+            HStack(spacing: 6) {
+                KOnRummikubLeftSeatsColumnView(manager: manager, seatGlobalFrames: $seatGlobalFrames)
+
                 VStack(spacing: 4) {
                     // Compact Floating Status Bar at Top of Table
                     HStack(spacing: 6) {
@@ -13185,443 +14879,36 @@ struct KOnRummikubSheetView: View {
                     .frame(height: 110)
                 }
 
-                // 3. RIGHT VERTICAL CONTROL COLUMN (1:1 like Video: Top `«` Exit, Middle `789`/`777`, Bottom Dynamic `+` ⇄ `↺` + `✓`)
-                VStack(spacing: 8) {
-                    Button(action: {
-                        rmk.leaveCurrentRoomAndReset()
-                    }) {
-                        Text("«")
-                            .font(.system(size: 20, weight: .black, design: .rounded))
-                            .foregroundColor(.white.opacity(0.9))
-                            .frame(width: 44, height: 34)
-                            .background(Color.white.opacity(0.12))
-                            .clipShape(Capsule())
-                            .overlay(Capsule().stroke(Color.white.opacity(0.25), lineWidth: 1))
-                    }
-                    .buttonStyle(PlainButtonStyle())
-
-                    Spacer()
-
-                    VStack(spacing: 0) {
-                        Button(action: {
-                            withAnimation(.spring(response: 0.30, dampingFraction: 0.8)) {
-                                rmk.organizeRack(preferRuns: true)
-                            }
-                        }) {
-                            Text("789")
-                                .font(.system(size: 14, weight: .black, design: .rounded))
-                                .frame(width: 58, height: 38)
-                                .background(rmk.sortByColor ? Color(red: 0.16, green: 0.46, blue: 0.92) : Color(red: 0.11, green: 0.22, blue: 0.42))
-                                .foregroundColor(.white)
-                        }
-                        .buttonStyle(PlainButtonStyle())
-
-                        Rectangle()
-                            .fill(Color.white.opacity(0.22))
-                            .frame(width: 58, height: 1)
-
-                        Button(action: {
-                            withAnimation(.spring(response: 0.30, dampingFraction: 0.8)) {
-                                rmk.organizeRack(preferRuns: false)
-                            }
-                        }) {
-                            Text("777")
-                                .font(.system(size: 14, weight: .black, design: .rounded))
-                                .frame(width: 58, height: 38)
-                                .background(!rmk.sortByColor ? Color(red: 0.16, green: 0.46, blue: 0.92) : Color(red: 0.11, green: 0.22, blue: 0.42))
-                                .foregroundColor(.white)
-                        }
-                        .buttonStyle(PlainButtonStyle())
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.cyan.opacity(0.65), lineWidth: 1.5))
-                    .shadow(color: .black.opacity(0.35), radius: 3, y: 2)
-
-                    Spacer()
-
-                    // Bottom-Right Dynamic Action Area: ONLY shows `↺` + `✓` when tiles have actually been moved to/on the table (`hasUncommittedTableChanges`)!
-                    if rmk.hasUncommittedTableChanges && myTurn {
-                        VStack(spacing: 8) {
-                            Button(action: {
-                                withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                                    rmk.restoreWorkspaceSnapshot()
-                                }
-                            }) {
-                                Image(systemName: "arrow.counterclockwise")
-                                    .font(.system(size: 20, weight: .black))
-                                    .foregroundColor(Color(red: 1.0, green: 0.36, blue: 0.28))
-                                    .frame(width: 48, height: 48)
-                                    .background(Color(red: 0.12, green: 0.22, blue: 0.42))
-                                    .clipShape(Circle())
-                                    .overlay(Circle().stroke(Color(red: 1.0, green: 0.36, blue: 0.28), lineWidth: 2))
-                                    .shadow(color: .black.opacity(0.4), radius: 3, y: 2)
-                            }
-                            .buttonStyle(PlainButtonStyle())
-
-                            Button(action: {
-                                withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                                    rmk.commitMyTurn()
-                                }
-                            }) {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 26, weight: .black))
-                                    .foregroundColor(Color(red: 0.28, green: 0.95, blue: 0.52))
-                                    .frame(width: 58, height: 84)
-                                    .background(
-                                        LinearGradient(
-                                            colors: [Color(red: 0.14, green: 0.32, blue: 0.48), Color(red: 0.09, green: 0.22, blue: 0.36)],
-                                            startPoint: .top,
-                                            endPoint: .bottom
-                                        )
-                                    )
-                                    .cornerRadius(14)
-                                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(red: 0.28, green: 0.95, blue: 0.52), lineWidth: 2))
-                                    .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
-                            }
-                            .buttonStyle(PlainButtonStyle())
-                        }
-                    } else {
-                        Button(action: {
-                            if myTurn && !rmk.isDrawingAnimation {
-                                drawAnimProgress = 0.0
-                                rmk.drawTilePassTapped()
-                            }
-                        }) {
-                            VStack(spacing: 10) {
-                                Text("+")
-                                    .font(.system(size: 32, weight: .bold, design: .rounded))
-                                    .foregroundColor(myTurn ? Color.orange : Color.white.opacity(0.45))
-                                HStack(spacing: 3) {
-                                    Image(systemName: "rectangle.portrait.on.rectangle.portrait.fill")
-                                        .font(.system(size: 10))
-                                    Text("\(rmk.poolCount)")
-                                        .font(.system(size: 12, weight: .black, design: .monospaced))
-                                }
-                                .foregroundColor(.white.opacity(0.9))
-                            }
-                            .frame(width: 58, height: 104)
-                            .background(
-                                GeometryReader { btnGeo in
-                                    LinearGradient(
-                                        colors: myTurn
-                                            ? [Color(red: 0.22, green: 0.36, blue: 0.58), Color(red: 0.12, green: 0.22, blue: 0.40)]
-                                            : [Color(red: 0.12, green: 0.21, blue: 0.38), Color(red: 0.08, green: 0.15, blue: 0.28)],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    )
-                                    .onAppear { drawButtonGlobalFrame = btnGeo.frame(in: .global) }
-                                    .onChange(of: rmk.poolCount) { _ in drawButtonGlobalFrame = btnGeo.frame(in: .global) }
-                                }
-                            )
-                            .cornerRadius(14)
-                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(myTurn ? Color.orange : Color.white.opacity(0.25), lineWidth: myTurn ? 2.2 : 1))
-                            .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
-                        }
-                        .buttonStyle(PlainButtonStyle())
-                        .disabled(!myTurn || rmk.isDrawingAnimation)
-                    }
-                }
-                .padding(.vertical, 8)
-                .padding(.trailing, 6)
+                KOnRummikubRightControlColumnView(
+                    myTurn: myTurn,
+                    drawAnimProgress: $drawAnimProgress,
+                    drawButtonGlobalFrame: $drawButtonGlobalFrame
+                )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(.horizontal, 4)
             .padding(.bottom, 4)
             .httDefersSystemGestures()
 
-            // End-of-Round Coin Settlement Modal Overlay
             if rmk.phase == .roundOver {
-                let isMultiHuman = rmk.seats.filter { !$0.isAI }.count > 1
-                let inRoom = rmk.isOnlineConnected || rmk.isHostingRoom || !rmk.connectedPeerNames.isEmpty
-                let isGuestWaiting = inRoom && !rmk.isRoomAuthority
-                ZStack {
-                    Color.black.opacity(0.58).ignoresSafeArea()
-                    VStack(spacing: 10) {
-                        Text(isMultiHuman ? rmkTr("🏆 整场金币排名", "🏆 整場金幣排名", "🏆 Coins Ranking") : rmkTr("游戏结束 · 金币战绩", "遊戲結束 · 金幣戰績", "Round Over · Coins"))
-                            .font(.system(size: 18, weight: .black))
-                            .foregroundColor(.white)
-                            .padding(.top, 4)
-
-                        let ranked = rmk.seats.sorted { a, b in
-                            if a.hand.count != b.hand.count { return a.hand.count < b.hand.count }
-                            return (a.lastRoundCoinDelta ?? 0) > (b.lastRoundCoinDelta ?? 0)
-                        }
-                        VStack(spacing: 6) {
-                            ForEach(Array(ranked.enumerated()), id: \.element.id) { idx, s in
-                                let bal = rmkSeatCoinBalance(s)
-                                let rDelta = s.lastRoundCoinDelta ?? 0
-                                HStack(spacing: 8) {
-                                    Text("\(idx + 1)")
-                                        .font(.system(size: 14, weight: .black, design: .monospaced))
-                                        .foregroundColor(idx == 0 ? httGold : .white.opacity(0.8))
-                                        .frame(width: 20)
-                                    if let sprite = manager.allMemberFrames[s.characterId] {
-                                        Image(uiImage: sprite).interpolation(.none).resizable().scaledToFit().frame(width: 24, height: 26)
-                                    }
-                                    Text(HTTGameRoomLocalizer.localize(s.name, manager.language))
-                                        .font(.system(size: 12.5, weight: .bold))
-                                        .foregroundColor(idx == 0 ? Color.green : .white)
-                                        .lineLimit(1)
-                                    Spacer()
-                                    if isMultiHuman {
-                                        if s.isAI {
-                                            Text("🪙 1000 " + rmkTr("金币(不结算)", "金幣(不結算)", "coins(AI)"))
-                                                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                                                .foregroundColor(.white.opacity(0.75))
-                                        } else {
-                                            Text("\(rmkDeltaText(rDelta)) · 🪙\(bal)")
-                                                .font(.system(size: 11.5, weight: .black, design: .monospaced))
-                                                .foregroundColor(rDelta > 0 ? Color.green : (rDelta < 0 ? Color(red: 1.0, green: 0.65, blue: 0.65) : httGold))
-                                        }
-                                    } else {
-                                        Text("🪙 \(bal) " + rmkTr("金币 (余\(s.hand.count)张)", "金幣 (餘\(s.hand.count)張)", "coins (\(s.hand.count) left)"))
-                                            .font(.system(size: 11.5, weight: .black, design: .monospaced))
-                                            .foregroundColor(idx == 0 ? httGold : .white.opacity(0.88))
-                                    }
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(idx == 0 ? Color.white.opacity(0.14) : Color.black.opacity(0.28))
-                                .cornerRadius(8)
-                            }
-                        }
-
-                        if isMultiHuman && rmk.seats.contains(where: { $0.isAI }) {
-                            Text(rmkTr("AI 玩家默认 1000 金币 · 多人真人局不增减 AI 金币", "AI 玩家默認 1000 金幣 · 多人真人局不增減 AI 金幣", "AI defaults to 1000 coins & does not settle in multi-human matches"))
-                                .font(.system(size: 9.5, weight: .bold))
-                                .foregroundColor(httGold.opacity(0.85))
-                        }
-
-                        HStack(spacing: 16) {
-                            Button(action: {
-                                if !isGuestWaiting {
-                                    rmk.currentRound += 1
-                                    rmk.startNewRound()
-                                }
-                            }) {
-                                Text(isGuestWaiting ? rmkTr("⏳ 等待房主...", "⏳ 等待房主...", "⏳ Host Only") : rmkTr("再玩一次", "再玩一次", "Play Again"))
-                                    .font(.system(size: 14, weight: .black))
-                                    .foregroundColor(.white)
-                                    .frame(width: 136, height: 38)
-                                    .background(
-                                        LinearGradient(colors: isGuestWaiting ? [Color.gray, Color.gray.opacity(0.75)] : [Color(red: 0.20, green: 0.62, blue: 0.42), Color(red: 0.12, green: 0.42, blue: 0.28)], startPoint: .top, endPoint: .bottom)
-                                    )
-                                    .clipShape(Capsule())
-                                    .overlay(Capsule().stroke(isGuestWaiting ? Color.white.opacity(0.35) : Color.green.opacity(0.8), lineWidth: 1.5))
-                            }
-                            .buttonStyle(PlainButtonStyle())
-                            .disabled(isGuestWaiting)
-
-                            Button(action: {
-                                rmk.leaveCurrentRoomAndReset()
-                            }) {
-                                Text(rmkTr("返回菜单", "返回菜單", "Back to Lobby"))
-                                    .font(.system(size: 14, weight: .black))
-                                    .foregroundColor(.white)
-                                    .frame(width: 130, height: 38)
-                                    .background(
-                                        LinearGradient(colors: [Color(red: 0.24, green: 0.36, blue: 0.58), Color(red: 0.14, green: 0.22, blue: 0.38)], startPoint: .top, endPoint: .bottom)
-                                    )
-                                    .clipShape(Capsule())
-                                    .overlay(Capsule().stroke(Color.cyan.opacity(0.7), lineWidth: 1.5))
-                            }
-                            .buttonStyle(PlainButtonStyle())
-                        }
-                        .padding(.bottom, 4)
-                    }
-                    .padding(18)
-                    .frame(width: 390)
-                    .background(Color(red: 0.08, green: 0.16, blue: 0.32).opacity(0.96))
-                    .cornerRadius(16)
-                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.35), lineWidth: 1.5))
-                    .shadow(color: .black.opacity(0.7), radius: 14)
-                }
+                KOnRummikubRoundOverOverlayView(manager: manager)
             }
 
-            // A. Top-Level Zero-Clipping Floating Drag Layer (Table Tile Drag & Multi-Tile Rack Group Drag)
-            GeometryReader { dragGeo in
-                let overlayGlobal = dragGeo.frame(in: .global)
-                ZStack {
-                    if let tblSrc = dragTableSource,
-                       let srcMeld = displayMelds.first(where: { $0.id == tblSrc.meldId }),
-                       let draggedTile = srcMeld.tiles.first(where: { $0.id == tblSrc.tileId }) {
-                        tileChip(draggedTile, selected: true, highlighted: true, compact: false, customW: 40, customH: 54)
-                            .position(
-                                x: dragTableGlobalLocation.x - overlayGlobal.minX,
-                                y: dragTableGlobalLocation.y - overlayGlobal.minY - 10
-                            )
-                            .shadow(color: .black.opacity(0.65), radius: 10, y: 4)
-                    }
-
-                    if let rSlot = dragSlotIndex,
-                       rSlot < rmk.rackSlots.count,
-                       let primaryTile = rmk.rackSlots[rSlot] {
-                        let floatingGroup: [RmkTile] = rmk.selectedTileIds.contains(primaryTile.id)
-                            ? RmkEvaluator.sortMeldForDisplay(rmk.rackSlots.compactMap { $0 }.filter { rmk.selectedTileIds.contains($0.id) })
-                            : [primaryTile]
-                        HStack(spacing: 2) {
-                            ForEach(floatingGroup) { ft in
-                                tileChip(ft, selected: true, highlighted: true, compact: false, customW: 38, customH: 52)
-                            }
-                        }
-                        .position(
-                            x: dragGlobalLocation.x - overlayGlobal.minX,
-                            y: dragGlobalLocation.y - overlayGlobal.minY - 12
-                        )
-                        .shadow(color: .black.opacity(0.65), radius: 10, y: 4)
-                    }
-                }
-            }
-            .zIndex(950)
-            .allowsHitTesting(false)
-
-            // B. Initial 14-Tile Dealing Flight Animation (60fps TimelineView: White Tile Backs Flying from `+` to Opponents & Player Rack!)
-            if rmk.isDealingAnimation && rmk.dealingVisibleCount >= 1 && rmk.dealingVisibleCount <= 14 {
-                TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { tlContext in
-                    GeometryReader { dealGeo in
-                        let overlayGlobal = dealGeo.frame(in: .global)
-                        let startPt = drawButtonGlobalFrame.width > 5
-                            ? CGPoint(x: drawButtonGlobalFrame.midX - overlayGlobal.minX, y: drawButtonGlobalFrame.midY - overlayGlobal.minY)
-                            : CGPoint(x: overlayGlobal.width - 36, y: overlayGlobal.height - 62)
-                        let elapsed = tlContext.date.timeIntervalSince(rmk.dealAnimStartTime)
-                        let rawT = max(0.0, min(1.0, elapsed / 0.105))
-                        let stepPhase = CGFloat(1.0 - pow(1.0 - rawT, 2.2))
-                        ZStack {
-                            ForEach(orderedVerticalSeats, id: \.id) { seat in
-                                let endPt: CGPoint = {
-                                    if seat.id == rmk.mySeatIndex {
-                                        if let rRect = rackSlotGlobalFrames[max(0, rmk.dealingVisibleCount - 1)] {
-                                            return CGPoint(x: rRect.midX - overlayGlobal.minX, y: rRect.midY - overlayGlobal.minY)
-                                        }
-                                        return CGPoint(x: overlayGlobal.width * 0.48, y: overlayGlobal.height - 55)
-                                    } else if let sRect = seatGlobalFrames[seat.id] {
-                                        return CGPoint(x: sRect.midX - overlayGlobal.minX, y: sRect.midY - overlayGlobal.minY)
-                                    } else {
-                                        return CGPoint(x: 42, y: CGFloat(60 + seat.id * 70))
-                                    }
-                                }()
-                                RoundedRectangle(cornerRadius: 6)
-                                    .fill(Color(red: 0.96, green: 0.95, blue: 0.92))
-                                    .frame(width: 30, height: 42)
-                                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.gray.opacity(0.45), lineWidth: 1))
-                                    .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
-                                    .position(
-                                        x: startPt.x + (endPt.x - startPt.x) * stepPhase,
-                                        y: startPt.y + (endPt.y - startPt.y) * stepPhase - sin(stepPhase * .pi) * 24.0
-                                    )
-                            }
-                        }
-                    }
-                }
-                .zIndex(920)
-                .allowsHitTesting(false)
-            }
-
-            // C. Player Draw Flight Animation (60fps TimelineView: `+` Button -> Target Empty Rack Slot!)
-            if rmk.isDrawingAnimation, let animTile = rmk.drawingAnimatedTile {
-                TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { tlContext in
-                    GeometryReader { overlayGeo in
-                        let overlayGlobal = overlayGeo.frame(in: .global)
-                        let startGlobal = drawButtonGlobalFrame.width > 5
-                            ? CGPoint(x: drawButtonGlobalFrame.midX, y: drawButtonGlobalFrame.midY)
-                            : CGPoint(x: overlayGlobal.maxX - 36, y: overlayGlobal.maxY - 62)
-                        let targetSlotRect = rackSlotGlobalFrames[rmk.drawnTargetSlotIndex]
-                        let endGlobal: CGPoint = {
-                            if let rect = targetSlotRect, rect.width > 5 {
-                                return CGPoint(x: rect.midX, y: rect.midY)
-                            }
-                            let tRow = rmk.drawnTargetSlotIndex / max(1, cols)
-                            let tCol = rmk.drawnTargetSlotIndex % max(1, cols)
-                            let baseRack = rackAreaGlobalFrame.width > 5 ? rackAreaGlobalFrame : CGRect(x: 90, y: overlayGlobal.maxY - 110, width: overlayGlobal.width - 160, height: 104)
-                            let sW = baseRack.width / CGFloat(cols)
-                            return CGPoint(
-                                x: baseRack.minX + (CGFloat(tCol) + 0.5) * sW,
-                                y: baseRack.minY + (tRow == 0 ? 28 : 80)
-                            )
-                        }()
-                        let elapsed = tlContext.date.timeIntervalSince(rmk.drawAnimStartTime)
-                        let rawT = max(0.0, min(1.0, elapsed / 0.42))
-                        let prog = CGFloat(1.0 - pow(1.0 - rawT, 3.0))
-                        let curX = (startGlobal.x - overlayGlobal.minX) + ((endGlobal.x - startGlobal.x) * prog)
-                        let curY = (startGlobal.y - overlayGlobal.minY) + ((endGlobal.y - startGlobal.y) * prog) - sin(prog * .pi) * 38.0
-                        let targetW = max(28, (targetSlotRect?.width ?? 42) - 2)
-                        let targetH = max(40, (targetSlotRect?.height ?? 48) - 2)
-
-                        tileChip(animTile, selected: false, highlighted: true, compact: true, customW: targetW, customH: targetH)
-                            .position(x: curX, y: curY)
-                            .shadow(color: httGold.opacity(0.9), radius: 8)
-                    }
-                }
-                .zIndex(930)
-                .allowsHitTesting(false)
-            }
-
-            // D. Opponent Draw Flight Animation (60fps TimelineView: `+` Button -> Opponent Avatar on Left, 1:1 like Video!)
-            if let oppSeat = rmk.opponentDrawingSeatIndex {
-                TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { tlContext in
-                    GeometryReader { oppGeo in
-                        let overlayGlobal = oppGeo.frame(in: .global)
-                        let startGlobal = drawButtonGlobalFrame.width > 5
-                            ? CGPoint(x: drawButtonGlobalFrame.midX, y: drawButtonGlobalFrame.midY)
-                            : CGPoint(x: overlayGlobal.maxX - 36, y: overlayGlobal.maxY - 62)
-                        let endGlobal: CGPoint = {
-                            if let sRect = seatGlobalFrames[oppSeat], sRect.width > 5 {
-                                return CGPoint(x: sRect.midX, y: sRect.midY)
-                            }
-                            return CGPoint(x: overlayGlobal.minX + 42, y: overlayGlobal.minY + CGFloat(55 + oppSeat * 80))
-                        }()
-                        let elapsed = tlContext.date.timeIntervalSince(rmk.oppDrawAnimStartTime)
-                        let rawT = max(0.0, min(1.0, elapsed / 0.42))
-                        let prog = CGFloat(1.0 - pow(1.0 - rawT, 3.0))
-                        let curX = (startGlobal.x - overlayGlobal.minX) + ((endGlobal.x - startGlobal.x) * prog)
-                        let curY = (startGlobal.y - overlayGlobal.minY) + ((endGlobal.y - startGlobal.y) * prog) - sin(prog * .pi) * 32.0
-
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(Color(red: 0.95, green: 0.94, blue: 0.90))
-                            .frame(width: 32, height: 44)
-                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.7), lineWidth: 1.2))
-                            .shadow(color: .black.opacity(0.55), radius: 6, y: 2)
-                            .position(x: curX, y: curY)
-                    }
-                }
-                .zIndex(935)
-                .allowsHitTesting(false)
-            }
-
-            // E. Opponent Step-by-Step Play Flight Animation (60fps TimelineView: Opponent Avatar on Left -> Target Table Meld, 1:1 like Video!)
-            if let playSeat = rmk.opponentPlayingSeatIndex, let playTile = rmk.opponentPlayingTile {
-                TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { tlContext in
-                    GeometryReader { playGeo in
-                        let overlayGlobal = playGeo.frame(in: .global)
-                        let startGlobal: CGPoint = {
-                            if let sRect = seatGlobalFrames[playSeat], sRect.width > 5 {
-                                return CGPoint(x: sRect.midX, y: sRect.midY)
-                            }
-                            return CGPoint(x: overlayGlobal.minX + 42, y: overlayGlobal.minY + CGFloat(55 + playSeat * 80))
-                        }()
-                        let endGlobal: CGPoint = {
-                            if let tId = rmk.opponentPlayingTargetMeldId, let mRect = meldGlobalFrames[tId], mRect.width > 5 {
-                                return CGPoint(x: mRect.maxX, y: mRect.midY)
-                            }
-                            if tableAreaGlobalFrame.width > 10 {
-                                return CGPoint(x: tableAreaGlobalFrame.midX, y: tableAreaGlobalFrame.midY)
-                            }
-                            return CGPoint(x: overlayGlobal.width * 0.50, y: overlayGlobal.height * 0.42)
-                        }()
-                        let elapsed = tlContext.date.timeIntervalSince(rmk.oppPlayAnimStartTime)
-                        let rawT = max(0.0, min(1.0, elapsed / 0.34))
-                        let prog = CGFloat(1.0 - pow(1.0 - rawT, 3.0))
-                        let curX = (startGlobal.x - overlayGlobal.minX) + ((endGlobal.x - startGlobal.x) * prog)
-                        let curY = (startGlobal.y - overlayGlobal.minY) + ((endGlobal.y - startGlobal.y) * prog) - sin(prog * .pi) * 26.0
-
-                        tileChip(playTile, selected: false, highlighted: true, compact: false, customW: 36, customH: 50)
-                            .position(x: curX, y: curY)
-                            .shadow(color: .orange.opacity(0.85), radius: 8, y: 3)
-                    }
-                }
-                .zIndex(940)
-                .allowsHitTesting(false)
-            }
+            KOnRummikubFlightOverlaysView(
+                manager: manager,
+                displayMelds: displayMelds,
+                cols: cols,
+                dragTableSource: dragTableSource,
+                dragTableGlobalLocation: dragTableGlobalLocation,
+                dragSlotIndex: dragSlotIndex,
+                dragGlobalLocation: dragGlobalLocation,
+                drawButtonGlobalFrame: drawButtonGlobalFrame,
+                rackSlotGlobalFrames: rackSlotGlobalFrames,
+                seatGlobalFrames: seatGlobalFrames,
+                meldGlobalFrames: meldGlobalFrames,
+                tableAreaGlobalFrame: tableAreaGlobalFrame,
+                rackAreaGlobalFrame: rackAreaGlobalFrame
+            )
         }
     }
 }
