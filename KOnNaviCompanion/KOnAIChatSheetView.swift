@@ -466,16 +466,17 @@ private struct KOnAIChatMessageScrollView: View {
 
 private struct KOnAIChatVoiceStatusBannerView: View {
     @ObservedObject var voiceInput: KOnVoiceInputManager
+    private static let barMultipliers: [CGFloat] = [0.45, 0.85, 1.0, 0.7, 0.5]
 
     var body: some View {
         if voiceInput.isRecording || !voiceInput.statusMessage.isEmpty {
             HStack(spacing: 6) {
                 if voiceInput.isRecording {
                     HStack(spacing: 2) {
-                        ForEach([0.45, 0.85, 1.0, 0.7, 0.5], id: \.self) { mult in
+                        ForEach(Self.barMultipliers, id: \.self) { mult in
                             RoundedRectangle(cornerRadius: 2)
                                 .fill(KOnAIChatTheme.httGold)
-                                .frame(width: 3, height: 6 + 14 * voiceInput.rmsLevel * CGFloat(mult))
+                                .frame(width: 3, height: 6.0 + 14.0 * voiceInput.rmsLevel * mult)
                         }
                     }
                 } else {
@@ -888,15 +889,26 @@ private struct KOnAIChatVoiceEqualizerPillView: View {
     let rmsLevel: CGFloat
     let isTtsSpeaking: Bool
 
+    private static let barMultipliers: [CGFloat] = [0.35, 0.75, 1.0, 0.85, 0.55, 0.9, 0.4]
+
+    private var barColor: Color {
+        if isRecording { return Color.cyan }
+        if isTtsSpeaking { return Color.green }
+        return KOnAIChatTheme.httGold
+    }
+
+    private func barHeight(for mult: CGFloat) -> CGFloat {
+        if isRecording { return 5.0 + 16.0 * rmsLevel * mult }
+        if isTtsSpeaking { return 7.0 + 9.0 * mult }
+        return 5.0
+    }
+
     var body: some View {
         HStack(spacing: 3) {
-            ForEach([0.35, 0.75, 1.0, 0.85, 0.55, 0.9, 0.4], id: \.self) { mult in
-                let barH: CGFloat = isRecording
-                    ? (5 + 16 * rmsLevel * CGFloat(mult))
-                    : (isTtsSpeaking ? (7 + 9 * CGFloat(mult)) : 5)
+            ForEach(Self.barMultipliers, id: \.self) { mult in
                 RoundedRectangle(cornerRadius: 2)
-                    .fill(isRecording ? Color.cyan : (isTtsSpeaking ? Color.green : KOnAIChatTheme.httGold))
-                    .frame(width: 3.5, height: barH)
+                    .fill(barColor)
+                    .frame(width: 3.5, height: barHeight(for: mult))
             }
         }
         .padding(.horizontal, 12)
