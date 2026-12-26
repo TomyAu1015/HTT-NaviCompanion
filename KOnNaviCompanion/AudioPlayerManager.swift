@@ -1089,6 +1089,22 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
     @Published var navVoiceLanguage: KOnNavVoiceLanguage = KOnNavVoiceLanguage(rawValue: UserDefaults.standard.string(forKey: "htt_nav_voice_language") ?? "") ?? .japanese {
         didSet {
             UserDefaults.standard.set(navVoiceLanguage.rawValue, forKey: "htt_nav_voice_language")
+            UserDefaults.standard.synchronize()
+            if oldValue != navVoiceLanguage {
+                // Immediately invalidate any cached Japanese/previous-language AVAudioPlayer & queued lines
+                voiceQueue.removeAll()
+                pendingPostStartVoice = nil
+                audioPlayer?.stop()
+                audioPlayer = nil
+                KOnVoiceStitcher.shared.stop(invokeCallback: false)
+                isPlaying = false
+                currentPlayingId = nil
+                if let stitchLang = navVoiceLanguage.stitchLang {
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        KOnVoiceStitcher.shared.ensureBuiltInVoicePackExtracted(for: stitchLang)
+                    }
+                }
+            }
         }
     }
     
@@ -10921,6 +10937,10 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
     @discardableResult
     func speakClonedNavigation(distanceMeters: Int = 0, key: String, bubbleText: String) -> Bool {
         guard let stitchLang = navVoiceLanguage.stitchLang else { return false }
+        // Stop any previously active Japanese AVAudioPlayer before playing cloned voice
+        voiceQueue.removeAll()
+        audioPlayer?.stop()
+        audioPlayer = nil
         let spk = activeClonedSpeaker()
         if key == "start_trip" {
             lastTripStartVoiceTime = Date()
@@ -10993,6 +11013,10 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
     func playVoicePackEvent(_ key: String, character: CharacterFilter? = nil, bubbleText: String? = nil, fallbackToMascot: Bool = true) -> Bool {
         let targetFilter = character ?? selectedCharacter
         if let stitchLang = navVoiceLanguage.stitchLang {
+            // Stop any previously active Japanese AVAudioPlayer so desktop pet immediately switches to ZH/YUE
+            voiceQueue.removeAll()
+            audioPlayer?.stop()
+            audioPlayer = nil
             let vChar = voiceCharForFilter(targetFilter)
             let ok = KOnVoiceStitcher.shared.playEvent(lang: stitchLang, char: vChar, eventKey: key, allowVariant: true) { [weak self] in
                 DispatchQueue.main.async {
@@ -11002,12 +11026,12 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
             if ok {
                 let speakerFilter: CharacterFilter = (targetFilter == .all) ? activeAllMemberChar : targetFilter
                 let speakerName = speakerFilter.displayName(language)
+                let fallbackQuote = localizedMascotQuote(for: speakerFilter.charId)
+                let shownText = (bubbleText?.isEmpty == false) ? bubbleText! : fallbackQuote
                 DispatchQueue.main.async {
                     if speakerFilter != .all { self.activeAllMemberChar = speakerFilter }
                     self.isPlaying = true
-                    if let bt = bubbleText, !bt.isEmpty {
-                        self.currentSpeechBubble = "[\(speakerName) · \(self.navVoiceLanguage.shortLabel(self.language))] \(bt)"
-                    }
+                    self.currentSpeechBubble = "[\(speakerName) · \(self.navVoiceLanguage.shortLabel(self.language))] \(shownText)"
                 }
                 return true
             }
@@ -11120,8 +11144,13 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         }
         voiceQueue.removeAll()
         if !forceOriginalJapanese && navVoiceLanguage != .japanese {
+            let targetFilter = character ?? selectedCharacter
+            let resolvedSpeaker: CharacterFilter = (targetFilter == .all)
+                ? (CharacterFilter.fiveIndividuals.randomElement() ?? .yui)
+                : targetFilter
             let tapKey = ["mascot_tap_1", "mascot_tap_2", "mascot_tap_3", "encourage_1", "encourage_2"].randomElement() ?? "mascot_tap_1"
-            if playVoicePackEvent(tapKey, character: character, bubbleText: customQuote, fallbackToMascot: false) {
+            let quote = customQuote ?? localizedClonedMascotQuote(for: resolvedSpeaker.charId)
+            if playVoicePackEvent(tapKey, character: resolvedSpeaker, bubbleText: quote, fallbackToMascot: false) {
                 return
             }
         }
@@ -11184,6 +11213,17 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
         }
     }
     
+    private func localizedClonedMascotQuote(for charId: Int) -> String {
+        let isYue = (navVoiceLanguage == .cantonese)
+        switch charId {
+        case 1: return isYue ? "今日都要一齊開心出發呀♪ (平澤唯·粵語)" : "今天也要开开心心一起出发哦♪ (平泽唯·国语)"
+        case 2: return isYue ? "喂、唔好突然篤我啦…專心睇路呀！(秋山澪·粵語)" : "喂、别突然戳我啦…要专心安全驾驶哦！(秋山澪·国语)"
+        case 3: return isYue ? "好耶！一齊全速前進啦～！(田井中律·粵語)" : "好耶！一起元气满满出发吧～！(田井中律·国语)"
+        case 4: return isYue ? "呵呵，準備咗紅茶同蛋糕俾大家呀♪ (琴吹紬·粵語)" : "呵呵，已经准备好红茶和蛋糕咯♪ (琴吹紬·国语)"
+        default: return isYue ? "前輩！要專心睇住前面揸車呀！(中野梓·粵語)" : "前辈！请好好看着前方开车哦！(中野梓·国语)"
+        }
+    }
+
     private func localizedMascotQuote(for charId: Int) -> String {
         switch (charId, language) {
         case (1, .zhHans): return "うんたん♪ 今日も楽しくドライブしようね！(平泽唯桌宠原声)"
@@ -11297,6 +11337,14 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
     
     func triggerBanter() {
         mascotAction = .special
+        if navVoiceLanguage != .japanese {
+            let banterKey = ["encourage_1", "encourage_2", "mascot_tap_1", "mascot_tap_2", "mascot_tap_3"].randomElement() ?? "encourage_1"
+            let spk = (selectedCharacter == .all) ? (CharacterFilter.fiveIndividuals.randomElement() ?? .yui) : selectedCharacter
+            let msg = navVoiceLanguage == .cantonese ? "放學後茶會粵語互動對話♪" : "放课后茶会国语互动对话♪"
+            if playVoicePackEvent(banterKey, character: spk, bubbleText: msg, fallbackToMascot: false) {
+                return
+            }
+        }
         let base = activeBaseId()
         let banterOffsets = [67, 68, 69, 70, 73, 84, 85, 86, 87, 91, 94, 95, 115, 116, 118, 121, 132, 135, 140, 142, 143]
         let chosenId = Int.random(in: 1...5) == 1 ? Int.random(in: 1112...1122) : (base + banterOffsets.randomElement()!)
@@ -11677,6 +11725,15 @@ class AudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate, CLL
     }
     
     func playRandomCruiseVoice() {
+        if navVoiceLanguage != .japanese {
+            let roll = Int.random(in: 1...3)
+            if enableBanter && roll == 1 {
+                triggerBanter()
+            } else {
+                playMascotVoice()
+            }
+            return
+        }
         let roll = Int.random(in: 1...4)
         if enableBanter && roll == 1 {
             triggerBanter()

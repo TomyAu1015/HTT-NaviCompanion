@@ -30,6 +30,9 @@ class PhoneSceneDelegate: UIResponder, UIWindowSceneDelegate {
         window?.makeKey()
         AudioPlayerManager.shared.isDraggingMascot = false
         AudioPlayerManager.shared.onAppBackgroundChanged(false)
+        KOnDoudizhuManager.shared.handleAppDidBecomeActive()
+        KOnMahjongManager.shared.handleAppDidBecomeActive()
+        RummikubEngine.shared.handleAppDidBecomeActive()
         if AudioPlayerManager.shared.travelMode == .transit && AudioPlayerManager.shared.transitPlans.isEmpty {
             AudioPlayerManager.shared.refreshTransitPlansForCurrentLocation(force: false)
         }
@@ -37,10 +40,19 @@ class PhoneSceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneWillEnterForeground(_ scene: UIScene) {
         AudioPlayerManager.shared.onAppBackgroundChanged(false)
+        KOnDoudizhuManager.shared.handleAppWillEnterForeground()
+        KOnMahjongManager.shared.handleAppWillEnterForeground()
+        RummikubEngine.shared.handleAppWillEnterForeground()
+        if KOnQQCoinBinder.shared.isBound {
+            KOnQQCoinBinder.shared.refreshCoins()
+        }
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
         AudioPlayerManager.shared.onAppBackgroundChanged(true)
+        KOnDoudizhuManager.shared.handleAppDidEnterBackground()
+        KOnMahjongManager.shared.handleAppDidEnterBackground()
+        RummikubEngine.shared.handleAppDidEnterBackground()
     }
 }
 
@@ -97,10 +109,16 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
     }
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey : Any]? = nil) -> Bool {
+        // Restore persisted Server URL & QQ Binding immediately on cold launch from UserDefaults + Keychain
+        KOnServerConfig.restorePersistedIfNeeded()
+        let qqBinder = KOnQQCoinBinder.shared
         // Defer AudioPlayerManager/KOnMusicManager singleton bootstrap to next main runloop tick
         // so cold launch never stalls didFinishLaunchingWithOptions or spikes memory before the first scene attaches.
         DispatchQueue.main.async {
             AudioPlayerManager.shared.configureAudioSession()
+            if qqBinder.isBound {
+                qqBinder.refreshCoins()
+            }
         }
         UNUserNotificationCenter.current().delegate = self
         let returnAction = UNNotificationAction(

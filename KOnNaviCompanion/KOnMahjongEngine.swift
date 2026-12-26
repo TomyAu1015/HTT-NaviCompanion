@@ -98,6 +98,11 @@ struct MahjongSeat: Identifiable, Codable {
     var qqCoins: Int? = nil
     var sessionCoinDelta: Int? = nil
     var lastRoundCoinDelta: Int? = nil
+    var isReady: Bool? = nil
+
+    var effectiveIsReady: Bool {
+        isAI ? true : (isReady ?? false)
+    }
 }
 
 enum MahjongGamePhase: String, Codable {
@@ -131,6 +136,7 @@ struct MahjongNetPacket: Codable {
         case claimAction
         case selfAction
         case forfeitAction
+        case readyAction
     }
 
     let kind: Kind
@@ -163,6 +169,9 @@ struct MahjongNetPacket: Codable {
     var senderQQCoins: Int? = nil
     var forfeit: Bool? = nil
     var forfeitSeat: Int? = nil
+    var isReady: Bool? = nil
+    var readyPeerNames: [String]? = nil
+    var isFinalMatchSettlement: Bool? = nil
 }
 
 enum MahjongEvaluator {
@@ -846,10 +855,7 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
 
 
     @Published var networkMode: KOnDoudizhuManager.NetworkMode = .faceToFaceP2P
-    @Published var customServerURL: String = {
-        let saved = (UserDefaults.standard.string(forKey: "kon_ddz_server_url") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return (!saved.isEmpty && !saved.contains("<VPS_DOMAIN>")) ? saved : KOnServerConfig.wssDdzURL
-    }() {
+    @Published var customServerURL: String = KOnServerConfig.wssDdzURL {
         didSet {
             let t = customServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
             if !t.isEmpty && !t.contains("<VPS_DOMAIN>") {
@@ -889,8 +895,11 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
     @Published var discoveredRooms: [DoudizhuDiscoveredRoom] = []
     @Published var mySeatIndex: Int = 0
 
-    @Published var totalRounds: Int = 4
+    @Published var totalRounds: Int = 3
     @Published var currentRound: Int = 1
+    @Published var isFinalMatchSettlement: Bool = false
+    @Published var readyPeerNames: Set<String> = []
+    @Published var isAutoStartingCountdown: Bool = false
     @Published var baseScore: Int = 100
     @Published var turnTimeLimit: Int = 20
     @Published var turnRemainingSeconds: Int = 20
@@ -960,12 +969,41 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
     private var wsPingTimer: Timer?
     private var peerCharIds: [String: Int] = [:]
     private var orderedRoomPeers: [DoudizhuRoomPeer] = []
+    private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    private var shouldAutoReconnectOnline: Bool = false
+    private var isAppInBackground: Bool = false
+    private var isReconnectingOnline: Bool = false
+    private var reconnectAttempt: Int = 0
+    private var reconnectWorkItem: DispatchWorkItem?
+    private var disconnectGraceWorkItem: DispatchWorkItem?
+    private var pendingDisconnectForfeitTimers: [String: DispatchWorkItem] = [:]
+    private var autoStartWorkItem: DispatchWorkItem?
+
+    var myIsReady: Bool {
+        guard myPeerID != nil else { return false }
+        return readyPeerNames.contains(myPeerID.displayName)
+    }
+
+    var readyPlayersCount: Int {
+        seats.filter { $0.effectiveIsReady }.count
+    }
+
+    var allPlayersReadyInLobby: Bool {
+        phase == .lobby && seats.count >= 4 && seats.allSatisfy { $0.effectiveIsReady }
+    }
 
     deinit {
+        NotificationCenter.default.removeObserver(self)
         aiWorkItem?.cancel()
+        autoStartWorkItem?.cancel()
+        reconnectWorkItem?.cancel()
+        disconnectGraceWorkItem?.cancel()
+        for (_, item) in pendingDisconnectForfeitTimers { item.cancel() }
+        pendingDisconnectForfeitTimers.removeAll()
         turnTimer?.invalidate()
         wsPingTimer?.invalidate()
         webSocketTask?.cancel(with: .goingAway, reason: nil)
+        endBackgroundKeepAliveTask()
     }
 
     override init() {
@@ -975,7 +1013,140 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
             self.myNickname = devName
         }
         self.myPeerID = makeSafeMCPeerID(makePeerKey())
+        NotificationCenter.default.addObserver(self, selector: #selector(onAppDidEnterBackgroundNotification), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(onAppWillEnterForegroundNotification), name: UIApplication.willEnterForegroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(onAppDidBecomeActiveNotification), name: UIApplication.didBecomeActiveNotification, object: nil)
         rebuildLobbySeats()
+    }
+
+    @objc private func onAppDidEnterBackgroundNotification() { handleAppDidEnterBackground() }
+    @objc private func onAppWillEnterForegroundNotification() { handleAppWillEnterForeground() }
+    @objc private func onAppDidBecomeActiveNotification() { handleAppDidBecomeActive() }
+
+    private func beginBackgroundKeepAliveTask() {
+        guard backgroundTaskID == .invalid else { return }
+        backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "KOnMahjongKeepAlive") { [weak self] in
+            DispatchQueue.main.async { self?.endBackgroundKeepAliveTask() }
+        }
+    }
+
+    private func endBackgroundKeepAliveTask() {
+        guard backgroundTaskID != .invalid else { return }
+        let tid = backgroundTaskID
+        backgroundTaskID = .invalid
+        UIApplication.shared.endBackgroundTask(tid)
+    }
+
+    func handleAppDidEnterBackground() {
+        isAppInBackground = true
+        let hasActiveSession = isOnlineConnected || shouldAutoReconnectOnline || isHostingRoom || !connectedPeerNames.isEmpty || phase != .lobby
+        guard hasActiveSession else { return }
+        beginBackgroundKeepAliveTask()
+        if let ws = webSocketTask {
+            ws.sendPing { _ in }
+        }
+    }
+
+    func handleAppWillEnterForeground() {
+        isAppInBackground = false
+        endBackgroundKeepAliveTask()
+        ensureOnlineConnectionHealthyOnForeground()
+    }
+
+    func handleAppDidBecomeActive() {
+        isAppInBackground = false
+        endBackgroundKeepAliveTask()
+        ensureOnlineConnectionHealthyOnForeground()
+    }
+
+    private func ensureOnlineConnectionHealthyOnForeground() {
+        guard shouldAutoReconnectOnline, !activeConnectedRoomCode.isEmpty else { return }
+        if webSocketTask == nil || webSocketTask?.state != .running {
+            reconnectAttempt = 0
+            reconnectOnlineRoomSeamlessly(silent: true)
+            return
+        }
+        guard let ws = webSocketTask else { return }
+        ws.sendPing { [weak self] err in
+            DispatchQueue.main.async {
+                guard let self = self, self.shouldAutoReconnectOnline else { return }
+                if err != nil {
+                    self.reconnectAttempt = 0
+                    self.reconnectOnlineRoomSeamlessly(silent: true)
+                } else {
+                    self.disconnectGraceWorkItem?.cancel()
+                    self.disconnectGraceWorkItem = nil
+                    self.isReconnectingOnline = false
+                    self.isOnlineConnected = true
+                    if self.isRoomAuthority && (self.phase != .lobby || self.orderedRoomPeers.count > 1) {
+                        self.broadcastFullState()
+                    }
+                }
+            }
+        }
+    }
+
+    private func scheduleDisconnectBannerGrace() {
+        guard disconnectGraceWorkItem == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            self.disconnectGraceWorkItem = nil
+            guard self.shouldAutoReconnectOnline, !self.isAppInBackground else { return }
+            if self.webSocketTask == nil || self.webSocketTask?.state != .running {
+                self.statusBanner = "⚠️ 网络波动，正在持续重连麻将房间 [\(self.activeConnectedRoomCode)]..."
+            }
+        }
+        disconnectGraceWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.5, execute: work)
+    }
+
+    private func scheduleOnlineReconnect() {
+        guard shouldAutoReconnectOnline, !activeConnectedRoomCode.isEmpty else { return }
+        reconnectWorkItem?.cancel()
+        if isAppInBackground { return }
+        scheduleDisconnectBannerGrace()
+        let delay = min(6.0, pow(1.6, Double(min(reconnectAttempt, 4))))
+        reconnectAttempt += 1
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, self.shouldAutoReconnectOnline, !self.isAppInBackground else { return }
+            self.reconnectOnlineRoomSeamlessly(silent: true)
+        }
+        reconnectWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func reconnectOnlineRoomSeamlessly(silent: Bool) {
+        guard shouldAutoReconnectOnline, !activeConnectedRoomCode.isEmpty else { return }
+        let trimmed = KOnServerConfig.normalizeWssURL(customServerURL.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard let url = URL(string: trimmed), trimmed.hasPrefix("ws://") || trimmed.hasPrefix("wss://") else { return }
+        reconnectWorkItem?.cancel()
+        reconnectWorkItem = nil
+        wsPingTimer?.invalidate()
+        wsPingTimer = nil
+        if let oldWs = webSocketTask {
+            webSocketTask = nil
+            oldWs.cancel(with: .normalClosure, reason: nil)
+        }
+        isReconnectingOnline = true
+        isOnlineConnected = true
+        if !silent {
+            statusBanner = "🔄 正在自动重连麻将房间 [\(activeConnectedRoomCode)]..."
+        }
+        let task = URLSession.shared.webSocketTask(with: url)
+        self.webSocketTask = task
+        task.resume()
+        receiveNextWebSocketMessage(for: task)
+        startWebSocketPingTimer()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self = self, self.shouldAutoReconnectOnline, self.webSocketTask === task else { return }
+            self.sendJoinRequestToRoom()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) { [weak self] in
+            guard let self = self, self.shouldAutoReconnectOnline, self.webSocketTask === task else { return }
+            if self.isRoomAuthority && (self.phase != .lobby || self.orderedRoomPeers.count > 1) {
+                self.broadcastFullState()
+            }
+        }
     }
 
     private func cleanNickname() -> String {
@@ -1101,11 +1272,14 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
 
     func connectOnlineServerRoom() {
         let hostTrim = customServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if hostTrim.contains("<VPS_DOMAIN>") {
+        if hostTrim.isEmpty || hostTrim.contains("<VPS_DOMAIN>") {
             statusBanner = "⚠️ 当前未配置在线联机服务器地址，先用面对面 P2P 或红中 AI 麻将开桌吧♪"
             return
         }
-        let isLanBridge = hostTrim.contains("://192.168.") || hostTrim.contains("://10.") || hostTrim.contains("://172.")
+        KOnServerConfig.saveServerURL(hostTrim)
+        let trimmed = KOnServerConfig.normalizeWssURL(hostTrim)
+        if trimmed != customServerURL { customServerURL = trimmed }
+        let isLanBridge = trimmed.contains("://192.168.") || trimmed.contains("://10.") || trimmed.contains("://172.")
         if !isLanBridge && !KOnQQCoinBinder.shared.isBound {
             statusBanner = "🔒 远程服务器联机需先绑定登录 QQ 账号，未登录仅可使用面对面或 AI 游玩！"
             return
@@ -1115,7 +1289,6 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
             statusBanner = "⚠️ 请先填写房间号再连接服务器！"
             return
         }
-        let trimmed = customServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed), trimmed.hasPrefix("ws://") || trimmed.hasPrefix("wss://") else {
             statusBanner = "⚠️ 服务器地址格式无效"
             return
@@ -1124,9 +1297,13 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
         activeConnectedRoomCode = code
         roomCode = code
         currentRound = 1
+        isFinalMatchSettlement = false
+        readyPeerNames.removeAll()
         myPeerID = makeSafeMCPeerID(makePeerKey())
         orderedRoomPeers = [DoudizhuRoomPeer(name: myPeerID.displayName, charId: myCharacter.charId, displayName: cleanNickname())]
         isRoomAuthority = false
+        shouldAutoReconnectOnline = true
+        reconnectAttempt = 0
         isOnlineConnected = true
         let task = URLSession.shared.webSocketTask(with: url)
         self.webSocketTask = task
@@ -1146,17 +1323,26 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
 
     private func startWebSocketPingTimer() {
         wsPingTimer?.invalidate()
-        let t = Timer(timeInterval: 15.0, repeats: true) { [weak self] _ in
-            guard let self = self, self.isOnlineConnected, let ws = self.webSocketTask else { return }
+        let t = Timer(timeInterval: 10.0, repeats: true) { [weak self] _ in
+            guard let self = self, self.shouldAutoReconnectOnline, let ws = self.webSocketTask else { return }
             ws.sendPing { [weak self] err in
-                if err != nil {
-                    DispatchQueue.main.async {
-                        guard let self = self, self.webSocketTask === ws else { return }
+                DispatchQueue.main.async {
+                    guard let self = self, self.webSocketTask === ws else { return }
+                    if err != nil {
                         self.wsPingTimer?.invalidate()
                         self.wsPingTimer = nil
                         self.webSocketTask = nil
-                        self.isOnlineConnected = false
-                        self.statusBanner = "⚠️ 麻将服务器连接已断开，请重新连接房间"
+                        if self.shouldAutoReconnectOnline {
+                            self.scheduleOnlineReconnect()
+                        } else {
+                            self.isOnlineConnected = false
+                        }
+                    } else {
+                        self.disconnectGraceWorkItem?.cancel()
+                        self.disconnectGraceWorkItem = nil
+                        self.isReconnectingOnline = false
+                        self.reconnectAttempt = 0
+                        self.isOnlineConnected = true
                     }
                 }
             }
@@ -1188,7 +1374,8 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
 
     func sendJoinRequestToRoom() {
         let qb = KOnQQCoinBinder.shared
-        let pkt = MahjongNetPacket(kind: .joinRequest, roomCode: wireRoomCode(), senderPeerName: myPeerID.displayName, senderCharId: myCharacter.charId, maxPlayers: 4, gameType: "mahjong", qqToken: isOnlineConnected ? qb.onlineTokenOrNil : nil, senderQQCoins: (isOnlineConnected && qb.isBound) ? qb.coins : nil)
+        let code = !activeConnectedRoomCode.isEmpty ? "MJ_\(activeConnectedRoomCode)" : wireRoomCode()
+        let pkt = MahjongNetPacket(kind: .joinRequest, roomCode: code, senderPeerName: myPeerID.displayName, senderCharId: myCharacter.charId, maxPlayers: 4, gameType: "mahjong", qqToken: isOnlineConnected ? qb.onlineTokenOrNil : nil, senderQQCoins: (isOnlineConnected && qb.isBound) ? qb.coins : nil, isReady: myIsReady)
         sendPacketToPeers(pkt)
     }
 
@@ -1197,14 +1384,16 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
             guard let self = self else { return }
             switch res {
             case .success(let msg):
-                if case .data(let data) = msg, let pkt = try? JSONDecoder().decode(MahjongNetPacket.self, from: data) {
-                    DispatchQueue.main.async {
-                        guard self.webSocketTask === task else { return }
+                DispatchQueue.main.async {
+                    guard self.webSocketTask === task else { return }
+                    self.disconnectGraceWorkItem?.cancel()
+                    self.disconnectGraceWorkItem = nil
+                    self.isReconnectingOnline = false
+                    self.reconnectAttempt = 0
+                    self.isOnlineConnected = true
+                    if case .data(let data) = msg, let pkt = try? JSONDecoder().decode(MahjongNetPacket.self, from: data) {
                         self.handleIncomingPacket(pkt)
-                    }
-                } else if case .string(let str) = msg, let data = str.data(using: .utf8), let pkt = try? JSONDecoder().decode(MahjongNetPacket.self, from: data) {
-                    DispatchQueue.main.async {
-                        guard self.webSocketTask === task else { return }
+                    } else if case .string(let str) = msg, let data = str.data(using: .utf8), let pkt = try? JSONDecoder().decode(MahjongNetPacket.self, from: data) {
                         self.handleIncomingPacket(pkt)
                     }
                 }
@@ -1217,9 +1406,10 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
                     self.wsPingTimer?.invalidate()
                     self.wsPingTimer = nil
                     self.webSocketTask = nil
-                    if self.isOnlineConnected {
+                    if self.shouldAutoReconnectOnline {
+                        self.scheduleOnlineReconnect()
+                    } else if self.isOnlineConnected {
                         self.isOnlineConnected = false
-                        self.statusBanner = "⚠️ 麻将服务器连接已断开，请重新连接房间"
                     }
                 }
             }
@@ -1283,6 +1473,7 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
         winnerSeat = remainingHumans.first
         lastWinScoreDelta = stake
         winReason = "逃跑认负结算（扣罚 \(penalty) 金币）"
+        isFinalMatchSettlement = (totalRounds > 0 && currentRound >= totalRounds)
         phase = .roundOver
         statusBanner = "🚨 玩家 [\(quitterName)] 中途强退逃跑！已判定认负并扣罚 \(penalty) 金币结算给剩余真人"
         KOnGameRoomAudioEngine.shared.playSfx(mySeatIndex == quitterSeatIdx ? .ddzLose : .mjHu)
@@ -1333,6 +1524,9 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
         stopNetworking(forfeited: isActiveMultiHuman)
         phase = .lobby
         currentRound = 1
+        isFinalMatchSettlement = false
+        readyPeerNames.removeAll()
+        isAutoStartingCountdown = false
         mySeatIndex = 0
         pendingClaim = nil
         drawnTileId = nil
@@ -1348,6 +1542,19 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
     }
 
     func stopNetworking(forfeited: Bool = false) {
+        shouldAutoReconnectOnline = false
+        isReconnectingOnline = false
+        reconnectAttempt = 0
+        reconnectWorkItem?.cancel()
+        reconnectWorkItem = nil
+        disconnectGraceWorkItem?.cancel()
+        disconnectGraceWorkItem = nil
+        autoStartWorkItem?.cancel()
+        autoStartWorkItem = nil
+        isAutoStartingCountdown = false
+        for (_, item) in pendingDisconnectForfeitTimers { item.cancel() }
+        pendingDisconnectForfeitTimers.removeAll()
+        endBackgroundKeepAliveTask()
         aiWorkItem?.cancel()
         aiWorkItem = nil
         turnTimer?.invalidate()
@@ -1371,6 +1578,7 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
         activeConnectedRoomCode = ""
         peerCharIds.removeAll()
         orderedRoomPeers.removeAll()
+        readyPeerNames.removeAll()
         advertiser?.stopAdvertisingPeer()
         browser?.stopBrowsingForPeers()
         if forfeited {
@@ -1425,6 +1633,7 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
                 let realCoins: Int? = isMe
                     ? (KOnQQCoinBinder.shared.isBound ? KOnQQCoinBinder.shared.coins : 1000)
                     : (peerQQCoins[rp.name] ?? prevQQCoins[rp.name] ?? 1000)
+                let isSeatReady = readyPeerNames.contains(rp.name)
                 built.append(MahjongSeat(
                     id: slot,
                     name: "\(role) \(disp)",
@@ -1436,10 +1645,11 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
                     discards: [],
                     score: prevScores[rp.name] ?? (seats.count > slot ? seats[slot].score : 1000),
                     isDealer: slot == 0,
-                    lastActionText: "\(windLabels[slot])家",
+                    lastActionText: isSeatReady ? "✅ 已准备" : "\(windLabels[slot])家",
                     qqCoins: realCoins,
                     sessionCoinDelta: prevSessionDeltas[rp.name] ?? 0,
-                    lastRoundCoinDelta: 0
+                    lastRoundCoinDelta: 0,
+                    isReady: isSeatReady
                 ))
             } else {
                 let aiCh = aiPool[slot % aiPool.count]
@@ -1455,14 +1665,122 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
                     discards: [],
                     score: 1000,
                     isDealer: slot == 0,
-                    lastActionText: "\(windLabels[slot])家",
+                    lastActionText: "✅ 已准备",
                     qqCoins: 1000,
                     sessionCoinDelta: 0,
-                    lastRoundCoinDelta: 0
+                    lastRoundCoinDelta: 0,
+                    isReady: true
                 ))
             }
         }
         self.seats = built
+    }
+
+    func toggleMyReady() {
+        guard phase == .lobby, myPeerID != nil else { return }
+        let myKey = myPeerID.displayName
+        let nextReady = !readyPeerNames.contains(myKey)
+        if nextReady {
+            readyPeerNames.insert(myKey)
+        } else {
+            readyPeerNames.remove(myKey)
+            autoStartWorkItem?.cancel()
+            autoStartWorkItem = nil
+            isAutoStartingCountdown = false
+        }
+        rebuildLobbySeats()
+        KOnGameRoomAudioEngine.shared.playSfx(.uiClick)
+
+        let inRoom = isHostingRoom || isOnlineConnected || !connectedPeerNames.isEmpty || orderedRoomPeers.count > 1
+        if inRoom {
+            if isRoomAuthority {
+                statusBanner = nextReady
+                    ? "✅ 您已准备 (\(readyPlayersCount)/\(seats.count))，全员就绪后自动开局"
+                    : "⏸ 您已取消准备"
+                broadcastFullState()
+                checkAllReadyAndAutoStart()
+            } else {
+                let code = !activeConnectedRoomCode.isEmpty ? "MJ_\(activeConnectedRoomCode)" : wireRoomCode()
+                sendPacketToPeers(MahjongNetPacket(kind: .readyAction, roomCode: code, senderPeerName: myKey, senderCharId: myCharacter.charId, isReady: nextReady))
+                statusBanner = nextReady
+                    ? "✅ 您已准备！等待房间内其他玩家准备后自动开局..."
+                    : "⏸ 您已取消准备"
+            }
+        } else {
+            checkAllReadyAndAutoStart()
+        }
+    }
+
+    private func checkAllReadyAndAutoStart() {
+        guard phase == .lobby else { return }
+        let inRoom = isHostingRoom || isOnlineConnected || !connectedPeerNames.isEmpty || orderedRoomPeers.count > 1
+        if inRoom && !isRoomAuthority { return }
+
+        autoStartWorkItem?.cancel()
+        autoStartWorkItem = nil
+
+        guard allPlayersReadyInLobby else {
+            isAutoStartingCountdown = false
+            return
+        }
+        isAutoStartingCountdown = true
+        statusBanner = "🎉 全员已准备 (\(seats.count)/\(seats.count))！即将自动开始发牌..."
+        if inRoom && isRoomAuthority {
+            broadcastFullState()
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            self.autoStartWorkItem = nil
+            guard self.phase == .lobby, self.allPlayersReadyInLobby else {
+                self.isAutoStartingCountdown = false
+                return
+            }
+            self.isAutoStartingCountdown = false
+            self.startNewRound()
+        }
+        autoStartWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65, execute: work)
+    }
+
+    func resetMatchToLobbyReady() {
+        aiWorkItem?.cancel()
+        aiWorkItem = nil
+        autoStartWorkItem?.cancel()
+        autoStartWorkItem = nil
+        isAutoStartingCountdown = false
+        turnTimer?.invalidate()
+        turnTimer = nil
+        phase = .lobby
+        isFinalMatchSettlement = false
+        currentRound = 1
+        pendingClaim = nil
+        drawnTileId = nil
+        selectedTileId = nil
+        winnerSeat = nil
+        winReason = ""
+        horseTiles = []
+        hitHorseIds = []
+        lastWinScoreDelta = 0
+        wallCount = 0
+        roundSettled = false
+        readyPeerNames.removeAll()
+        for i in 0..<seats.count {
+            seats[i].score = 1000
+            seats[i].sessionCoinDelta = 0
+            seats[i].lastRoundCoinDelta = 0
+            if seats[i].isAI { seats[i].qqCoins = 1000 }
+        }
+        rebuildLobbySeats()
+        statusBanner = "✨ 已回到准备大厅！所有玩家点击「准备」即可开启新一轮 \(totalRounds == 0 ? "无限" : "\(totalRounds)") 局麻将"
+        let inRoom = isHostingRoom || isOnlineConnected || !connectedPeerNames.isEmpty || orderedRoomPeers.count > 1
+        if inRoom {
+            if isRoomAuthority {
+                broadcastFullState()
+            } else if myPeerID != nil {
+                let code = !activeConnectedRoomCode.isEmpty ? "MJ_\(activeConnectedRoomCode)" : wireRoomCode()
+                sendPacketToPeers(MahjongNetPacket(kind: .readyAction, roomCode: code, senderPeerName: myPeerID.displayName, senderCharId: myCharacter.charId, isReady: false))
+            }
+        }
     }
 
     // MARK: - Game Flow (112 Tiles: 万/条/筒 + 4红中赖子)
@@ -1472,24 +1790,25 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
             statusBanner = "⏳ 只有1号房主可以开启下一局..."
             return
         }
+        // HARD GUARD: Never auto-wrap back to Round 1 after final match settlement!
+        if phase == .roundOver && (isFinalMatchSettlement || (totalRounds > 0 && currentRound >= totalRounds)) {
+            isFinalMatchSettlement = true
+            return
+        }
         aiWorkItem?.cancel()
+        autoStartWorkItem?.cancel()
+        autoStartWorkItem = nil
+        isAutoStartingCountdown = false
+        readyPeerNames.removeAll()
         roundSettled = false
         if !inRoom {
             isRoomAuthority = true
             mySeatIndex = 0
         }
         if phase == .roundOver {
-            if totalRounds > 0 && currentRound >= totalRounds {
-                currentRound = 1
-                for i in 0..<seats.count {
-                    seats[i].score = 1000
-                    seats[i].sessionCoinDelta = 0
-                    seats[i].lastRoundCoinDelta = 0
-                }
-            } else {
-                currentRound += 1
-            }
+            currentRound += 1
         }
+        isFinalMatchSettlement = false
         rebuildLobbySeats()
 
         var deck: [MahjongTile] = []
@@ -1800,11 +2119,19 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
 
     private func drawTileForSeat(_ seatIdx: Int, bannerPrefix: String? = nil) {
         if wall.isEmpty {
+            isFinalMatchSettlement = (totalRounds > 0 && currentRound >= totalRounds)
             phase = .roundOver
             winnerSeat = nil
             winReason = "荒庄流局（牌墙已摸完）"
             statusBanner = "🌊 本局流局，无人胡牌！"
-            for i in 0..<seats.count { seats[i].lastRoundCoinDelta = 0 }
+            for i in 0..<seats.count {
+                seats[i].lastRoundCoinDelta = 0
+                if seats[i].isAI {
+                    seats[i].qqCoins = 1000
+                    seats[i].score = 1000
+                    seats[i].sessionCoinDelta = 0
+                }
+            }
             KOnGameRoomAudioEngine.shared.playSfx(.mjDrawGame)
             broadcastFullState()
             return
@@ -1902,6 +2229,7 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
         let ruleTag = hasRedDragon ? "有红中摸4马" : "无红中摸6马"
         let horseDesc = horseCount > 0 ? " · \(ruleTag) · 摸马中\(horseHits)匹\(horseHits > 0 ? "[\(horseNames.joined(separator: ","))]" : "")" : ""
         winReason = (laiziCount >= 4 ? "四红中自摸" : "自摸胡牌") + " (x\(mult))" + horseDesc
+        isFinalMatchSettlement = (totalRounds > 0 && currentRound >= totalRounds)
         phase = .roundOver
         seats[winner].lastActionText = "🎉 自摸胡!"
         statusBanner = "🎉 恭喜 [\(seats[winner].name)] \(winReason)！"
@@ -1996,7 +2324,9 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
             turnTimeLimit: turnTimeLimit,
             coinAnte: isOnlineConnected ? KOnQQCoinBinder.shared.coinAnte : nil,
             forfeit: forfeit,
-            forfeitSeat: forfeitSeat
+            forfeitSeat: forfeitSeat,
+            readyPeerNames: Array(readyPeerNames),
+            isFinalMatchSettlement: isFinalMatchSettlement
         )
         sendPacketToPeers(pkt)
     }
@@ -2046,15 +2376,27 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
         case .roomRoster:
             guard let peers = pkt.roomPeers, !peers.isEmpty else { return }
             orderedRoomPeers = peers
-            for rp in peers { peerCharIds[rp.name] = rp.charId }
+            for rp in peers {
+                peerCharIds[rp.name] = rp.charId
+                pendingDisconnectForfeitTimers[rp.name]?.cancel()
+                pendingDisconnectForfeitTimers.removeValue(forKey: rp.name)
+            }
+            let activePeerSet = Set(peers.map { $0.name })
+            readyPeerNames = readyPeerNames.intersection(activePeerSet)
             connectedPeerNames = peers.map { $0.name }.filter { $0 != myPeerID.displayName }
             let prev = isRoomAuthority
             isRoomAuthority = (peers.first?.name == myPeerID.displayName)
             if phase == .lobby || phase == .roundOver {
-                if phase == .lobby { rebuildLobbySeats() }
+                if phase == .lobby {
+                    autoStartWorkItem?.cancel()
+                    autoStartWorkItem = nil
+                    isAutoStartingCountdown = false
+                    rebuildLobbySeats()
+                }
                 if isRoomAuthority {
-                    statusBanner = "👑 您是麻将房主 (当前 \(peers.count)/4 人)"
+                    statusBanner = "👑 您是麻将房主 (当前 \(peers.count)/4 人)，全员点击「准备」后自动开局"
                     if !prev || peers.count > 1 { broadcastFullState() }
+                    if phase == .lobby { checkAllReadyAndAutoStart() }
                 } else {
                     statusBanner = "✅ 已进入麻将房间 (当前 \(peers.count)/4 人)，房主: [\(cleanPeerLabel(peers.first?.name ?? "1号"))]"
                 }
@@ -2064,22 +2406,26 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
                 let hadMultiHuman = seats.filter({ !$0.isAI }).count > 1
                 if hadMultiHuman && !vanishedHumans.isEmpty && !roundSettled && (phase == .playing || phase == .claimWindow) {
                     let qIdx = vanishedHumans[0]
-                    let qName = cleanPeerLabel(seats[qIdx].peerDisplayName)
-                    if isRoomAuthority {
-                        settleForfeit(quitterSeatIdx: qIdx, quitterName: qName, broadcast: true)
-                    } else {
-                        statusBanner = "🚨 玩家 [\(qName)] 中途断线逃跑，正在结算认负金币..."
+                    let qPeer = seats[qIdx].peerDisplayName
+                    let qName = cleanPeerLabel(qPeer)
+                    if isRoomAuthority && pendingDisconnectForfeitTimers[qPeer] == nil {
+                        let graceWork = DispatchWorkItem { [weak self] in
+                            guard let self = self else { return }
+                            self.pendingDisconnectForfeitTimers.removeValue(forKey: qPeer)
+                            guard !self.roundSettled, (self.phase == .playing || self.phase == .claimWindow) else { return }
+                            let stillMissing = !self.orderedRoomPeers.contains(where: { $0.name == qPeer })
+                            if stillMissing, let curIdx = self.seats.firstIndex(where: { $0.peerDisplayName == qPeer && !$0.isAI }) {
+                                self.settleForfeit(quitterSeatIdx: curIdx, quitterName: qName, broadcast: true)
+                            }
+                        }
+                        pendingDisconnectForfeitTimers[qPeer] = graceWork
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 15.0, execute: graceWork)
                     }
                     return
                 }
-                var changed = false
-                for i in vanishedHumans {
-                    seats[i].isAI = true
-                    seats[i].qqCoins = 1000
-                    seats[i].name = "\(characterFilter(for: seats[i].characterId).displayName(AudioPlayerManager.shared.language))(AI接管)"
-                    changed = true
+                if isRoomAuthority && (phase == .playing || phase == .claimWindow) {
+                    broadcastFullState()
                 }
-                if changed || (!prev && isRoomAuthority) { promoteAuthorityIfNeeded() }
             }
         case .forfeitAction:
             let pName = pkt.senderPeerName
@@ -2140,7 +2486,20 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
         case .joinRequest:
             let pName = pkt.senderPeerName
             guard pName != myPeerID.displayName else { return }
-            if isHostingRoom && isRoomAuthority {
+            pendingDisconnectForfeitTimers[pName]?.cancel()
+            pendingDisconnectForfeitTimers.removeValue(forKey: pName)
+            if (isHostingRoom || isOnlineConnected) && isRoomAuthority {
+                if phase != .lobby {
+                    if !orderedRoomPeers.contains(where: { $0.name == pName }) {
+                        orderedRoomPeers.append(DoudizhuRoomPeer(name: pName, charId: pkt.senderCharId, displayName: cleanPeerLabel(pName)))
+                    }
+                    if !connectedPeerNames.contains(pName) { connectedPeerNames.append(pName) }
+                    if let seatIdx = seats.firstIndex(where: { $0.peerDisplayName == pName }) {
+                        seats[seatIdx].isAI = false
+                    }
+                    broadcastFullState()
+                    return
+                }
                 let already = orderedRoomPeers.contains { $0.name == pName }
                 if !already && orderedRoomPeers.count >= 4 {
                     sendPacketToPeers(MahjongNetPacket(kind: .roomFull, roomCode: wCode, senderPeerName: myPeerID.displayName, senderCharId: myCharacter.charId, statusBanner: "⚠️ 麻将房间人数已满 (4/4人)，无法加入！"))
@@ -2148,12 +2507,41 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
                 }
                 peerCharIds[pName] = pkt.senderCharId
                 if let qc = pkt.senderQQCoins { peerQQCoins[pName] = qc }
-                if !already { orderedRoomPeers.append(DoudizhuRoomPeer(name: pName, charId: pkt.senderCharId, displayName: cleanPeerLabel(pName))) }
+                if !already {
+                    orderedRoomPeers.append(DoudizhuRoomPeer(name: pName, charId: pkt.senderCharId, displayName: cleanPeerLabel(pName)))
+                    readyPeerNames.remove(pName)
+                    autoStartWorkItem?.cancel()
+                    autoStartWorkItem = nil
+                    isAutoStartingCountdown = false
+                }
+                if let rFlag = pkt.isReady {
+                    if rFlag { readyPeerNames.insert(pName) } else { readyPeerNames.remove(pName) }
+                }
                 if !connectedPeerNames.contains(pName) { connectedPeerNames.append(pName) }
                 rebuildLobbySeats()
                 statusBanner = "🎉 [\(cleanPeerLabel(pName))] 已加入麻将房间 (\(orderedRoomPeers.count)/4 人)"
                 sendPacketToPeers(MahjongNetPacket(kind: .roomRoster, roomCode: wCode, senderPeerName: myPeerID.displayName, senderCharId: myCharacter.charId, hostPeerName: myPeerID.displayName, roomPeers: orderedRoomPeers))
                 broadcastFullState()
+                checkAllReadyAndAutoStart()
+            }
+        case .readyAction:
+            let pName = pkt.senderPeerName
+            guard pName != myPeerID.displayName else { return }
+            if isRoomAuthority && phase == .lobby {
+                if pkt.isReady == true {
+                    readyPeerNames.insert(pName)
+                } else {
+                    readyPeerNames.remove(pName)
+                    autoStartWorkItem?.cancel()
+                    autoStartWorkItem = nil
+                    isAutoStartingCountdown = false
+                }
+                rebuildLobbySeats()
+                statusBanner = pkt.isReady == true
+                    ? "✅ 玩家 [\(cleanPeerLabel(pName))] 已准备 (\(readyPlayersCount)/\(seats.count))"
+                    : "⏸ 玩家 [\(cleanPeerLabel(pName))] 取消了准备"
+                broadcastFullState()
+                checkAllReadyAndAutoStart()
             }
         case .stateSync:
             guard pkt.senderPeerName != myPeerID.displayName else { return }
@@ -2186,10 +2574,21 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
                     mySeatIndex = idx
                 }
             }
+            if let rNames = pkt.readyPeerNames {
+                readyPeerNames = Set(rNames)
+            } else if let s = pkt.seats {
+                readyPeerNames = Set(s.filter { !$0.isAI && $0.isReady == true }.map { $0.peerDisplayName })
+            }
+            if let tr = pkt.totalRounds { totalRounds = tr }
+            if let cr = pkt.currentRound { currentRound = cr }
             if let wc = pkt.wallCount { wallCount = wc }
             if let p = pkt.phase {
                 if p == .playing && (prevPhase == .lobby || prevPhase == .roundOver) {
                     roundSettled = false
+                    isFinalMatchSettlement = false
+                }
+                if p == .lobby {
+                    isFinalMatchSettlement = false
                 }
                 phase = p
                 if p == .playing || p == .claimWindow {
@@ -2197,6 +2596,9 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
                 } else {
                     turnTimer?.invalidate()
                     turnTimer = nil
+                }
+                if p == .roundOver {
+                    isFinalMatchSettlement = (pkt.isFinalMatchSettlement == true) || (totalRounds > 0 && currentRound >= totalRounds)
                 }
                 if p == .roundOver && prevPhase != .roundOver {
                     roundSettled = true

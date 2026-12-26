@@ -9231,38 +9231,61 @@ private struct KOnDoudizhuLobbyView: View {
                 .padding(.bottom, 6)
             }
 
-            // Prominent Start Game Button (Guest waits for Host)
-            let isGuestWaiting = !ddz.isRoomAuthority && (ddz.isOnlineConnected || !ddz.connectedPeerNames.isEmpty)
-            Button(action: {
-                if !isGuestWaiting { ddz.startNewRound() }
-            }) {
-                HStack(spacing: 6) {
-                    Image(systemName: isGuestWaiting ? "hourglass" : "play.fill")
-                        .font(.subheadline)
-                    Text(isGuestWaiting
-                         ? tr("⏳ 等待1号房主开始牌局...", "⏳ 等待1號房主開始牌局...", "Waiting for Host...")
-                         : (ddz.connectedPeerNames.isEmpty
-                            ? tr("立即开始牌局 (\(ddz.totalRounds == 0 ? "无限局" : "\(ddz.totalRounds)局制") · 底分 \(ddz.baseScore))", "立即開始牌局", "Start Game Now")
-                            : tr("👑 房主开始发牌 (已连 \(ddz.connectedPeerNames.count + 1)/3 人)", "👑 房主開始發牌", "Deal Cards Now")))
-                        .font(.system(size: 14, weight: .black))
-                }
-                .frame(maxWidth: .infinity, minHeight: 42)
-                .background(
-                    LinearGradient(
-                        colors: isGuestWaiting ? [Color.gray, Color.gray.opacity(0.7)] : [httCrimson, Color(red: 0.90, green: 0.30, blue: 0.18)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-                .foregroundColor(.white)
-                .cornerRadius(10)
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(httGold, lineWidth: 1.5))
-            }
-            .buttonStyle(PlainButtonStyle())
-            .disabled(isGuestWaiting)
+            // Per-player Ready / Cancel Ready button (for EVERY real human including Host)
+            KOnDoudizhuReadyButtonView(manager: manager)
         }
         .padding(.horizontal, 10)
         .padding(.bottom, 6)
+    }
+}
+
+private struct KOnDoudizhuReadyButtonView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject private var ddz = KOnDoudizhuManager.shared
+    private var httGold: Color { Color(red: 0.88, green: 0.68, blue: 0.24) }
+    private var httCrimson: Color { Color(red: 0.78, green: 0.18, blue: 0.22) }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+
+    var body: some View {
+        let isReady = ddz.myIsReady
+        let readyCnt = ddz.readyPlayersCount
+        let totalCnt = max(3, ddz.seats.count)
+        let titleText: String = {
+            if ddz.isAutoStartingCountdown {
+                return tr("🚀 全员已准备 (\(readyCnt)/\(totalCnt)) · 即将自动发牌...", "🚀 全員已準備 (\(readyCnt)/\(totalCnt)) · 即將自動發牌...", "🚀 All Ready! Dealing...")
+            }
+            if isReady {
+                return tr("⏸ 取消准备 (已准备 \(readyCnt)/\(totalCnt) · 全员就绪自动开局)", "⏸ 取消準備 (已準備 \(readyCnt)/\(totalCnt))", "⏸ Cancel Ready (\(readyCnt)/\(totalCnt))")
+            }
+            return tr("✅ 准备 (已准备 \(readyCnt)/\(totalCnt) · \(ddz.totalRounds == 0 ? "无限局" : "\(ddz.totalRounds)局制"))", "✅ 準備 (已準備 \(readyCnt)/\(totalCnt))", "✅ Ready (\(readyCnt)/\(totalCnt))")
+        }()
+
+        Button(action: { ddz.toggleMyReady() }) {
+            HStack(spacing: 6) {
+                Image(systemName: ddz.isAutoStartingCountdown ? "sparkles" : (isReady ? "xmark.circle.fill" : "checkmark.circle.fill"))
+                    .font(.subheadline)
+                Text(titleText)
+                    .font(.system(size: 13.5, weight: .black))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity, minHeight: 42)
+            .background(
+                LinearGradient(
+                    colors: isReady
+                        ? [Color(red: 0.72, green: 0.45, blue: 0.12), Color(red: 0.56, green: 0.34, blue: 0.08)]
+                        : [Color(red: 0.14, green: 0.62, blue: 0.30), Color(red: 0.09, green: 0.46, blue: 0.22)],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+            .foregroundColor(.white)
+            .cornerRadius(10)
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(isReady ? httGold : Color.green.opacity(0.9), lineWidth: 1.5))
+        }
+        .buttonStyle(PlainButtonStyle())
     }
 }
 
@@ -9747,6 +9770,12 @@ private struct KOnDoudizhuSeatPreviewCardView: View {
                         Text(seat.isAI ? tr("🤖 轻音AI补位", "🤖 輕音AI補位", "HTT AI") : (seat.id == 0 ? tr("👑 1号房主", "👑 1號房主", "Host") : tr("📱 真机玩家", "📱 真機玩家", "Player")))
                             .font(.system(size: 9, weight: .bold))
                             .foregroundColor(seat.isAI ? httGold : .green)
+                        Text(seat.effectiveIsReady ? tr("✅ 已准备", "✅ 已準備", "✅ Ready") : tr("⏳ 未准备", "⏳ 未準備", "⏳ Not Ready"))
+                            .font(.system(size: 8.5, weight: .black))
+                            .padding(.horizontal, 6).padding(.vertical, 1.5)
+                            .background(seat.effectiveIsReady ? Color.green.opacity(0.85) : Color.orange.opacity(0.72))
+                            .foregroundColor(.white)
+                            .cornerRadius(5)
                         Text(ddzSeatCoinLabel(seat))
                             .font(.system(size: 9, weight: .medium, design: .monospaced))
                             .foregroundColor(seat.isAI && ddz.isOnlineMultiHumanCoinMatch ? Color.gray : httCream.opacity(0.9))
@@ -9920,39 +9949,58 @@ private struct KOnDoudizhuRoundOverControlsView: View {
     var body: some View {
         let inRoom = ddz.isOnlineConnected || ddz.isHostingRoom || !ddz.connectedPeerNames.isEmpty
         let isGuestWaiting = inRoom && !ddz.isRoomAuthority
-        HStack(spacing: 10) {
-            Button(action: {
-                if !isGuestWaiting { ddz.startNewRound() }
-            }) {
-                HStack(spacing: 5) {
-                    Image(systemName: isGuestWaiting ? "hourglass" : "play.fill")
-                    Text(isGuestWaiting
-                         ? tr("⏳ 等待1号房主开启下一局...", "⏳ 等待1號房主開啟下一局...", "Waiting for Host...")
-                         : tr("再来一局", "再來一局", "Play Again"))
+        if ddz.isFinalMatchSettlement {
+            HStack(spacing: 10) {
+                Button(action: { ddz.resetMatchToLobbyReady() }) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.counterclockwise")
+                        Text(tr("再来一局 (回到准备)", "再來一局 (回到準備)", "Play Again (Ready)"))
+                    }
+                    .font(.system(size: 13.5, weight: .black))
+                    .frame(maxWidth: .infinity, minHeight: 42)
+                    .background(Color(red: 0.14, green: 0.58, blue: 0.30))
+                    .foregroundColor(.white)
+                    .cornerRadius(10)
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(httGold, lineWidth: 1.5))
                 }
-                .font(.system(size: 14, weight: .black))
-                .frame(maxWidth: .infinity, minHeight: 42)
-                .background(isGuestWaiting ? Color.gray.opacity(0.75) : httCrimson)
-                .foregroundColor(.white)
-                .cornerRadius(10)
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(httGold, lineWidth: 1.5))
-            }
-            .buttonStyle(PlainButtonStyle())
-            .disabled(isGuestWaiting)
+                .buttonStyle(PlainButtonStyle())
 
-            if inRoom && ddz.isRoomAuthority {
-                Button(action: { ddz.returnRoomToLobby() }) {
-                    Text(tr("房间设置", "房間設置", "Settings"))
+                Button(action: { ddz.leaveCurrentRoomAndReset() }) {
+                    Text(tr("退出房间", "退出房間", "Leave Room"))
                         .font(.system(size: 13, weight: .bold))
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, 16)
                         .frame(height: 42)
-                        .background(Color.black.opacity(0.55))
+                        .background(Color.black.opacity(0.60))
                         .foregroundColor(httGold)
                         .cornerRadius(10)
                         .overlay(RoundedRectangle(cornerRadius: 10).stroke(httGold.opacity(0.6), lineWidth: 1))
                 }
                 .buttonStyle(PlainButtonStyle())
-            } else {
+            }
+        } else {
+            let nextLabel = ddz.totalRounds > 0
+                ? tr("下一局 (第 \(ddz.currentRound + 1)/\(ddz.totalRounds) 局)", "下一局 (第 \(ddz.currentRound + 1)/\(ddz.totalRounds) 局)", "Next Round (\(ddz.currentRound + 1)/\(ddz.totalRounds))")
+                : tr("下一局", "下一局", "Next Round")
+            HStack(spacing: 10) {
+                Button(action: {
+                    if !isGuestWaiting { ddz.startNewRound() }
+                }) {
+                    HStack(spacing: 5) {
+                        Image(systemName: isGuestWaiting ? "hourglass" : "play.fill")
+                        Text(isGuestWaiting
+                             ? tr("⏳ 等待1号房主开启下一局...", "⏳ 等待1號房主開啟下一局...", "Waiting for Host...")
+                             : nextLabel)
+                    }
+                    .font(.system(size: 14, weight: .black))
+                    .frame(maxWidth: .infinity, minHeight: 42)
+                    .background(isGuestWaiting ? Color.gray.opacity(0.75) : httCrimson)
+                    .foregroundColor(.white)
+                    .cornerRadius(10)
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(httGold, lineWidth: 1.5))
+                }
+                .buttonStyle(PlainButtonStyle())
+                .disabled(isGuestWaiting)
+
                 Button(action: { ddz.leaveCurrentRoomAndReset() }) {
                     Text(tr("退出房间", "退出房間", "Leave"))
                         .font(.system(size: 13, weight: .bold))
@@ -9965,6 +10013,132 @@ private struct KOnDoudizhuRoundOverControlsView: View {
                 .buttonStyle(PlainButtonStyle())
             }
         }
+    }
+}
+
+private struct KOnDoudizhuFinalSettlementModalView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject private var ddz = KOnDoudizhuManager.shared
+    private var httGold: Color { Color(red: 0.88, green: 0.68, blue: 0.24) }
+    private var httCrimson: Color { Color(red: 0.78, green: 0.18, blue: 0.22) }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+
+    var body: some View {
+        let isMultiHuman = ddz.seats.filter { !$0.isAI }.count > 1
+        let humans = ddz.seats.filter { !$0.isAI }.sorted { ($0.sessionCoinDelta ?? 0) > ($1.sessionCoinDelta ?? 0) }
+        let ais = ddz.seats.filter { $0.isAI }
+        let ranked = humans + ais
+
+        ZStack {
+            Color.black.opacity(0.68).ignoresSafeArea()
+            VStack(spacing: 10) {
+                Text(tr("🏆 最终结算 · 共 \(ddz.totalRounds)/\(ddz.totalRounds) 局", "🏆 最終結算 · 共 \(ddz.totalRounds)/\(ddz.totalRounds) 局", "🏆 Final Settlement (\(ddz.totalRounds)/\(ddz.totalRounds)R)"))
+                    .font(.system(size: 17, weight: .black))
+                    .foregroundColor(.yellow)
+                Text(isMultiHuman
+                     ? tr("整场真人 QQ 金币累计排名（AI 默认 1000 金币不参与结算）", "整場真人 QQ 金幣累計排名（AI 默認 1000 金幣不參與結算）", "3-Round Real-Player Coin Summary (AI excluded at 1000)")
+                     : tr("本场 \(ddz.totalRounds) 局已全部结束（单人练习不扣增金币）", "本場 \(ddz.totalRounds) 局已全部結束（單人練習不扣增金幣）", "Match complete (Solo practice)"))
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundColor(.white.opacity(0.85))
+                    .multilineTextAlignment(.center)
+
+                VStack(spacing: 6) {
+                    ForEach(Array(ranked.enumerated()), id: \.element.id) { idx, seat in
+                        KOnDoudizhuFinalSettlementRowView(manager: manager, rankIdx: idx, seat: seat, isMultiHuman: isMultiHuman)
+                    }
+                }
+
+                HStack(spacing: 12) {
+                    Button(action: { ddz.resetMatchToLobbyReady() }) {
+                        Text(tr("🔄 再来一局 (回到准备)", "🔄 再來一局 (回到準備)", "🔄 Play Again (Ready)"))
+                            .font(.system(size: 13, weight: .black))
+                            .frame(maxWidth: .infinity, minHeight: 38)
+                            .background(Color(red: 0.14, green: 0.60, blue: 0.30))
+                            .foregroundColor(.white)
+                            .cornerRadius(10)
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(httGold, lineWidth: 1.5))
+                    }
+                    .buttonStyle(PlainButtonStyle())
+
+                    Button(action: { ddz.leaveCurrentRoomAndReset() }) {
+                        Text(tr("退出房间", "退出房間", "Leave Room"))
+                            .font(.system(size: 13, weight: .black))
+                            .padding(.horizontal, 16)
+                            .frame(height: 38)
+                            .background(httCrimson.opacity(0.88))
+                            .foregroundColor(.white)
+                            .cornerRadius(10)
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(httGold.opacity(0.7), lineWidth: 1))
+                    }
+                    .buttonStyle(PlainButtonStyle())
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: 420)
+            .background(
+                LinearGradient(
+                    colors: [Color(red: 0.12, green: 0.24, blue: 0.18).opacity(0.98), Color(red: 0.05, green: 0.12, blue: 0.09).opacity(0.98)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+            .cornerRadius(16)
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(httGold, lineWidth: 2))
+            .shadow(color: .black.opacity(0.75), radius: 16)
+            .padding(.horizontal, 16)
+        }
+    }
+}
+
+private struct KOnDoudizhuFinalSettlementRowView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject private var ddz = KOnDoudizhuManager.shared
+    @ObservedObject private var qqBinder = KOnQQCoinBinder.shared
+    let rankIdx: Int
+    let seat: DoudizhuPlayerSeat
+    let isMultiHuman: Bool
+    private var httGold: Color { Color(red: 0.88, green: 0.68, blue: 0.24) }
+    private func tr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+
+    var body: some View {
+        let medal = rankIdx == 0 ? "🥇" : (rankIdx == 1 ? "🥈" : "🥉")
+        let sDelta = seat.sessionCoinDelta ?? 0
+        let deltaStr = sDelta > 0 ? "+\(sDelta)" : "\(sDelta)"
+        let bal = seat.isAI ? 1000 : ((seat.id == ddz.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : (seat.qqCoins ?? 1000))
+        HStack(spacing: 8) {
+            Text(seat.isAI ? "🤖" : medal).font(.system(size: 14)).frame(width: 22)
+            if let sprite = manager.allMemberFrames[seat.characterId] {
+                Image(uiImage: sprite).interpolation(.none).resizable().scaledToFit().frame(width: 24, height: 28)
+            }
+            Text(HTTGameRoomLocalizer.localize(seat.name, manager.language))
+                .font(.system(size: 12, weight: .bold))
+                .foregroundColor(.white)
+                .lineLimit(1)
+            Spacer()
+            if seat.isAI {
+                Text(tr("🪙 1000 (AI不结算)", "🪙 1000 (AI不結算)", "🪙 1000 (AI)"))
+                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.72))
+            } else if isMultiHuman {
+                Text("\(deltaStr) " + tr("金币", "金幣", "coins"))
+                    .font(.system(size: 12, weight: .black, design: .monospaced))
+                    .foregroundColor(sDelta > 0 ? .green : (sDelta < 0 ? Color(red: 1.0, green: 0.6, blue: 0.6) : httGold))
+                Text("🪙 \(bal)")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundColor(httGold)
+            } else {
+                Text("🪙 \(bal) " + tr("金币", "金幣", "coins"))
+                    .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                    .foregroundColor(httGold)
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(rankIdx == 0 && !seat.isAI ? Color.white.opacity(0.14) : Color.black.opacity(0.32))
+        .cornerRadius(8)
     }
 }
 
@@ -10070,6 +10244,13 @@ private struct KOnDoudizhuTableView: View {
                     }
                 }
             }
+            .overlay(
+                Group {
+                    if ddz.phase == .roundOver && ddz.isFinalMatchSettlement {
+                        KOnDoudizhuFinalSettlementModalView(manager: manager)
+                    }
+                }
+            )
         }
     }
 
@@ -10977,20 +11158,60 @@ private struct KOnMahjongLobbyView: View {
                 .padding(.bottom, 6)
             }
 
-            let isGuestWaiting = !mj.isRoomAuthority && (mj.isOnlineConnected || !mj.connectedPeerNames.isEmpty)
-            Button(action: { if !isGuestWaiting { mj.startNewRound() } }) {
-                Text(isGuestWaiting ? mjTr("⏳ 等待1号房主开始麻将...", "⏳ 等待1號房主開始麻雀...", "⏳ Waiting for Host...") : mjTr("🀄 立即开始广东红中麻将 (底分 \(mj.baseScore))", "🀄 立即開始廣東紅中麻雀 (底分 \(mj.baseScore))", "🀄 Start Hongzhong Mahjong (Base \(mj.baseScore))"))
-                    .font(.system(size: 14, weight: .black))
-                    .frame(maxWidth: .infinity, minHeight: 42)
-                    .background(isGuestWaiting ? Color.gray : httCrimson)
-                    .foregroundColor(.white).cornerRadius(10)
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(httGold, lineWidth: 1.5))
-            }
-            .buttonStyle(PlainButtonStyle())
-            .disabled(isGuestWaiting)
+            // Per-player Ready / Cancel Ready button (for EVERY real human including Host)
+            KOnMahjongReadyButtonView(manager: manager)
         }
         .padding(.horizontal, 10)
         .padding(.bottom, 6)
+    }
+}
+
+private struct KOnMahjongReadyButtonView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject private var mj = KOnMahjongManager.shared
+    private var httGold: Color { Color(red: 0.88, green: 0.68, blue: 0.24) }
+    private func mjTr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+
+    var body: some View {
+        let isReady = mj.myIsReady
+        let readyCnt = mj.readyPlayersCount
+        let totalCnt = max(4, mj.seats.count)
+        let titleText: String = {
+            if mj.isAutoStartingCountdown {
+                return mjTr("🚀 全员已准备 (\(readyCnt)/\(totalCnt)) · 即将自动发牌...", "🚀 全員已準備 (\(readyCnt)/\(totalCnt)) · 即將自動發牌...", "🚀 All Ready! Dealing...")
+            }
+            if isReady {
+                return mjTr("⏸ 取消准备 (已准备 \(readyCnt)/\(totalCnt) · 全员就绪自动开局)", "⏸ 取消準備 (已準備 \(readyCnt)/\(totalCnt))", "⏸ Cancel Ready (\(readyCnt)/\(totalCnt))")
+            }
+            return mjTr("✅ 准备 (已准备 \(readyCnt)/\(totalCnt) · \(mj.totalRounds == 0 ? "无限局" : "\(mj.totalRounds)局制"))", "✅ 準備 (已準備 \(readyCnt)/\(totalCnt))", "✅ Ready (\(readyCnt)/\(totalCnt))")
+        }()
+
+        Button(action: { mj.toggleMyReady() }) {
+            HStack(spacing: 6) {
+                Image(systemName: mj.isAutoStartingCountdown ? "sparkles" : (isReady ? "xmark.circle.fill" : "checkmark.circle.fill"))
+                    .font(.subheadline)
+                Text(titleText)
+                    .font(.system(size: 13.5, weight: .black))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity, minHeight: 42)
+            .background(
+                LinearGradient(
+                    colors: isReady
+                        ? [Color(red: 0.72, green: 0.45, blue: 0.12), Color(red: 0.56, green: 0.34, blue: 0.08)]
+                        : [Color(red: 0.14, green: 0.62, blue: 0.30), Color(red: 0.09, green: 0.46, blue: 0.22)],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+            .foregroundColor(.white)
+            .cornerRadius(10)
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(isReady ? httGold : Color.green.opacity(0.9), lineWidth: 1.5))
+        }
+        .buttonStyle(PlainButtonStyle())
     }
 }
 
@@ -11173,7 +11394,7 @@ private struct KOnMahjongLobbyRulesCardView: View {
                 Text(canEdit ? mjTr("第\(mj.currentRound)/\(mj.totalRounds == 0 ? "∞" : "\(mj.totalRounds)")局", "第\(mj.currentRound)/\(mj.totalRounds == 0 ? "∞" : "\(mj.totalRounds)")局", "R\(mj.currentRound)") : mjTr("🔒 仅房主可改", "🔒 僅房主可改", "🔒 Host Only"))
                     .font(.system(size: 10, weight: .bold)).foregroundColor(canEdit ? .green : .orange)
             }
-            KOnDoudizhuRuleRowView(label: mjTr("局数:", "局數:", "Rounds:"), options: [(4, mjTr("4局", "4局", "4R")), (8, mjTr("8局", "8局", "8R")), (16, mjTr("16局", "16局", "16R")), (0, mjTr("无限", "無限", "∞"))], selected: mj.totalRounds, activeColor: httCrimson, enabled: canEdit) {
+            KOnDoudizhuRuleRowView(label: mjTr("局数:", "局數:", "Rounds:"), options: [(3, mjTr("3局", "3局", "3R")), (4, mjTr("4局", "4局", "4R")), (8, mjTr("8局", "8局", "8R")), (0, mjTr("无限", "無限", "∞"))], selected: mj.totalRounds, activeColor: httCrimson, enabled: canEdit) {
                 mj.totalRounds = $0; mj.syncRulesIfHost()
             }
             KOnDoudizhuRuleRowView(label: mjTr("底分:", "底分:", "Base:"), options: [(50, mjTr("50分", "50分", "50")), (100, mjTr("100分", "100分", "100")), (200, mjTr("200分", "200分", "200")), (500, mjTr("500分", "500分", "500"))], selected: mj.baseScore, activeColor: Color.orange, enabled: canEdit) {
@@ -11228,6 +11449,11 @@ private struct KOnMahjongLobbySeatsCardView: View {
                         }
                         Text(HTTGameRoomLocalizer.localize(seat.name, manager.language)).font(.system(size: 9, weight: .black)).foregroundColor(.white).lineLimit(1)
                         Text(seat.isAI ? "🤖 AI" : mjTr("📱 真人", "📱 真人", "📱 Player")).font(.system(size: 8, weight: .bold)).foregroundColor(seat.isAI ? httGold : .green)
+                        Text(seat.effectiveIsReady ? mjTr("✅ 已准备", "✅ 已準備", "✅ Ready") : mjTr("⏳ 未准备", "⏳ 未準備", "⏳ Wait"))
+                            .font(.system(size: 8, weight: .black))
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(seat.effectiveIsReady ? Color.green.opacity(0.85) : Color.orange.opacity(0.72))
+                            .foregroundColor(.white).cornerRadius(4)
                         Text(mjSeatCoinLabel(seat)).font(.system(size: 8, design: .monospaced)).foregroundColor(seat.isAI && mj.isOnlineMultiHumanCoinMatch ? Color.gray : httCream).lineLimit(1)
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 4)
@@ -11327,19 +11553,29 @@ private struct KOnMahjongActionBarView: View {
         } else if mj.phase == .roundOver {
             let inRoom = mj.isOnlineConnected || mj.isHostingRoom || !mj.connectedPeerNames.isEmpty
             let isGuestWaiting = inRoom && !mj.isRoomAuthority
-            HStack(spacing: 10) {
-                Button(action: { if !isGuestWaiting { mj.startNewRound() } }) {
-                    Text(isGuestWaiting ? mjTr("⏳ 等待1号房主开启下一局...", "⏳ 等待1號房主開啟下一局...", "⏳ Waiting for Host...") : mjTr("▶ 再来一局", "▶ 再來一局", "▶ Next Round"))
-                        .font(.system(size: 14, weight: .black)).frame(maxWidth: .infinity, minHeight: 40)
-                        .background(isGuestWaiting ? Color.gray : httCrimson).foregroundColor(.white).cornerRadius(10)
-                }.buttonStyle(PlainButtonStyle()).disabled(isGuestWaiting)
-
-                if inRoom && mj.isRoomAuthority {
-                    Button(action: { mj.returnRoomToLobby() }) {
-                        Text(mjTr("房间设置", "房間設置", "Settings")).font(.system(size: 13, weight: .bold)).padding(.horizontal, 14).frame(height: 40)
+            if mj.isFinalMatchSettlement {
+                HStack(spacing: 10) {
+                    Button(action: { mj.resetMatchToLobbyReady() }) {
+                        Text(mjTr("🔄 再来一局 (回到准备)", "🔄 再來一局 (回到準備)", "🔄 Play Again (Ready)"))
+                            .font(.system(size: 13.5, weight: .black)).frame(maxWidth: .infinity, minHeight: 40)
+                            .background(Color(red: 0.14, green: 0.58, blue: 0.30)).foregroundColor(.white).cornerRadius(10)
+                    }.buttonStyle(PlainButtonStyle())
+                    Button(action: { mj.leaveCurrentRoomAndReset() }) {
+                        Text(mjTr("退出房间", "退出房間", "Leave Room")).font(.system(size: 13, weight: .bold)).padding(.horizontal, 14).frame(height: 40)
                             .background(Color.black.opacity(0.55)).foregroundColor(httGold).cornerRadius(10)
                     }.buttonStyle(PlainButtonStyle())
-                } else {
+                }
+            } else {
+                let nextLabel = mj.totalRounds > 0
+                    ? mjTr("▶ 下一局 (第 \(mj.currentRound + 1)/\(mj.totalRounds) 局)", "▶ 下一局 (第 \(mj.currentRound + 1)/\(mj.totalRounds) 局)", "▶ Next Round (\(mj.currentRound + 1)/\(mj.totalRounds))")
+                    : mjTr("▶ 下一局", "▶ 下一局", "▶ Next Round")
+                HStack(spacing: 10) {
+                    Button(action: { if !isGuestWaiting { mj.startNewRound() } }) {
+                        Text(isGuestWaiting ? mjTr("⏳ 等待1号房主开启下一局...", "⏳ 等待1號房主開啟下一局...", "⏳ Waiting for Host...") : nextLabel)
+                            .font(.system(size: 14, weight: .black)).frame(maxWidth: .infinity, minHeight: 40)
+                            .background(isGuestWaiting ? Color.gray : httCrimson).foregroundColor(.white).cornerRadius(10)
+                    }.buttonStyle(PlainButtonStyle()).disabled(isGuestWaiting)
+
                     Button(action: { mj.leaveCurrentRoomAndReset() }) {
                         Text(mjTr("退出房间", "退出房間", "Leave")).font(.system(size: 13, weight: .bold)).padding(.horizontal, 14).frame(height: 40)
                             .background(Color.black.opacity(0.55)).foregroundColor(httGold).cornerRadius(10)
@@ -11362,13 +11598,17 @@ private struct KOnMahjongRoundOverOverlayView: View {
     }
 
     var body: some View {
-        if let wIdx = mj.winnerSeat, wIdx < mj.seats.count {
-            let winner = mj.seats[wIdx]
+        if mj.phase == .roundOver && (mj.isFinalMatchSettlement || (mj.winnerSeat != nil && (mj.winnerSeat ?? 99) < mj.seats.count)) {
             ZStack {
-                Color.black.opacity(0.55).ignoresSafeArea()
+                Color.black.opacity(0.62).ignoresSafeArea()
                 VStack(spacing: 8) {
-                    KOnMahjongRoundOverHeaderView(manager: manager, winner: winner)
-                    KOnMahjongRoundOverHandView(manager: manager, winner: winner)
+                    if mj.isFinalMatchSettlement {
+                        KOnMahjongFinalSettlementHeaderView(manager: manager)
+                    } else if let wIdx = mj.winnerSeat, wIdx < mj.seats.count {
+                        let winner = mj.seats[wIdx]
+                        KOnMahjongRoundOverHeaderView(manager: manager, winner: winner)
+                        KOnMahjongRoundOverHandView(manager: manager, winner: winner)
+                    }
                     if !mj.horseTiles.isEmpty {
                         KOnMahjongRoundOverHorsesCardView(manager: manager)
                     }
@@ -11389,7 +11629,35 @@ private struct KOnMahjongRoundOverOverlayView: View {
                 .shadow(color: .black.opacity(0.75), radius: 16)
             }
             .transition(.scale(scale: 0.78).combined(with: .opacity))
-            .animation(.spring(response: 0.34, dampingFraction: 0.76), value: mj.winnerSeat)
+            .animation(.spring(response: 0.34, dampingFraction: 0.76), value: mj.phase)
+        }
+    }
+}
+
+private struct KOnMahjongFinalSettlementHeaderView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject private var mj = KOnMahjongManager.shared
+    private var httGold: Color { Color(red: 0.88, green: 0.68, blue: 0.24) }
+    private func mjTr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Text(mjTr("🏆 最终结算 · 共 \(mj.totalRounds)/\(mj.totalRounds) 局", "🏆 最終結算 · 共 \(mj.totalRounds)/\(mj.totalRounds) 局", "🏆 Final Settlement (\(mj.totalRounds)/\(mj.totalRounds)R)"))
+                .font(.system(size: 17, weight: .black))
+                .foregroundColor(.yellow)
+            if let wIdx = mj.winnerSeat, wIdx < mj.seats.count {
+                Text(mjTr("终局胜者：\(mj.seats[wIdx].name) · \(mj.winReason)", "終局勝者：\(mj.seats[wIdx].name) · \(mj.winReason)", "Final Round Winner: \(mj.seats[wIdx].name)"))
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(httGold)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+            } else {
+                Text(mjTr("第 \(mj.totalRounds)/\(mj.totalRounds) 局荒庄流局 · 全场已结束", "第 \(mj.totalRounds)/\(mj.totalRounds) 局荒莊流局 · 全場已結束", "Final round draw · Match complete"))
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(httGold)
+            }
         }
     }
 }
@@ -11570,17 +11838,28 @@ private struct KOnMahjongRoundOverCoinsCardView: View {
                     }
                 }
                 ForEach(Array(humanRanked.enumerated()), id: \.element.id) { idx, hs in
-                    let rDelta = hs.lastRoundCoinDelta ?? 0
+                    let shownDelta = mj.isFinalMatchSettlement ? (hs.sessionCoinDelta ?? 0) : (hs.lastRoundCoinDelta ?? 0)
                     let bal = (hs.id == mj.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : (hs.qqCoins ?? 1000)
                     HStack {
                         Text("\(idx == 0 ? "🥇" : (idx == 1 ? "🥈" : (idx == 2 ? "🥉" : "4."))) \(hs.name)")
                             .font(.system(size: 10.5, weight: .bold)).foregroundColor(.white).lineLimit(1)
                         Spacer()
-                        Text(mjDeltaText(rDelta))
+                        Text(mjDeltaText(shownDelta))
                             .font(.system(size: 10.5, weight: .black, design: .monospaced))
-                            .foregroundColor(rDelta > 0 ? Color.green : (rDelta < 0 ? Color(red: 1.0, green: 0.65, blue: 0.65) : httGold))
+                            .foregroundColor(shownDelta > 0 ? Color.green : (shownDelta < 0 ? Color(red: 1.0, green: 0.65, blue: 0.65) : httGold))
                         Text("🪙 \(bal) " + mjTr("金币", "金幣", "coins"))
                             .font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundColor(httGold)
+                    }
+                }
+                if mj.isFinalMatchSettlement {
+                    ForEach(mj.seats.filter { $0.isAI }) { aiSeat in
+                        HStack {
+                            Text("🤖 \(aiSeat.name)")
+                                .font(.system(size: 10, weight: .bold)).foregroundColor(.white.opacity(0.75)).lineLimit(1)
+                            Spacer()
+                            Text(mjTr("🪙 1000 金币 (AI不结算)", "🪙 1000 金幣 (AI不結算)", "🪙 1000 (AI Excluded)"))
+                                .font(.system(size: 9.5, weight: .bold, design: .monospaced)).foregroundColor(.white.opacity(0.7))
+                        }
                     }
                 }
             }
@@ -11607,29 +11886,52 @@ private struct KOnMahjongRoundOverButtonsView: View {
     var body: some View {
         let inRoom = mj.isOnlineConnected || mj.isHostingRoom || !mj.connectedPeerNames.isEmpty
         let isGuestWaiting = inRoom && !mj.isRoomAuthority
-        HStack(spacing: 12) {
-            Button(action: { if !isGuestWaiting { mj.startNewRound() } }) {
-                Text(isGuestWaiting ? mjTr("⏳ 等待房主开启下一局...", "⏳ 等待房主開啟下一局...", "⏳ Waiting for Host...") : mjTr("▶ 再来一局", "▶ 再來一局", "▶ Play Again"))
-                    .font(.system(size: 13, weight: .black))
-                    .frame(maxWidth: .infinity, minHeight: 34)
-                    .background(isGuestWaiting ? Color.gray : httCrimson)
-                    .foregroundColor(.white).cornerRadius(9)
-                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(httGold, lineWidth: 1.5))
-            }
-            .buttonStyle(PlainButtonStyle())
-            .disabled(isGuestWaiting)
+        if mj.isFinalMatchSettlement {
+            HStack(spacing: 12) {
+                Button(action: { mj.resetMatchToLobbyReady() }) {
+                    Text(mjTr("🔄 再来一局 (回到准备)", "🔄 再來一局 (回到準備)", "🔄 Play Again (Ready)"))
+                        .font(.system(size: 12.5, weight: .black))
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(Color(red: 0.14, green: 0.60, blue: 0.30))
+                        .foregroundColor(.white).cornerRadius(9)
+                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(httGold, lineWidth: 1.5))
+                }
+                .buttonStyle(PlainButtonStyle())
 
-            Button(action: {
-                if inRoom && mj.isRoomAuthority { mj.returnRoomToLobby() }
-                else { mj.leaveCurrentRoomAndReset() }
-            }) {
-                Text(inRoom && mj.isRoomAuthority ? mjTr("房间设置", "房間設置", "Settings") : mjTr("退出房间", "退出房間", "Leave"))
-                    .font(.system(size: 12, weight: .bold))
-                    .padding(.horizontal, 14).frame(height: 34)
-                    .background(Color.black.opacity(0.55)).foregroundColor(httGold).cornerRadius(9)
-                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(httGold.opacity(0.6), lineWidth: 1))
+                Button(action: { mj.leaveCurrentRoomAndReset() }) {
+                    Text(mjTr("退出房间", "退出房間", "Leave Room"))
+                        .font(.system(size: 12, weight: .bold))
+                        .padding(.horizontal, 14).frame(height: 36)
+                        .background(httCrimson.opacity(0.88)).foregroundColor(.white).cornerRadius(9)
+                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(httGold.opacity(0.7), lineWidth: 1))
+                }
+                .buttonStyle(PlainButtonStyle())
             }
-            .buttonStyle(PlainButtonStyle())
+        } else {
+            let nextLabel = mj.totalRounds > 0
+                ? mjTr("▶ 下一局 (第 \(mj.currentRound + 1)/\(mj.totalRounds) 局)", "▶ 下一局 (第 \(mj.currentRound + 1)/\(mj.totalRounds) 局)", "▶ Next Round (\(mj.currentRound + 1)/\(mj.totalRounds))")
+                : mjTr("▶ 下一局", "▶ 下一局", "▶ Next Round")
+            HStack(spacing: 12) {
+                Button(action: { if !isGuestWaiting { mj.startNewRound() } }) {
+                    Text(isGuestWaiting ? mjTr("⏳ 等待房主开启下一局...", "⏳ 等待房主開啟下一局...", "⏳ Waiting for Host...") : nextLabel)
+                        .font(.system(size: 13, weight: .black))
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                        .background(isGuestWaiting ? Color.gray : httCrimson)
+                        .foregroundColor(.white).cornerRadius(9)
+                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(httGold, lineWidth: 1.5))
+                }
+                .buttonStyle(PlainButtonStyle())
+                .disabled(isGuestWaiting)
+
+                Button(action: { mj.leaveCurrentRoomAndReset() }) {
+                    Text(mjTr("退出房间", "退出房間", "Leave"))
+                        .font(.system(size: 12, weight: .bold))
+                        .padding(.horizontal, 14).frame(height: 34)
+                        .background(Color.black.opacity(0.55)).foregroundColor(httGold).cornerRadius(9)
+                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(httGold.opacity(0.6), lineWidth: 1))
+                }
+                .buttonStyle(PlainButtonStyle())
+            }
         }
     }
 }
@@ -12489,6 +12791,15 @@ private struct KOnGameRoomLifecycleModifier: ViewModifier {
         AppDelegate.setOrientation(inGame ? .landscape : .all, preferred: inGame ? .landscapeRight : .portrait)
     }
 
+    private func syncPersistedServerURLIfIdle() {
+        KOnServerConfig.restorePersistedIfNeeded()
+        guard KOnServerConfig.isConfigured else { return }
+        let persisted = KOnServerConfig.wssDdzURL
+        if !ddz.isOnlineConnected && ddz.customServerURL != persisted { ddz.customServerURL = persisted }
+        if !mj.isOnlineConnected && mj.customServerURL != persisted { mj.customServerURL = persisted }
+        if !rmk.isOnlineConnected && rmk.customServerURL != persisted { rmk.customServerURL = persisted }
+    }
+
     func body(content: Content) -> some View {
         content
             .onChange(of: ddz.phase) { updateOrientation(ddzPhase: $0) }
@@ -12498,10 +12809,12 @@ private struct KOnGameRoomLifecycleModifier: ViewModifier {
                 if qqBinder.isBound { qqBinder.refreshCoins() }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+                syncPersistedServerURLIfIdle()
                 if qqBinder.isBound { qqBinder.refreshCoins() }
             }
             .onAppear {
-                qqBinder.refreshCoins()
+                syncPersistedServerURLIfIdle()
+                if qqBinder.isBound { qqBinder.refreshCoins() }
                 grAudio.enterGameRoom()
             }
             .onDisappear {
@@ -12968,25 +13281,58 @@ private struct KOnRummikubLobbyView: View {
                 }
             }
 
-            let isGuestWait = (rmk.isOnlineConnected || !rmk.connectedPeerNames.isEmpty) && !rmk.isRoomAuthority
-            Button(action: { if !isGuestWait { rmk.startNewRound() } }) {
-                HStack(spacing: 6) {
-                    if let ic = RummikubEngine.tileImage(for: "icon_rummikub") {
-                        Image(uiImage: ic).resizable().scaledToFit().frame(width: 22, height: 22)
-                    }
-                    Text(isGuestWait
-                         ? rmkTr("⏳ 等待 1 号房主开始拉密数字牌...", "⏳ 等待 1 號房主開始拉密數字牌...", "⏳ Waiting for Host to start Rummikub...")
-                         : rmkTr("立即开始拉密数字牌 (\(rmk.roomPlayerCount)人局 · 30分破冰)", "立即開始拉密數字牌 (\(rmk.roomPlayerCount)人局 · 30分破冰)", "Start Rummikub (\(rmk.roomPlayerCount)P · 30pt Icebreak)"))
-                        .font(.system(size: 14, weight: .black))
-                }
-                .frame(maxWidth: .infinity, minHeight: 42)
-                .background(isGuestWait ? Color.gray : Color.orange)
-                .foregroundColor(.white).cornerRadius(10)
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(httGold, lineWidth: 1.5))
-            }
-            .buttonStyle(PlainButtonStyle()).disabled(isGuestWait)
+            // Per-player Ready / Cancel Ready button (for EVERY real human including Host)
+            KOnRummikubReadyButtonView(manager: manager)
         }
         .padding(.horizontal, 10).padding(.bottom, 6)
+    }
+}
+
+private struct KOnRummikubReadyButtonView: View {
+    @ObservedObject var manager: AudioPlayerManager
+    @ObservedObject private var rmk = RummikubEngine.shared
+    private var httGold: Color { Color(red: 0.91, green: 0.72, blue: 0.28) }
+    private func rmkTr(_ hans: String, _ hant: String, _ en: String) -> String {
+        HTTCockpitTheme.tr(manager, hans, hant, en)
+    }
+
+    var body: some View {
+        let isReady = rmk.myIsReady
+        let readyCnt = rmk.readyPlayersCount
+        let totalCnt = max(2, rmk.seats.count)
+        let titleText: String = {
+            if rmk.isAutoStartingCountdown {
+                return rmkTr("🚀 全员已准备 (\(readyCnt)/\(totalCnt)) · 即将自动发牌...", "🚀 全員已準備 (\(readyCnt)/\(totalCnt)) · 即將自動發牌...", "🚀 All Ready! Dealing...")
+            }
+            if isReady {
+                return rmkTr("⏸ 取消准备 (已准备 \(readyCnt)/\(totalCnt) · 全员就绪自动开局)", "⏸ 取消準備 (已準備 \(readyCnt)/\(totalCnt))", "⏸ Cancel Ready (\(readyCnt)/\(totalCnt))")
+            }
+            return rmkTr("✅ 准备 (已准备 \(readyCnt)/\(totalCnt) · \(rmk.totalRounds == 0 ? "无限局" : "\(rmk.totalRounds)局制"))", "✅ 準備 (已準備 \(readyCnt)/\(totalCnt))", "✅ Ready (\(readyCnt)/\(totalCnt))")
+        }()
+
+        Button(action: { rmk.toggleMyReady() }) {
+            HStack(spacing: 6) {
+                Image(systemName: rmk.isAutoStartingCountdown ? "sparkles" : (isReady ? "xmark.circle.fill" : "checkmark.circle.fill"))
+                    .font(.subheadline)
+                Text(titleText)
+                    .font(.system(size: 13.5, weight: .black))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity, minHeight: 42)
+            .background(
+                LinearGradient(
+                    colors: isReady
+                        ? [Color(red: 0.72, green: 0.45, blue: 0.12), Color(red: 0.56, green: 0.34, blue: 0.08)]
+                        : [Color(red: 0.14, green: 0.62, blue: 0.30), Color(red: 0.09, green: 0.46, blue: 0.22)],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+            .foregroundColor(.white).cornerRadius(10)
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(isReady ? httGold : Color.green.opacity(0.9), lineWidth: 1.5))
+        }
+        .buttonStyle(PlainButtonStyle())
     }
 }
 
@@ -13166,6 +13512,7 @@ private struct KOnRummikubLobbyRulesCardView: View {
                     Button(action: {
                         if !(rmk.isOnlineConnected || !rmk.connectedPeerNames.isEmpty) || rmk.isRoomAuthority {
                             rmk.roomPlayerCount = cnt
+                            rmk.syncRulesIfHost()
                         }
                     }) {
                         Text(rmkTr("\(cnt)人局", "\(cnt)人局", "\(cnt)P"))
@@ -13174,6 +13521,26 @@ private struct KOnRummikubLobbyRulesCardView: View {
                             .background(rmk.roomPlayerCount == cnt ? Color.orange : Color.white.opacity(0.12))
                             .foregroundColor(.white).cornerRadius(6)
                             .overlay(RoundedRectangle(cornerRadius: 6).stroke(rmk.roomPlayerCount == cnt ? httGold : .clear, lineWidth: 1))
+                    }
+                    .buttonStyle(PlainButtonStyle())
+                }
+            }
+            HStack {
+                Text(rmkTr("对局局数:", "對局局數:", "Rounds:")).font(.system(size: 10, weight: .bold)).foregroundColor(.white.opacity(0.9))
+                Spacer()
+                ForEach([(3, rmkTr("3局", "3局", "3R")), (5, rmkTr("5局", "5局", "5R")), (0, rmkTr("无限", "無限", "∞"))], id: \.0) { val, lbl in
+                    Button(action: {
+                        if !(rmk.isOnlineConnected || !rmk.connectedPeerNames.isEmpty) || rmk.isRoomAuthority {
+                            rmk.totalRounds = val
+                            rmk.syncRulesIfHost()
+                        }
+                    }) {
+                        Text(lbl)
+                            .font(.system(size: 10, weight: .black))
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .background(rmk.totalRounds == val ? Color(red: 0.80, green: 0.18, blue: 0.23) : Color.white.opacity(0.12))
+                            .foregroundColor(.white).cornerRadius(6)
+                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(rmk.totalRounds == val ? httGold : .clear, lineWidth: 1))
                     }
                     .buttonStyle(PlainButtonStyle())
                 }
@@ -13217,6 +13584,11 @@ private struct KOnRummikubLobbySeatsCardView: View {
                         }
                         Text(HTTGameRoomLocalizer.localize(seat.name, manager.language)).font(.system(size: 9, weight: .black)).foregroundColor(.white).lineLimit(1)
                         Text(seat.isAI ? rmkTr("🤖 AI补位", "🤖 AI補位", "🤖 AI Bot") : rmkTr("📱 真人玩家", "📱 真人玩家", "📱 Human")).font(.system(size: 8, weight: .bold)).foregroundColor(seat.isAI ? httGold : .green)
+                        Text(seat.effectiveIsReady ? rmkTr("✅ 已准备", "✅ 已準備", "✅ Ready") : rmkTr("⏳ 未准备", "⏳ 未準備", "⏳ Wait"))
+                            .font(.system(size: 8, weight: .black))
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(seat.effectiveIsReady ? Color.green.opacity(0.85) : Color.orange.opacity(0.72))
+                            .foregroundColor(.white).cornerRadius(4)
                         Text(rmkSeatCoinLabel(seat)).font(.system(size: 8, design: .monospaced)).foregroundColor(httGold).lineLimit(1).minimumScaleFactor(0.75)
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 4).background(Color.white.opacity(0.10)).cornerRadius(7)
@@ -13679,15 +14051,30 @@ private struct KOnRummikubRoundOverOverlayView: View {
 
     var body: some View {
         let isMultiHuman = rmk.seats.filter { !$0.isAI }.count > 1
-        let ranked = rmk.seats.sorted { a, b in
-            if a.hand.count != b.hand.count { return a.hand.count < b.hand.count }
-            return (a.lastRoundCoinDelta ?? 0) > (b.lastRoundCoinDelta ?? 0)
-        }
+        let isFinal = rmk.isFinalMatchSettlement
+        let ranked: [RmkSeat] = {
+            if isFinal {
+                let humans = rmk.seats.filter { !$0.isAI }.sorted { ($0.sessionCoinDelta ?? 0) > ($1.sessionCoinDelta ?? 0) }
+                let ais = rmk.seats.filter { $0.isAI }
+                return humans + ais
+            }
+            return rmk.seats.sorted { a, b in
+                if a.hand.count != b.hand.count { return a.hand.count < b.hand.count }
+                return (a.lastRoundCoinDelta ?? 0) > (b.lastRoundCoinDelta ?? 0)
+            }
+        }()
+        let headerTitle: String = {
+            if isFinal {
+                return rmkTr("🏆 最终结算 · 共 \(rmk.totalRounds)/\(rmk.totalRounds) 局", "🏆 最終結算 · 共 \(rmk.totalRounds)/\(rmk.totalRounds) 局", "🏆 Final Settlement (\(rmk.totalRounds)/\(rmk.totalRounds)R)")
+            }
+            let roundTag = rmk.totalRounds > 0 ? "第 \(rmk.currentRound)/\(rmk.totalRounds) 局" : "第 \(rmk.currentRound) 局"
+            return isMultiHuman ? rmkTr("🏆 \(roundTag) · 真人金币结算", "🏆 \(roundTag) · 真人金幣結算", "🏆 Round \(rmk.currentRound) Coins") : rmkTr("\(roundTag) 结束 · 金币战绩", "\(roundTag) 結束 · 金幣戰績", "Round \(rmk.currentRound) Over")
+        }()
         ZStack {
-            Color.black.opacity(0.58).ignoresSafeArea()
+            Color.black.opacity(0.62).ignoresSafeArea()
             VStack(spacing: 10) {
-                Text(isMultiHuman ? rmkTr("🏆 整场金币排名", "🏆 整場金幣排名", "🏆 Coins Ranking") : rmkTr("游戏结束 · 金币战绩", "遊戲結束 · 金幣戰績", "Round Over · Coins"))
-                    .font(.system(size: 18, weight: .black)).foregroundColor(.white).padding(.top, 4)
+                Text(headerTitle)
+                    .font(.system(size: 17, weight: .black)).foregroundColor(isFinal ? .yellow : .white).padding(.top, 4)
 
                 VStack(spacing: 6) {
                     ForEach(Array(ranked.enumerated()), id: \.element.id) { idx, s in
@@ -13703,10 +14090,10 @@ private struct KOnRummikubRoundOverOverlayView: View {
                 KOnRummikubRoundOverButtonsView(manager: manager)
             }
             .padding(18)
-            .frame(width: 390)
-            .background(Color(red: 0.08, green: 0.16, blue: 0.32).opacity(0.96))
+            .frame(width: 400)
+            .background(Color(red: 0.08, green: 0.16, blue: 0.32).opacity(0.97))
             .cornerRadius(16)
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.35), lineWidth: 1.5))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(isFinal ? httGold : Color.white.opacity(0.35), lineWidth: isFinal ? 2 : 1.5))
             .shadow(color: .black.opacity(0.7), radius: 14)
         }
     }
@@ -13731,26 +14118,30 @@ private struct KOnRummikubRoundOverRowView: View {
 
     var body: some View {
         let bal = seat.isAI ? 1000 : ((seat.id == rmk.mySeatIndex && qqBinder.isBound) ? qqBinder.coins : (seat.qqCoins ?? 1000))
-        let rDelta = seat.lastRoundCoinDelta ?? 0
+        let shownDelta = rmk.isFinalMatchSettlement ? (seat.sessionCoinDelta ?? 0) : (seat.lastRoundCoinDelta ?? 0)
         HStack(spacing: 8) {
-            Text("\(idx + 1)").font(.system(size: 14, weight: .black, design: .monospaced)).foregroundColor(idx == 0 ? httGold : .white.opacity(0.8)).frame(width: 20)
+            Text(seat.isAI && rmk.isFinalMatchSettlement ? "🤖" : "\(idx + 1)").font(.system(size: 14, weight: .black, design: .monospaced)).foregroundColor(idx == 0 && !seat.isAI ? httGold : .white.opacity(0.8)).frame(width: 22)
             if let sprite = manager.allMemberFrames[seat.characterId] {
                 Image(uiImage: sprite).interpolation(.none).resizable().scaledToFit().frame(width: 24, height: 26)
             }
-            Text(HTTGameRoomLocalizer.localize(seat.name, manager.language)).font(.system(size: 12.5, weight: .bold)).foregroundColor(idx == 0 ? Color.green : .white).lineLimit(1)
+            Text(HTTGameRoomLocalizer.localize(seat.name, manager.language)).font(.system(size: 12.5, weight: .bold)).foregroundColor(idx == 0 && !seat.isAI ? Color.green : .white).lineLimit(1)
             Spacer()
             if isMultiHuman {
                 if seat.isAI {
                     Text("🪙 1000 " + rmkTr("金币(不结算)", "金幣(不結算)", "coins(AI)")).font(.system(size: 10.5, weight: .bold, design: .monospaced)).foregroundColor(.white.opacity(0.75))
                 } else {
-                    Text("\(rmkDeltaText(rDelta)) · 🪙\(bal)").font(.system(size: 11.5, weight: .black, design: .monospaced)).foregroundColor(rDelta > 0 ? Color.green : (rDelta < 0 ? Color(red: 1.0, green: 0.65, blue: 0.65) : httGold))
+                    Text("\(rmkDeltaText(shownDelta)) · 🪙\(bal)").font(.system(size: 11.5, weight: .black, design: .monospaced)).foregroundColor(shownDelta > 0 ? Color.green : (shownDelta < 0 ? Color(red: 1.0, green: 0.65, blue: 0.65) : httGold))
                 }
             } else {
-                Text("🪙 \(bal) " + rmkTr("金币 (余\(seat.hand.count)张)", "金幣 (餘\(seat.hand.count)張)", "coins (\(seat.hand.count) left)")).font(.system(size: 11.5, weight: .black, design: .monospaced)).foregroundColor(idx == 0 ? httGold : .white.opacity(0.88))
+                Text(seat.isAI
+                     ? "🪙 1000 " + rmkTr("金币 (AI)", "金幣 (AI)", "coins (AI)")
+                     : "🪙 \(bal) " + rmkTr("金币 (余\(seat.hand.count)张)", "金幣 (餘\(seat.hand.count)張)", "coins (\(seat.hand.count) left)"))
+                    .font(.system(size: 11.5, weight: .black, design: .monospaced))
+                    .foregroundColor(idx == 0 ? httGold : .white.opacity(0.88))
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 6)
-        .background(idx == 0 ? Color.white.opacity(0.14) : Color.black.opacity(0.28)).cornerRadius(8)
+        .background(idx == 0 && !seat.isAI ? Color.white.opacity(0.14) : Color.black.opacity(0.28)).cornerRadius(8)
     }
 }
 
@@ -13764,28 +14155,54 @@ private struct KOnRummikubRoundOverButtonsView: View {
     var body: some View {
         let inRoom = rmk.isOnlineConnected || rmk.isHostingRoom || !rmk.connectedPeerNames.isEmpty
         let isGuestWaiting = inRoom && !rmk.isRoomAuthority
-        HStack(spacing: 16) {
-            Button(action: {
-                if !isGuestWaiting { rmk.currentRound += 1; rmk.startNewRound() }
-            }) {
-                Text(isGuestWaiting ? rmkTr("⏳ 等待房主...", "⏳ 等待房主...", "⏳ Host Only") : rmkTr("再玩一次", "再玩一次", "Play Again"))
-                    .font(.system(size: 14, weight: .black)).foregroundColor(.white).frame(width: 136, height: 38)
-                    .background(LinearGradient(colors: isGuestWaiting ? [Color.gray, Color.gray.opacity(0.75)] : [Color(red: 0.20, green: 0.62, blue: 0.42), Color(red: 0.12, green: 0.42, blue: 0.28)], startPoint: .top, endPoint: .bottom))
-                    .clipShape(Capsule())
-                    .overlay(Capsule().stroke(isGuestWaiting ? Color.white.opacity(0.35) : Color.green.opacity(0.8), lineWidth: 1.5))
-            }
-            .buttonStyle(PlainButtonStyle()).disabled(isGuestWaiting)
+        if rmk.isFinalMatchSettlement {
+            HStack(spacing: 12) {
+                Button(action: { rmk.resetMatchToLobbyReady() }) {
+                    Text(rmkTr("🔄 再来一局 (回到准备)", "🔄 再來一局 (回到準備)", "🔄 Play Again (Ready)"))
+                        .font(.system(size: 13, weight: .black)).foregroundColor(.white).frame(maxWidth: .infinity, minHeight: 38)
+                        .background(LinearGradient(colors: [Color(red: 0.20, green: 0.62, blue: 0.42), Color(red: 0.12, green: 0.42, blue: 0.28)], startPoint: .top, endPoint: .bottom))
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(Color.green.opacity(0.85), lineWidth: 1.5))
+                }
+                .buttonStyle(PlainButtonStyle())
 
-            Button(action: { rmk.leaveCurrentRoomAndReset() }) {
-                Text(rmkTr("返回菜单", "返回菜單", "Back to Lobby"))
-                    .font(.system(size: 14, weight: .black)).foregroundColor(.white).frame(width: 130, height: 38)
-                    .background(LinearGradient(colors: [Color(red: 0.24, green: 0.36, blue: 0.58), Color(red: 0.14, green: 0.22, blue: 0.38)], startPoint: .top, endPoint: .bottom))
-                    .clipShape(Capsule())
-                    .overlay(Capsule().stroke(Color.cyan.opacity(0.7), lineWidth: 1.5))
+                Button(action: { rmk.leaveCurrentRoomAndReset() }) {
+                    Text(rmkTr("退出房间", "退出房間", "Leave Room"))
+                        .font(.system(size: 13, weight: .black)).foregroundColor(.white).frame(width: 118, height: 38)
+                        .background(LinearGradient(colors: [Color(red: 0.72, green: 0.20, blue: 0.24), Color(red: 0.48, green: 0.12, blue: 0.16)], startPoint: .top, endPoint: .bottom))
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(Color.orange.opacity(0.75), lineWidth: 1.5))
+                }
+                .buttonStyle(PlainButtonStyle())
             }
-            .buttonStyle(PlainButtonStyle())
+            .padding(.bottom, 4)
+        } else {
+            let nextLabel = rmk.totalRounds > 0
+                ? rmkTr("▶ 下一局 (\(rmk.currentRound + 1)/\(rmk.totalRounds))", "▶ 下一局 (\(rmk.currentRound + 1)/\(rmk.totalRounds))", "▶ Next (\(rmk.currentRound + 1)/\(rmk.totalRounds))")
+                : rmkTr("▶ 下一局", "▶ 下一局", "▶ Next Round")
+            HStack(spacing: 16) {
+                Button(action: {
+                    if !isGuestWaiting { rmk.startNewRound() }
+                }) {
+                    Text(isGuestWaiting ? rmkTr("⏳ 等待房主...", "⏳ 等待房主...", "⏳ Host Only") : nextLabel)
+                        .font(.system(size: 14, weight: .black)).foregroundColor(.white).frame(width: 146, height: 38)
+                        .background(LinearGradient(colors: isGuestWaiting ? [Color.gray, Color.gray.opacity(0.75)] : [Color(red: 0.20, green: 0.62, blue: 0.42), Color(red: 0.12, green: 0.42, blue: 0.28)], startPoint: .top, endPoint: .bottom))
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(isGuestWaiting ? Color.white.opacity(0.35) : Color.green.opacity(0.8), lineWidth: 1.5))
+                }
+                .buttonStyle(PlainButtonStyle()).disabled(isGuestWaiting)
+
+                Button(action: { rmk.leaveCurrentRoomAndReset() }) {
+                    Text(rmkTr("退出房间", "退出房間", "Leave Room"))
+                        .font(.system(size: 14, weight: .black)).foregroundColor(.white).frame(width: 124, height: 38)
+                        .background(LinearGradient(colors: [Color(red: 0.24, green: 0.36, blue: 0.58), Color(red: 0.14, green: 0.22, blue: 0.38)], startPoint: .top, endPoint: .bottom))
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(Color.cyan.opacity(0.7), lineWidth: 1.5))
+                }
+                .buttonStyle(PlainButtonStyle())
+            }
+            .padding(.bottom, 4)
         }
-        .padding(.bottom, 4)
     }
 }
 
@@ -14239,6 +14656,11 @@ private struct KOnRummikubTableStatusBarView: View {
             if let ic = RummikubEngine.tileImage(for: "icon_rummikub") {
                 Image(uiImage: ic).resizable().scaledToFit().frame(width: 14, height: 14)
             }
+            Text(rmkTr("第\(rmk.currentRound)/\(rmk.totalRounds == 0 ? "∞" : "\(rmk.totalRounds)")局", "第\(rmk.currentRound)/\(rmk.totalRounds == 0 ? "∞" : "\(rmk.totalRounds)")局", "R\(rmk.currentRound)/\(rmk.totalRounds == 0 ? "∞" : "\(rmk.totalRounds)")"))
+                .font(.system(size: 10, weight: .black, design: .monospaced))
+                .foregroundColor(.black)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(httGold).cornerRadius(5)
             Text(HTTGameRoomLocalizer.localize(rmk.statusBanner, manager.language))
                 .font(.system(size: 10.5, weight: .bold))
                 .foregroundColor(httGold)

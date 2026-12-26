@@ -329,6 +329,11 @@ struct DoudizhuPlayerSeat: Identifiable, Codable, Equatable {
     var qqCoins: Int? = nil
     var sessionCoinDelta: Int? = nil
     var lastRoundCoinDelta: Int? = nil
+    var isReady: Bool? = nil
+
+    var effectiveIsReady: Bool {
+        isAI ? true : (isReady ?? false)
+    }
 }
 
 struct DoudizhuDiscoveredRoom: Identifiable, Equatable {
@@ -356,18 +361,16 @@ struct DoudizhuRoomPeer: Codable, Equatable {
 // MARK: - QQ Group Coin Binder (放课后棋牌室 QQ 群金币绑定，仅在线服务器联机 ≥2 真人结算)
 final class KOnQQCoinBinder: ObservableObject {
     static let shared = KOnQQCoinBinder()
-    @Published var qqUid: String = UserDefaults.standard.string(forKey: "htt_qq_uid") ?? ""
-    @Published var qqToken: String = {
-        if let kc = KOnKeychainStore.load(key: "htt_qq_token"), !kc.isEmpty { return kc }
-        let legacy = UserDefaults.standard.string(forKey: "htt_qq_token") ?? ""
-        if !legacy.isEmpty {
-            KOnKeychainStore.save(key: "htt_qq_token", value: legacy)
-            UserDefaults.standard.removeObject(forKey: "htt_qq_token")
-        }
-        return legacy
-    }()
-    @Published var coins: Int = UserDefaults.standard.integer(forKey: "htt_qq_coins")
-    @Published var coinAnte: Int = max(5, UserDefaults.standard.integer(forKey: "htt_qq_ante") == 0 ? 10 : UserDefaults.standard.integer(forKey: "htt_qq_ante"))
+    private static let uidKey = "htt_qq_uid"
+    private static let tokenKey = "htt_qq_token"
+    private static let coinsKey = "htt_qq_coins"
+    private static let anteKey = "htt_qq_ante"
+    private static let boundKey = "htt_qq_bound"
+
+    @Published var qqUid: String = ""
+    @Published var qqToken: String = ""
+    @Published var coins: Int = 0
+    @Published var coinAnte: Int = 10
     @Published var statusText: String = ""
     @Published var isBusy: Bool = false
     private var isRefreshingCoins: Bool = false
@@ -375,20 +378,92 @@ final class KOnQQCoinBinder: ObservableObject {
     var isBound: Bool { !qqToken.isEmpty && !qqUid.isEmpty }
     var onlineTokenOrNil: String? { qqToken.isEmpty ? nil : qqToken }
 
-    func save() {
-        UserDefaults.standard.set(qqUid, forKey: "htt_qq_uid")
-        if qqToken.isEmpty {
-            KOnKeychainStore.delete(key: "htt_qq_token")
-        } else {
-            KOnKeychainStore.save(key: "htt_qq_token", value: qqToken)
-        }
-        UserDefaults.standard.removeObject(forKey: "htt_qq_token")
-        UserDefaults.standard.set(coins, forKey: "htt_qq_coins")
-        UserDefaults.standard.set(coinAnte, forKey: "htt_qq_ante")
+    private init() {
+        restoreFromStorage()
     }
 
+    /// Cold-launch dual-store restoration: restores QQ binding + cached coins + server URL
+    /// from BOTH UserDefaults AND Keychain so binding survives restarts, sideloading, and reinstalls.
+    func restoreFromStorage() {
+        KOnServerConfig.restorePersistedIfNeeded()
+        let ud = UserDefaults.standard
+        let udUid = (ud.string(forKey: Self.uidKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let kcUid = (KOnKeychainStore.load(key: Self.uidKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedUid = !udUid.isEmpty ? udUid : kcUid
+
+        let kcTok = (KOnKeychainStore.load(key: Self.tokenKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let udTok = (ud.string(forKey: Self.tokenKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTok = !kcTok.isEmpty ? kcTok : udTok
+
+        let resolvedCoins: Int = {
+            if ud.object(forKey: Self.coinsKey) != nil {
+                return max(0, ud.integer(forKey: Self.coinsKey))
+            }
+            if let kcCoinsStr = KOnKeychainStore.load(key: Self.coinsKey), let kcCoins = Int(kcCoinsStr) {
+                return max(0, kcCoins)
+            }
+            return 0
+        }()
+
+        let resolvedAnte: Int = {
+            let udAnte = ud.integer(forKey: Self.anteKey)
+            if udAnte >= 5 { return udAnte }
+            if let kcAnteStr = KOnKeychainStore.load(key: Self.anteKey), let kcAnte = Int(kcAnteStr), kcAnte >= 5 {
+                return kcAnte
+            }
+            return 10
+        }()
+
+        self.qqUid = resolvedUid
+        self.qqToken = resolvedTok
+        self.coins = resolvedCoins
+        self.coinAnte = max(5, resolvedAnte)
+
+        // Heal/mirror both stores if either one had the binding while the other was empty
+        if !resolvedUid.isEmpty && !resolvedTok.isEmpty {
+            save()
+        }
+    }
+
+    func save() {
+        let ud = UserDefaults.standard
+        let cleanUid = qqUid.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanTok = qqToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bound = !cleanUid.isEmpty && !cleanTok.isEmpty
+
+        if bound {
+            ud.set(cleanUid, forKey: Self.uidKey)
+            ud.set(cleanTok, forKey: Self.tokenKey)
+            ud.set(true, forKey: Self.boundKey)
+            ud.set(coins, forKey: Self.coinsKey)
+            ud.set(coinAnte, forKey: Self.anteKey)
+            KOnKeychainStore.save(key: Self.uidKey, value: cleanUid)
+            KOnKeychainStore.save(key: Self.tokenKey, value: cleanTok)
+            KOnKeychainStore.save(key: Self.coinsKey, value: "\(coins)")
+            KOnKeychainStore.save(key: Self.anteKey, value: "\(coinAnte)")
+            if KOnServerConfig.isConfigured {
+                KOnServerConfig.saveServerURL(KOnServerConfig.wssDdzURL)
+            }
+        } else {
+            ud.removeObject(forKey: Self.uidKey)
+            ud.removeObject(forKey: Self.tokenKey)
+            ud.set(false, forKey: Self.boundKey)
+            ud.set(0, forKey: Self.coinsKey)
+            ud.set(coinAnte, forKey: Self.anteKey)
+            KOnKeychainStore.delete(key: Self.uidKey)
+            KOnKeychainStore.delete(key: Self.tokenKey)
+            KOnKeychainStore.delete(key: Self.coinsKey)
+            KOnKeychainStore.save(key: Self.anteKey, value: "\(coinAnte)")
+        }
+        ud.synchronize()
+    }
+
+    /// Explicit user-triggered unbind (ONLY place QQ binding credentials are ever cleared).
     func unbind() {
-        qqUid = ""; qqToken = ""; coins = 0; statusText = "已解除 QQ 群金币绑定"
+        qqUid = ""
+        qqToken = ""
+        coins = 0
+        statusText = "已解除 QQ 群金币绑定"
         save()
     }
 
@@ -493,9 +568,10 @@ final class KOnQQCoinBinder: ObservableObject {
                       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                       (obj["ok"] as? Bool) == true,
                       let c = obj["coins"] as? Int else {
+                    // NEVER clear saved QQ binding (qqUid/qqToken) or cached coins on network/server failure!
                     if manual {
                         let srvMsg = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })?["error"] as? String
-                        self.statusText = "⚠️ 刷新失败：\(srvMsg ?? err?.localizedDescription ?? "请检查网络或重新绑定")"
+                        self.statusText = "⚠️ 暂未能同步最新金币（已保留本地绑定与缓存）：\(srvMsg ?? err?.localizedDescription ?? "请稍后重试")"
                     }
                     completion?()
                     return
@@ -523,6 +599,7 @@ struct DoudizhuNetPacket: Codable {
         case passAction
         case chatVoiceAction
         case forfeitAction
+        case readyAction
     }
     var kind: PacketKind
     var roomCode: String
@@ -555,6 +632,9 @@ struct DoudizhuNetPacket: Codable {
     var senderQQCoins: Int? = nil
     var forfeit: Bool? = nil
     var forfeitSeat: Int? = nil
+    var isReady: Bool? = nil
+    var readyPeerNames: [String]? = nil
+    var isFinalMatchSettlement: Bool? = nil
 }
 
 // Abstract Transport Protocol: Supports Face-to-Face P2P Now & Online WebSocket Server Later!
@@ -680,13 +760,7 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
             }
         }
     }
-    @Published var customServerURL: String = {
-        let saved = (UserDefaults.standard.string(forKey: "kon_ddz_server_url") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if !saved.isEmpty && !saved.contains("<VPS_DOMAIN>") {
-            return saved
-        }
-        return KOnServerConfig.wssDdzURL
-    }() {
+    @Published var customServerURL: String = KOnServerConfig.wssDdzURL {
         didSet {
             let t = customServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
             if !t.isEmpty && !t.contains("<VPS_DOMAIN>") {
@@ -733,6 +807,9 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
     @Published var isOnlineConnected: Bool = false
     @Published var totalRounds: Int = 3
     @Published var currentRound: Int = 1
+    @Published var isFinalMatchSettlement: Bool = false
+    @Published var readyPeerNames: Set<String> = []
+    @Published var isAutoStartingCountdown: Bool = false
     @Published var baseScore: Int = 100
     @Published var maxMultiplier: Int = 32
     @Published var turnTimeLimit: Int = 25
@@ -773,12 +850,41 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
     private var wsPingTimer: Timer?
     private var peerCharIds: [String: Int] = [:]
     private var orderedRoomPeers: [DoudizhuRoomPeer] = []
+    private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    private var shouldAutoReconnectOnline: Bool = false
+    private var isAppInBackground: Bool = false
+    private var isReconnectingOnline: Bool = false
+    private var reconnectAttempt: Int = 0
+    private var reconnectWorkItem: DispatchWorkItem?
+    private var disconnectGraceWorkItem: DispatchWorkItem?
+    private var pendingDisconnectForfeitTimers: [String: DispatchWorkItem] = [:]
+    private var autoStartWorkItem: DispatchWorkItem?
+
+    var myIsReady: Bool {
+        guard myPeerID != nil else { return false }
+        return readyPeerNames.contains(myPeerID.displayName)
+    }
+
+    var readyPlayersCount: Int {
+        seats.filter { $0.effectiveIsReady }.count
+    }
+
+    var allPlayersReadyInLobby: Bool {
+        phase == .lobby && seats.count >= 3 && seats.allSatisfy { $0.effectiveIsReady }
+    }
 
     deinit {
+        NotificationCenter.default.removeObserver(self)
         aiTurnWorkItem?.cancel()
+        autoStartWorkItem?.cancel()
+        reconnectWorkItem?.cancel()
+        disconnectGraceWorkItem?.cancel()
+        for (_, item) in pendingDisconnectForfeitTimers { item.cancel() }
+        pendingDisconnectForfeitTimers.removeAll()
         turnCountdownTimer?.invalidate()
         wsPingTimer?.invalidate()
         webSocketTask?.cancel(with: .goingAway, reason: nil)
+        endBackgroundKeepAliveTask()
     }
     
     override init() {
@@ -788,6 +894,156 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
             self.myNickname = devName
         }
         self.myPeerID = makeSafeMCPeerID(makeUniquePeerKey())
+        NotificationCenter.default.addObserver(self, selector: #selector(onAppDidEnterBackgroundNotification), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(onAppWillEnterForegroundNotification), name: UIApplication.willEnterForegroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(onAppDidBecomeActiveNotification), name: UIApplication.didBecomeActiveNotification, object: nil)
+        rebuildLobbySeats()
+    }
+
+    @objc private func onAppDidEnterBackgroundNotification() {
+        handleAppDidEnterBackground()
+    }
+
+    @objc private func onAppWillEnterForegroundNotification() {
+        handleAppWillEnterForeground()
+    }
+
+    @objc private func onAppDidBecomeActiveNotification() {
+        handleAppDidBecomeActive()
+    }
+
+    private func beginBackgroundKeepAliveTask() {
+        guard backgroundTaskID == .invalid else { return }
+        backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "KOnDoudizhuKeepAlive") { [weak self] in
+            // iOS background window expired: end task cleanly WITHOUT calling disconnect or forfeit!
+            DispatchQueue.main.async {
+                self?.endBackgroundKeepAliveTask()
+            }
+        }
+    }
+
+    private func endBackgroundKeepAliveTask() {
+        guard backgroundTaskID != .invalid else { return }
+        let tid = backgroundTaskID
+        backgroundTaskID = .invalid
+        UIApplication.shared.endBackgroundTask(tid)
+    }
+
+    func handleAppDidEnterBackground() {
+        isAppInBackground = true
+        let hasActiveSession = isOnlineConnected || shouldAutoReconnectOnline || isHostingRoom || !connectedPeerNames.isEmpty || phase != .lobby
+        guard hasActiveSession else { return }
+        // Keep socket alive as long as iOS permits; NEVER disconnect or forfeit on backgrounding!
+        beginBackgroundKeepAliveTask()
+        if let ws = webSocketTask {
+            ws.sendPing { _ in }
+        }
+    }
+
+    func handleAppWillEnterForeground() {
+        isAppInBackground = false
+        endBackgroundKeepAliveTask()
+        ensureOnlineConnectionHealthyOnForeground()
+    }
+
+    func handleAppDidBecomeActive() {
+        isAppInBackground = false
+        endBackgroundKeepAliveTask()
+        ensureOnlineConnectionHealthyOnForeground()
+    }
+
+    private func ensureOnlineConnectionHealthyOnForeground() {
+        guard shouldAutoReconnectOnline, !activeConnectedRoomCode.isEmpty else { return }
+        if webSocketTask == nil || webSocketTask?.state != .running {
+            reconnectAttempt = 0
+            reconnectOnlineRoomSeamlessly(silent: true)
+            return
+        }
+        guard let ws = webSocketTask else { return }
+        ws.sendPing { [weak self] err in
+            DispatchQueue.main.async {
+                guard let self = self, self.shouldAutoReconnectOnline else { return }
+                if err != nil {
+                    self.reconnectAttempt = 0
+                    self.reconnectOnlineRoomSeamlessly(silent: true)
+                } else {
+                    self.disconnectGraceWorkItem?.cancel()
+                    self.disconnectGraceWorkItem = nil
+                    self.isReconnectingOnline = false
+                    self.isOnlineConnected = true
+                    if self.isRoomAuthority && (self.phase != .lobby || self.orderedRoomPeers.count > 1) {
+                        self.broadcastFullState()
+                    }
+                }
+            }
+        }
+    }
+
+    private func scheduleDisconnectBannerGrace() {
+        guard disconnectGraceWorkItem == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            self.disconnectGraceWorkItem = nil
+            guard self.shouldAutoReconnectOnline, !self.isAppInBackground else { return }
+            if self.webSocketTask == nil || self.webSocketTask?.state != .running {
+                self.statusBanner = "⚠️ 网络波动，正在持续重连房间 [\(self.activeConnectedRoomCode)]..."
+            }
+        }
+        disconnectGraceWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.5, execute: work)
+    }
+
+    private func scheduleOnlineReconnect() {
+        guard shouldAutoReconnectOnline, !activeConnectedRoomCode.isEmpty else { return }
+        reconnectWorkItem?.cancel()
+        if isAppInBackground {
+            // Defer aggressive socket rebuild until foreground resume (no disconnect banner flash!)
+            return
+        }
+        scheduleDisconnectBannerGrace()
+        let delay = min(6.0, pow(1.6, Double(min(reconnectAttempt, 4))))
+        reconnectAttempt += 1
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, self.shouldAutoReconnectOnline, !self.isAppInBackground else { return }
+            self.reconnectOnlineRoomSeamlessly(silent: true)
+        }
+        reconnectWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func reconnectOnlineRoomSeamlessly(silent: Bool) {
+        guard shouldAutoReconnectOnline, !activeConnectedRoomCode.isEmpty else { return }
+        let trimmed = KOnServerConfig.normalizeWssURL(customServerURL.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard let url = URL(string: trimmed), trimmed.hasPrefix("ws://") || trimmed.hasPrefix("wss://") else { return }
+        reconnectWorkItem?.cancel()
+        reconnectWorkItem = nil
+        wsPingTimer?.invalidate()
+        wsPingTimer = nil
+        if let oldWs = webSocketTask {
+            webSocketTask = nil
+            oldWs.cancel(with: .normalClosure, reason: nil)
+        }
+        isReconnectingOnline = true
+        isOnlineConnected = true
+        if !silent {
+            statusBanner = "🔄 正在自动重连房间 [\(activeConnectedRoomCode)]..."
+        }
+        let task = URLSession.shared.webSocketTask(with: url)
+        self.webSocketTask = task
+        task.resume()
+        receiveNextWebSocketMessage(for: task)
+        startWebSocketPingTimer()
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self = self, self.shouldAutoReconnectOnline, self.webSocketTask === task else { return }
+            self.sendJoinRequestToRoom(silentBanner: true)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) { [weak self] in
+            guard let self = self, self.shouldAutoReconnectOnline, self.webSocketTask === task else { return }
+            if self.isRoomAuthority && (self.phase != .lobby || self.orderedRoomPeers.count > 1) {
+                self.broadcastFullState()
+            }
+        }
     }
     
     private func cleanNickname() -> String {
@@ -930,11 +1186,14 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
     
     func connectOnlineServerRoom() {
         let hostTrim = customServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if hostTrim.contains("<VPS_DOMAIN>") {
+        if hostTrim.isEmpty || hostTrim.contains("<VPS_DOMAIN>") {
             statusBanner = "⚠️ 当前未配置在线联机服务器地址，先用面对面 P2P 或轻音 AI 陪打玩一局吧♪"
             return
         }
-        let isLanBridge = hostTrim.contains("://192.168.") || hostTrim.contains("://10.") || hostTrim.contains("://172.")
+        KOnServerConfig.saveServerURL(hostTrim)
+        let trimmed = KOnServerConfig.normalizeWssURL(hostTrim)
+        if trimmed != customServerURL { customServerURL = trimmed }
+        let isLanBridge = trimmed.contains("://192.168.") || trimmed.contains("://10.") || trimmed.contains("://172.")
         if !isLanBridge && !KOnQQCoinBinder.shared.isBound {
             statusBanner = "🔒 远程服务器联机需先绑定登录 QQ 账号，未登录仅可使用面对面或 AI 游玩！"
             return
@@ -944,7 +1203,6 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
             statusBanner = "⚠️ 请先填写房间号，不填写无法进入在线房间！"
             return
         }
-        let trimmed = customServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed), trimmed.hasPrefix("ws://") || trimmed.hasPrefix("wss://") else {
             statusBanner = "⚠️ 服务器地址格式无效，请检查 ws:// 或 wss:// 地址"
             return
@@ -953,9 +1211,13 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         activeConnectedRoomCode = code
         roomCode = code
         currentRound = 1
+        isFinalMatchSettlement = false
+        readyPeerNames.removeAll()
         myPeerID = makeSafeMCPeerID(makeUniquePeerKey())
         orderedRoomPeers = [DoudizhuRoomPeer(name: myPeerID.displayName, charId: myCharacter.charId, displayName: cleanNickname())]
         isRoomAuthority = false
+        shouldAutoReconnectOnline = true
+        reconnectAttempt = 0
         isOnlineConnected = true
         let task = URLSession.shared.webSocketTask(with: url)
         self.webSocketTask = task
@@ -977,17 +1239,27 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
     
     private func startWebSocketPingTimer() {
         wsPingTimer?.invalidate()
-        let t = Timer(timeInterval: 15.0, repeats: true) { [weak self] _ in
-            guard let self = self, self.isOnlineConnected, let ws = self.webSocketTask else { return }
+        let t = Timer(timeInterval: 10.0, repeats: true) { [weak self] _ in
+            guard let self = self, self.shouldAutoReconnectOnline, let ws = self.webSocketTask else { return }
             ws.sendPing { [weak self] err in
-                if err != nil {
-                    DispatchQueue.main.async {
-                        guard let self = self, self.webSocketTask === ws else { return }
+                DispatchQueue.main.async {
+                    guard let self = self, self.webSocketTask === ws else { return }
+                    if err != nil {
                         self.wsPingTimer?.invalidate()
                         self.wsPingTimer = nil
                         self.webSocketTask = nil
-                        self.isOnlineConnected = false
-                        self.statusBanner = "⚠️ 在线服务器连接已断开，请重新连接房间"
+                        if self.shouldAutoReconnectOnline {
+                            // Keep room UI intact and silently auto-reconnect (no immediate disconnect flash!)
+                            self.scheduleOnlineReconnect()
+                        } else {
+                            self.isOnlineConnected = false
+                        }
+                    } else {
+                        self.disconnectGraceWorkItem?.cancel()
+                        self.disconnectGraceWorkItem = nil
+                        self.isReconnectingOnline = false
+                        self.reconnectAttempt = 0
+                        self.isOnlineConnected = true
                     }
                 }
             }
@@ -1017,18 +1289,22 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
     private var roundSettled: Bool = false
     @Published var syncedCoinAnte: Int = KOnQQCoinBinder.shared.coinAnte
 
-    func sendJoinRequestToRoom() {
+    func sendJoinRequestToRoom(silentBanner: Bool = false) {
         let qb = KOnQQCoinBinder.shared
+        let code = !activeConnectedRoomCode.isEmpty ? activeConnectedRoomCode : roomCode
         let pkt = DoudizhuNetPacket(
             kind: .joinRequest,
-            roomCode: roomCode,
+            roomCode: code,
             senderPeerName: myPeerID.displayName,
             senderCharId: myCharacter.charId,
             qqToken: isOnlineConnected ? qb.onlineTokenOrNil : nil,
-            senderQQCoins: (isOnlineConnected && qb.isBound) ? qb.coins : nil
+            senderQQCoins: (isOnlineConnected && qb.isBound) ? qb.coins : nil,
+            isReady: myIsReady
         )
         sendPacketToPeers(pkt)
-        statusBanner = "✅ 已连接在线服务器，房间号：\(roomCode)（等待同房好友或直接开始）"
+        if !silentBanner {
+            statusBanner = "✅ 已连接在线服务器，房间号：\(code)（点击「准备」全员就绪后自动开局）"
+        }
     }
     
     private func receiveNextWebSocketMessage(for task: URLSessionWebSocketTask) {
@@ -1036,15 +1312,17 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
             guard let self = self else { return }
             switch result {
             case .success(let msg):
-                if case .data(let data) = msg, let pkt = try? JSONDecoder().decode(DoudizhuNetPacket.self, from: data) {
-                    DispatchQueue.main.async {
-                        guard self.webSocketTask === task else { return }
+                DispatchQueue.main.async {
+                    guard self.webSocketTask === task else { return }
+                    self.disconnectGraceWorkItem?.cancel()
+                    self.disconnectGraceWorkItem = nil
+                    self.isReconnectingOnline = false
+                    self.reconnectAttempt = 0
+                    self.isOnlineConnected = true
+                    if case .data(let data) = msg, let pkt = try? JSONDecoder().decode(DoudizhuNetPacket.self, from: data) {
                         self.handleIncomingPacket(pkt)
-                    }
-                } else if case .string(let str) = msg, let data = str.data(using: .utf8),
-                          let pkt = try? JSONDecoder().decode(DoudizhuNetPacket.self, from: data) {
-                    DispatchQueue.main.async {
-                        guard self.webSocketTask === task else { return }
+                    } else if case .string(let str) = msg, let data = str.data(using: .utf8),
+                              let pkt = try? JSONDecoder().decode(DoudizhuNetPacket.self, from: data) {
                         self.handleIncomingPacket(pkt)
                     }
                 }
@@ -1057,9 +1335,11 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                     self.wsPingTimer?.invalidate()
                     self.wsPingTimer = nil
                     self.webSocketTask = nil
-                    if self.isOnlineConnected {
+                    if self.shouldAutoReconnectOnline {
+                        // Silently auto-reconnect without kicking player or flashing disconnect error!
+                        self.scheduleOnlineReconnect()
+                    } else if self.isOnlineConnected {
                         self.isOnlineConnected = false
-                        self.statusBanner = "⚠️ 在线服务器连接已断开，请重新连接房间"
                     }
                 }
             }
@@ -1119,6 +1399,7 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
             KOnQQCoinBinder.shared.save()
         }
         winnerSeat = remainingHumans.first
+        isFinalMatchSettlement = (totalRounds > 0 && currentRound >= totalRounds)
         phase = .roundOver
         statusBanner = "🚨 玩家 [\(quitterName)] 中途强退逃跑！已判定认负并扣罚 \(penalty) 金币结算给剩余真人"
         KOnGameRoomAudioEngine.shared.playSfx(mySeatIndex == quitterSeatIdx ? .ddzLose : .ddzWin)
@@ -1170,6 +1451,9 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         stopNetworking(forfeited: isActiveMultiHuman)
         phase = .lobby
         currentRound = 1
+        isFinalMatchSettlement = false
+        readyPeerNames.removeAll()
+        isAutoStartingCountdown = false
         mySeatIndex = 0
         holeCards = []
         lastValidHand = nil
@@ -1184,6 +1468,19 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
     }
 
     func stopNetworking(forfeited: Bool = false) {
+        shouldAutoReconnectOnline = false
+        isReconnectingOnline = false
+        reconnectAttempt = 0
+        reconnectWorkItem?.cancel()
+        reconnectWorkItem = nil
+        disconnectGraceWorkItem?.cancel()
+        disconnectGraceWorkItem = nil
+        autoStartWorkItem?.cancel()
+        autoStartWorkItem = nil
+        isAutoStartingCountdown = false
+        for (_, item) in pendingDisconnectForfeitTimers { item.cancel() }
+        pendingDisconnectForfeitTimers.removeAll()
+        endBackgroundKeepAliveTask()
         aiTurnWorkItem?.cancel()
         aiTurnWorkItem = nil
         turnCountdownTimer?.invalidate()
@@ -1214,6 +1511,7 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         activeConnectedRoomCode = ""
         peerCharIds.removeAll()
         orderedRoomPeers.removeAll()
+        readyPeerNames.removeAll()
         advertiser?.stopAdvertisingPeer()
         browser?.stopBrowsingForPeers()
         if forfeited {
@@ -1275,6 +1573,7 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                 let realCoins: Int? = isMe
                     ? (KOnQQCoinBinder.shared.isBound ? KOnQQCoinBinder.shared.coins : 1000)
                     : (peerQQCoins[rp.name] ?? prevQQCoinsByPeer[rp.name] ?? 1000)
+                let isSeatReady = readyPeerNames.contains(rp.name)
                 newSeats.append(DoudizhuPlayerSeat(
                     id: slot,
                     name: "\(roleTag) \(disp) (\(ch.displayName(lang)))",
@@ -1283,12 +1582,13 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                     peerDisplayName: rp.name,
                     hand: [],
                     isLandlord: false,
-                    lastActionText: slot == 0 ? "房主" : "已准备",
+                    lastActionText: isSeatReady ? "✅ 已准备" : "等待准备",
                     lastPlayedCards: [],
                     score: savedScore,
                     qqCoins: realCoins,
                     sessionCoinDelta: prevSessionDeltaByPeer[rp.name] ?? 0,
-                    lastRoundCoinDelta: 0
+                    lastRoundCoinDelta: 0,
+                    isReady: isSeatReady
                 ))
             } else {
                 let aiChar = aiCandidates[slot % aiCandidates.count]
@@ -1301,16 +1601,135 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                     peerDisplayName: aiPeerKey,
                     hand: [],
                     isLandlord: false,
-                    lastActionText: "AI陪打",
+                    lastActionText: "✅ 已准备",
                     lastPlayedCards: [],
                     score: 1000,
                     qqCoins: 1000,
                     sessionCoinDelta: 0,
-                    lastRoundCoinDelta: 0
+                    lastRoundCoinDelta: 0,
+                    isReady: true
                 ))
             }
         }
         self.seats = newSeats
+    }
+
+    /// Per-player Ready / Cancel Ready toggle (for EVERY real human including Host).
+    func toggleMyReady() {
+        guard phase == .lobby, myPeerID != nil else { return }
+        let myKey = myPeerID.displayName
+        let nextReady = !readyPeerNames.contains(myKey)
+        if nextReady {
+            readyPeerNames.insert(myKey)
+        } else {
+            readyPeerNames.remove(myKey)
+            autoStartWorkItem?.cancel()
+            autoStartWorkItem = nil
+            isAutoStartingCountdown = false
+        }
+        rebuildLobbySeats()
+        KOnGameRoomAudioEngine.shared.playSfx(.uiClick)
+
+        let inMultiplayerRoom = isHostingRoom || isOnlineConnected || !connectedPeerNames.isEmpty || orderedRoomPeers.count > 1
+        if inMultiplayerRoom {
+            if isRoomAuthority {
+                statusBanner = nextReady
+                    ? "✅ 您已准备 (\(readyPlayersCount)/\(seats.count))，全员就绪后自动开局"
+                    : "⏸ 您已取消准备"
+                broadcastFullState()
+                checkAllReadyAndAutoStart()
+            } else {
+                let code = !activeConnectedRoomCode.isEmpty ? activeConnectedRoomCode : roomCode
+                let pkt = DoudizhuNetPacket(
+                    kind: .readyAction,
+                    roomCode: code,
+                    senderPeerName: myKey,
+                    senderCharId: myCharacter.charId,
+                    isReady: nextReady
+                )
+                sendPacketToPeers(pkt)
+                statusBanner = nextReady
+                    ? "✅ 您已准备！等待房间内其他玩家准备后自动发牌..."
+                    : "⏸ 您已取消准备"
+            }
+        } else {
+            checkAllReadyAndAutoStart()
+        }
+    }
+
+    private func checkAllReadyAndAutoStart() {
+        guard phase == .lobby else { return }
+        let inMultiplayerRoom = isHostingRoom || isOnlineConnected || !connectedPeerNames.isEmpty || orderedRoomPeers.count > 1
+        if inMultiplayerRoom && !isRoomAuthority { return }
+
+        autoStartWorkItem?.cancel()
+        autoStartWorkItem = nil
+
+        guard allPlayersReadyInLobby else {
+            isAutoStartingCountdown = false
+            return
+        }
+        isAutoStartingCountdown = true
+        statusBanner = "🎉 全员已准备 (\(seats.count)/\(seats.count))！即将自动开始发牌..."
+        if inMultiplayerRoom && isRoomAuthority {
+            broadcastFullState()
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            self.autoStartWorkItem = nil
+            guard self.phase == .lobby, self.allPlayersReadyInLobby else {
+                self.isAutoStartingCountdown = false
+                return
+            }
+            self.isAutoStartingCountdown = false
+            self.startNewRound()
+        }
+        autoStartWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65, execute: work)
+    }
+
+    /// Cleanly resets a finished 3-round match back to Lobby Ready state (NEVER auto-wraps to Round 1!).
+    func resetMatchToLobbyReady() {
+        aiTurnWorkItem?.cancel()
+        aiTurnWorkItem = nil
+        autoStartWorkItem?.cancel()
+        autoStartWorkItem = nil
+        isAutoStartingCountdown = false
+        turnCountdownTimer?.invalidate()
+        turnCountdownTimer = nil
+        phase = .lobby
+        isFinalMatchSettlement = false
+        currentRound = 1
+        winnerSeat = nil
+        holeCards = []
+        lastValidHand = nil
+        lastPlaySeat = -1
+        roundSettled = false
+        selectedCardIds.removeAll()
+        readyPeerNames.removeAll()
+        for i in 0..<seats.count {
+            seats[i].score = 1000
+            seats[i].sessionCoinDelta = 0
+            seats[i].lastRoundCoinDelta = 0
+            if seats[i].isAI { seats[i].qqCoins = 1000 }
+        }
+        rebuildLobbySeats()
+        statusBanner = "✨ 已回到准备大厅！所有玩家点击「准备」即可开启新一轮 \(totalRounds == 0 ? "无限" : "\(totalRounds)") 局对局"
+        let inMultiplayerRoom = isHostingRoom || isOnlineConnected || !connectedPeerNames.isEmpty || orderedRoomPeers.count > 1
+        if inMultiplayerRoom {
+            if isRoomAuthority {
+                broadcastFullState()
+            } else if myPeerID != nil {
+                let code = !activeConnectedRoomCode.isEmpty ? activeConnectedRoomCode : roomCode
+                sendPacketToPeers(DoudizhuNetPacket(
+                    kind: .readyAction,
+                    roomCode: code,
+                    senderPeerName: myPeerID.displayName,
+                    senderCharId: myCharacter.charId,
+                    isReady: false
+                ))
+            }
+        }
     }
     
     // MARK: - Start New Doudizhu Game (Host Deals 54 Cards & Syncs to Connected Peers)
@@ -1320,23 +1739,24 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
             statusBanner = "⏳ 只有1号房主可以开启下一局，请等待房主发牌..."
             return
         }
+        // HARD GUARD: Never auto-wrap back to Round 1 after final match settlement!
+        if phase == .roundOver && (isFinalMatchSettlement || (totalRounds > 0 && currentRound >= totalRounds)) {
+            isFinalMatchSettlement = true
+            return
+        }
         aiTurnWorkItem?.cancel()
+        autoStartWorkItem?.cancel()
+        autoStartWorkItem = nil
+        isAutoStartingCountdown = false
+        readyPeerNames.removeAll()
         if !inMultiplayerRoom {
             isRoomAuthority = true
             mySeatIndex = 0
         }
         if phase == .roundOver {
-            if totalRounds > 0 && currentRound >= totalRounds {
-                currentRound = 1
-                for i in 0..<seats.count {
-                    seats[i].score = 1000
-                    seats[i].sessionCoinDelta = 0
-                    seats[i].lastRoundCoinDelta = 0
-                }
-            } else {
-                currentRound += 1
-            }
+            currentRound += 1
         }
+        isFinalMatchSettlement = false
         // Always rebuild seats from orderedRoomPeers so human players in the room never get stuck as AI on Round 2+!
         rebuildLobbySeats()
         if mySeatIndex < 0 || mySeatIndex >= seats.count { mySeatIndex = 0 }
@@ -1649,6 +2069,7 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
             turnCountdownTimer?.invalidate()
             turnCountdownTimer = nil
             winnerSeat = actor
+            isFinalMatchSettlement = (totalRounds > 0 && currentRound >= totalRounds)
             phase = .roundOver
             let landlordWon = seats[actor].isLandlord
             let isMultiHuman = seats.filter({ !$0.isAI }).count > 1
@@ -1812,7 +2233,9 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
             aiDifficulty: aiDifficulty,
             coinAnte: isOnlineConnected ? KOnQQCoinBinder.shared.coinAnte : nil,
             forfeit: forfeit,
-            forfeitSeat: forfeitSeat
+            forfeitSeat: forfeitSeat,
+            readyPeerNames: Array(readyPeerNames),
+            isFinalMatchSettlement: isFinalMatchSettlement
         )
         sendPacketToPeers(pkt)
     }
@@ -1868,19 +2291,29 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
             orderedRoomPeers = peers
             for rp in peers {
                 peerCharIds[rp.name] = rp.charId
+                pendingDisconnectForfeitTimers[rp.name]?.cancel()
+                pendingDisconnectForfeitTimers.removeValue(forKey: rp.name)
             }
+            let activePeerSet = Set(peers.map { $0.name })
+            readyPeerNames = readyPeerNames.intersection(activePeerSet)
             connectedPeerNames = peers.map { $0.name }.filter { $0 != myPeerID.displayName }
             let prevAuth = isRoomAuthority
             isRoomAuthority = (peers.first?.name == myPeerID.displayName)
             
             if phase == .lobby || phase == .roundOver {
                 if phase == .lobby {
+                    autoStartWorkItem?.cancel()
+                    autoStartWorkItem = nil
+                    isAutoStartingCountdown = false
                     rebuildLobbySeats()
                 }
                 if isRoomAuthority {
-                    statusBanner = "👑 您是房间 [\(myCode)] 的房主 (当前 \(peers.count)/3 人)，可设置规则并开始牌局"
+                    statusBanner = "👑 您是房间 [\(myCode)] 的房主 (当前 \(peers.count)/3 人)，全员点击「准备」后自动开局"
                     if !prevAuth || peers.count > 1 {
                         broadcastFullState()
+                    }
+                    if phase == .lobby {
+                        checkAllReadyAndAutoStart()
                     }
                 } else {
                     let hostDisp = cleanPeerLabel(peers.first?.displayName ?? peers.first?.name ?? "1号玩家")
@@ -1897,23 +2330,26 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                         isRoomAuthority = true
                     }
                     let qIdx = vanishedHumans[0]
-                    let qName = cleanPeerLabel(seats[qIdx].peerDisplayName)
-                    if isRoomAuthority {
-                        settleForfeit(quitterSeatIdx: qIdx, quitterName: qName, broadcast: true)
-                    } else {
-                        statusBanner = "🚨 玩家 [\(qName)] 中途断线逃跑，正在结算认负金币..."
+                    let qPeer = seats[qIdx].peerDisplayName
+                    let qName = cleanPeerLabel(qPeer)
+                    if isRoomAuthority && pendingDisconnectForfeitTimers[qPeer] == nil {
+                        // 15s grace window so briefly backgrounding to reply to a message never triggers forfeit!
+                        let graceWork = DispatchWorkItem { [weak self] in
+                            guard let self = self else { return }
+                            self.pendingDisconnectForfeitTimers.removeValue(forKey: qPeer)
+                            guard !self.roundSettled, (self.phase == .bidding || self.phase == .playing) else { return }
+                            let stillMissing = !self.orderedRoomPeers.contains(where: { $0.name == qPeer })
+                            if stillMissing, let curIdx = self.seats.firstIndex(where: { $0.peerDisplayName == qPeer && !$0.isAI }) {
+                                self.settleForfeit(quitterSeatIdx: curIdx, quitterName: qName, broadcast: true)
+                            }
+                        }
+                        pendingDisconnectForfeitTimers[qPeer] = graceWork
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 15.0, execute: graceWork)
                     }
                     return
                 }
-                var anyTurnedAI = false
-                for i in vanishedHumans {
-                    seats[i].isAI = true
-                    seats[i].qqCoins = 1000
-                    seats[i].name = "\(characterFilter(for: seats[i].characterId).displayName(AudioPlayerManager.shared.language)) (AI接管)"
-                    anyTurnedAI = true
-                }
-                if anyTurnedAI || (!prevAuth && isRoomAuthority) {
-                    promoteAuthorityIfNeededAndResumeAI()
+                if isRoomAuthority && (phase == .bidding || phase == .playing) {
+                    broadcastFullState()
                 }
             }
             
@@ -1979,7 +2415,23 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         case .joinRequest:
             let pName = pkt.senderPeerName
             guard pName != myPeerID.displayName else { return }
-            if isHostingRoom && isRoomAuthority {
+            pendingDisconnectForfeitTimers[pName]?.cancel()
+            pendingDisconnectForfeitTimers.removeValue(forKey: pName)
+            if (isHostingRoom || isOnlineConnected) && isRoomAuthority {
+                if phase != .lobby {
+                    // Seamless foreground reconnect during an active match: re-sync full state immediately!
+                    if !orderedRoomPeers.contains(where: { $0.name == pName }) {
+                        orderedRoomPeers.append(DoudizhuRoomPeer(name: pName, charId: pkt.senderCharId, displayName: cleanPeerLabel(pName)))
+                    }
+                    if !connectedPeerNames.contains(pName) {
+                        connectedPeerNames.append(pName)
+                    }
+                    if let seatIdx = seats.firstIndex(where: { $0.peerDisplayName == pName }) {
+                        seats[seatIdx].isAI = false
+                    }
+                    broadcastFullState()
+                    return
+                }
                 let alreadyIn = orderedRoomPeers.contains(where: { $0.name == pName })
                 if !alreadyIn && orderedRoomPeers.count >= 3 {
                     let fullPkt = DoudizhuNetPacket(
@@ -1995,13 +2447,20 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                 peerCharIds[pName] = pkt.senderCharId
                 if let qc = pkt.senderQQCoins { peerQQCoins[pName] = qc }
                 if !alreadyIn {
-                    orderedRoomPeers.append(DoudizhuRoomPeer(name: pName, charId: pkt.senderCharId, displayName: pName))
+                    orderedRoomPeers.append(DoudizhuRoomPeer(name: pName, charId: pkt.senderCharId, displayName: cleanPeerLabel(pName)))
+                    readyPeerNames.remove(pName)
+                    autoStartWorkItem?.cancel()
+                    autoStartWorkItem = nil
+                    isAutoStartingCountdown = false
+                }
+                if let rFlag = pkt.isReady {
+                    if rFlag { readyPeerNames.insert(pName) } else { readyPeerNames.remove(pName) }
                 }
                 if !connectedPeerNames.contains(pName) {
                     connectedPeerNames.append(pName)
                 }
                 rebuildLobbySeats()
-                statusBanner = "🎉 好友 [\(pName)] 已加入房间 \(myCode)！(当前 \(orderedRoomPeers.count)/3 人)"
+                statusBanner = "🎉 好友 [\(cleanPeerLabel(pName))] 已加入房间 \(myCode)！(当前 \(orderedRoomPeers.count)/3 人)"
                 let rosterPkt = DoudizhuNetPacket(
                     kind: .roomRoster,
                     roomCode: myCode,
@@ -2012,6 +2471,27 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                 )
                 sendPacketToPeers(rosterPkt)
                 broadcastFullState()
+                checkAllReadyAndAutoStart()
+            }
+
+        case .readyAction:
+            let pName = pkt.senderPeerName
+            guard pName != myPeerID.displayName else { return }
+            if isRoomAuthority && phase == .lobby {
+                if pkt.isReady == true {
+                    readyPeerNames.insert(pName)
+                } else {
+                    readyPeerNames.remove(pName)
+                    autoStartWorkItem?.cancel()
+                    autoStartWorkItem = nil
+                    isAutoStartingCountdown = false
+                }
+                rebuildLobbySeats()
+                statusBanner = pkt.isReady == true
+                    ? "✅ 玩家 [\(cleanPeerLabel(pName))] 已准备 (\(readyPlayersCount)/\(seats.count))"
+                    : "⏸ 玩家 [\(cleanPeerLabel(pName))] 取消了准备"
+                broadcastFullState()
+                checkAllReadyAndAutoStart()
             }
             
         case .stateSync:
@@ -2040,6 +2520,11 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                     self.mySeatIndex = rosterIdx
                 }
             }
+            if let rNames = pkt.readyPeerNames {
+                self.readyPeerNames = Set(rNames)
+            } else if let s = pkt.seats {
+                self.readyPeerNames = Set(s.filter { !$0.isAI && $0.isReady == true }.map { $0.peerDisplayName })
+            }
             if let h = pkt.holeCards { self.holeCards = h }
             if let tr = pkt.totalRounds { self.totalRounds = tr }
             if let cr = pkt.currentRound { self.currentRound = cr }
@@ -2056,6 +2541,10 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                     self.selectedCardIds.removeAll()
                     self.hintIndex = 0
                     self.roundSettled = false
+                    self.isFinalMatchSettlement = false
+                }
+                if p == .lobby {
+                    self.isFinalMatchSettlement = false
                 }
                 self.phase = p
                 if p == .bidding || p == .playing {
@@ -2063,6 +2552,9 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                 } else {
                     self.turnCountdownTimer?.invalidate()
                     self.turnCountdownTimer = nil
+                }
+                if p == .roundOver {
+                    self.isFinalMatchSettlement = (pkt.isFinalMatchSettlement == true) || (self.totalRounds > 0 && self.currentRound >= self.totalRounds)
                 }
                 if p == .roundOver && prevPhase != .roundOver {
                     self.roundSettled = true

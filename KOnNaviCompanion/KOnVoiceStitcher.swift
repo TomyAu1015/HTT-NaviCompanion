@@ -72,9 +72,32 @@ final class KOnVoiceStitcher {
     private var endObserver: NSObjectProtocol? = nil
     private var onPlaybackFinished: (() -> Void)? = nil
     private let extractLock = NSLock()
+    private let genLock = NSLock()
+    private var playbackGeneration: UInt64 = 0
     private let packVersion = "v2_1250_seedvc_final"
 
     private init() {}
+
+    @discardableResult
+    func invalidatePendingPlayback() -> UInt64 {
+        genLock.lock()
+        playbackGeneration &+= 1
+        let g = playbackGeneration
+        genLock.unlock()
+        return g
+    }
+
+    private func currentGeneration() -> UInt64 {
+        genLock.lock()
+        let g = playbackGeneration
+        genLock.unlock()
+        return g
+    }
+
+    func hasBundledVoicePack(for lang: KOnVoiceLang) -> Bool {
+        let resName = (lang == .mandarin) ? "HTT_Cloned_VoicePack_ZH" : "HTT_Cloned_VoicePack_YUE"
+        return Bundle.main.url(forResource: resName, withExtension: "zip") != nil
+    }
 
     var clonedVoicesDirURL: URL? {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
@@ -287,22 +310,39 @@ final class KOnVoiceStitcher {
                 return resolveAtomURL(lang: lang, char: char, key: key, allowVariant: useVar)
             }
         }
+        let reqGen = invalidatePendingPlayback()
         var urls = lookup(keys)
         if urls.count != keys.count {
             if Thread.isMainThread {
-                // Never block Main Thread decompressing 1,250 MP3 atoms; extract asynchronously in background
-                DispatchQueue.global(qos: .utility).async { [weak self] in
-                    self?.ensureBuiltInVoicePackExtracted(for: lang)
+                guard hasBundledVoicePack(for: lang) else { return false }
+                // Extract asynchronously on high-priority queue, then play the target ZH/YUE audio
+                // immediately once ready instead of failing back to Japanese original audio!
+                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                    guard let self = self else { return }
+                    self.ensureBuiltInVoicePackExtracted(for: lang)
+                    guard self.currentGeneration() == reqGen else { return }
+                    let resolved = lookup(keys)
+                    guard resolved.count == keys.count, !resolved.isEmpty else {
+                        DispatchQueue.main.async { onFinished?() }
+                        return
+                    }
+                    self.startQueuePlaybackOnMain(urls: resolved, expectedGen: reqGen, onFinished: onFinished)
                 }
-                return false
+                return true
             }
             ensureBuiltInVoicePackExtracted(for: lang)
             urls = lookup(keys)
         }
         guard urls.count == keys.count, !urls.isEmpty else { return false }
 
+        startQueuePlaybackOnMain(urls: urls, expectedGen: reqGen, onFinished: onFinished)
+        return true
+    }
+
+    private func startQueuePlaybackOnMain(urls: [URL], expectedGen: UInt64, onFinished: (() -> Void)?) {
         DispatchQueue.main.async {
-            self.stop(invokeCallback: false)
+            guard self.currentGeneration() == expectedGen else { return }
+            self.stopInternal(invokeCallback: false, bumpGeneration: false)
             self.onPlaybackFinished = onFinished
             AudioSessionCoordinator.shared.acquireDuck(reason: "cloned_voice_stitch")
             KOnMusicManager.shared.duckForVoice(duck: true)
@@ -330,10 +370,16 @@ final class KOnVoiceStitcher {
             }
             qp.play()
         }
-        return true
     }
 
     func stop(invokeCallback: Bool = true) {
+        stopInternal(invokeCallback: invokeCallback, bumpGeneration: true)
+    }
+
+    private func stopInternal(invokeCallback: Bool, bumpGeneration: Bool) {
+        if bumpGeneration {
+            _ = invalidatePendingPlayback()
+        }
         let work = {
             if let obs = self.endObserver {
                 NotificationCenter.default.removeObserver(obs)

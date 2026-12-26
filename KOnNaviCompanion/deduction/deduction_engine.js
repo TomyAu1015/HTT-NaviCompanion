@@ -60,8 +60,24 @@
   window.addEventListener("touchstart", unlockAudioOnce, { passive: true });
   window.addEventListener("keydown", unlockAudioOnce, { passive: true });
   document.addEventListener("visibilitychange", function () {
-    if (!document.hidden && audioCtx && (audioCtx.state === "suspended" || audioCtx.state === "interrupted")) {
-      ensureAudio();
+    // NEVER disconnect or send gd_forfeit when backgrounded!
+    if (!document.hidden) {
+      if (audioCtx && (audioCtx.state === "suspended" || audioCtx.state === "interrupted")) {
+        ensureAudio();
+      }
+      if (typeof window.__httAppForeground === "function") {
+        window.__httAppForeground();
+      }
+    }
+  });
+  window.addEventListener("pageshow", function () {
+    if (typeof window.__httAppForeground === "function") {
+      window.__httAppForeground();
+    }
+  });
+  window.addEventListener("online", function () {
+    if (typeof window.__httAppForeground === "function") {
+      window.__httAppForeground();
     }
   });
 
@@ -890,10 +906,40 @@
     }
     return state.serverUrl || "wss://azusa.online/ddz";
   }
+  function startWsPingInterval() {
+    if (state.wsPingInterval) { clearInterval(state.wsPingInterval); state.wsPingInterval = null; }
+    state.wsPingInterval = setInterval(function () {
+      if (state.ws && state.ws.readyState === 1) {
+        sendWs("convoy_ping", { t: Date.now() });
+      }
+    }, 12000);
+  }
+  function stopWsPingInterval() {
+    if (state.wsPingInterval) { clearInterval(state.wsPingInterval); state.wsPingInterval = null; }
+  }
+  function clearWsDisconnectGraceTimer() {
+    if (state.wsDisconnectGraceTimer) { clearTimeout(state.wsDisconnectGraceTimer); state.wsDisconnectGraceTimer = null; }
+  }
+  function armWsDisconnectGraceToast() {
+    if (state.wsDisconnectGraceTimer || document.hidden) return;
+    state.wsDisconnectGraceTimer = setTimeout(function () {
+      state.wsDisconnectGraceTimer = null;
+      if (!state.wsManualClose && state.wsDesired && !state.wsConnected && !document.hidden) {
+        showToast("⚠️ 网络波动，正在自动重连房间 #" + state.roomNum + "...", 2800);
+      }
+    }, 4500);
+  }
   function connectWs(isRetry) {
     if (state.wsRetryTimer) { clearTimeout(state.wsRetryTimer); state.wsRetryTimer = null; }
-    disconnectWs(true);
+    // Silently close any stale socket without marking wsManualClose or clearing remote players
+    if (state.ws) {
+      var prevWs = state.ws;
+      state.ws = null;
+      try { prevWs.onopen = prevWs.onmessage = prevWs.onclose = prevWs.onerror = null; prevWs.close(); } catch (e) {}
+    }
+    stopWsPingInterval();
     state.wsManualClose = false;
+    state.wsDesired = true;
     if (!isRetry) state.wsRetryCount = 0;
     lsSet("htt_gd_nick", state.myName);
     lsSet("htt_gd_char", state.myChar);
@@ -908,12 +954,20 @@
       state.ws = ws;
       ws.onopen = function () {
         if (state.ws !== ws) return;
+        var wasRetry = !!isRetry;
         state.wsConnected = true;
         state.wsRetryCount = 0;
-        sendWs("gd_hello", { name: state.myName, charKey: state.myChar, swatch: state.mySwatch, ready: state.myReady, coins: getDisplayMyCoins() });
+        clearWsDisconnectGraceTimer();
+        startWsPingInterval();
+        sendWs("gd_hello", { name: state.myName, charKey: state.myChar, swatch: state.mySwatch, ready: state.myReady, coins: getDisplayMyCoins(), rejoin: wasRetry, phase: state.phase });
         sendWs("convoy_ping", { t: Date.now() });
-        pushChat("系统", "✅ 已连接" + (state.netMode === "local" ? "面对面局域网" : "在线跨端房") + " #" + state.roomNum, true);
-        showToast("✅ 已连接房间 #" + state.roomNum);
+        if (state.phase !== "lobby") {
+          sendWs("gd_resync_req", { phase: state.phase });
+        }
+        if (!wasRetry) {
+          pushChat("系统", "✅ 已连接" + (state.netMode === "local" ? "面对面局域网" : "在线跨端房") + " #" + state.roomNum, true);
+          showToast("✅ 已连接房间 #" + state.roomNum);
+        }
         updateLobbyHud();
       };
       ws.onmessage = function (ev) {
@@ -922,25 +976,56 @@
       };
       ws.onclose = function () {
         if (state.ws !== ws) return;
+        stopWsPingInterval();
+        state.ws = null;
         state.wsConnected = false;
-        updateLobbyHud();
-        if (!state.wsManualClose && state.wsRetryCount < 4) {
-          state.wsRetryCount++;
-          state.wsRetryTimer = setTimeout(function () { connectWs(true); }, 1500 * state.wsRetryCount);
-        } else if (!state.wsManualClose && state.wsRetryCount >= 4) {
-          showToast("⚠️ 无法连接到联机房间，请检查网络或房主地址", 3600);
+        if (!state.wsManualClose && state.wsDesired) {
+          // Do NOT immediately flash disconnect error when briefly switching apps!
+          // Reconnect seamlessly with bounded exponential backoff while room/match stays active.
+          if (document.hidden) {
+            state.wsRetryCount = 0;
+            state.wsRetryTimer = setTimeout(function () {
+              if (!state.wsManualClose && state.wsDesired && (!state.ws || state.ws.readyState !== 1)) {
+                connectWs(true);
+              }
+            }, 4000);
+          } else {
+            armWsDisconnectGraceToast();
+            var delayMs = Math.min(8000, Math.round(1000 * Math.pow(1.6, Math.min(state.wsRetryCount, 4))));
+            state.wsRetryCount++;
+            state.wsRetryTimer = setTimeout(function () {
+              if (!state.wsManualClose && state.wsDesired && (!state.ws || state.ws.readyState !== 1)) {
+                connectWs(true);
+              }
+            }, delayMs);
+          }
+        } else {
+          updateLobbyHud();
         }
       };
-      ws.onerror = function () { state.wsConnected = false; updateLobbyHud(); };
-    } catch (e) {}
+      ws.onerror = function () {
+        if (state.ws !== ws) return;
+        // Let onclose handle silent auto-reconnect without immediately flashing error UI
+      };
+    } catch (e) {
+      if (!state.wsManualClose && state.wsDesired) {
+        var errDelay = Math.min(8000, Math.round(1200 * Math.pow(1.6, Math.min(state.wsRetryCount, 4))));
+        state.wsRetryCount++;
+        state.wsRetryTimer = setTimeout(function () { connectWs(true); }, errDelay);
+      }
+    }
   }
   function disconnectWs(silent) {
     state.wsManualClose = !silent;
+    if (!silent) state.wsDesired = false;
+    clearWsDisconnectGraceTimer();
+    stopWsPingInterval();
     if (state.wsRetryTimer) { clearTimeout(state.wsRetryTimer); state.wsRetryTimer = null; }
     if (state.ws) {
       var old = state.ws; state.ws = null;
       try {
-        if (old.readyState === 1) {
+        old.onopen = old.onmessage = old.onclose = old.onerror = null;
+        if (!silent && old.readyState === 1) {
           old.send(JSON.stringify({ kind: "gd_leave", roomCode: wireRoomCode(), pid: state.myId }));
           old.send(JSON.stringify({ kind: "leaveRoom", roomCode: wireRoomCode(), pid: state.myId }));
         }
@@ -950,6 +1035,21 @@
     state.wsConnected = false;
     if (!silent) clearRemoteHumans();
   }
+  window.__httAppForeground = function () {
+    ensureAudio();
+    if (state.wsManualClose || !state.wsDesired) return;
+    if (!state.ws || state.ws.readyState === 2 || state.ws.readyState === 3) {
+      state.wsRetryCount = 0;
+      if (state.wsRetryTimer) { clearTimeout(state.wsRetryTimer); state.wsRetryTimer = null; }
+      connectWs(true);
+    } else if (state.ws.readyState === 1) {
+      sendWs("convoy_ping", { t: Date.now() });
+      sendWs("gd_hello", { name: state.myName, charKey: state.myChar, swatch: state.mySwatch, ready: state.myReady, coins: getDisplayMyCoins(), rejoin: true, phase: state.phase });
+      if (state.phase !== "lobby") {
+        sendWs("gd_resync_req", { phase: state.phase });
+      }
+    }
+  };
   function stopNativeLan() {
     state.lanHostActive = false; state.lanScanning = false;
     try {
@@ -1015,9 +1115,7 @@
     resetJoyVisual();
   };
   window.addEventListener("beforeunload", function () {
-    if (isActiveMultiHumanMatch()) {
-      enforceMidGameForfeit(state.myId, state.myName, true);
-    }
+    // NEVER send gd_forfeit on passive lifecycle unload/suspension (only explicit Exit/Return-to-Lobby forfeits).
     disconnectWs(true);
     stopNativeLan();
     if (MAP && MAP.releaseCaches) { try { MAP.releaseCaches(); } catch (e) {} }
@@ -1068,6 +1166,30 @@
       updateLobbyHud();
     } else if (obj.kind === "gd_room_cfg") {
       if (!isHost()) applyRemoteRoomCfg(obj);
+    } else if (obj.kind === "gd_resync_req") {
+      if (isHost() && state.phase !== "lobby") {
+        var snapPlayers = {};
+        for (var sk in state.players) {
+          var sp = state.players[sk];
+          snapPlayers[sk] = { id: sp.id, name: sp.name, charKey: sp.charKey, swatch: sp.swatch, isBot: !!sp.isBot, alive: !!sp.alive, x: sp.x, y: sp.y, role: sp.role, tasksDone: sp.tasksDone || 0, coins: sp.coins || 1000 };
+        }
+        sendWs("gd_resync_state", { targetPid: pid, phase: state.phase, roundNum: state.roundNum, players: snapPlayers });
+      }
+    } else if (obj.kind === "gd_resync_state") {
+      if (obj.targetPid && obj.targetPid !== state.myId) return;
+      if (obj.players) {
+        for (var rk in obj.players) {
+          var rp = obj.players[rk];
+          if (state.players[rk]) {
+            state.players[rk].alive = !!rp.alive;
+            state.players[rk].x = rp.x;
+            state.players[rk].y = rp.y;
+            if (rp.role) state.players[rk].role = rp.role;
+            if (typeof rp.tasksDone === "number") state.players[rk].tasksDone = rp.tasksDone;
+          }
+        }
+        if (state.phase === "playing") updateInGameHud();
+      }
     } else if (obj.kind === "gd_forfeit") {
       var qId = obj.quitterId || pid;
       var qName = obj.quitterName || (state.players[qId] ? state.players[qId].name : "玩家");
@@ -3747,7 +3869,8 @@
         didForfeit = true;
       }
       var finishExit = function () {
-        disconnectWs(true);
+        state.wsDesired = false;
+        disconnectWs(false);
         stopNativeLan();
         try {
           if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.httDeduction) {

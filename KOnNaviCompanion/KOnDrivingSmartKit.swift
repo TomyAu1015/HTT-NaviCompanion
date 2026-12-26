@@ -1511,8 +1511,8 @@ struct KOnSakuragaokaDeductionView: UIViewRepresentable {
         let nick = (UserDefaults.standard.string(forKey: "kon_ddz_nickname") ?? "轻音部员")
             .addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed) ?? "HTT"
         let charRaw = manager.selectedCharacter == .all ? "yui" : manager.selectedCharacter.rawValue
-        let savedWs = (UserDefaults.standard.string(forKey: "kon_ddz_server_url") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let wsUrl = (savedWs.hasPrefix("ws://") || savedWs.hasPrefix("wss://")) ? savedWs : (KOnServerConfig.isConfigured ? KOnServerConfig.wssDdzURL : "")
+        KOnServerConfig.restorePersistedIfNeeded()
+        let wsUrl = KOnServerConfig.isConfigured ? KOnServerConfig.wssDdzURL : ""
         let encWs = wsUrl.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed) ?? ""
 
         let qqBinder = KOnQQCoinBinder.shared
@@ -1574,10 +1574,62 @@ struct KOnSakuragaokaDeductionView: UIViewRepresentable {
         var initialReadDirURL: URL?
         private var lanRelay: AnyObject?
         private var crashRecoveryAttempts: Int = 0
+        private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
 
         init(manager: AudioPlayerManager, onExit: @escaping () -> Void) {
             self.manager = manager
             self.onExit = onExit
+            super.init()
+            NotificationCenter.default.addObserver(self, selector: #selector(handleAppDidEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+            NotificationCenter.default.addObserver(self, selector: #selector(handleAppWillEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
+            NotificationCenter.default.addObserver(self, selector: #selector(handleAppDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
+        }
+
+        deinit {
+            NotificationCenter.default.removeObserver(self)
+            endBackgroundKeepAliveTask()
+        }
+
+        private func beginBackgroundKeepAliveTask() {
+            guard backgroundTaskID == .invalid else { return }
+            backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "KOnDeductionKeepAlive") { [weak self] in
+                DispatchQueue.main.async { self?.endBackgroundKeepAliveTask() }
+            }
+        }
+
+        private func endBackgroundKeepAliveTask() {
+            guard backgroundTaskID != .invalid else { return }
+            let tid = backgroundTaskID
+            backgroundTaskID = .invalid
+            UIApplication.shared.endBackgroundTask(tid)
+        }
+
+        @objc private func handleAppDidEnterBackground() {
+            guard let wv = webView, !wv.isDismantled else { return }
+            // Keep WKWebView WebSocket + LAN relay alive as long as iOS permits; NEVER disconnect or forfeit!
+            beginBackgroundKeepAliveTask()
+        }
+
+        @objc private func handleAppWillEnterForeground() {
+            endBackgroundKeepAliveTask()
+            resumeWebSocketInForeground()
+        }
+
+        @objc private func handleAppDidBecomeActive() {
+            endBackgroundKeepAliveTask()
+            resumeWebSocketInForeground()
+        }
+
+        private func resumeWebSocketInForeground() {
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, let wv = self.webView, wv.isPageReady, !wv.isDismantled else { return }
+                wv.evaluateJavaScript("window.__httAppForeground && window.__httAppForeground();", completionHandler: nil)
+                if KOnQQCoinBinder.shared.isBound {
+                    KOnQQCoinBinder.shared.refreshCoins { [weak self] in
+                        self?.pushQQCoinStateToWeb()
+                    }
+                }
+            }
         }
 
         func pushQQCoinStateToWeb() {
@@ -1654,6 +1706,8 @@ struct KOnSakuragaokaDeductionView: UIViewRepresentable {
         }
 
         func shutdownLan() {
+            NotificationCenter.default.removeObserver(self)
+            endBackgroundKeepAliveTask()
             if #available(iOS 13.0, *) {
                 (lanRelay as? KOnDeductionLanRelay)?.shutdown()
             }

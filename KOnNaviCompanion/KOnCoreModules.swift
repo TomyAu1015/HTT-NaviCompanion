@@ -20,14 +20,27 @@ enum KOnServerConfig {
     private static let domainDefaultsKey = "htt_vps_domain"
     private static let sharedWssKey = "kon_ddz_server_url"
 
+    private static func isValidValue(_ raw: String?) -> String? {
+        guard let s = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !s.isEmpty, !s.contains("<"), !s.contains("VPS_DOMAIN") else { return nil }
+        return s
+    }
+
     static var domain: String {
-        let saved = (UserDefaults.standard.string(forKey: domainDefaultsKey) ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if !saved.isEmpty && !saved.contains("<") && !saved.contains("VPS_DOMAIN") {
+        if let saved = isValidValue(UserDefaults.standard.string(forKey: domainDefaultsKey)) {
             return saved
         }
-        if let wss = UserDefaults.standard.string(forKey: sharedWssKey),
+        if let kcDomain = isValidValue(KOnKeychainStore.load(key: domainDefaultsKey)) {
+            UserDefaults.standard.set(kcDomain, forKey: domainDefaultsKey)
+            UserDefaults.standard.synchronize()
+            return kcDomain
+        }
+        if let wss = isValidValue(UserDefaults.standard.string(forKey: sharedWssKey))
+            ?? isValidValue(KOnKeychainStore.load(key: sharedWssKey)),
            let host = extractHost(from: wss), !host.isEmpty {
+            UserDefaults.standard.set(host, forKey: domainDefaultsKey)
+            KOnKeychainStore.save(key: domainDefaultsKey, value: host)
+            UserDefaults.standard.synchronize()
             return host
         }
         return placeholderDomain
@@ -41,12 +54,30 @@ enum KOnServerConfig {
     static var httpsBase: String { "https://\(domain)" }
 
     static var wssDdzURL: String {
-        if let saved = UserDefaults.standard.string(forKey: sharedWssKey)?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-           !saved.isEmpty, !saved.contains("<"), !saved.contains("VPS_DOMAIN") {
+        if let saved = isValidValue(UserDefaults.standard.string(forKey: sharedWssKey)) {
             return normalizeWssURL(saved)
         }
+        if let kcWss = isValidValue(KOnKeychainStore.load(key: sharedWssKey)) {
+            let norm = normalizeWssURL(kcWss)
+            UserDefaults.standard.set(norm, forKey: sharedWssKey)
+            UserDefaults.standard.synchronize()
+            return norm
+        }
         return isConfigured ? "wss://\(domain)/ddz" : "wss://\(placeholderDomain)/ddz"
+    }
+
+    static func restorePersistedIfNeeded() {
+        let savedWss = isValidValue(UserDefaults.standard.string(forKey: sharedWssKey))
+            ?? isValidValue(KOnKeychainStore.load(key: sharedWssKey))
+        if let wss = savedWss {
+            saveServerURL(wss)
+            return
+        }
+        let savedDomain = isValidValue(UserDefaults.standard.string(forKey: domainDefaultsKey))
+            ?? isValidValue(KOnKeychainStore.load(key: domainDefaultsKey))
+        if let dom = savedDomain {
+            saveServerURL("wss://\(dom)/ddz")
+        }
     }
 
     static func extractHost(from raw: String) -> String? {
@@ -79,9 +110,12 @@ enum KOnServerConfig {
         guard !trimmed.isEmpty, !trimmed.contains("<"), !trimmed.contains("VPS_DOMAIN") else { return }
         let normalized = normalizeWssURL(trimmed)
         UserDefaults.standard.set(normalized, forKey: sharedWssKey)
+        KOnKeychainStore.save(key: sharedWssKey, value: normalized)
         if let host = extractHost(from: normalized), !host.isEmpty {
             UserDefaults.standard.set(host, forKey: domainDefaultsKey)
+            KOnKeychainStore.save(key: domainDefaultsKey, value: host)
         }
+        UserDefaults.standard.synchronize()
     }
 
     static func urlIfConfigured(_ pathAndQuery: String) -> URL? {
@@ -192,16 +226,19 @@ final class KOnDiagnostics {
 enum KOnKeychainStore {
     private static let service = "com.htt.navicompanion.byok"
 
-    static func save(key: String, value: String) {
-        guard let data = value.data(using: .utf8) else { return }
+    @discardableResult
+    static func save(key: String, value: String) -> Bool {
+        guard let data = value.data(using: .utf8) else { return false }
         delete(key: key)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: key,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
             kSecValueData as String: data
         ]
-        SecItemAdd(query as CFDictionary, nil)
+        let status = SecItemAdd(query as CFDictionary, nil)
+        return status == errSecSuccess
     }
 
     static func load(key: String) -> String? {
