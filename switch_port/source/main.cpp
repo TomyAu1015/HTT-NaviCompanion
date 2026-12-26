@@ -222,7 +222,8 @@ static void openSwitchQqBindFlow() {
 }
 
 // Lobby focus index for D-Pad / Stick navigation
-// 0..4: Character selection, 5: Room Code input, 6: Connect/Leave Server, 7: Start Game
+// 0..4: Character selection, 5: Room Code input, 6: Connect/Leave Server, 7: Start Game,
+// 8..10: Rummikub Player Count (2/3/4P), 11..13: Base Ante (1/3/5), 14..18: Multiplier Cap (8/16/32/64/0)
 static int gLobbyFocus = 7;
 
 // ============================================================================
@@ -237,6 +238,7 @@ static int gDdzHighestBid = 0;
 static int gDdzHighestBidder = -1;
 static int gDdzBidsCount = 0;
 static int gDdzMultiplier = 1;
+static int gDdzMaxMultiplier = 32; // 8, 16, 32, 64, 0 (0 = 不封顶)
 static int gDdzBaseScore = 5;
 static int gDdzRound = 1;
 static int gDdzTotalRounds = 3;
@@ -259,6 +261,8 @@ static std::vector<MjTile> gMjWall;
 static int gMjWallCount = 0;
 static int gMjMySeat = 0;
 static int gMjTurnSeat = 0;
+static int gMjMultiplier = 1;
+static int gMjMaxMultiplier = 32; // 8, 16, 32, 64, 0 (0 = 不封顶)
 static int gMjBaseScore = 5;
 static int gMjRound = 1;
 static int gMjTotalRounds = 4;
@@ -351,7 +355,7 @@ static bool isActiveMultiHumanMatch() {
 }
 
 static int computeForfeitPenaltyForMe() {
-    int stake = std::max(5, gCoinAnte);
+    int stake = RoomRulesHelper::normalizeAnte(gCoinAnte);
     int humans = 0;
     if (gScreen == MODE_DDZ_TABLE) humans = countRealHumansInSeats(gDdzSeats);
     else if (gScreen == MODE_MJ_TABLE) humans = countRealHumansInSeats(gMjSeats);
@@ -867,6 +871,10 @@ static void sendJoinRequestPacket() {
     gWs.sendText(j);
 }
 
+static int activeLobbyCapMultiplier() {
+    return (gSelectedGame == 1) ? gMjMaxMultiplier : gDdzMaxMultiplier;
+}
+
 static void broadcastRoomRoster() {
     if (!gIsOnlineRoom || !gWs.isConnected() || !gIsRoomAuthority) return;
     std::string peersArr = "[";
@@ -878,11 +886,18 @@ static void broadcastRoomRoster() {
                     ",\"displayName\":\"" + MiniJson::esc(disp) + "\"}";
     }
     peersArr += "]";
+    int activeAnte = RoomRulesHelper::normalizeAnte(gCoinAnte);
+    int activeCap = RoomRulesHelper::normalizeCap(activeLobbyCapMultiplier());
     std::string pkt = "{\"kind\":\"roomRoster\",\"roomCode\":\"" + MiniJson::esc(wireRoomCode()) +
                       "\",\"senderPeerName\":\"" + MiniJson::esc(gMyPeerName) +
                       "\",\"senderCharId\":" + std::to_string(gMyCharId) +
                       ",\"hostPeerName\":\"" + MiniJson::esc(gMyPeerName) +
-                      "\",\"roomPeers\":" + peersArr + "}";
+                      "\",\"ante\":" + std::to_string(activeAnte) +
+                      ",\"coinAnte\":" + std::to_string(activeAnte) +
+                      ",\"baseScore\":" + std::to_string(activeAnte) +
+                      ",\"maxMultiplier\":" + std::to_string(activeCap) +
+                      ",\"capMultiplier\":" + std::to_string(activeCap) +
+                      ",\"roomPeers\":" + peersArr + "}";
     gWs.sendText(pkt);
 }
 
@@ -912,6 +927,8 @@ static void broadcastDdzState() {
     }
     holeArr += "]";
 
+    int activeAnte = RoomRulesHelper::normalizeAnte(gCoinAnte);
+    int activeCap = RoomRulesHelper::normalizeCap(gDdzMaxMultiplier);
     std::string pkt = "{\"kind\":\"stateSync\",\"roomCode\":\"" + MiniJson::esc(gRoomCode) +
                       "\",\"senderPeerName\":\"" + MiniJson::esc(gMyPeerName) +
                       "\",\"senderCharId\":" + std::to_string(gMyCharId) +
@@ -925,12 +942,16 @@ static void broadcastDdzState() {
                       ",\"highestBidderSeat\":" + std::to_string(gDdzHighestBidder) +
                       ",\"bidsCount\":" + std::to_string(gDdzBidsCount) +
                       ",\"multiplier\":" + std::to_string(gDdzMultiplier) +
+                      ",\"maxMultiplier\":" + std::to_string(activeCap) +
+                      ",\"capMultiplier\":" + std::to_string(activeCap) +
                       ",\"lastPlaySeat\":" + std::to_string(gDdzLastPlaySeat) +
                       (gDdzLastValid.category != "invalid" ? (",\"lastValidHand\":" + gDdzLastValid.toJson()) : "") +
                       (gDdzWinnerSeat >= 0 ? (",\"winnerSeat\":" + std::to_string(gDdzWinnerSeat)) : "") +
                       ",\"currentRound\":" + std::to_string(gDdzRound) +
                       ",\"totalRounds\":" + std::to_string(gDdzTotalRounds) +
-                      ",\"baseScore\":" + std::to_string(gDdzBaseScore) + ",\"coinAnte\":" + std::to_string(gCoinAnte) +
+                      ",\"baseScore\":" + std::to_string(activeAnte) +
+                      ",\"ante\":" + std::to_string(activeAnte) +
+                      ",\"coinAnte\":" + std::to_string(activeAnte) +
                       ",\"statusBanner\":\"" + MiniJson::esc(gStatusBanner) + "\"}";
     gWs.sendText(pkt);
 }
@@ -954,6 +975,8 @@ static void broadcastMjState() {
     }
     seatsArr += "]";
 
+    int activeAnte = RoomRulesHelper::normalizeAnte(gCoinAnte);
+    int activeCap = RoomRulesHelper::normalizeCap(gMjMaxMultiplier);
     std::string pkt = "{\"kind\":\"stateSync\",\"roomCode\":\"MJ_" + MiniJson::esc(gRoomCode) +
                       "\",\"senderPeerName\":\"" + MiniJson::esc(gMyPeerName) +
                       "\",\"senderCharId\":" + std::to_string(gMyCharId) +
@@ -967,11 +990,54 @@ static void broadcastMjState() {
                       (!gMjDrawnTileId.empty() ? (",\"drawnTileId\":\"" + MiniJson::esc(gMjDrawnTileId) + "\"") : "") +
                       (gMjWinnerSeat >= 0 ? (",\"winnerSeat\":" + std::to_string(gMjWinnerSeat)) : "") +
                       ",\"winReason\":\"" + MiniJson::esc(gMjWinReason) + "\"" +
+                      ",\"multiplier\":" + std::to_string(gMjMultiplier) +
+                      ",\"maxMultiplier\":" + std::to_string(activeCap) +
+                      ",\"capMultiplier\":" + std::to_string(activeCap) +
                       ",\"currentRound\":" + std::to_string(gMjRound) +
                       ",\"totalRounds\":" + std::to_string(gMjTotalRounds) +
-                      ",\"baseScore\":" + std::to_string(gMjBaseScore) + ",\"coinAnte\":" + std::to_string(gCoinAnte) +
+                      ",\"baseScore\":" + std::to_string(activeAnte) +
+                      ",\"ante\":" + std::to_string(activeAnte) +
+                      ",\"coinAnte\":" + std::to_string(activeAnte) +
                       ",\"statusBanner\":\"" + MiniJson::esc(gStatusBanner) + "\"}";
     gWs.sendText(pkt);
+}
+
+static void syncLobbyRulesIfAuthority() {
+    if (!gIsOnlineRoom || !gWs.isConnected() || !gIsRoomAuthority) return;
+    broadcastRoomRoster();
+    if (gSelectedGame == 0) broadcastDdzState();
+    else if (gSelectedGame == 1) broadcastMjState();
+}
+
+static void selectLobbyAnte(int ante) {
+    if (gIsOnlineRoom && gWs.isConnected() && !gIsRoomAuthority) {
+        gStatusBanner = "[提示] 仅房主可修改底注与封顶倍数，当前已同步房主规则";
+        RmkSoundFX::playUndo();
+        return;
+    }
+    int norm = RoomRulesHelper::normalizeAnte(ante);
+    gCoinAnte = norm;
+    gDdzBaseScore = norm;
+    gMjBaseScore = norm;
+    RmkSoundFX::playClick();
+    gStatusBanner = "已设置房间规则：底注 " + RoomRulesHelper::formatAnteZh(gCoinAnte) +
+                    " · 封顶 " + RoomRulesHelper::formatCapZh(activeLobbyCapMultiplier());
+    syncLobbyRulesIfAuthority();
+}
+
+static void selectLobbyCapMultiplier(int cap) {
+    if (gIsOnlineRoom && gWs.isConnected() && !gIsRoomAuthority) {
+        gStatusBanner = "[提示] 仅房主可修改底注与封顶倍数，当前已同步房主规则";
+        RmkSoundFX::playUndo();
+        return;
+    }
+    int norm = RoomRulesHelper::normalizeCap(cap);
+    if (gSelectedGame == 1) gMjMaxMultiplier = norm;
+    else gDdzMaxMultiplier = norm;
+    RmkSoundFX::playClick();
+    gStatusBanner = "已设置房间规则：底注 " + RoomRulesHelper::formatAnteZh(gCoinAnte) +
+                    " · 封顶 " + RoomRulesHelper::formatCapZh(norm);
+    syncLobbyRulesIfAuthority();
 }
 
 // ============================================================================
@@ -1139,14 +1205,14 @@ static void handleDdzBid(int seatIdx, int score) {
     if (score > gDdzHighestBid) {
         gDdzHighestBid = score;
         gDdzHighestBidder = seatIdx;
-        gDdzMultiplier = std::max(1, gDdzHighestBid);
+        gDdzMultiplier = RoomRulesHelper::applyMultiplierCap(std::max(1, gDdzHighestBid), gDdzMaxMultiplier);
     }
     gDdzBidsCount++;
 
     if (score == 3 || gDdzBidsCount >= 3) {
         int landlord = (gDdzHighestBidder >= 0) ? gDdzHighestBidder : 0;
         if (gDdzHighestBid == 0) gDdzHighestBid = 1;
-        gDdzMultiplier = gDdzHighestBid;
+        gDdzMultiplier = RoomRulesHelper::applyMultiplierCap(gDdzHighestBid, gDdzMaxMultiplier);
         for (int i = 0; i < 3; ++i) {
             gDdzSeats[i].isLandlord = (i == landlord);
             gDdzSeats[i].lastActionText = "";
@@ -1174,6 +1240,7 @@ static void handleDdzBid(int seatIdx, int score) {
 static void settleDdzCoinsHumanOnly(bool landlordWon) {
     if (gDdzSettledThisRound) return;
     gDdzSettledThisRound = true;
+    gDdzMultiplier = RoomRulesHelper::applyMultiplierCap(gDdzMultiplier, gDdzMaxMultiplier);
     int humanCount = countRealHumansInSeats(gDdzSeats);
     for (int i = 0; i < 3; ++i) {
         gDdzSeats[i].lastRoundCoinDelta = 0;
@@ -1185,7 +1252,9 @@ static void settleDdzCoinsHumanOnly(bool landlordWon) {
         }
     }
     if (humanCount > 1) {
-        int stake = std::max(5, gCoinAnte);
+        int ante = RoomRulesHelper::normalizeAnte(gCoinAnte);
+        int effMult = RoomRulesHelper::applyMultiplierCap(gDdzMultiplier, gDdzMaxMultiplier);
+        int stake = ante * effMult;
         std::vector<int> winH, loseH;
         for (int i = 0; i < 3; ++i) {
             if (gDdzSeats[i].isAI) continue;
@@ -1230,8 +1299,13 @@ static void executeDdzPlay(int seatIdx, const DdzEvalHand& eval) {
         if (it != hand.end()) hand.erase(it);
     }
     if (eval.category == "bomb" || eval.category == "rocket") {
-        gDdzMultiplier = std::min(64, gDdzMultiplier * 2);
-        gDdzVfxText = (eval.category == "rocket") ? "王炸! 倍率x2" : "炸弹! 倍率x2";
+        int doubled = (gDdzMultiplier > 500000000) ? gDdzMultiplier : (gDdzMultiplier * 2);
+        int cappedNext = RoomRulesHelper::applyMultiplierCap(doubled, gDdzMaxMultiplier);
+        bool hitCap = (gDdzMaxMultiplier > 0 && doubled >= gDdzMaxMultiplier);
+        gDdzMultiplier = cappedNext;
+        std::string prefix = (eval.category == "rocket") ? "王炸!" : "炸弹!";
+        gDdzVfxText = hitCap ? (prefix + " 封顶x" + std::to_string(gDdzMultiplier))
+                             : (prefix + " 倍率x" + std::to_string(gDdzMultiplier));
         gDdzVfxTick = SDL_GetTicks();
     } else if (eval.category == "airplane") {
         gDdzVfxText = "飞机起飞!";
@@ -1397,6 +1471,7 @@ static void startNewMahjongRound() {
 
     gMjPhase = "playing";
     gMjTurnSeat = dealer;
+    gMjMultiplier = 1;
     gMjCanSelfHuTurn = true; // Dealer starts with 14 tiles (天胡 / 自摸 eligible!)
     gMjWinnerSeat = -1;
     gMjWinReason = "";
@@ -1444,8 +1519,23 @@ static void executeMjWin(int winner, int loser, const std::string& reason) {
         }
     }
     gMjWallCount = (int)gMjWall.size();
+    int kongCount = 0;
+    for (const auto& m : gMjSeats[winner].melds) {
+        if (m.kind == "明杠" || m.kind == "暗杠") kongCount++;
+    }
+    int baseMult = (2 + horseHits) * ((laiziCnt >= 4 || !gMjLastWinHasRedDragon) ? 2 : 1);
+    int rawMult = baseMult;
+    for (int k = 0; k < kongCount; ++k) {
+        if (rawMult <= 500000000) rawMult *= 2;
+    }
+    int effMult = RoomRulesHelper::applyMultiplierCap(rawMult, gMjMaxMultiplier);
+    bool wasCapped = (gMjMaxMultiplier > 0 && rawMult > gMjMaxMultiplier);
+    gMjMultiplier = effMult;
+
     std::string ruleTag = gMjLastWinHasRedDragon ? "有红中摸4马" : "无红中摸6马";
-    gMjWinReason = (laiziCnt >= 4 ? "四红中自摸" : reason) + " · " + ruleTag + " · 中" + std::to_string(horseHits) + "马";
+    std::string multTag = "x" + std::to_string(effMult) +
+                          (wasCapped ? (" 封顶" + RoomRulesHelper::formatCapZh(gMjMaxMultiplier)) : "");
+    gMjWinReason = (laiziCnt >= 4 ? "四红中自摸" : reason) + " (" + multTag + ") · " + ruleTag + " · 中" + std::to_string(horseHits) + "马";
 
     // Coin settlement: AI NEVER settles coins (always 1000 金币); only real humans settle when >1 real humans!
     int humanCount = countRealHumansInSeats(gMjSeats);
@@ -1459,7 +1549,8 @@ static void executeMjWin(int winner, int loser, const std::string& reason) {
     }
     gMjLastWinScoreDelta = 0;
     if (humanCount > 1 && !gMjSeats[winner].isAI) {
-        int stake = std::max(5, gCoinAnte);
+        int ante = RoomRulesHelper::normalizeAnte(gCoinAnte);
+        int stake = ante * effMult;
         int totalGain = 0;
         if (loser >= 0 && loser < 4 && !gMjSeats[loser].isAI && loser != winner) {
             gMjSeats[loser].lastRoundCoinDelta = -stake;
@@ -2199,7 +2290,8 @@ static void broadcastRmkState() {
                       ",\"seats\":" + seatsArr + ",\"tableMelds\":" + meldsArr + ",\"poolCount\":" + std::to_string(gRmkPoolCount) +
                       ",\"phase\":\"" + gRmkPhase + "\",\"currentTurnSeat\":" + std::to_string(gRmkTurnSeat) +
                       (gRmkWinnerSeat >= 0 ? (",\"winnerSeat\":" + std::to_string(gRmkWinnerSeat)) : "") +
-                      ",\"coinAnte\":" + std::to_string(gCoinAnte) +
+                      ",\"ante\":" + std::to_string(RoomRulesHelper::normalizeAnte(gCoinAnte)) +
+                      ",\"coinAnte\":" + std::to_string(RoomRulesHelper::normalizeAnte(gCoinAnte)) +
                       ",\"currentRound\":" + std::to_string(gRmkRound) + ",\"statusBanner\":\"" + MiniJson::esc(gStatusBanner) + "\"}";
     gWs.sendText(pkt);
 }
@@ -2218,7 +2310,7 @@ static void settleRmkCoinsHumanOnly(int winnerIdx) {
         }
     }
     if (humanCount > 1 && winnerIdx >= 0 && winnerIdx < pCnt && !gRmkSeats[winnerIdx].isAI) {
-        int stake = std::max(5, gCoinAnte);
+        int stake = RoomRulesHelper::normalizeAnte(gCoinAnte);
         int gain = 0;
         for (int i = 0; i < pCnt; ++i) {
             if (i == winnerIdx || gRmkSeats[i].isAI) continue;
@@ -2442,7 +2534,7 @@ static void executeRmkCommit(int seatIdx, const std::vector<RmkMeld>& newMelds, 
 // Mid-Game Forfeit / Escape Settlement (Closes Multi-Human Quit Exploit!)
 // ============================================================================
 static void settleForfeitPenaltyOnSeat(AppScreenMode mode, int quitterSeat, bool isLocalQuitter) {
-    int stake = std::max(5, gCoinAnte);
+    int stake = RoomRulesHelper::normalizeAnte(gCoinAnte);
     auto applyForfeit = [&](auto& seats, int mySeat, bool& settledFlag, std::string& phase, int& winnerSeat, const std::string& gameLabel) {
         if (settledFlag || quitterSeat < 0 || quitterSeat >= (int)seats.size()) return;
         if (seats[quitterSeat].isAI) return;
@@ -2537,6 +2629,14 @@ static void forfeitAndLeaveCurrentGame(bool exitAppAfter) {
     gDdzPhase = "lobby";
     gMjPhase = "lobby";
     gRmkPhase = "lobby";
+    gDdzRound = 1;
+    gMjRound = 1;
+    gRmkRound = 1;
+    gDdzMultiplier = 1;
+    gMjMultiplier = 1;
+    for (auto& s : gDdzSeats) s.sessionCoinDelta = 0;
+    for (auto& s : gMjSeats) s.sessionCoinDelta = 0;
+    for (auto& s : gRmkSeats) s.sessionCoinDelta = 0;
     gMjShowTingPopup = false;
     gRmkDrawAnimActive = false;
     gScreen = MODE_LOBBY;
@@ -2584,6 +2684,20 @@ static void processIncomingNetworkMessages() {
         if (kind == "roomRoster") {
             int mp = MiniJson::getInt(raw, "maxPlayers", 0);
             if (isRmkPkt && mp >= 2 && mp <= 4) gRmkRoomPlayerCount = mp;
+            int rosterAnte = MiniJson::getInt(raw, "coinAnte", -1);
+            if (rosterAnte <= 0) rosterAnte = MiniJson::getInt(raw, "ante", -1);
+            if (rosterAnte > 0) {
+                gCoinAnte = RoomRulesHelper::normalizeAnte(rosterAnte);
+                gDdzBaseScore = gCoinAnte;
+                gMjBaseScore = gCoinAnte;
+            }
+            int rosterCap = MiniJson::getInt(raw, "maxMultiplier", -1);
+            if (rosterCap < 0) rosterCap = MiniJson::getInt(raw, "capMultiplier", -1);
+            if (rosterCap >= 0) {
+                int normCap = RoomRulesHelper::normalizeCap(rosterCap);
+                if (isMjPkt) gMjMaxMultiplier = normCap;
+                else if (!isRmkPkt) gDdzMaxMultiplier = normCap;
+            }
             auto rObjs = MiniJson::extractObjectsArray(raw, "roomPeers");
             if (!rObjs.empty()) {
                 gRoomPeers.clear();
@@ -2817,7 +2931,12 @@ static void processIncomingNetworkMessages() {
             std::string banner = sanitizeForSwitchFont(MiniJson::getStr(raw, "statusBanner"));
             if (!banner.empty()) gStatusBanner = banner;
             int syncAnte = MiniJson::getInt(raw, "coinAnte", -1);
-            if (syncAnte > 0) gCoinAnte = syncAnte;
+            if (syncAnte <= 0) syncAnte = MiniJson::getInt(raw, "ante", -1);
+            if (syncAnte > 0) {
+                gCoinAnte = RoomRulesHelper::normalizeAnte(syncAnte);
+                gDdzBaseScore = gCoinAnte;
+                gMjBaseScore = gCoinAnte;
+            }
 
             auto rObjs = MiniJson::extractObjectsArray(raw, "roomPeers");
             if (!rObjs.empty()) {
@@ -2887,7 +3006,10 @@ static void processIncomingNetworkMessages() {
                 gDdzHighestBid = MiniJson::getInt(raw, "highestBid", gDdzHighestBid);
                 gDdzHighestBidder = MiniJson::getInt(raw, "highestBidderSeat", gDdzHighestBidder);
                 gDdzBidsCount = MiniJson::getInt(raw, "bidsCount", gDdzBidsCount);
-                gDdzMultiplier = MiniJson::getInt(raw, "multiplier", gDdzMultiplier);
+                int syncDdzCap = MiniJson::getInt(raw, "maxMultiplier", -1);
+                if (syncDdzCap < 0) syncDdzCap = MiniJson::getInt(raw, "capMultiplier", -1);
+                if (syncDdzCap >= 0) gDdzMaxMultiplier = RoomRulesHelper::normalizeCap(syncDdzCap);
+                gDdzMultiplier = RoomRulesHelper::applyMultiplierCap(MiniJson::getInt(raw, "multiplier", gDdzMultiplier), gDdzMaxMultiplier);
                 int prevLastPlay = gDdzLastPlaySeat;
                 gDdzLastPlaySeat = MiniJson::getInt(raw, "lastPlaySeat", gDdzLastPlaySeat);
                 std::string lvhObj = MiniJson::extractObject(raw, "lastValidHand");
@@ -2969,6 +3091,10 @@ static void processIncomingNetworkMessages() {
                 gMjDrawnTileId = MiniJson::getStr(raw, "drawnTileId", "");
                 gMjRound = MiniJson::getInt(raw, "currentRound", gMjRound);
                 gMjTotalRounds = MiniJson::getInt(raw, "totalRounds", gMjTotalRounds);
+                int syncMjCap = MiniJson::getInt(raw, "maxMultiplier", -1);
+                if (syncMjCap < 0) syncMjCap = MiniJson::getInt(raw, "capMultiplier", -1);
+                if (syncMjCap >= 0) gMjMaxMultiplier = RoomRulesHelper::normalizeCap(syncMjCap);
+                gMjMultiplier = RoomRulesHelper::applyMultiplierCap(MiniJson::getInt(raw, "multiplier", gMjMultiplier), gMjMaxMultiplier);
                 gMjBaseScore = MiniJson::getInt(raw, "baseScore", gMjBaseScore);
                 gMjTurnLimit = MiniJson::getInt(raw, "turnTimeLimit", gMjTurnLimit);
                 gMjTurnStartTick = SDL_GetTicks();
@@ -3254,10 +3380,15 @@ static void renderTopBar() {
         drawRoundedRectOutline(16, 9, 142, 32, 16, COL_GOLD, 1);
         drawText(gFontSmall, "[-] < 退出房间", 87, 15, COL_GOLD, true);
 
-        // Top-right COINS status pill (Host reset-round button REMOVED per cross-platform anti-cheat rule)
-        bool multiHuman = isActiveMultiHumanMatch();
-        std::string coinPill = "金币: " + std::to_string(myCurrentCoins()) + (multiHuman ? (" · 底注" + std::to_string(gCoinAnte)) : "");
-        int pillW = multiHuman ? 256 : 168;
+        // Top-right COINS + ANTE + CAP status pill (Host reset-round button REMOVED per cross-platform anti-cheat rule)
+        int activeAnte = RoomRulesHelper::normalizeAnte(gCoinAnte);
+        int activeCap = (gScreen == MODE_MJ_TABLE) ? gMjMaxMultiplier : gDdzMaxMultiplier;
+        std::string coinPill = "金币:" + std::to_string(myCurrentCoins()) +
+                               " · 底注" + std::to_string(activeAnte) +
+                               " · 封顶" + RoomRulesHelper::formatCapZh(activeCap);
+        int pillTxtW = 0, pillTxtH = 0;
+        if (gFontSmall) TTF_SizeUTF8(gFontSmall, sanitizeForSwitchFont(coinPill).c_str(), &pillTxtW, &pillTxtH);
+        int pillW = std::max(260, std::min(400, pillTxtW + 28));
         drawRoundedRectFill(SCREEN_W - pillW - 16, 9, pillW, 32, 16, {24, 52, 32, 242});
         drawRoundedRectOutline(SCREEN_W - pillW - 16, 9, pillW, 32, 16, COL_GOLD, 1);
         drawText(gFontSmall, coinPill, SCREEN_W - 16 - pillW / 2, 15, COL_GOLD, true);
@@ -3283,6 +3414,16 @@ static void renderTopBar() {
     }
 }
 
+
+static constexpr int kLobbyAnteBtnX[3] = {846, 974, 1102};
+static constexpr int kLobbyAnteBtnW    = 122;
+static constexpr int kLobbyAnteBtnY    = 328;
+static constexpr int kLobbyAnteBtnH    = 32;
+
+static constexpr int kLobbyCapBtnX[5]  = {846, 918, 992, 1066, 1140};
+static constexpr int kLobbyCapBtnW[5]  = {66,  68,  68,  68,   84};
+static constexpr int kLobbyCapBtnY     = 366;
+static constexpr int kLobbyCapBtnH     = 32;
 
 static void renderLobbyScreen() {
     bool wsConn = gWs.isConnected();
@@ -3362,36 +3503,86 @@ static void renderLobbyScreen() {
     drawRoundedRectOutline(950, 158, 280, 120, 12, COL_GOLD, 1);
     drawTeaPartyBanner(962, 154, 256, 122);
 
-    // 2. Cross-Platform Online Server Card (wss://azusa.online/ddz)
-    drawRoundedRectFill(36, 294, 1208, 114, 14, COL_PANEL);
-    drawRoundedRectOutline(36, 294, 1208, 114, 14, COL_GOLD_DIM, 1);
-    drawText(gFontMed, "2. 跨平台在线联机 (Switch / iOS / Android 互通 · wss://azusa.online/ddz)", 54, 302, COL_GOLD);
+    // 2. Cross-Platform Online Server & Host Room Rules Card (wss://azusa.online/ddz)
+    drawRoundedRectFill(36, 292, 1208, 120, 14, COL_PANEL);
+    drawRoundedRectOutline(36, 292, 1208, 120, 14, COL_GOLD_DIM, 1);
+    std::string sec2Title = (gSelectedGame == 0 || gSelectedGame == 1)
+        ? (std::string("2. 跨平台联机与房间规则 (wss://azusa.online/ddz)   ") +
+           (inJoinedRoom ? (gIsRoomAuthority ? "[房主可调底注/封顶]" : "[已同步房主底注/封顶]") : "[摇杆/触屏选择底注与封顶]"))
+        : "2. 跨平台在线联机 (Switch / iOS / Android 互通 · wss://azusa.online/ddz)";
+    drawText(gFontMed, sec2Title, 54, 298, COL_GOLD);
 
     // Room Code Input Box (gLobbyFocus == 5)
     bool focRc = (gLobbyFocus == 5);
-    drawRoundedRectFill(54, 338, 360, 56, 12, focRc ? SDL_Color{22, 74, 46, 255} : COL_PANEL_INNER);
+    drawRoundedRectFill(52, 330, 340, 70, 12, focRc ? SDL_Color{22, 74, 46, 255} : COL_PANEL_INNER);
     if (focRc) {
-        drawRoundedRectOutline(52, 336, 364, 60, 13, COL_WHITE, 3);
-        drawRoundedRectOutline(54, 338, 360, 56, 12, COL_GOLD, 2);
+        drawRoundedRectOutline(50, 328, 344, 74, 13, COL_WHITE, 3);
+        drawRoundedRectOutline(52, 330, 340, 70, 12, COL_GOLD, 2);
     } else {
-        drawRoundedRectOutline(54, 338, 360, 56, 12, COL_GOLD, 1);
+        drawRoundedRectOutline(52, 330, 340, 70, 12, COL_GOLD, 1);
     }
-    std::string rcDisplay = gRoomCode.empty() ? "[Y] 房号: 必填房号 (点击输入)" : ("[Y] 房间号: " + gRoomCode);
-    drawText(gFontMed, rcDisplay, 234, 353, gRoomCode.empty() ? COL_GOLD : COL_WHITE, true);
+    std::string rcDisplay = gRoomCode.empty() ? "[Y] 房号: 必填 (点击输入)" : ("[Y] 房间号: " + gRoomCode);
+    drawText(gFontMed, rcDisplay, 222, 352, gRoomCode.empty() ? COL_GOLD : COL_WHITE, true);
 
     // Connect / Disconnect Button (gLobbyFocus == 6)
     bool focConn = (gLobbyFocus == 6);
-    drawRoundedRectFill(432, 338, 386, 56, 12, wsConn ? COL_BLUE_BTN : COL_GREEN_BTN);
+    drawRoundedRectFill(406, 330, 362, 70, 12, wsConn ? COL_BLUE_BTN : COL_GREEN_BTN);
     if (focConn) {
-        drawRoundedRectOutline(430, 336, 390, 60, 13, COL_WHITE, 3);
-        drawRoundedRectOutline(432, 338, 386, 56, 12, COL_GOLD, 2);
+        drawRoundedRectOutline(404, 328, 366, 74, 13, COL_WHITE, 3);
+        drawRoundedRectOutline(406, 330, 362, 70, 12, COL_GOLD, 2);
     } else {
-        drawRoundedRectOutline(432, 338, 386, 56, 12, COL_GOLD, 1);
+        drawRoundedRectOutline(406, 330, 362, 70, 12, COL_GOLD, 1);
     }
-    drawText(gFontMed, wsConn ? ("[X] 已连(" + gRoomCode + ") · 按[X]退出房间") : "[X] 连接跨平台联机房间", 625, 353, COL_WHITE, true);
+    drawText(gFontMed, wsConn ? ("[X] 已连(" + gRoomCode + ") · 退出") : "[X] 连接跨平台联机房间", 587, 352, COL_WHITE, true);
 
-    drawText(gFontSmall, "同房号即与 iOS / Android 同桌对局", 840, 344, COL_CREAM);
-    drawText(gFontSmall, "联机规则: 默认 5 金币/局 (App端免费)", 840, 368, COL_GOLD);
+    // Right Panel of Section 2: Selectable Base Ante (1/3/5) & Multiplier Cap (8/16/32/64/不封顶) for DDZ & Guangdong Mahjong!
+    if (gSelectedGame == 0 || gSelectedGame == 1) {
+        bool canEditRules = (!inJoinedRoom || gIsRoomAuthority);
+        int curAnte = RoomRulesHelper::normalizeAnte(gCoinAnte);
+        int curCap = RoomRulesHelper::normalizeCap(activeLobbyCapMultiplier());
+        drawRoundedRectFill(782, 322, 450, 84, 12, COL_PANEL_INNER);
+        drawRoundedRectOutline(782, 322, 450, 84, 12, canEditRules ? COL_GOLD : COL_GOLD_DIM, 1);
+
+        // Row 1: Base Ante (1 金币 / 3 金币 / 5 金币) — Focus 11..13
+        drawText(gFontSmall, "底注:", 792, 333, COL_GOLD);
+        for (int i = 0; i < 3; ++i) {
+            int val = RoomRulesHelper::kAnteOptions[i];
+            int bx = kLobbyAnteBtnX[i];
+            bool isSel = (curAnte == val);
+            bool isFoc = (gLobbyFocus == 11 + i);
+            SDL_Color bgCol = isSel ? (gSelectedGame == 0 ? COL_CRIMSON : COL_GREEN_BTN) : SDL_Color{18, 46, 32, 235};
+            drawRoundedRectFill(bx, kLobbyAnteBtnY, kLobbyAnteBtnW, kLobbyAnteBtnH, 8, bgCol);
+            if (isFoc) {
+                drawRoundedRectOutline(bx - 2, kLobbyAnteBtnY - 2, kLobbyAnteBtnW + 4, kLobbyAnteBtnH + 4, 9, COL_CYAN_GLOW, 2);
+                drawRoundedRectOutline(bx, kLobbyAnteBtnY, kLobbyAnteBtnW, kLobbyAnteBtnH, 8, COL_WHITE, 2);
+            } else {
+                drawRoundedRectOutline(bx, kLobbyAnteBtnY, kLobbyAnteBtnW, kLobbyAnteBtnH, 8, isSel ? COL_GOLD : COL_GOLD_DIM, isSel ? 2 : 1);
+            }
+            drawText(gFontSmall, RoomRulesHelper::formatAnteZh(val), bx + kLobbyAnteBtnW / 2, kLobbyAnteBtnY + 5, isSel ? COL_WHITE : COL_CREAM, true);
+        }
+
+        // Row 2: Multiplier Cap (8倍 / 16倍 / 32倍 / 64倍 / 不封顶) — Focus 14..18
+        drawText(gFontSmall, "封顶:", 792, 371, COL_GOLD);
+        for (int i = 0; i < 5; ++i) {
+            int val = RoomRulesHelper::kCapOptions[i];
+            int bx = kLobbyCapBtnX[i];
+            int bw = kLobbyCapBtnW[i];
+            bool isSel = (curCap == val);
+            bool isFoc = (gLobbyFocus == 14 + i);
+            SDL_Color bgCol = isSel ? SDL_Color{126, 48, 178, 255} : SDL_Color{18, 46, 32, 235};
+            drawRoundedRectFill(bx, kLobbyCapBtnY, bw, kLobbyCapBtnH, 8, bgCol);
+            if (isFoc) {
+                drawRoundedRectOutline(bx - 2, kLobbyCapBtnY - 2, bw + 4, kLobbyCapBtnH + 4, 9, COL_CYAN_GLOW, 2);
+                drawRoundedRectOutline(bx, kLobbyCapBtnY, bw, kLobbyCapBtnH, 8, COL_WHITE, 2);
+            } else {
+                drawRoundedRectOutline(bx, kLobbyCapBtnY, bw, kLobbyCapBtnH, 8, isSel ? COL_GOLD : COL_GOLD_DIM, isSel ? 2 : 1);
+            }
+            drawText(gFontSmall, RoomRulesHelper::formatCapZh(val), bx + bw / 2, kLobbyCapBtnY + 5, isSel ? COL_WHITE : COL_CREAM, true);
+        }
+    } else {
+        drawText(gFontSmall, "同房号即与 iOS / Android 同桌对局", 796, 340, COL_CREAM);
+        drawText(gFontSmall, "联机底注: " + RoomRulesHelper::formatAnteZh(gCoinAnte) + " (App端免费)", 796, 368, COL_GOLD);
+    }
 
     // 3. Seat Preview (Supports 2P / 3P / 4P selector for Rummikub!)
     drawRoundedRectFill(36, 416, 1208, 174, 14, COL_PANEL);
@@ -3461,17 +3652,36 @@ static void renderLobbyScreen() {
         drawRoundedRectOutline(36, 600, 1208, 68, 14, COL_GOLD_DIM, 1);
     }
 
+    int curAnteDisp = RoomRulesHelper::normalizeAnte(gCoinAnte);
     std::string startTxt = canStart
-        ? (std::string("[A] 立即开始") + (gSelectedGame == 0 ? ("放课后斗地主 (3人 · 底注" + std::to_string(gCoinAnte) + "金币)") : (gSelectedGame == 1 ? ("广东红中麻将 (4人 · 底注" + std::to_string(gCoinAnte) + "金币)") : ("拉密数字牌 (" + std::to_string(gRmkRoomPlayerCount) + "人 · 底注" + std::to_string(gCoinAnte) + "金币)"))))
+        ? (std::string("[A] 开始") +
+           (gSelectedGame == 0
+                ? ("斗地主 (3人 · 底注" + std::to_string(curAnteDisp) + "金币 · 封顶" + RoomRulesHelper::formatCapZh(gDdzMaxMultiplier) + ")")
+                : (gSelectedGame == 1
+                       ? ("红中麻将 (4人 · 底注" + std::to_string(curAnteDisp) + "金币 · 封顶" + RoomRulesHelper::formatCapZh(gMjMaxMultiplier) + ")")
+                       : ("拉密数字牌 (" + std::to_string(gRmkRoomPlayerCount) + "人 · 底注" + std::to_string(curAnteDisp) + "金币)"))))
         : "等待 1 号房主开始对局...";
     const char* startIc = (gSelectedGame == 0) ? "romfs:/cards/icon_poker.png" : ((gSelectedGame == 1) ? "romfs:/cards/icon_mahjong.png" : "romfs:/cards/icon_rummikub.png");
 
+    TTF_Font* startFont = gFontLarge;
     int txtW = 0, txtH = 0;
-    if (gFontLarge) TTF_SizeUTF8(gFontLarge, sanitizeForSwitchFont(startTxt).c_str(), &txtW, &txtH);
+    if (startFont) TTF_SizeUTF8(startFont, sanitizeForSwitchFont(startTxt).c_str(), &txtW, &txtH);
+    if (txtW + 50 > 860 && gFontMed) {
+        startFont = gFontMed;
+        TTF_SizeUTF8(startFont, sanitizeForSwitchFont(startTxt).c_str(), &txtW, &txtH);
+    }
     int totalGroupW = 38 + 12 + txtW;
     int groupStartX = (SCREEN_W - totalGroupW) / 2;
     drawImage(startIc, groupStartX, 615, 38, 38);
-    drawText(gFontLarge, startTxt, groupStartX + 50, 618, focStart ? COL_WHITE : COL_CREAM, false);
+    drawText(startFont, startTxt, groupStartX + 50, (startFont == gFontLarge) ? 618 : 621, focStart ? COL_WHITE : COL_CREAM, false);
+
+    // Subtle Joy-Con Footer Bar
+    drawRoundedRectFill(36, 676, 1208, 32, 8, {5, 22, 14, 210});
+    std::string footerHint = (gSelectedGame == 0 || gSelectedGame == 1)
+        ? ("摇杆/十字键: 选角色/底注/封顶   [A] 确认/开局   [L/R] 切换游戏   [Y] 房号   [X] 联机   [ZR] 绑QQ   当前: 底注" +
+           std::to_string(curAnteDisp) + "金币 · 封顶" + RoomRulesHelper::formatCapZh(activeLobbyCapMultiplier()))
+        : "摇杆/十字键: 移动焦点   [A] 确认/开局   [L/R] 切换游戏   [Y] 房号   [X] 联机   [ZR] 绑QQ";
+    drawText(gFontSmall, footerHint, SCREEN_W / 2, 681, COL_CREAM, true);
 }
 
 static void renderDoudizhuTable() {
@@ -3502,6 +3712,10 @@ static void renderDoudizhuTable() {
     drawRoundedRectFill(478, 104, 134, 40, 10, COL_PANEL);
     drawRoundedRectOutline(478, 104, 134, 40, 10, COL_GOLD_DIM, 1);
     drawText(gFontSmall, "第 " + std::to_string(gDdzRound) + "/" + std::to_string(std::max(1, gDdzTotalRounds)) + " 局", 545, 114, COL_CREAM, true);
+
+    drawRoundedRectFill(622, 104, 310, 40, 10, COL_PANEL);
+    drawRoundedRectOutline(622, 104, 310, 40, 10, COL_GOLD_DIM, 1);
+    drawText(gFontSmall, "底注 " + RoomRulesHelper::formatAnteZh(gCoinAnte) + " · 封顶 " + RoomRulesHelper::formatCapZh(gDdzMaxMultiplier), 777, 114, COL_GOLD, true);
 
     drawRoundedRectFill(1110, 104, 150, 40, 10, gDdzShowCounter ? COL_GOLD : COL_PANEL);
     drawRoundedRectOutline(1110, 104, 150, 40, 10, COL_GOLD, 1);
@@ -3692,14 +3906,21 @@ static void renderDoudizhuTable() {
         drawRoundedRectOutline(316, 138, 74, 74, 37, COL_GOLD, 2);
         drawCharAvatar(wSeat.characterId, 322, 142, 62, 66, true);
 
-        drawText(gFontLarge, landlordWon ? "地主阵营胜利！" : "农民阵营胜利！", 408, 140, COL_GOLD);
-        std::string subLine = "胜者: " + cleanPeerLabel(wSeat.name) + " · 倍率 x" + std::to_string(gDdzMultiplier) +
-                              (humanCount > 1 ? (" · 真人底注 " + std::to_string(gCoinAnte) + " 金币") : " · 单人练习局不扣不加金币");
-        drawText(gFontSmall, subLine, 408, 182, COL_CREAM);
+        drawText(gFontLarge, landlordWon ? "地主阵营胜利！" : "农民阵营胜利！", 408, 136, COL_GOLD);
+        int curAnte = RoomRulesHelper::normalizeAnte(gCoinAnte);
+        int unitStake = curAnte * std::max(1, gDdzMultiplier);
+        std::string subLine1 = "胜者: " + truncateUtf8(cleanPeerLabel(wSeat.name), 10) +
+                               " · 倍率 x" + std::to_string(gDdzMultiplier) +
+                               " (封顶" + RoomRulesHelper::formatCapZh(gDdzMaxMultiplier) + ")";
+        std::string subLine2 = (humanCount > 1)
+            ? ("底注 " + std::to_string(curAnte) + " 金币 · 单倍结算 " + std::to_string(unitStake) + " 金币 · AI默认1000金币不结算")
+            : ("底注 " + std::to_string(curAnte) + " 金币 · 封顶 " + RoomRulesHelper::formatCapZh(gDdzMaxMultiplier) + " · 单人练习局不扣不加金币");
+        drawText(gFontSmall, subLine1, 408, 174, COL_WHITE);
+        drawText(gFontSmall, subLine2, 408, 198, COL_CREAM);
 
         for (int i = 0; i < 3; ++i) {
             const auto& st = gDdzSeats[i];
-            int ry = 228 + i * 66;
+            int ry = 232 + i * 64;
             bool isWinSide = (st.isLandlord == landlordWon);
             drawRoundedRectFill(316, ry, 648, 56, 10, isWinSide ? SDL_Color{20, 66, 42, 240} : SDL_Color{12, 30, 22, 225});
             drawRoundedRectOutline(316, ry, 648, 56, 10, isWinSide ? COL_GOLD : COL_GOLD_DIM, 1);
@@ -3772,15 +3993,16 @@ static void renderMahjongTable() {
         }
     }
 
-    // Top-Right Wall Stack Pill (real non-wrapping countdown)
+    // Top-Right Wall Stack & Rules Pill (real non-wrapping countdown + ante/cap)
     int elapsedSec = (int)((SDL_GetTicks() - gMjTurnStartTick) / 1000);
     int remSec = (gMjPhase == "roundOver") ? 0 : std::max(0, gMjTurnLimit - elapsedSec);
-    drawRoundedRectFill(836, 96, 380, 44, 12, COL_PANEL);
-    drawRoundedRectOutline(836, 96, 380, 44, 12, COL_GOLD_DIM, 1);
+    drawRoundedRectFill(836, 93, 380, 52, 12, COL_PANEL);
+    drawRoundedRectOutline(836, 93, 380, 52, 12, COL_GOLD_DIM, 1);
     for (int i = 0; i < 6; ++i) {
-        drawMahjongBack(848 + i * 18, 104, 16, 26);
+        drawMahjongBack(848 + i * 18, 106, 16, 26);
     }
-    drawText(gFontSmall, "余 " + std::to_string(gMjWallCount) + " 张   第" + std::to_string(gMjRound) + "局   " + std::to_string(remSec) + "s", 968, 108, remSec <= 5 && gMjPhase != "roundOver" ? COL_CRIMSON_HI : COL_GOLD);
+    drawText(gFontSmall, "余 " + std::to_string(gMjWallCount) + " 张  第" + std::to_string(gMjRound) + "/" + std::to_string(std::max(1, gMjTotalRounds)) + "局  " + std::to_string(remSec) + "s", 964, 97, remSec <= 5 && gMjPhase != "roundOver" ? COL_CRIMSON_HI : COL_GOLD);
+    drawText(gFontSmall, "底注" + std::to_string(RoomRulesHelper::normalizeAnte(gCoinAnte)) + "金币 · 封顶" + RoomRulesHelper::formatCapZh(gMjMaxMultiplier), 964, 120, COL_CREAM);
 
     // 3. Left & Right Seats (Framed Vertical 3D Side-Tiles + Compact Seat Badges)
     const auto& lSeat = gMjSeats[leftIdx];
@@ -3987,13 +4209,15 @@ static void renderMahjongTable() {
         drawRoundedRectOutline(240, 86, 800, 456, 18, COL_GOLD, 3);
         drawRoundedRectOutline(244, 90, 792, 448, 16, COL_GOLD_DIM, 1);
 
+        std::string mjRulePill = "底注 " + RoomRulesHelper::formatAnteZh(gCoinAnte) + " · 封顶 " + RoomRulesHelper::formatCapZh(gMjMaxMultiplier);
         if (hasWinner) {
             const auto& wSeat = gMjSeats[gMjWinnerSeat];
             drawRoundedRectFill(268, 102, 68, 68, 34, COL_CRIMSON);
             drawRoundedRectOutline(268, 102, 68, 68, 34, COL_GOLD, 2);
             drawCharAvatar(wSeat.characterId, 274, 106, 56, 60, true);
-            drawText(gFontLarge, "胡牌大吉！", 352, 104, COL_GOLD);
-            drawText(gFontMed, cleanPeerLabel(wSeat.name) + " · " + gMjWinReason, 352, 140, COL_WHITE);
+            drawText(gFontLarge, "胡牌大吉！", 352, 102, COL_GOLD);
+            drawText(gFontSmall, mjRulePill, 1012, 108, COL_GOLD, false, true);
+            drawText(gFontSmall, cleanPeerLabel(wSeat.name) + " · " + gMjWinReason, 352, 142, COL_WHITE);
 
             int hx = 268;
             for (const auto& m : wSeat.melds) {
@@ -4010,8 +4234,9 @@ static void renderMahjongTable() {
                 hx += 28;
             }
         } else {
-            drawText(gFontLarge, "本局荒庄流局", SCREEN_W / 2, 114, COL_GOLD, true);
-            drawText(gFontMed, gMjWinReason, SCREEN_W / 2, 156, COL_CREAM, true);
+            drawText(gFontLarge, "本局荒庄流局", SCREEN_W / 2, 108, COL_GOLD, true);
+            drawText(gFontMed, gMjWinReason, SCREEN_W / 2, 148, COL_CREAM, true);
+            drawText(gFontSmall, mjRulePill, SCREEN_W / 2, 182, COL_GOLD, true);
         }
 
         // 4 / 6 Horse Tiles Visual Display
@@ -4743,25 +4968,47 @@ int main(int argc, char* argv[]) {
         if (tapped) {
             if (gScreen == MODE_LOBBY) {
                 bool inJoinedRoom = gIsOnlineRoom && gWs.isConnected();
-                if (!inJoinedRoom && pointInRect(tx, ty, 36, 58, 392, 44)) { gSelectedGame = 0; rebuildLobbySeats(); }
-                else if (!inJoinedRoom && pointInRect(tx, ty, 444, 58, 392, 44)) { gSelectedGame = 1; rebuildLobbySeats(); }
-                else if (!inJoinedRoom && pointInRect(tx, ty, 852, 58, 392, 44)) { gSelectedGame = 2; rebuildLobbySeats(); }
+                if (!inJoinedRoom && pointInRect(tx, ty, 36, 58, 392, 44)) { gSelectedGame = 0; if (gLobbyFocus >= 8) gLobbyFocus = 7; rebuildLobbySeats(); }
+                else if (!inJoinedRoom && pointInRect(tx, ty, 444, 58, 392, 44)) { gSelectedGame = 1; if (gLobbyFocus >= 8) gLobbyFocus = 7; rebuildLobbySeats(); }
+                else if (!inJoinedRoom && pointInRect(tx, ty, 852, 58, 392, 44)) { gSelectedGame = 2; if (gLobbyFocus >= 8) gLobbyFocus = 7; rebuildLobbySeats(); }
                 else if (gSelectedGame == 2 && pointInRect(tx, ty, 918, 421, 94, 28)) { gRmkRoomPlayerCount = 2; rebuildLobbySeats(); if (gIsRoomAuthority) broadcastRoomRoster(); }
                 else if (gSelectedGame == 2 && pointInRect(tx, ty, 1020, 421, 94, 28)) { gRmkRoomPlayerCount = 3; rebuildLobbySeats(); if (gIsRoomAuthority) broadcastRoomRoster(); }
                 else if (gSelectedGame == 2 && pointInRect(tx, ty, 1122, 421, 94, 28)) { gRmkRoomPlayerCount = 4; rebuildLobbySeats(); if (gIsRoomAuthority) broadcastRoomRoster(); }
                 else if (pointInRect(tx, ty, 574, 158, 156, 28)) { openSwitchNicknameKeyboard(); rebuildLobbySeats(); }
                 else if (pointInRect(tx, ty, 740, 158, 198, 28)) { openSwitchQqBindFlow(); rebuildLobbySeats(); }
-                else if (pointInRect(tx, ty, 54, 338, 360, 56)) { gLobbyFocus = 5; kDown |= HidNpadButton_Y; }
-                else if (pointInRect(tx, ty, 432, 338, 386, 56)) { gLobbyFocus = 6; kDown |= HidNpadButton_X; }
-                else if (pointInRect(tx, ty, 830, 340, 400, 52)) { gCoinAnte = 5; }
+                else if (pointInRect(tx, ty, 52, 330, 340, 70)) { gLobbyFocus = 5; kDown |= HidNpadButton_Y; }
+                else if (pointInRect(tx, ty, 406, 330, 362, 70)) { gLobbyFocus = 6; kDown |= HidNpadButton_X; }
                 else if (pointInRect(tx, ty, 36, 600, 1208, 68)) { gLobbyFocus = 7; kDown |= HidNpadButton_A; }
                 else {
-                    for (int i = 0; i < 5; ++i) {
-                        if (pointInRect(tx, ty, 52 + i * 178, 194, 168, 82)) {
-                            gLobbyFocus = i;
-                            gMyCharId = kCharacters[i].charId;
-                            rebuildLobbySeats();
-                            break;
+                    bool hitRuleBtn = false;
+                    if (gSelectedGame == 0 || gSelectedGame == 1) {
+                        for (int i = 0; i < 3; ++i) {
+                            if (pointInRect(tx, ty, kLobbyAnteBtnX[i], kLobbyAnteBtnY, kLobbyAnteBtnW, kLobbyAnteBtnH)) {
+                                gLobbyFocus = 11 + i;
+                                selectLobbyAnte(RoomRulesHelper::kAnteOptions[i]);
+                                hitRuleBtn = true;
+                                break;
+                            }
+                        }
+                        if (!hitRuleBtn) {
+                            for (int i = 0; i < 5; ++i) {
+                                if (pointInRect(tx, ty, kLobbyCapBtnX[i], kLobbyCapBtnY, kLobbyCapBtnW[i], kLobbyCapBtnH)) {
+                                    gLobbyFocus = 14 + i;
+                                    selectLobbyCapMultiplier(RoomRulesHelper::kCapOptions[i]);
+                                    hitRuleBtn = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (!hitRuleBtn) {
+                        for (int i = 0; i < 5; ++i) {
+                            if (pointInRect(tx, ty, 52 + i * 178, 194, 168, 82)) {
+                                gLobbyFocus = i;
+                                gMyCharId = kCharacters[i].charId;
+                                rebuildLobbySeats();
+                                break;
+                            }
                         }
                     }
                 }
@@ -4963,8 +5210,8 @@ int main(int argc, char* argv[]) {
                 running = false;
             }
             if (!gIsOnlineRoom || !gWs.isConnected()) {
-                if (kDown & HidNpadButton_L) { gSelectedGame = (gSelectedGame + 2) % 3; rebuildLobbySeats(); }
-                if (kDown & HidNpadButton_R) { gSelectedGame = (gSelectedGame + 1) % 3; rebuildLobbySeats(); }
+                if (kDown & HidNpadButton_L) { gSelectedGame = (gSelectedGame + 2) % 3; if (gLobbyFocus >= 8) gLobbyFocus = 7; rebuildLobbySeats(); }
+                if (kDown & HidNpadButton_R) { gSelectedGame = (gSelectedGame + 1) % 3; if (gLobbyFocus >= 8) gLobbyFocus = 7; rebuildLobbySeats(); }
             }
             if (kDown & HidNpadButton_StickL) {
                 openSwitchNicknameKeyboard();
@@ -4974,6 +5221,7 @@ int main(int argc, char* argv[]) {
                 openSwitchQqBindFlow();
                 rebuildLobbySeats();
             }
+            bool hasRulesRow = (gSelectedGame == 0 || gSelectedGame == 1);
             if (kDown & (HidNpadButton_Left | HidNpadButton_StickLLeft)) {
                 if (gLobbyFocus <= 4) {
                     gLobbyFocus = (gLobbyFocus + 4) % 5;
@@ -4986,6 +5234,20 @@ int main(int argc, char* argv[]) {
                     gRmkRoomPlayerCount = 2 + (gLobbyFocus - 8);
                     rebuildLobbySeats();
                     if (gIsOnlineRoom && gIsRoomAuthority) broadcastRoomRoster();
+                } else if (hasRulesRow && gLobbyFocus >= 11 && gLobbyFocus <= 13) {
+                    if (gLobbyFocus == 11) {
+                        gLobbyFocus = 6;
+                    } else {
+                        gLobbyFocus--;
+                        selectLobbyAnte(RoomRulesHelper::kAnteOptions[gLobbyFocus - 11]);
+                    }
+                } else if (hasRulesRow && gLobbyFocus >= 14 && gLobbyFocus <= 18) {
+                    if (gLobbyFocus == 14) {
+                        gLobbyFocus = 6;
+                    } else {
+                        gLobbyFocus--;
+                        selectLobbyCapMultiplier(RoomRulesHelper::kCapOptions[gLobbyFocus - 14]);
+                    }
                 }
             }
             if (kDown & (HidNpadButton_Right | HidNpadButton_StickLRight)) {
@@ -4995,22 +5257,50 @@ int main(int argc, char* argv[]) {
                     rebuildLobbySeats();
                 } else if (gLobbyFocus == 5) {
                     gLobbyFocus = 6;
+                } else if (gLobbyFocus == 6 && hasRulesRow) {
+                    gLobbyFocus = 11 + RoomRulesHelper::anteIndex(gCoinAnte);
                 } else if (gLobbyFocus >= 8 && gLobbyFocus <= 10 && gSelectedGame == 2) {
                     gLobbyFocus = (gLobbyFocus == 10) ? 8 : (gLobbyFocus + 1);
                     gRmkRoomPlayerCount = 2 + (gLobbyFocus - 8);
                     rebuildLobbySeats();
                     if (gIsOnlineRoom && gIsRoomAuthority) broadcastRoomRoster();
+                } else if (hasRulesRow && gLobbyFocus >= 11 && gLobbyFocus <= 12) {
+                    gLobbyFocus++;
+                    selectLobbyAnte(RoomRulesHelper::kAnteOptions[gLobbyFocus - 11]);
+                } else if (hasRulesRow && gLobbyFocus >= 14 && gLobbyFocus <= 17) {
+                    gLobbyFocus++;
+                    selectLobbyCapMultiplier(RoomRulesHelper::kCapOptions[gLobbyFocus - 14]);
                 }
             }
             if (kDown & (HidNpadButton_Up | HidNpadButton_StickLUp)) {
-                if (gLobbyFocus == 7) gLobbyFocus = (gSelectedGame == 2) ? (8 + std::max(0, std::min(2, gRmkRoomPlayerCount - 2))) : 5;
-                else if (gLobbyFocus >= 8 && gLobbyFocus <= 10) gLobbyFocus = 5;
-                else if (gLobbyFocus == 5 || gLobbyFocus == 6) gLobbyFocus = std::max(0, std::min(4, gMyCharId - 1));
+                if (gLobbyFocus == 7) {
+                    if (gSelectedGame == 2) gLobbyFocus = 8 + std::max(0, std::min(2, gRmkRoomPlayerCount - 2));
+                    else if (hasRulesRow) gLobbyFocus = 14 + RoomRulesHelper::capIndex(activeLobbyCapMultiplier());
+                    else gLobbyFocus = 5;
+                } else if (hasRulesRow && gLobbyFocus >= 14 && gLobbyFocus <= 18) {
+                    gLobbyFocus = 11 + RoomRulesHelper::anteIndex(gCoinAnte);
+                } else if (hasRulesRow && gLobbyFocus >= 11 && gLobbyFocus <= 13) {
+                    gLobbyFocus = std::max(0, std::min(4, gMyCharId - 1));
+                } else if (gLobbyFocus >= 8 && gLobbyFocus <= 10) {
+                    gLobbyFocus = 5;
+                } else if (gLobbyFocus == 5 || gLobbyFocus == 6) {
+                    gLobbyFocus = std::max(0, std::min(4, gMyCharId - 1));
+                }
             }
             if (kDown & (HidNpadButton_Down | HidNpadButton_StickLDown)) {
-                if (gLobbyFocus <= 4) gLobbyFocus = 5;
-                else if (gLobbyFocus == 5 || gLobbyFocus == 6) gLobbyFocus = (gSelectedGame == 2) ? (8 + std::max(0, std::min(2, gRmkRoomPlayerCount - 2))) : 7;
-                else if (gLobbyFocus >= 8 && gLobbyFocus <= 10) gLobbyFocus = 7;
+                if (gLobbyFocus <= 4) {
+                    if (hasRulesRow && gLobbyFocus == 4) gLobbyFocus = 11 + RoomRulesHelper::anteIndex(gCoinAnte);
+                    else if (gLobbyFocus >= 2) gLobbyFocus = 6;
+                    else gLobbyFocus = 5;
+                } else if (hasRulesRow && gLobbyFocus >= 11 && gLobbyFocus <= 13) {
+                    gLobbyFocus = 14 + RoomRulesHelper::capIndex(activeLobbyCapMultiplier());
+                } else if (hasRulesRow && gLobbyFocus >= 14 && gLobbyFocus <= 18) {
+                    gLobbyFocus = 7;
+                } else if (gLobbyFocus == 5 || gLobbyFocus == 6) {
+                    gLobbyFocus = (gSelectedGame == 2) ? (8 + std::max(0, std::min(2, gRmkRoomPlayerCount - 2))) : 7;
+                } else if (gLobbyFocus >= 8 && gLobbyFocus <= 10) {
+                    gLobbyFocus = 7;
+                }
             }
             if (kDown & HidNpadButton_Y) {
                 openSwitchRoomCodeKeyboard();
@@ -5051,7 +5341,15 @@ int main(int argc, char* argv[]) {
             }
             if (kDown & HidNpadButton_A) {
                 if (gLobbyFocus == 5) openSwitchRoomCodeKeyboard();
-                else if (gLobbyFocus == 6) {
+                else if (hasRulesRow && gLobbyFocus >= 11 && gLobbyFocus <= 13) {
+                    selectLobbyAnte(RoomRulesHelper::kAnteOptions[gLobbyFocus - 11]);
+                } else if (hasRulesRow && gLobbyFocus >= 14 && gLobbyFocus <= 18) {
+                    selectLobbyCapMultiplier(RoomRulesHelper::kCapOptions[gLobbyFocus - 14]);
+                } else if (gSelectedGame == 2 && gLobbyFocus >= 8 && gLobbyFocus <= 10) {
+                    gRmkRoomPlayerCount = 2 + (gLobbyFocus - 8);
+                    rebuildLobbySeats();
+                    if (gIsOnlineRoom && gIsRoomAuthority) broadcastRoomRoster();
+                } else if (gLobbyFocus == 6) {
                     if (gWs.isConnected()) {
                         std::string leavePkt = "{\"kind\":\"leaveRoom\",\"roomCode\":\"" + MiniJson::esc(wireRoomCode()) +
                                                "\",\"senderPeerName\":\"" + MiniJson::esc(gMyPeerName) +
