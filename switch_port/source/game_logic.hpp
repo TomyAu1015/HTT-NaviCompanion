@@ -150,6 +150,62 @@ struct RoomPeer {
 };
 
 // ============================================================================
+// Shared Room Rules Helpers: Base Ante (1/3/5) & Multiplier Cap (8/16/32/64/0)
+// ============================================================================
+namespace RoomRulesHelper {
+    inline constexpr int kAnteOptions[3] = {1, 3, 5};
+    inline constexpr int kCapOptions[5]  = {8, 16, 32, 64, 0}; // 0 = 不封顶 (Unlimited)
+
+    inline int normalizeAnte(int v) {
+        if (v == 1 || v == 3 || v == 5) return v;
+        if (v <= 2) return 1;
+        if (v <= 4) return 3;
+        return 5;
+    }
+
+    inline int anteIndex(int v) {
+        int n = normalizeAnte(v);
+        for (int i = 0; i < 3; ++i) {
+            if (kAnteOptions[i] == n) return i;
+        }
+        return 2;
+    }
+
+    inline int normalizeCap(int v) {
+        if (v == 0 || v == 8 || v == 16 || v == 32 || v == 64) return v;
+        if (v < 0) return 0;
+        if (v <= 8) return 8;
+        if (v <= 16) return 16;
+        if (v <= 32) return 32;
+        return 64;
+    }
+
+    inline int capIndex(int v) {
+        int n = normalizeCap(v);
+        for (int i = 0; i < 5; ++i) {
+            if (kCapOptions[i] == n) return i;
+        }
+        return 2;
+    }
+
+    inline int applyMultiplierCap(int rawMult, int cap) {
+        int safeMult = std::max(1, rawMult);
+        int normCap = normalizeCap(cap);
+        if (normCap > 0) return std::min(normCap, safeMult);
+        return safeMult; // 0 = 不封顶 (no cap)
+    }
+
+    inline std::string formatCapZh(int cap) {
+        int normCap = normalizeCap(cap);
+        return (normCap <= 0) ? "不封顶" : (std::to_string(normCap) + "倍");
+    }
+
+    inline std::string formatAnteZh(int ante) {
+        return std::to_string(normalizeAnte(ante)) + " 金币";
+    }
+}
+
+// ============================================================================
 // 1. 放课后斗地主 (3P Doudizhu Engine & Evaluator)
 // ============================================================================
 struct DdzCard {
