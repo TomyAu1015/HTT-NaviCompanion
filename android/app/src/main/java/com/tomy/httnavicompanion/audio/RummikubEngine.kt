@@ -73,10 +73,11 @@ data class RmkSeat(
     val score: Int = 1000,
     val qqCoins: Int? = 1000,
     val sessionCoinDelta: Int = 0,
-    val lastRoundCoinDelta: Int = 0
+    val lastRoundCoinDelta: Int = 0,
+    val isReady: Boolean = isAI
 )
 
-enum class RmkGamePhase { LOBBY, PLAYING, ROUND_OVER }
+enum class RmkGamePhase { LOBBY, PLAYING, ROUND_OVER, MATCH_OVER }
 enum class RmkNetworkMode { LOCAL_LAN, ONLINE_SERVER }
 
 object RmkEvaluator {
@@ -672,7 +673,9 @@ class RummikubEngine(
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val prefs = context.getSharedPreferences("HTT_Rmk", Context.MODE_PRIVATE)
-    private val httpClient = OkHttpClient()
+    private val httpClient = OkHttpClient.Builder()
+        .pingInterval(15, java.util.concurrent.TimeUnit.SECONDS)
+        .build()
     private val rmkBitmaps = HashMap<String, Bitmap>()
 
     private val _phase = MutableStateFlow(RmkGamePhase.LOBBY)
@@ -759,8 +762,14 @@ class RummikubEngine(
     private val _connectedPeerNames = MutableStateFlow<List<String>>(emptyList())
     val connectedPeerNames: StateFlow<List<String>> = _connectedPeerNames.asStateFlow()
 
+    private val _totalRounds = MutableStateFlow(3)
+    val totalRounds: StateFlow<Int> = _totalRounds.asStateFlow()
+
     private val _currentRound = MutableStateFlow(1)
     val currentRound: StateFlow<Int> = _currentRound.asStateFlow()
+
+    private val _myReady = MutableStateFlow(false)
+    val myReady: StateFlow<Boolean> = _myReady.asStateFlow()
 
     private val _isEditingTable = MutableStateFlow(false)
     val isEditingTable: StateFlow<Boolean> = _isEditingTable.asStateFlow()
@@ -824,16 +833,140 @@ class RummikubEngine(
     private var snapshotRackSlots: List<RmkTile?> = emptyList()
     private val pool = ArrayList<RmkTile>()
     private var consecutiveEmptyPoolPasses = 0
+    private val deviceShortTag: String by lazy {
+        val saved = prefs.getString("device_tag", null)
+        if (!saved.isNullOrBlank()) saved else {
+            val g = Random.nextInt(100, 999).toString()
+            prefs.edit().putString("device_tag", g).commit()
+            g
+        }
+    }
     private var myPeerName: String = ""
     private var orderedRoomPeers = mutableListOf<Triple<String, Int, String>>()
+    private val peerReadyMap = ConcurrentHashMap<String, Boolean>()
+    private var autoStartRunnable: Runnable? = null
     private var webSocket: WebSocket? = null
     private var aiRunnable: Runnable? = null
     private var timerRunnable: Runnable? = null
 
+    @Volatile private var shouldMaintainOnlineConnection: Boolean = false
+    @Volatile private var savedOnlineServerUrl: String = ""
+    @Volatile private var activeConnectedRoomCode: String = ""
+    @Volatile private var reconnectAttempt: Int = 0
+    private var reconnectRunnable: Runnable? = null
+    private var disconnectGraceRunnable: Runnable? = null
+    private var heartbeatRunnable: Runnable? = null
+
     init {
-        myPeerName = "${cleanNick()}#${Random.nextInt(100, 999)}"
+        myPeerName = "${cleanNick()}#$deviceShortTag"
         loadRmkAssets()
         rebuildLobbySeats()
+    }
+
+    private fun cancelAutoStart() {
+        autoStartRunnable?.let { mainHandler.removeCallbacks(it) }
+        autoStartRunnable = null
+    }
+
+    private fun cancelReconnectTimers() {
+        reconnectRunnable?.let { mainHandler.removeCallbacks(it) }
+        reconnectRunnable = null
+        disconnectGraceRunnable?.let { mainHandler.removeCallbacks(it) }
+        disconnectGraceRunnable = null
+    }
+
+    private fun startOnlineHeartbeat() {
+        stopOnlineHeartbeat()
+        val r = object : Runnable {
+            override fun run() {
+                if (!shouldMaintainOnlineConnection) return
+                val ws = webSocket
+                if (ws != null) {
+                    val ping = JSONObject().apply {
+                        put("kind", "convoy_ping")
+                        put("t", System.currentTimeMillis())
+                        put("roomCode", activeWireRoomCode())
+                    }.toString()
+                    runCatching { ws.send(ping) }
+                }
+                if (heartbeatRunnable === this) {
+                    mainHandler.postDelayed(this, 15_000L)
+                }
+            }
+        }
+        heartbeatRunnable = r
+        mainHandler.postDelayed(r, 15_000L)
+    }
+
+    private fun stopOnlineHeartbeat() {
+        heartbeatRunnable?.let { mainHandler.removeCallbacks(it) }
+        heartbeatRunnable = null
+    }
+
+    private fun activeWireRoomCode(): String {
+        val raw = activeConnectedRoomCode.ifEmpty { _roomCode.value.trim() }
+        return if (raw.isEmpty()) "" else "RMK_$raw"
+    }
+
+    fun setTotalRounds(r: Int) {
+        _totalRounds.value = r
+        if ((_isServerConnected.value || _isHostingRoom.value || lanWriters.isNotEmpty()) && _isRoomAuthority.value) {
+            broadcastFullState()
+        }
+    }
+
+    fun toggleMyReady() {
+        if (_phase.value != RmkGamePhase.LOBBY) return
+        val newReady = !_myReady.value
+        _myReady.value = newReady
+        peerReadyMap[myPeerName] = newReady
+        _seats.value = _seats.value.map { s ->
+            if (!s.isAI && (s.peerDisplayName == myPeerName || s.id == _mySeatIndex.value)) {
+                s.copy(isReady = newReady)
+            } else s
+        }
+        audioManager.gameRoomAudio.playSfx(GameRoomSfx.UI_CLICK)
+        val inRoom = _isServerConnected.value || shouldMaintainOnlineConnection || _isHostingRoom.value || lanWriters.isNotEmpty() || _connectedPeerNames.value.isNotEmpty()
+        val wc = activeWireRoomCode()
+        if (inRoom && wc.isNotEmpty()) {
+            sendPacketText(JSONObject().apply {
+                put("kind", "readyAction")
+                put("roomCode", wc)
+                put("senderPeerName", myPeerName)
+                put("senderCharId", _myCharacter.value.charId)
+                put("isReady", newReady)
+                put("ready", newReady)
+            }.toString())
+        }
+        val readyCnt = _seats.value.count { it.isAI || it.isReady }
+        _statusBanner.value = if (newReady) {
+            "✅ 您已准备 ($readyCnt/${_seats.value.size})，全员准备后将自动开始拉密！"
+        } else {
+            "ℹ️ 您已取消准备 ($readyCnt/${_seats.value.size})"
+        }
+        if (!newReady) cancelAutoStart()
+        if (_isRoomAuthority.value) {
+            if (inRoom) broadcastFullState()
+            if (newReady) checkAllReadyAndAutoStart()
+        }
+    }
+
+    private fun checkAllReadyAndAutoStart() {
+        if (_phase.value != RmkGamePhase.LOBBY || !_isRoomAuthority.value) return
+        cancelAutoStart()
+        val curSeats = _seats.value
+        if (curSeats.size >= 2 && curSeats.any { !it.isAI } && curSeats.all { it.isAI || it.isReady }) {
+            _statusBanner.value = "✅ 全员已准备 (${curSeats.size}/${curSeats.size})！即将自动开始拉密数字牌..."
+            val r = Runnable {
+                autoStartRunnable = null
+                val latest = _seats.value
+                if (_phase.value == RmkGamePhase.LOBBY && _isRoomAuthority.value && latest.size >= 2 && latest.any { !it.isAI } && latest.all { it.isAI || it.isReady }) {
+                    startNewRound()
+                }
+            }
+            autoStartRunnable = r
+            mainHandler.postDelayed(r, 450L)
+        }
     }
 
     private fun loadRmkAssets() {
@@ -865,7 +998,15 @@ class RummikubEngine(
     private fun cleanPeer(raw: String): String = raw.substringBeforeLast("#").trim().ifEmpty { raw }
     fun wireRoomCode(): String = _roomCode.value.trim().let { if (it.isEmpty()) "" else "RMK_$it" }
 
-    fun setNickname(n: String) { _myNickname.value = n; prefs.edit().putString("nick", n).apply(); rebuildLobbySeats() }
+    fun setNickname(n: String) {
+        val oldPeer = myPeerName
+        _myNickname.value = n
+        prefs.edit().putString("nick", n).commit()
+        myPeerName = "${cleanNick()}#$deviceShortTag"
+        val idx = orderedRoomPeers.indexOfFirst { it.first == oldPeer || it.first == myPeerName }
+        if (idx >= 0) orderedRoomPeers[idx] = Triple(myPeerName, _myCharacter.value.charId, cleanNick())
+        rebuildLobbySeats()
+    }
     fun setCharacter(c: CharacterFilter) { _myCharacter.value = c; rebuildLobbySeats() }
     fun setNetworkMode(m: RmkNetworkMode) { _networkMode.value = m }
     fun setDirectConnectIp(ip: String) { _directConnectIp.value = ip }
@@ -1125,12 +1266,19 @@ class RummikubEngine(
                 } else {
                     peerQQCoins[rp.first] ?: prevQQCoins[rp.first] ?: 1000
                 }
-                list.add(RmkSeat(i, tag + cleanPeer(rp.third), rp.second, false, rp.first, emptyList(), false, 1000, realCoins, prevSessionDeltas[rp.first] ?: 0, 0))
+                list.add(
+                    RmkSeat(
+                        i, tag + cleanPeer(rp.third), rp.second, false, rp.first,
+                        emptyList(), false, 1000, realCoins,
+                        prevSessionDeltas[rp.first] ?: 0, 0,
+                        isReady = if (isMe) _myReady.value else (peerReadyMap[rp.first] ?: false)
+                    )
+                )
             } else {
                 val ac = CharacterFilter.fiveIndividuals.firstOrNull { !used.contains(it.charId) }?.charId ?: ((i % 5) + 1)
                 used.add(ac)
                 val an = CharacterFilter.fiveIndividuals.firstOrNull { it.charId == ac }?.displayName(audioManager.language.value) ?: "轻音AI"
-                list.add(RmkSeat(i, "$an (AI)", ac, true, "AI_$i", emptyList(), false, 1000, 1000, 0, 0))
+                list.add(RmkSeat(i, "$an (AI)", ac, true, "AI_$i", emptyList(), false, 1000, 1000, 0, 0, isReady = true))
             }
         }
         _seats.value = list
@@ -1154,8 +1302,8 @@ class RummikubEngine(
     }
 
     private fun sendPacketText(jsonStr: String) {
-        if (_isServerConnected.value) {
-            webSocket?.send(jsonStr)
+        if (_isServerConnected.value || shouldMaintainOnlineConnection) {
+            runCatching { webSocket?.send(jsonStr) }
         }
         if (lanWriters.isNotEmpty()) {
             Thread {
@@ -1200,8 +1348,11 @@ class RummikubEngine(
         if (code.isEmpty()) { _statusBanner.value = "⚠️ 请先填写房号再创建面对面房间！"; return }
         stopNetworking()
         _roomCode.value = code
+        activeConnectedRoomCode = code
         _currentRound.value = 1
-        myPeerName = "${cleanNick()}#${Random.nextInt(100, 999)}"
+        _myReady.value = false
+        peerReadyMap.clear()
+        myPeerName = "${cleanNick()}#$deviceShortTag"
         orderedRoomPeers = mutableListOf(Triple(myPeerName, _myCharacter.value.charId, cleanNick()))
         val ip = refreshLocalIpAddress()
         _isHostingRoom.value = true
@@ -1249,10 +1400,11 @@ class RummikubEngine(
         if (code.isEmpty()) { _statusBanner.value = "⚠️ 请先填写房号再扫描！"; return }
         stopNetworking()
         _roomCode.value = code
+        activeConnectedRoomCode = code
         _isHostingRoom.value = false
         _isScanningRooms.value = true
         _discoveredRooms.value = emptyList()
-        myPeerName = "${cleanNick()}#${Random.nextInt(100, 999)}"
+        myPeerName = "${cleanNick()}#$deviceShortTag"
 
         Thread {
             try {
@@ -1305,6 +1457,7 @@ class RummikubEngine(
     }
 
     fun connectOnlineServerRoom() {
+        QQCoinBinder.init(context)
         val code = _roomCode.value.trim()
         if (code.isEmpty()) { _statusBanner.value = "⚠️ 请先填写房号！"; return }
         val rawUrl = _serverUrl.value.trim()
@@ -1319,21 +1472,54 @@ class RummikubEngine(
         }
         _serverUrl.value = url
         stopNetworking()
-        myPeerName = "${cleanNick()}#${Random.nextInt(100, 999)}"
+        activeConnectedRoomCode = code
+        savedOnlineServerUrl = url
+        shouldMaintainOnlineConnection = true
+        reconnectAttempt = 0
+        _currentRound.value = 1
+        _myReady.value = false
+        peerReadyMap.clear()
+        myPeerName = "${cleanNick()}#$deviceShortTag"
         orderedRoomPeers = mutableListOf(Triple(myPeerName, _myCharacter.value.charId, cleanNick()))
         _isRoomAuthority.value = false
         _isServerConnected.value = false
         _statusBanner.value = "🌐 正在连接拉密数字牌房间 [${_roomCode.value}]..."
+        openOnlineWebSocket(url, isReconnect = false)
+    }
+
+    private fun openOnlineWebSocket(url: String, isReconnect: Boolean) {
         val req = runCatching { Request.Builder().url(url).build() }.getOrElse {
-            _statusBanner.value = "⚠️ 拉密服务器地址格式无效，请检查后重试"
+            if (!isReconnect) {
+                shouldMaintainOnlineConnection = false
+                _statusBanner.value = "⚠️ 拉密服务器地址格式无效，请检查后重试"
+            }
             return
         }
-        webSocket = httpClient.newWebSocket(req, object : WebSocketListener() {
+        val stale = webSocket
+        webSocket = null
+        if (stale != null) runCatching { stale.cancel() }
+        val newWs = httpClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
                 mainHandler.post {
                     if (ws !== webSocket) return@post
+                    cancelReconnectTimers()
+                    reconnectAttempt = 0
                     _isServerConnected.value = true
-                    sendJoinRequest()
+                    startOnlineHeartbeat()
+                    sendJoinRequest(isReconnect = isReconnect)
+                    if (isReconnect) {
+                        if (_isRoomAuthority.value) {
+                            broadcastRoster()
+                            broadcastFullState()
+                        } else {
+                            sendPacketText(JSONObject().apply {
+                                put("kind", "resyncRequest")
+                                put("roomCode", activeWireRoomCode())
+                                put("senderPeerName", myPeerName)
+                                put("senderCharId", _myCharacter.value.charId)
+                            }.toString())
+                        }
+                    }
                 }
             }
             override fun onMessage(ws: WebSocket, text: String) {
@@ -1352,31 +1538,146 @@ class RummikubEngine(
                 mainHandler.post {
                     if (ws !== webSocket) return@post
                     webSocket = null
-                    _isServerConnected.value = false
-                    _statusBanner.value = "⚠️ 拉密服务器连接已断开，请重新连接房间"
+                    handleUnexpectedOnlineDisconnect()
                 }
             }
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
                 mainHandler.post {
                     if (ws !== webSocket) return@post
                     webSocket = null
-                    _isServerConnected.value = false
+                    handleUnexpectedOnlineDisconnect()
                 }
             }
         })
+        webSocket = newWs
     }
 
-    private fun sendJoinRequest() {
-        val wc = wireRoomCode()
+    private fun handleUnexpectedOnlineDisconnect() {
+        stopOnlineHeartbeat()
+        if (!shouldMaintainOnlineConnection || activeConnectedRoomCode.isEmpty() || savedOnlineServerUrl.isEmpty()) {
+            _isServerConnected.value = false
+            return
+        }
+        if (disconnectGraceRunnable == null) {
+            val grace = Runnable {
+                disconnectGraceRunnable = null
+                if (shouldMaintainOnlineConnection && webSocket == null) {
+                    _isServerConnected.value = false
+                    _statusBanner.value = "🔄 网络波动，正在自动重连拉密房间 [$activeConnectedRoomCode]..."
+                }
+            }
+            disconnectGraceRunnable = grace
+            mainHandler.postDelayed(grace, 4500L)
+        }
+        scheduleSilentOnlineReconnect()
+    }
+
+    private fun scheduleSilentOnlineReconnect() {
+        if (!shouldMaintainOnlineConnection || activeConnectedRoomCode.isEmpty() || savedOnlineServerUrl.isEmpty()) return
+        reconnectRunnable?.let { mainHandler.removeCallbacks(it) }
+        val delays = longArrayOf(600L, 1200L, 2400L, 4500L, 8000L, 15000L)
+        val delayMs = delays[reconnectAttempt.coerceIn(0, delays.lastIndex)]
+        reconnectAttempt = (reconnectAttempt + 1).coerceAtMost(delays.size)
+        val r = Runnable {
+            reconnectRunnable = null
+            if (!shouldMaintainOnlineConnection || activeConnectedRoomCode.isEmpty() || savedOnlineServerUrl.isEmpty()) return@Runnable
+            if (webSocket == null) {
+                openOnlineWebSocket(savedOnlineServerUrl, isReconnect = true)
+            }
+        }
+        reconnectRunnable = r
+        mainHandler.postDelayed(r, delayMs)
+    }
+
+    /** Called on Activity ON_RESUME: seamlessly verify WS health and silently reconnect if Android paused/dropped the socket. */
+    fun onAppForegroundResume() {
+        mainHandler.post {
+            if (!shouldMaintainOnlineConnection || activeConnectedRoomCode.isEmpty() || savedOnlineServerUrl.isEmpty()) return@post
+            val ws = webSocket
+            if (ws == null) {
+                reconnectAttempt = 0
+                reconnectRunnable?.let { mainHandler.removeCallbacks(it) }
+                reconnectRunnable = null
+                openOnlineWebSocket(savedOnlineServerUrl, isReconnect = true)
+            } else {
+                val ping = JSONObject().apply {
+                    put("kind", "convoy_ping")
+                    put("t", System.currentTimeMillis())
+                    put("roomCode", activeWireRoomCode())
+                }.toString()
+                val sent = runCatching { ws.send(ping) }.getOrDefault(false)
+                if (!sent) {
+                    webSocket = null
+                    reconnectAttempt = 0
+                    openOnlineWebSocket(savedOnlineServerUrl, isReconnect = true)
+                }
+            }
+        }
+    }
+
+    private fun sendJoinRequest(isReconnect: Boolean = false) {
+        val wc = activeWireRoomCode()
         if (wc.isEmpty()) return
         sendPacketText(JSONObject().apply {
             put("kind", "joinRequest"); if (QQCoinBinder.token.isNotEmpty()) put("qqToken", QQCoinBinder.token)
-            if (_isServerConnected.value && QQCoinBinder.isBound) put("senderQQCoins", QQCoinBinder.coins.value)
+            if ((_isServerConnected.value || shouldMaintainOnlineConnection) && QQCoinBinder.isBound) put("senderQQCoins", QQCoinBinder.coins.value)
             put("roomCode", wc)
             put("senderPeerName", myPeerName); put("senderCharId", _myCharacter.value.charId)
             put("maxPlayers", _roomPlayerCount.value); put("gameType", "rummikub")
+            put("isReady", _myReady.value); put("ready", _myReady.value)
+            if (isReconnect) put("reconnect", true)
         }.toString())
-        _statusBanner.value = "✅ 已连接拉密数字牌房间 [${_roomCode.value}] (${_roomPlayerCount.value}人局 · 真人进房自动替换AI)"
+        if (!isReconnect) {
+            _statusBanner.value = "✅ 已连接拉密数字牌房间 [${_roomCode.value}] (${_roomPlayerCount.value}人局 · 全员准备自动开局)"
+        }
+    }
+
+    /** After 3-round Final Match Settlement: cleanly return to lobby ready state for a fresh match without disconnecting. */
+    fun returnToLobbyForNewMatch() {
+        val inRoom = _isServerConnected.value || shouldMaintainOnlineConnection || _isHostingRoom.value || lanWriters.isNotEmpty() || _connectedPeerNames.value.isNotEmpty()
+        dealAnimToken += 1
+        aiStepToken += 1
+        _isDealingAnimation.value = false
+        cancelAutoStart()
+        aiRunnable?.let { mainHandler.removeCallbacks(it) }; aiRunnable = null
+        timerRunnable?.let { mainHandler.removeCallbacks(it) }; timerRunnable = null
+        if (inRoom && !_isRoomAuthority.value) {
+            val wc = activeWireRoomCode()
+            if (wc.isNotEmpty()) {
+                sendPacketText(JSONObject().apply {
+                    put("kind", "rematchLobbyAction")
+                    put("roomCode", wc)
+                    put("senderPeerName", myPeerName)
+                    put("senderCharId", _myCharacter.value.charId)
+                }.toString())
+            }
+            _statusBanner.value = "🔄 已通知房主回到准备大厅，即将开启新一轮对局..."
+            return
+        }
+        roundSettled = false
+        _currentRound.value = 1
+        _myReady.value = false
+        peerReadyMap.clear()
+        _tableMelds.value = emptyList()
+        _workingMelds.value = emptyList()
+        _workingHand.value = emptyList()
+        _isEditingTable.value = false
+        _selectedTileIds.value = emptySet()
+        _selectedTableTileSource.value = null
+        _seats.value = _seats.value.map { s ->
+            s.copy(
+                hand = emptyList(),
+                hasBrokenIce = false,
+                score = 1000,
+                sessionCoinDelta = 0,
+                lastRoundCoinDelta = 0,
+                isReady = s.isAI
+            )
+        }
+        _phase.value = RmkGamePhase.LOBBY
+        rebuildLobbySeats()
+        _statusBanner.value = "🔄 已回到准备大厅！请各位玩家点击【准备】，全员准备后自动开始新一轮"
+        if (inRoom) broadcastFullState()
     }
 
     private fun broadcastRoster() {
@@ -1486,6 +1787,13 @@ class RummikubEngine(
     }
 
     private fun stopNetworking(forfeited: Boolean = false) {
+        shouldMaintainOnlineConnection = false
+        savedOnlineServerUrl = ""
+        activeConnectedRoomCode = ""
+        reconnectAttempt = 0
+        cancelReconnectTimers()
+        stopOnlineHeartbeat()
+        cancelAutoStart()
         val closingWs = webSocket
         webSocket = null
         val sockTcp = tcpServerSocket; tcpServerSocket = null
@@ -1506,6 +1814,7 @@ class RummikubEngine(
             Thread(closeAllBlocking, "RmkNetClose").apply { isDaemon = true; start() }
         }
         _isServerConnected.value = false; _isHostingRoom.value = false; _isScanningRooms.value = false
+        _myReady.value = false; peerReadyMap.clear()
         _discoveredRooms.value = emptyList(); _connectedPeerNames.value = emptyList(); orderedRoomPeers.clear()
     }
 
@@ -1513,9 +1822,14 @@ class RummikubEngine(
     private fun tileFromJson(o: JSONObject) = RmkTile(o.optString("id"), RmkColor.fromCode(o.optString("color", "R")), o.optInt("number", 1))
 
     private fun broadcastFullState(forfeit: Boolean = false, forfeitSeat: Int = -1, winnerSeatOverride: Int? = null) {
-        if ((!_isServerConnected.value && !_isHostingRoom.value && lanWriters.isEmpty()) || !_isRoomAuthority.value || wireRoomCode().isEmpty()) return
+        if ((!_isServerConnected.value && !shouldMaintainOnlineConnection && !_isHostingRoom.value && lanWriters.isEmpty()) || !_isRoomAuthority.value || activeWireRoomCode().isEmpty()) return
         val peersArr = JSONArray()
-        orderedRoomPeers.forEach { rp -> peersArr.put(JSONObject().apply { put("name", rp.first); put("charId", rp.second); put("displayName", rp.third) }) }
+        orderedRoomPeers.forEach { rp ->
+            peersArr.put(JSONObject().apply {
+                put("name", rp.first); put("charId", rp.second); put("displayName", rp.third)
+                put("isReady", if (rp.first == myPeerName) _myReady.value else (peerReadyMap[rp.first] ?: false))
+            })
+        }
         val seatsArr = JSONArray()
         _seats.value.forEach { s ->
             val hArr = JSONArray()
@@ -1526,6 +1840,7 @@ class RummikubEngine(
                 s.qqCoins?.let { put("qqCoins", it) }
                 put("sessionCoinDelta", s.sessionCoinDelta)
                 put("lastRoundCoinDelta", s.lastRoundCoinDelta)
+                put("isReady", s.isReady)
             })
         }
         val meldsArr = JSONArray()
@@ -1535,12 +1850,14 @@ class RummikubEngine(
             meldsArr.put(JSONObject().apply { put("id", m.id); put("tiles", tArr) })
         }
         sendPacketText(JSONObject().apply {
-            put("kind", "stateSync"); put("coinAnte", QQCoinBinder.coinAnte.value); put("roomCode", wireRoomCode())
+            put("kind", "stateSync"); put("coinAnte", QQCoinBinder.coinAnte.value); put("roomCode", activeWireRoomCode())
             put("senderPeerName", myPeerName); put("senderCharId", _myCharacter.value.charId)
             put("maxPlayers", _roomPlayerCount.value); put("gameType", "rummikub")
             put("hostPeerName", myPeerName); put("roomPeers", peersArr); put("seats", seatsArr); put("tableMelds", meldsArr)
             put("poolCount", _poolCount.value)
-            put("phase", when (_phase.value) { RmkGamePhase.LOBBY -> "lobby"; RmkGamePhase.PLAYING -> "playing"; RmkGamePhase.ROUND_OVER -> "roundOver" })
+            put("phase", when (_phase.value) { RmkGamePhase.LOBBY -> "lobby"; RmkGamePhase.PLAYING -> "playing"; RmkGamePhase.ROUND_OVER, RmkGamePhase.MATCH_OVER -> "roundOver" })
+            put("matchOver", _phase.value == RmkGamePhase.MATCH_OVER)
+            put("totalRounds", _totalRounds.value)
             put("currentTurnSeat", _currentTurnSeat.value); put("currentRound", _currentRound.value); put("statusBanner", _statusBanner.value)
             if (winnerSeatOverride != null) put("winnerSeat", winnerSeatOverride)
             if (forfeit) {
@@ -1584,10 +1901,12 @@ class RummikubEngine(
                     val explicitSeat = if (obj.has("forfeitSeat") && !obj.isNull("forfeitSeat")) obj.optInt("forfeitSeat", -1) else -1
                     val leftIdx = if (explicitSeat in _seats.value.indices && !_seats.value[explicitSeat].isAI) explicitSeat else _seats.value.indexOfFirst { !it.isAI && it.peerDisplayName == leftPeer }
                     orderedRoomPeers.removeAll { it.first == leftPeer }
+                    peerReadyMap.remove(leftPeer)
+                    cancelAutoStart()
                     _connectedPeerNames.value = orderedRoomPeers.map { it.first }.filter { it != myPeerName }
                     val newAuth = orderedRoomPeers.isEmpty() || orderedRoomPeers.first().first == myPeerName
                     _isRoomAuthority.value = newAuth
-                    if (_phase.value == RmkGamePhase.LOBBY || _phase.value == RmkGamePhase.ROUND_OVER) {
+                    if (_phase.value == RmkGamePhase.LOBBY || _phase.value == RmkGamePhase.ROUND_OVER || _phase.value == RmkGamePhase.MATCH_OVER) {
                         if (_phase.value == RmkGamePhase.LOBBY) rebuildLobbySeats()
                         _statusBanner.value = "玩家 [$cleanLeft] 已离开拉密房间"
                     } else if (hadMultiHuman && leftIdx >= 0 && !roundSettled) {
@@ -1643,16 +1962,59 @@ class RummikubEngine(
                         }
                     }
                 }
+                "readyAction", "playerReady" -> {
+                    if (sender == myPeerName) return
+                    val rdy = if (obj.has("isReady")) obj.optBoolean("isReady", false) else obj.optBoolean("ready", false)
+                    peerReadyMap[sender] = rdy
+                    _seats.value = _seats.value.map { s ->
+                        if (!s.isAI && (s.peerDisplayName == sender || cleanPeer(s.peerDisplayName) == cleanPeer(sender))) {
+                            s.copy(isReady = rdy)
+                        } else s
+                    }
+                    if (!rdy) cancelAutoStart()
+                    val readyCnt = _seats.value.count { it.isAI || it.isReady }
+                    _statusBanner.value = if (rdy) {
+                        "✅ [${cleanPeer(sender)}] 已准备 ($readyCnt/${_seats.value.size})"
+                    } else {
+                        "ℹ️ [${cleanPeer(sender)}] 取消了准备 ($readyCnt/${_seats.value.size})"
+                    }
+                    if (_isRoomAuthority.value) {
+                        broadcastFullState()
+                        if (rdy) checkAllReadyAndAutoStart()
+                    }
+                }
+                "rematchLobbyAction" -> {
+                    if (_isRoomAuthority.value && (_phase.value == RmkGamePhase.MATCH_OVER || _phase.value == RmkGamePhase.ROUND_OVER)) {
+                        returnToLobbyForNewMatch()
+                    }
+                }
+                "resyncRequest" -> {
+                    if (_isRoomAuthority.value) {
+                        broadcastRoster()
+                        broadcastFullState()
+                    }
+                }
                 "joinRequest" -> {
                     if (sender == myPeerName) return
                     val cap = _roomPlayerCount.value.coerceIn(2, 4)
-                    if (_isRoomAuthority.value && orderedRoomPeers.none { it.first == sender } && orderedRoomPeers.size < cap) {
-                        if (obj.has("senderQQCoins") && !obj.isNull("senderQQCoins")) {
-                            peerQQCoins[sender] = obj.optInt("senderQQCoins")
+                    val incomingReady = if (obj.has("isReady")) obj.optBoolean("isReady", false) else obj.optBoolean("ready", false)
+                    if (_isRoomAuthority.value) {
+                        val alreadyIn = orderedRoomPeers.any { it.first == sender || cleanPeer(it.first) == cleanPeer(sender) }
+                        if (!alreadyIn && orderedRoomPeers.size < cap) {
+                            if (obj.has("senderQQCoins") && !obj.isNull("senderQQCoins")) {
+                                peerQQCoins[sender] = obj.optInt("senderQQCoins")
+                            }
+                            orderedRoomPeers.add(Triple(sender, sChar, cleanPeer(sender)))
+                            peerReadyMap[sender] = incomingReady
+                            cancelAutoStart()
+                            if (_phase.value == RmkGamePhase.LOBBY) {
+                                rebuildLobbySeats()
+                                _statusBanner.value = "🎉 跨平台玩家 [${cleanPeer(sender)}] 加入房间 (已自动替换 AI 座位)"
+                            }
+                        } else if (alreadyIn && _phase.value == RmkGamePhase.LOBBY) {
+                            peerReadyMap[sender] = incomingReady
+                            rebuildLobbySeats()
                         }
-                        orderedRoomPeers.add(Triple(sender, sChar, cleanPeer(sender)))
-                        rebuildLobbySeats()
-                        _statusBanner.value = "🎉 跨平台玩家 [${cleanPeer(sender)}] 加入房间 (已自动替换 AI 座位)"
                         broadcastRoster()
                         broadcastFullState()
                     }
@@ -1665,6 +2027,8 @@ class RummikubEngine(
                         val ca = obj.optInt("coinAnte", syncedCoinAnte)
                         if (ca > 0) syncedCoinAnte = ca
                     }
+                    if (obj.has("totalRounds")) _totalRounds.value = obj.optInt("totalRounds", _totalRounds.value)
+                    _currentRound.value = obj.optInt("currentRound", _currentRound.value)
                     _isRoomAuthority.value = (obj.optString("hostPeerName") == myPeerName)
                     val sArr = obj.optJSONArray("seats")
                     if (sArr != null) {
@@ -1679,7 +2043,9 @@ class RummikubEngine(
                             if (pd == myPeerName) _mySeatIndex.value = i
                             val isAi = so.optBoolean("isAI", false)
                             val qc = if (isAi) 1000 else if (so.has("qqCoins") && !so.isNull("qqCoins")) so.optInt("qqCoins", 1000) else 1000
-                            list.add(RmkSeat(so.optInt("id", i), so.optString("name", ""), so.optInt("characterId", 1), isAi, pd, hand, so.optBoolean("hasBrokenIce", false), so.optInt("score", 1000), qc, so.optInt("sessionCoinDelta", 0), so.optInt("lastRoundCoinDelta", 0)))
+                            val rdy = so.optBoolean("isReady", isAi)
+                            if (!isAi) peerReadyMap[pd] = rdy
+                            list.add(RmkSeat(so.optInt("id", i), so.optString("name", ""), so.optInt("characterId", 1), isAi, pd, hand, so.optBoolean("hasBrokenIce", false), so.optInt("score", 1000), qc, so.optInt("sessionCoinDelta", 0), so.optInt("lastRoundCoinDelta", 0), rdy))
                         }
                         _seats.value = list
                     }
@@ -1697,26 +2063,41 @@ class RummikubEngine(
                     }
                     _poolCount.value = obj.optInt("poolCount", _poolCount.value)
                     val prevPhase = _phase.value
-                    val newPhase = when (obj.optString("phase")) {
-                        "playing" -> RmkGamePhase.PLAYING
-                        "roundOver" -> RmkGamePhase.ROUND_OVER
+                    val phStr = obj.optString("phase")
+                    val isMatchOverWire = obj.optBoolean("matchOver", false) ||
+                        (phStr == "roundOver" && _totalRounds.value > 0 && _currentRound.value >= _totalRounds.value)
+                    val newPhase = when {
+                        phStr == "playing" -> RmkGamePhase.PLAYING
+                        phStr == "roundOver" && isMatchOverWire -> RmkGamePhase.MATCH_OVER
+                        phStr == "roundOver" -> RmkGamePhase.ROUND_OVER
                         else -> RmkGamePhase.LOBBY
                     }
-                    if (newPhase == RmkGamePhase.PLAYING && (prevPhase == RmkGamePhase.LOBBY || prevPhase == RmkGamePhase.ROUND_OVER)) {
+                    if (newPhase == RmkGamePhase.LOBBY) {
+                        if (prevPhase != RmkGamePhase.LOBBY) roundSettled = false
+                        _myReady.value = _seats.value.getOrNull(_mySeatIndex.value)?.isReady ?: false
+                    }
+                    if (newPhase == RmkGamePhase.PLAYING && (prevPhase == RmkGamePhase.LOBBY || prevPhase == RmkGamePhase.ROUND_OVER || prevPhase == RmkGamePhase.MATCH_OVER)) {
                         roundSettled = false
+                        _myReady.value = false
+                        peerReadyMap.clear()
                     }
                     _phase.value = newPhase
                     val ct = obj.optInt("currentTurnSeat", _currentTurnSeat.value)
                     if (ct != _currentTurnSeat.value) resetWorkspaceForNewTurn()
                     _currentTurnSeat.value = ct
-                    _currentRound.value = obj.optInt("currentRound", _currentRound.value)
                     obj.optString("statusBanner", "").takeIf { it.isNotEmpty() }?.let { _statusBanner.value = it }
-                    if (newPhase == RmkGamePhase.ROUND_OVER && prevPhase != RmkGamePhase.ROUND_OVER) {
+                    val isNowSettled = (newPhase == RmkGamePhase.ROUND_OVER || newPhase == RmkGamePhase.MATCH_OVER)
+                    val wasSettled = (prevPhase == RmkGamePhase.ROUND_OVER || prevPhase == RmkGamePhase.MATCH_OVER)
+                    if (isNowSettled && !wasSettled) {
                         roundSettled = true
                         val isForfeit = obj.optBoolean("forfeit", false)
                         val fSeat = obj.optInt("forfeitSeat", -1)
                         audioManager.gameRoomAudio.playSfx(if (isForfeit && fSeat == _mySeatIndex.value) GameRoomSfx.DDZ_LOSE else GameRoomSfx.DDZ_WIN)
-                        if (isOnlineMultiHumanCoinMatch) refreshQQCoinsAsync()
+                        if (isOnlineMultiHumanCoinMatch) {
+                            val myDelta = _seats.value.getOrNull(_mySeatIndex.value)?.lastRoundCoinDelta ?: 0
+                            if (myDelta != 0) QQCoinBinder.applyLocalCoinDelta(context, myDelta)
+                            refreshQQCoinsAsync()
+                        }
                     }
                     if (_phase.value == RmkGamePhase.PLAYING) startTurnTimer()
                 }
@@ -1751,8 +2132,18 @@ class RummikubEngine(
     }
 
     fun startNewRound() {
-        if ((_isServerConnected.value || _connectedPeerNames.value.isNotEmpty() || lanWriters.isNotEmpty()) && !_isRoomAuthority.value) return
+        if ((_isServerConnected.value || shouldMaintainOnlineConnection || _connectedPeerNames.value.isNotEmpty() || lanWriters.isNotEmpty()) && !_isRoomAuthority.value) return
+        // NEVER wrap back to round 1 automatically after final round (e.g. 3/3) finishes!
+        if (_phase.value == RmkGamePhase.MATCH_OVER ||
+            (_phase.value == RmkGamePhase.ROUND_OVER && _totalRounds.value > 0 && _currentRound.value >= _totalRounds.value)
+        ) {
+            returnToLobbyForNewMatch()
+            return
+        }
+        cancelAutoStart()
         roundSettled = false
+        _myReady.value = false
+        peerReadyMap.clear()
         aiStepToken += 1
         rebuildLobbySeats()
         val pCnt = _seats.value.size.coerceIn(2, 4)
@@ -1774,13 +2165,19 @@ class RummikubEngine(
         _phase.value = RmkGamePhase.PLAYING
         resetWorkspaceForNewTurn(preserveRackLayout = false)
         trigger15sDealAnimation()
-        _statusBanner.value = "🔢 正在派发 14 张初始手牌 (1.5秒发牌动画)... 轮到 [${list[_currentTurnSeat.value].name}] 出牌 (需≥30分破冰)"
+        _statusBanner.value = "🔢 第 ${_currentRound.value}/${if (_totalRounds.value == 0) "∞" else _totalRounds.value} 局发牌中... 轮到 [${list[_currentTurnSeat.value].name}] 出牌 (需≥30分破冰)"
         startTurnTimer()
         broadcastFullState()
         scheduleAiTurnIfNeeded()
     }
 
     fun nextRound() {
+        if (_phase.value == RmkGamePhase.MATCH_OVER ||
+            (_totalRounds.value > 0 && _currentRound.value >= _totalRounds.value)
+        ) {
+            returnToLobbyForNewMatch()
+            return
+        }
         _currentRound.value += 1
         startNewRound()
     }
@@ -2559,19 +2956,25 @@ class RummikubEngine(
                 bestIdx = i
             }
         }
-        _phase.value = RmkGamePhase.ROUND_OVER
+        val isMatchComplete = (_totalRounds.value > 0 && _currentRound.value >= _totalRounds.value)
+        _phase.value = if (isMatchComplete) RmkGamePhase.MATCH_OVER else RmkGamePhase.ROUND_OVER
         timerRunnable?.let { mainHandler.removeCallbacks(it) }; timerRunnable = null
         val settled = applyRmkRoundCoinSettlement(bestIdx)
         _seats.value = settled
         RmkSoundFX.playRoundWin()
         audioManager.gameRoomAudio.playSfx(if (bestIdx == _mySeatIndex.value) GameRoomSfx.DDZ_WIN else GameRoomSfx.DDZ_LOSE)
-        if (isOnlineMultiHumanCoinMatch) refreshQQCoinsAsync()
         val isMultiHuman = settled.count { !it.isAI } > 1
         val myDelta = settled.getOrNull(_mySeatIndex.value)?.lastRoundCoinDelta ?: 0
-        _statusBanner.value = if (isMultiHuman) {
-            "🏆 牌堆已摸空！[${settled[bestIdx].name}] 剩余手牌最少 (${bestCount}张) 获胜 · 真人金币 ${if (myDelta >= 0) "+$myDelta" else "$myDelta"}"
-        } else {
-            "🏆 牌堆已摸空！[${settled[bestIdx].name}] 剩余手牌最少 (${bestCount}张) 获胜！"
+        val mySessionDelta = settled.getOrNull(_mySeatIndex.value)?.sessionCoinDelta ?: 0
+        if (isOnlineMultiHumanCoinMatch) {
+            if (myDelta != 0) QQCoinBinder.applyLocalCoinDelta(context, myDelta)
+            refreshQQCoinsAsync()
+        }
+        _statusBanner.value = when {
+            isMatchComplete && isMultiHuman -> "🏆 整场结束 (${_totalRounds.value}/${_totalRounds.value}局)！最终真人金币结算 ${if (mySessionDelta >= 0) "+$mySessionDelta" else "$mySessionDelta"}"
+            isMatchComplete -> "🏆 整场结束 (${_totalRounds.value}/${_totalRounds.value}局)！[${settled[bestIdx].name}] 赢得收官局"
+            isMultiHuman -> "🏆 牌堆已摸空！[${settled[bestIdx].name}] 剩余手牌最少 (${bestCount}张) 获胜 · 真人金币 ${if (myDelta >= 0) "+$myDelta" else "$myDelta"}"
+            else -> "🏆 牌堆已摸空！[${settled[bestIdx].name}] 剩余手牌最少 (${bestCount}张) 获胜！"
         }
         runCatching { com.tomy.httnavicompanion.HTTNaviApp.instance.localLLMManager.recordGameOutcome("拉密数字牌", bestIdx == _mySeatIndex.value, "摸空比手牌最少(${bestCount}张)") }
         broadcastFullState(winnerSeatOverride = bestIdx)
@@ -2581,19 +2984,25 @@ class RummikubEngine(
         if (roundSettled) return
         roundSettled = true
         aiStepToken += 1
-        _phase.value = RmkGamePhase.ROUND_OVER
+        val isMatchComplete = (_totalRounds.value > 0 && _currentRound.value >= _totalRounds.value)
+        _phase.value = if (isMatchComplete) RmkGamePhase.MATCH_OVER else RmkGamePhase.ROUND_OVER
         timerRunnable?.let { mainHandler.removeCallbacks(it) }; timerRunnable = null
         val settled = applyRmkRoundCoinSettlement(winner)
         _seats.value = settled
         RmkSoundFX.playRoundWin()
         audioManager.gameRoomAudio.playSfx(if (winner == _mySeatIndex.value) GameRoomSfx.DDZ_WIN else GameRoomSfx.DDZ_LOSE)
-        if (isOnlineMultiHumanCoinMatch) refreshQQCoinsAsync()
         val isMultiHuman = settled.count { !it.isAI } > 1
         val myDelta = settled.getOrNull(_mySeatIndex.value)?.lastRoundCoinDelta ?: 0
-        _statusBanner.value = if (isMultiHuman) {
-            "🏆 [${settled[winner].name}] 清空牌架获胜 · 真人金币 ${if (myDelta >= 0) "+$myDelta" else "$myDelta"}"
-        } else {
-            "🏆 [${settled[winner].name}] 清空牌架获胜！"
+        val mySessionDelta = settled.getOrNull(_mySeatIndex.value)?.sessionCoinDelta ?: 0
+        if (isOnlineMultiHumanCoinMatch) {
+            if (myDelta != 0) QQCoinBinder.applyLocalCoinDelta(context, myDelta)
+            refreshQQCoinsAsync()
+        }
+        _statusBanner.value = when {
+            isMatchComplete && isMultiHuman -> "🏆 整场结束 (${_totalRounds.value}/${_totalRounds.value}局)！最终真人金币结算 ${if (mySessionDelta >= 0) "+$mySessionDelta" else "$mySessionDelta"}"
+            isMatchComplete -> "🏆 整场结束 (${_totalRounds.value}/${_totalRounds.value}局)！[${settled[winner].name}] 清空牌架赢得收官局"
+            isMultiHuman -> "🏆 [${settled[winner].name}] 清空牌架获胜 · 真人金币 ${if (myDelta >= 0) "+$myDelta" else "$myDelta"}"
+            else -> "🏆 [${settled[winner].name}] 清空牌架获胜！"
         }
         runCatching { com.tomy.httnavicompanion.HTTNaviApp.instance.localLLMManager.recordGameOutcome("拉密数字牌", winner == _mySeatIndex.value, "清空牌架获胜") }
         broadcastFullState(winnerSeatOverride = winner)

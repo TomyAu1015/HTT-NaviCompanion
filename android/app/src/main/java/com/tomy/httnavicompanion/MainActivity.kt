@@ -55,6 +55,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // Synchronously load persisted server URL and QQ binding BEFORE any Compose UI renders
+        com.tomy.httnavicompanion.data.ServerConfig.init(applicationContext)
+        com.tomy.httnavicompanion.audio.QQCoinBinder.init(applicationContext)
+
         try {
             fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
         } catch (t: Throwable) {
@@ -425,8 +429,15 @@ class MainActivity : ComponentActivity() {
         try { HTTNaviApp.instance.audioPlayerManager.onAppForegroundChanged(true) } catch (_: Throwable) {}
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Silently verify/reconnect any active game room WebSocket without flashing disconnect errors
+        try { HTTNaviApp.instance.audioPlayerManager.onAppForegroundResume() } catch (_: Throwable) {}
+    }
+
     override fun onStop() {
         super.onStop()
+        // NOTE: Do NOT close game WebSockets or trigger forfeit on backgrounding!
         try {
             val mgr = HTTNaviApp.instance.audioPlayerManager
             mgr.onAppForegroundChanged(false)

@@ -140,7 +140,8 @@ data class MahjongSeat(
     val lastActionText: String = "",
     val qqCoins: Int? = null,
     val sessionCoinDelta: Int = 0,
-    val lastRoundCoinDelta: Int = 0
+    val lastRoundCoinDelta: Int = 0,
+    val isReady: Boolean = isAI
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -157,6 +158,7 @@ data class MahjongSeat(
         if (qqCoins != null) put("qqCoins", qqCoins)
         put("sessionCoinDelta", sessionCoinDelta)
         put("lastRoundCoinDelta", lastRoundCoinDelta)
+        put("isReady", isReady)
     }
 
     companion object {
@@ -167,11 +169,12 @@ data class MahjongSeat(
             val mArr = obj.optJSONArray("melds") ?: JSONArray()
             val dArr = obj.optJSONArray("discards") ?: JSONArray()
             val qqCoins = if (obj.has("qqCoins") && !obj.isNull("qqCoins")) obj.optInt("qqCoins") else null
+            val isAI = obj.optBoolean("isAI", false)
             return MahjongSeat(
                 id = obj.optInt("id", 0),
                 name = obj.optString("name", "玩家"),
                 character = ch,
-                isAI = obj.optBoolean("isAI", false),
+                isAI = isAI,
                 peerDisplayName = obj.optString("peerDisplayName", ""),
                 hand = (0 until hArr.length()).map { MahjongTile.fromJson(hArr.getJSONObject(it)) },
                 melds = (0 until mArr.length()).map { MahjongMeld.fromJson(mArr.getJSONObject(it)) },
@@ -181,7 +184,8 @@ data class MahjongSeat(
                 lastActionText = obj.optString("lastActionText", ""),
                 qqCoins = qqCoins,
                 sessionCoinDelta = obj.optInt("sessionCoinDelta", 0),
-                lastRoundCoinDelta = obj.optInt("lastRoundCoinDelta", 0)
+                lastRoundCoinDelta = obj.optInt("lastRoundCoinDelta", 0),
+                isReady = obj.optBoolean("isReady", isAI)
             )
         }
     }
@@ -191,7 +195,8 @@ enum class MahjongGamePhase(val wire: String) {
     LOBBY("lobby"),
     PLAYING("playing"),
     CLAIM_WINDOW("claimWindow"),
-    ROUND_OVER("roundOver")
+    ROUND_OVER("roundOver"),
+    MATCH_OVER("roundOver")
 }
 
 data class MahjongPendingClaim(
@@ -488,8 +493,11 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
         }, 520L)
     }
 
-    private val _totalRounds = MutableStateFlow(4)
+    private val _totalRounds = MutableStateFlow(3)
     val totalRounds: StateFlow<Int> = _totalRounds
+
+    private val _myReady = MutableStateFlow(false)
+    val myReady: StateFlow<Boolean> = _myReady
 
     private val _currentRound = MutableStateFlow(1)
     val currentRound: StateFlow<Int> = _currentRound
@@ -579,10 +587,113 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
     private val okHttpClient = OkHttpClient.Builder().pingInterval(15, TimeUnit.SECONDS).build()
     private var aiRunnable: Runnable? = null
     @Volatile private var roundSettled: Boolean = false
+    private val peerReadyMap = ConcurrentHashMap<String, Boolean>()
+    private var autoStartRunnable: Runnable? = null
+
+    @Volatile private var shouldMaintainOnlineConnection: Boolean = false
+    @Volatile private var savedOnlineServerUrl: String = ""
+    @Volatile private var reconnectAttempt: Int = 0
+    private var reconnectRunnable: Runnable? = null
+    private var disconnectGraceRunnable: Runnable? = null
+    private var heartbeatRunnable: Runnable? = null
 
     private fun cancelPendingAI() {
         aiRunnable?.let { mainHandler.removeCallbacks(it) }
         aiRunnable = null
+    }
+
+    private fun cancelAutoStart() {
+        autoStartRunnable?.let { mainHandler.removeCallbacks(it) }
+        autoStartRunnable = null
+    }
+
+    private fun cancelReconnectTimers() {
+        reconnectRunnable?.let { mainHandler.removeCallbacks(it) }
+        reconnectRunnable = null
+        disconnectGraceRunnable?.let { mainHandler.removeCallbacks(it) }
+        disconnectGraceRunnable = null
+    }
+
+    private fun startOnlineHeartbeat() {
+        stopOnlineHeartbeat()
+        val r = object : Runnable {
+            override fun run() {
+                if (!shouldMaintainOnlineConnection) return
+                val ws = webSocket
+                if (ws != null) {
+                    val ping = JSONObject().apply {
+                        put("kind", "convoy_ping")
+                        put("t", System.currentTimeMillis())
+                        put("roomCode", wireRoomCode())
+                    }.toString()
+                    runCatching { ws.send(ping) }
+                }
+                if (heartbeatRunnable === this) {
+                    mainHandler.postDelayed(this, 15_000L)
+                }
+            }
+        }
+        heartbeatRunnable = r
+        mainHandler.postDelayed(r, 15_000L)
+    }
+
+    private fun stopOnlineHeartbeat() {
+        heartbeatRunnable?.let { mainHandler.removeCallbacks(it) }
+        heartbeatRunnable = null
+    }
+
+    fun toggleMyReady() {
+        if (_phase.value != MahjongGamePhase.LOBBY) return
+        val newReady = !_myReady.value
+        _myReady.value = newReady
+        val myKey = myPeerKey()
+        peerReadyMap[myKey] = newReady
+        _seats.value = _seats.value.map { s ->
+            if (!s.isAI && (s.peerDisplayName == myKey || s.id == _mySeatIndex.value)) {
+                s.copy(isReady = newReady)
+            } else s
+        }
+        audioMgr.gameRoomAudio.playSfx(GameRoomSfx.UI_CLICK)
+        val inRoom = _isHostingRoom.value || _isServerConnected.value || shouldMaintainOnlineConnection || _connectedPeerNames.value.isNotEmpty() || orderedRoomPeers.size > 1
+        if (inRoom && wireRoomCode().isNotEmpty()) {
+            sendPacketJson(JSONObject().apply {
+                put("kind", "readyAction")
+                put("roomCode", wireRoomCode())
+                put("senderPeerName", myKey)
+                put("senderCharId", _myChar.value.charId)
+                put("isReady", newReady)
+                put("ready", newReady)
+            })
+        }
+        val readyCnt = _seats.value.count { it.isAI || it.isReady }
+        _statusBanner.value = if (newReady) {
+            "✅ 您已准备 ($readyCnt/${_seats.value.size})，全员准备后将自动开始麻将！"
+        } else {
+            "ℹ️ 您已取消准备 ($readyCnt/${_seats.value.size})"
+        }
+        if (!newReady) cancelAutoStart()
+        if (isRoomAuthorityVal) {
+            if (inRoom) broadcastFullStateSync()
+            if (newReady) checkAllReadyAndAutoStart()
+        }
+    }
+
+    private fun checkAllReadyAndAutoStart() {
+        if (_phase.value != MahjongGamePhase.LOBBY || !isRoomAuthorityVal) return
+        cancelAutoStart()
+        val curSeats = _seats.value
+        if (curSeats.size >= 4 && curSeats.any { !it.isAI } && curSeats.all { it.isAI || it.isReady }) {
+            _statusBanner.value = "✅ 全员已准备 (${curSeats.size}/${curSeats.size})！即将自动开始广东红中麻将..."
+            val r = Runnable {
+                autoStartRunnable = null
+                val latest = _seats.value
+                if (_phase.value == MahjongGamePhase.LOBBY && isRoomAuthorityVal && latest.size >= 4 && latest.any { !it.isAI } && latest.all { it.isAI || it.isReady }) {
+                    startNewGame()
+                }
+            }
+            autoStartRunnable = r
+            mainHandler.postDelayed(r, 450L)
+        }
     }
 
     init {
@@ -713,7 +824,7 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
     }
 
     private fun rebuildLobbySeats(forceRebuild: Boolean = false) {
-        if (!forceRebuild && _phase.value != MahjongGamePhase.LOBBY && _phase.value != MahjongGamePhase.ROUND_OVER) return
+        if (!forceRebuild && _phase.value != MahjongGamePhase.LOBBY && _phase.value != MahjongGamePhase.ROUND_OVER && _phase.value != MahjongGamePhase.MATCH_OVER) return
         val lang = currentLang()
         val myKey = myPeerKey()
         val aiPool = CharacterFilter.fiveIndividuals.filter { it != _myChar.value }
@@ -734,11 +845,21 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
                 } else {
                     peerQQCoins[rp.first] ?: prevQQCoins[rp.first] ?: 1000
                 }
-                MahjongSeat(slot, "$role ${cleanPeerLabel(rp.first)}", ch, false, rp.first, score = prevScores[rp.first] ?: 1000, isDealer = slot == 0, lastActionText = "${winds[slot]}家", qqCoins = realCoins, sessionCoinDelta = prevSessionDeltas[rp.first] ?: 0, lastRoundCoinDelta = 0)
+                MahjongSeat(
+                    slot, "$role ${cleanPeerLabel(rp.first)}", ch, false, rp.first,
+                    score = prevScores[rp.first] ?: 1000, isDealer = slot == 0,
+                    lastActionText = "${winds[slot]}家", qqCoins = realCoins,
+                    sessionCoinDelta = prevSessionDeltas[rp.first] ?: 0, lastRoundCoinDelta = 0,
+                    isReady = if (isMe) _myReady.value else (peerReadyMap[rp.first] ?: false)
+                )
             } else {
                 val aiCh = aiPool[slot % aiPool.size]
                 val aiKey = "MJ_AI_$slot"
-                MahjongSeat(slot, "${aiCh.displayName(lang)}(AI)", aiCh, true, aiKey, score = 1000, isDealer = slot == 0, lastActionText = "${winds[slot]}家", qqCoins = 1000, sessionCoinDelta = 0, lastRoundCoinDelta = 0)
+                MahjongSeat(
+                    slot, "${aiCh.displayName(lang)}(AI)", aiCh, true, aiKey,
+                    score = 1000, isDealer = slot == 0, lastActionText = "${winds[slot]}家",
+                    qqCoins = 1000, sessionCoinDelta = 0, lastRoundCoinDelta = 0, isReady = true
+                )
             }
         }
         _seats.value = built
@@ -897,6 +1018,7 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
     }
 
     fun connectOnlineServerRoom() {
+        QQCoinBinder.init(context)
         if (!QQCoinBinder.isBound) {
             _statusBanner.value = "🔒 远程服务器联机需先绑定登录 QQ 账号，未登录仅可使用面对面或 AI 游玩！"
             return
@@ -916,21 +1038,51 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
         _serverUrl.value = url
         stopNetworking()
         activeConnectedRoomCode = code
+        savedOnlineServerUrl = url
+        shouldMaintainOnlineConnection = true
+        reconnectAttempt = 0
         _currentRound.value = 1
+        _myReady.value = false
+        peerReadyMap.clear()
         orderedRoomPeers.clear()
         orderedRoomPeers.add(myPeerKey() to _myChar.value.charId)
         _isRoomAuthority.value = false
         _statusBanner.value = "🌐 正在连接麻将房间 [$code]..."
+        openOnlineWebSocket(url, isReconnect = false)
+    }
+
+    private fun openOnlineWebSocket(url: String, isReconnect: Boolean) {
         val req = runCatching { Request.Builder().url(url).build() }.getOrElse {
-            _statusBanner.value = "⚠️ 麻将服务器地址格式无效，请检查后重试"
+            if (!isReconnect) {
+                shouldMaintainOnlineConnection = false
+                _statusBanner.value = "⚠️ 麻将服务器地址格式无效，请检查后重试"
+            }
             return
         }
-        webSocket = okHttpClient.newWebSocket(req, object : WebSocketListener() {
+        val stale = webSocket
+        webSocket = null
+        if (stale != null) runCatching { stale.cancel() }
+        val newWs = okHttpClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
                 mainHandler.post {
                     if (ws !== webSocket) return@post
+                    cancelReconnectTimers()
+                    reconnectAttempt = 0
                     _isServerConnected.value = true
-                    sendJoinRequestPacket()
+                    startOnlineHeartbeat()
+                    sendJoinRequestPacket(isReconnect = isReconnect)
+                    if (isReconnect) {
+                        if (isRoomAuthorityVal) {
+                            broadcastFullStateSync()
+                        } else {
+                            sendPacketJson(JSONObject().apply {
+                                put("kind", "resyncRequest")
+                                put("roomCode", wireRoomCode())
+                                put("senderPeerName", myPeerKey())
+                                put("senderCharId", _myChar.value.charId)
+                            })
+                        }
+                    }
                 }
             }
             override fun onMessage(ws: WebSocket, text: String) {
@@ -949,28 +1101,139 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
                 mainHandler.post {
                     if (ws !== webSocket) return@post
                     webSocket = null
-                    _isServerConnected.value = false
-                    _statusBanner.value = "⚠️ 麻将服务器连接已断开，请重新连接房间"
+                    handleUnexpectedOnlineDisconnect()
                 }
             }
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
                 mainHandler.post {
                     if (ws !== webSocket) return@post
                     webSocket = null
-                    _isServerConnected.value = false
+                    handleUnexpectedOnlineDisconnect()
                 }
             }
         })
+        webSocket = newWs
+    }
+
+    private fun handleUnexpectedOnlineDisconnect() {
+        stopOnlineHeartbeat()
+        if (!shouldMaintainOnlineConnection || activeConnectedRoomCode.isEmpty() || savedOnlineServerUrl.isEmpty()) {
+            _isServerConnected.value = false
+            return
+        }
+        // Grace window (~4.5s): silently auto-reconnect first without flashing disconnect banners on brief app switch
+        if (disconnectGraceRunnable == null) {
+            val grace = Runnable {
+                disconnectGraceRunnable = null
+                if (shouldMaintainOnlineConnection && webSocket == null) {
+                    _isServerConnected.value = false
+                    _statusBanner.value = "🔄 网络波动，正在自动重连麻将房间 [$activeConnectedRoomCode]..."
+                }
+            }
+            disconnectGraceRunnable = grace
+            mainHandler.postDelayed(grace, 4500L)
+        }
+        scheduleSilentOnlineReconnect()
+    }
+
+    private fun scheduleSilentOnlineReconnect() {
+        if (!shouldMaintainOnlineConnection || activeConnectedRoomCode.isEmpty() || savedOnlineServerUrl.isEmpty()) return
+        reconnectRunnable?.let { mainHandler.removeCallbacks(it) }
+        val delays = longArrayOf(600L, 1200L, 2400L, 4500L, 8000L, 15000L)
+        val delayMs = delays[reconnectAttempt.coerceIn(0, delays.lastIndex)]
+        reconnectAttempt = (reconnectAttempt + 1).coerceAtMost(delays.size)
+        val r = Runnable {
+            reconnectRunnable = null
+            if (!shouldMaintainOnlineConnection || activeConnectedRoomCode.isEmpty() || savedOnlineServerUrl.isEmpty()) return@Runnable
+            if (webSocket == null) {
+                openOnlineWebSocket(savedOnlineServerUrl, isReconnect = true)
+            }
+        }
+        reconnectRunnable = r
+        mainHandler.postDelayed(r, delayMs)
+    }
+
+    /** Called on Activity ON_RESUME: seamlessly verify WS health and silently reconnect if Android paused/dropped the socket. */
+    fun onAppForegroundResume() {
+        mainHandler.post {
+            if (!shouldMaintainOnlineConnection || activeConnectedRoomCode.isEmpty() || savedOnlineServerUrl.isEmpty()) return@post
+            val ws = webSocket
+            if (ws == null) {
+                reconnectAttempt = 0
+                reconnectRunnable?.let { mainHandler.removeCallbacks(it) }
+                reconnectRunnable = null
+                openOnlineWebSocket(savedOnlineServerUrl, isReconnect = true)
+            } else {
+                val ping = JSONObject().apply {
+                    put("kind", "convoy_ping")
+                    put("t", System.currentTimeMillis())
+                    put("roomCode", wireRoomCode())
+                }.toString()
+                val sent = runCatching { ws.send(ping) }.getOrDefault(false)
+                if (!sent) {
+                    webSocket = null
+                    reconnectAttempt = 0
+                    openOnlineWebSocket(savedOnlineServerUrl, isReconnect = true)
+                }
+            }
+        }
     }
 
     fun returnRoomToLobby() {
-        val inRoom = _isHostingRoom.value || _isServerConnected.value || _connectedPeerNames.value.isNotEmpty() || orderedRoomPeers.size > 1
+        val inRoom = _isHostingRoom.value || _isServerConnected.value || shouldMaintainOnlineConnection || _connectedPeerNames.value.isNotEmpty() || orderedRoomPeers.size > 1
         if (inRoom && isRoomAuthorityVal) {
+            cancelPendingAI()
+            cancelAutoStart()
+            _myReady.value = false
+            peerReadyMap.clear()
             _phase.value = MahjongGamePhase.LOBBY
             rebuildLobbySeats(forceRebuild = true)
-            _statusBanner.value = "⚙️ 房主已返回麻将大厅设置"
+            _statusBanner.value = "⚙️ 已返回麻将准备大厅，请各位玩家点击【准备】开启对局"
             broadcastFullStateSync()
         } else leaveRoomAndResetLobby()
+    }
+
+    /** After 3-round Final Match Settlement: cleanly return to lobby ready state for a fresh match without disconnecting. */
+    fun returnToLobbyForNewMatch() {
+        val inRoom = _isHostingRoom.value || _isServerConnected.value || shouldMaintainOnlineConnection || _connectedPeerNames.value.isNotEmpty() || orderedRoomPeers.size > 1
+        cancelPendingAI()
+        cancelAutoStart()
+        if (inRoom && !isRoomAuthorityVal) {
+            sendPacketJson(JSONObject().apply {
+                put("kind", "rematchLobbyAction")
+                put("roomCode", wireRoomCode())
+                put("senderPeerName", myPeerKey())
+                put("senderCharId", _myChar.value.charId)
+            })
+            _statusBanner.value = "🔄 已通知房主回到准备大厅，即将开启新一轮对局..."
+            return
+        }
+        roundSettled = false
+        _currentRound.value = 1
+        _myReady.value = false
+        peerReadyMap.clear()
+        _pendingClaim.value = null
+        _drawnTileId.value = null
+        _selectedTileId.value = null
+        _winnerSeat.value = null
+        _winReason.value = ""
+        _horseTiles.value = emptyList()
+        _hitHorseIds.value = emptySet()
+        _seats.value = _seats.value.map { s ->
+            s.copy(
+                hand = emptyList(),
+                melds = emptyList(),
+                discards = emptyList(),
+                score = 1000,
+                sessionCoinDelta = 0,
+                lastRoundCoinDelta = 0,
+                isReady = s.isAI
+            )
+        }
+        _phase.value = MahjongGamePhase.LOBBY
+        rebuildLobbySeats(forceRebuild = true)
+        _statusBanner.value = "🔄 已回到准备大厅！请各位玩家点击【准备】，全员准备后自动开始新一轮"
+        if (inRoom) broadcastFullStateSync()
     }
 
     /** 强退/逃跑认负结算（仅对 >1 真人对局生效，AI 保持 1000 金币永不参与结算） */
@@ -1070,6 +1333,12 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
 
     @SuppressLint("MissingPermission")
     fun stopNetworking(forfeited: Boolean = false, forfeitedSeat: Int = -1) {
+        shouldMaintainOnlineConnection = false
+        savedOnlineServerUrl = ""
+        reconnectAttempt = 0
+        cancelReconnectTimers()
+        stopOnlineHeartbeat()
+        cancelAutoStart()
         cancelPendingAI()
         val closingWs = webSocket
         val closingChannels = activeChannels.toList()
@@ -1088,6 +1357,8 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
         }
         activeConnectedRoomCode = ""
         peerCharMap.clear()
+        peerReadyMap.clear()
+        _myReady.value = false
         orderedRoomPeers.clear()
         _isHostingRoom.value = false
         _isScanningRooms.value = false
@@ -1131,15 +1402,18 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
         }
     }
 
-    private fun sendJoinRequestPacket() {
+    private fun sendJoinRequestPacket(isReconnect: Boolean = false) {
         sendPacketJson(JSONObject().apply {
             put("kind", "joinRequest"); if (QQCoinBinder.token.isNotEmpty()) put("qqToken", QQCoinBinder.token)
-            if (_isServerConnected.value && QQCoinBinder.isBound) put("senderQQCoins", QQCoinBinder.coins.value)
+            if ((_isServerConnected.value || shouldMaintainOnlineConnection) && QQCoinBinder.isBound) put("senderQQCoins", QQCoinBinder.coins.value)
             put("roomCode", wireRoomCode())
             put("senderPeerName", myPeerKey())
             put("senderCharId", _myChar.value.charId)
             put("maxPlayers", 4)
             put("gameType", "mahjong")
+            put("isReady", _myReady.value)
+            put("ready", _myReady.value)
+            if (isReconnect) put("reconnect", true)
         })
     }
 
@@ -1161,13 +1435,17 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
             if (orderedRoomPeers.isNotEmpty()) {
                 put("roomPeers", JSONArray().apply {
                     orderedRoomPeers.forEach { (n, cid) ->
-                        put(JSONObject().apply { put("name", n); put("charId", cid); put("displayName", cleanPeerLabel(n)) })
+                        put(JSONObject().apply {
+                            put("name", n); put("charId", cid); put("displayName", cleanPeerLabel(n))
+                            put("isReady", if (n == myKey) _myReady.value else (peerReadyMap[n] ?: false))
+                        })
                     }
                 })
             }
             put("seats", JSONArray().apply { _seats.value.forEach { put(it.toJson()) } })
             put("wallCount", _wallCount.value)
             put("phase", _phase.value.wire)
+            put("matchOver", _phase.value == MahjongGamePhase.MATCH_OVER)
             put("currentTurnSeat", _currentTurnSeat.value)
             _drawnTileId.value?.let { put("drawnTileId", it) }
             _pendingClaim.value?.let { put("pendingClaim", it.toJson()) }
@@ -1244,10 +1522,12 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
                         !it.isAI && (it.peerDisplayName == leftPeer || cleanPeerLabel(it.peerDisplayName) == cleanLeft)
                     }
                     orderedRoomPeers.removeAll { it.first == leftPeer || cleanPeerLabel(it.first) == cleanLeft }
+                    peerReadyMap.remove(leftPeer)
+                    cancelAutoStart()
                     _connectedPeerNames.value = orderedRoomPeers.map { it.first }.filter { it != myPeerKey() && it != _myNickname.value }
                     val newAuth = orderedRoomPeers.isEmpty() || orderedRoomPeers.first().first == myPeerKey() || orderedRoomPeers.first().first == _myNickname.value
                     _isRoomAuthority.value = newAuth
-                    if (_phase.value == MahjongGamePhase.LOBBY || _phase.value == MahjongGamePhase.ROUND_OVER) {
+                    if (_phase.value == MahjongGamePhase.LOBBY || _phase.value == MahjongGamePhase.ROUND_OVER || _phase.value == MahjongGamePhase.MATCH_OVER) {
                         if (_phase.value == MahjongGamePhase.LOBBY) rebuildLobbySeats(forceRebuild = true)
                         promoteAuthorityIfNeeded()
                         _statusBanner.value = "玩家 [$cleanLeft] 已离开麻将房间"
@@ -1303,7 +1583,7 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
                     val prev = isRoomAuthorityVal
                     val newAuth = orderedRoomPeers.first().first == myKey || orderedRoomPeers.first().first == _myNickname.value
                     _isRoomAuthority.value = newAuth
-                    if (_phase.value == MahjongGamePhase.LOBBY || _phase.value == MahjongGamePhase.ROUND_OVER) {
+                    if (_phase.value == MahjongGamePhase.LOBBY || _phase.value == MahjongGamePhase.ROUND_OVER || _phase.value == MahjongGamePhase.MATCH_OVER) {
                         if (_phase.value == MahjongGamePhase.LOBBY) rebuildLobbySeats(forceRebuild = true)
                         if (newAuth && (!prev || orderedRoomPeers.size > 1)) broadcastFullStateSync()
                     } else {
@@ -1329,10 +1609,42 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
                         if (changed || (!prev && newAuth)) promoteAuthorityIfNeeded()
                     }
                 }
+                "readyAction", "playerReady" -> {
+                    if (senderName == myKey) return
+                    val rdy = if (obj.has("isReady")) obj.optBoolean("isReady", false) else obj.optBoolean("ready", false)
+                    peerReadyMap[senderName] = rdy
+                    _seats.value = _seats.value.map { s ->
+                        if (!s.isAI && (s.peerDisplayName == senderName || cleanPeerLabel(s.peerDisplayName) == cleanPeerLabel(senderName))) {
+                            s.copy(isReady = rdy)
+                        } else s
+                    }
+                    if (!rdy) cancelAutoStart()
+                    val readyCnt = _seats.value.count { it.isAI || it.isReady }
+                    _statusBanner.value = if (rdy) {
+                        "✅ [${cleanPeerLabel(senderName)}] 已准备 ($readyCnt/${_seats.value.size})"
+                    } else {
+                        "ℹ️ [${cleanPeerLabel(senderName)}] 取消了准备 ($readyCnt/${_seats.value.size})"
+                    }
+                    if (isRoomAuthorityVal) {
+                        broadcastFullStateSync()
+                        if (rdy) checkAllReadyAndAutoStart()
+                    }
+                }
+                "rematchLobbyAction" -> {
+                    if (isRoomAuthorityVal && (_phase.value == MahjongGamePhase.MATCH_OVER || _phase.value == MahjongGamePhase.ROUND_OVER)) {
+                        returnToLobbyForNewMatch()
+                    }
+                }
+                "resyncRequest" -> {
+                    if (isRoomAuthorityVal) {
+                        broadcastFullStateSync()
+                    }
+                }
                 "joinRequest" -> {
                     if (senderName == myKey) return
-                    if (_isHostingRoom.value && isRoomAuthorityVal) {
-                        val already = orderedRoomPeers.any { it.first == senderName }
+                    val incomingReady = if (obj.has("isReady")) obj.optBoolean("isReady", false) else obj.optBoolean("ready", false)
+                    if (isRoomAuthorityVal && (_isHostingRoom.value || _isServerConnected.value || shouldMaintainOnlineConnection)) {
+                        val already = orderedRoomPeers.any { it.first == senderName || cleanPeerLabel(it.first) == cleanPeerLabel(senderName) }
                         if (!already && orderedRoomPeers.size >= 4) {
                             sendPacketJson(JSONObject().apply {
                                 put("kind", "roomFull"); put("roomCode", wCode); put("senderPeerName", myKey); put("senderCharId", _myChar.value.charId)
@@ -1340,11 +1652,19 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
                             })
                             return
                         }
-                        if (!already) orderedRoomPeers.add(senderName to senderCid)
+                        if (!already) {
+                            orderedRoomPeers.add(senderName to senderCid)
+                            peerReadyMap[senderName] = incomingReady
+                            cancelAutoStart()
+                        } else if (_phase.value == MahjongGamePhase.LOBBY) {
+                            peerReadyMap[senderName] = incomingReady
+                        }
                         if (obj.has("senderQQCoins") && !obj.isNull("senderQQCoins")) {
                             peerQQCoins[senderName] = obj.optInt("senderQQCoins")
                         }
-                        rebuildLobbySeats(forceRebuild = true)
+                        if (_phase.value == MahjongGamePhase.LOBBY) {
+                            rebuildLobbySeats(forceRebuild = true)
+                        }
                         sendPacketJson(JSONObject().apply {
                             put("kind", "roomRoster"); put("roomCode", wCode); put("senderPeerName", myKey); put("senderCharId", _myChar.value.charId)
                             put("hostPeerName", myKey)
@@ -1379,6 +1699,7 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
                     val sArr = obj.optJSONArray("seats")
                     if (sArr != null) {
                         val parsed = (0 until sArr.length()).map { MahjongSeat.fromJson(sArr.getJSONObject(it)) }
+                        parsed.filter { !it.isAI }.forEach { ps -> peerReadyMap[ps.peerDisplayName] = ps.isReady }
                         for (i in 0 until minOf(prevSeats.size, parsed.size)) {
                             if (parsed[i].discards.size > prevSeats[i].discards.size) {
                                 audioMgr.gameRoomAudio.playSfx(GameRoomSfx.MJ_DISCARD)
@@ -1392,9 +1713,32 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
                         if (idx >= 0) _mySeatIndex.value = idx
                     }
                     _wallCount.value = obj.optInt("wallCount", _wallCount.value)
-                    val newPhase = MahjongGamePhase.values().firstOrNull { it.wire == obj.optString("phase") } ?: _phase.value
-                    if (newPhase == MahjongGamePhase.PLAYING && (prevPhase == MahjongGamePhase.LOBBY || prevPhase == MahjongGamePhase.ROUND_OVER)) {
+                    if (obj.has("totalRounds")) _totalRounds.value = obj.optInt("totalRounds")
+                    if (obj.has("currentRound")) _currentRound.value = obj.optInt("currentRound")
+                    if (obj.has("baseScore")) _baseScore.value = obj.optInt("baseScore")
+                    if (obj.has("turnTimeLimit")) {
+                        val t = obj.optInt("turnTimeLimit")
+                        _turnTimeLimit.value = t; _turnRemainingSeconds.value = t
+                    }
+                    val wirePhase = obj.optString("phase")
+                    val isMatchOverWire = obj.optBoolean("matchOver", false) ||
+                        (wirePhase == "roundOver" && _totalRounds.value > 0 && _currentRound.value >= _totalRounds.value)
+                    val newPhase = when {
+                        wirePhase == "roundOver" && isMatchOverWire -> MahjongGamePhase.MATCH_OVER
+                        wirePhase == "roundOver" -> MahjongGamePhase.ROUND_OVER
+                        wirePhase == "playing" -> MahjongGamePhase.PLAYING
+                        wirePhase == "claimWindow" -> MahjongGamePhase.CLAIM_WINDOW
+                        wirePhase == "lobby" -> MahjongGamePhase.LOBBY
+                        else -> _phase.value
+                    }
+                    if (newPhase == MahjongGamePhase.LOBBY) {
+                        if (prevPhase != MahjongGamePhase.LOBBY) roundSettled = false
+                        _myReady.value = _seats.value.getOrNull(_mySeatIndex.value)?.isReady ?: false
+                    }
+                    if (newPhase == MahjongGamePhase.PLAYING && (prevPhase == MahjongGamePhase.LOBBY || prevPhase == MahjongGamePhase.ROUND_OVER || prevPhase == MahjongGamePhase.MATCH_OVER)) {
                         roundSettled = false
+                        _myReady.value = false
+                        peerReadyMap.clear()
                     }
                     _phase.value = newPhase
                     _currentTurnSeat.value = obj.optInt("currentTurnSeat", _currentTurnSeat.value)
@@ -1403,19 +1747,18 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
                     _winnerSeat.value = if (obj.has("winnerSeat") && !obj.isNull("winnerSeat")) obj.optInt("winnerSeat") else null
                     _winReason.value = obj.optString("winReason", _winReason.value)
                     _statusBanner.value = obj.optString("statusBanner", _statusBanner.value)
-                    if (newPhase == MahjongGamePhase.ROUND_OVER && prevPhase != MahjongGamePhase.ROUND_OVER) {
+                    val isNowSettled = (newPhase == MahjongGamePhase.ROUND_OVER || newPhase == MahjongGamePhase.MATCH_OVER)
+                    val wasSettled = (prevPhase == MahjongGamePhase.ROUND_OVER || prevPhase == MahjongGamePhase.MATCH_OVER)
+                    if (isNowSettled && !wasSettled) {
                         roundSettled = true
                         val isForfeit = obj.optBoolean("forfeit", false)
                         val fSeat = obj.optInt("forfeitSeat", -1)
                         audioMgr.gameRoomAudio.playSfx(if (isForfeit && fSeat == _mySeatIndex.value) GameRoomSfx.DDZ_LOSE else if (_winnerSeat.value != null) GameRoomSfx.MJ_HU else GameRoomSfx.MJ_DRAW_GAME)
-                        if (isOnlineMultiHumanCoinMatch) refreshQQCoinsAsync()
-                    }
-                    if (obj.has("totalRounds")) _totalRounds.value = obj.optInt("totalRounds")
-                    if (obj.has("currentRound")) _currentRound.value = obj.optInt("currentRound")
-                    if (obj.has("baseScore")) _baseScore.value = obj.optInt("baseScore")
-                    if (obj.has("turnTimeLimit")) {
-                        val t = obj.optInt("turnTimeLimit")
-                        _turnTimeLimit.value = t; _turnRemainingSeconds.value = t
+                        if (isOnlineMultiHumanCoinMatch) {
+                            val myDelta = _seats.value.getOrNull(_mySeatIndex.value)?.lastRoundCoinDelta ?: 0
+                            if (myDelta != 0) QQCoinBinder.applyLocalCoinDelta(context, myDelta)
+                            refreshQQCoinsAsync()
+                        }
                     }
                 }
                 "discardAction" -> {
@@ -1451,16 +1794,23 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
 
     // MARK: - Game Play
     fun startNewGame() {
-        val inRoom = _isHostingRoom.value || _isServerConnected.value || _connectedPeerNames.value.isNotEmpty() || orderedRoomPeers.size > 1
+        val inRoom = _isHostingRoom.value || _isServerConnected.value || shouldMaintainOnlineConnection || _connectedPeerNames.value.isNotEmpty() || orderedRoomPeers.size > 1
         if (inRoom && !isRoomAuthorityVal) { _statusBanner.value = "⏳ 只有1号房主可以开启下一局"; return }
+        // NEVER wrap back to round 1 automatically after final round (e.g. 3/3) finishes!
+        if (_phase.value == MahjongGamePhase.MATCH_OVER ||
+            (_phase.value == MahjongGamePhase.ROUND_OVER && _totalRounds.value > 0 && _currentRound.value >= _totalRounds.value)
+        ) {
+            returnToLobbyForNewMatch()
+            return
+        }
         cancelPendingAI()
+        cancelAutoStart()
         roundSettled = false
+        _myReady.value = false
+        peerReadyMap.clear()
         if (!inRoom) { _isRoomAuthority.value = true; _mySeatIndex.value = 0 }
         if (_phase.value == MahjongGamePhase.ROUND_OVER) {
-            if (_totalRounds.value > 0 && _currentRound.value >= _totalRounds.value) {
-                _currentRound.value = 1
-                _seats.value = _seats.value.map { it.copy(score = 1000, sessionCoinDelta = 0, lastRoundCoinDelta = 0) }
-            } else _currentRound.value += 1
+            _currentRound.value += 1
         }
         rebuildLobbySeats(forceRebuild = true)
 
@@ -1726,10 +2076,15 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
 
     private fun drawTileForSeat(seatIdx: Int, bannerPrefix: String? = null) {
         if (wall.isEmpty()) {
-            _phase.value = MahjongGamePhase.ROUND_OVER
+            val isMatchComplete = (_totalRounds.value > 0 && _currentRound.value >= _totalRounds.value)
+            _phase.value = if (isMatchComplete) MahjongGamePhase.MATCH_OVER else MahjongGamePhase.ROUND_OVER
             _winnerSeat.value = null
             _winReason.value = "荒庄流局（牌墙已摸完）"
-            _statusBanner.value = "🌊 本局流局，无人胡牌！"
+            _statusBanner.value = if (isMatchComplete) {
+                "🏆 整场结束 (${_totalRounds.value}/${_totalRounds.value}局) · 末局荒庄流局"
+            } else {
+                "🌊 本局流局，无人胡牌！"
+            }
             _seats.value = _seats.value.map { it.copy(lastRoundCoinDelta = 0) }
             audioMgr.gameRoomAudio.playSfx(GameRoomSfx.MJ_DRAW_GAME)
             broadcastFullStateSync()
@@ -1831,10 +2186,19 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
         val ruleTag = if (hasRedDragon) "有红中摸4马" else "无红中摸6马"
         val horseDesc = if (horseCount > 0) " · $ruleTag · 摸马中${horseHits}匹${if (horseNames.isNotEmpty()) "[${horseNames.joinToString(",")}]" else ""}" else ""
         _winReason.value = (if (laizi >= 4) "四红中自摸" else "自摸胡牌") + " (x$mult)" + horseDesc
-        _phase.value = MahjongGamePhase.ROUND_OVER
-        _statusBanner.value = "🎉 恭喜 [${settled[winner].name}] ${_winReason.value}！"
+        val isMatchComplete = (_totalRounds.value > 0 && _currentRound.value >= _totalRounds.value)
+        _phase.value = if (isMatchComplete) MahjongGamePhase.MATCH_OVER else MahjongGamePhase.ROUND_OVER
+        _statusBanner.value = if (isMatchComplete) {
+            "🏆 整场结束 (${_totalRounds.value}/${_totalRounds.value}局)！[${settled[winner].name}] ${_winReason.value}"
+        } else {
+            "🎉 恭喜 [${settled[winner].name}] ${_winReason.value}！"
+        }
         audioMgr.gameRoomAudio.playSfx(if (isSelfDrawn) GameRoomSfx.MJ_ZIMO else GameRoomSfx.MJ_HU)
-        if (isOnlineCoins) refreshQQCoinsAsync()
+        if (isOnlineCoins) {
+            val myDelta = settled.getOrNull(_mySeatIndex.value)?.lastRoundCoinDelta ?: 0
+            if (myDelta != 0) QQCoinBinder.applyLocalCoinDelta(context, myDelta)
+            refreshQQCoinsAsync()
+        }
         runCatching {
             val myCoinDelta = settled.getOrNull(_mySeatIndex.value)?.lastRoundCoinDelta ?: 0
             val detail = if (isMultiHuman) {

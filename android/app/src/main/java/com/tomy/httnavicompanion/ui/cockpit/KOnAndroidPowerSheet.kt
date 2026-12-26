@@ -279,10 +279,12 @@ fun KOnQQBindPillButton(
     compact: Boolean = false
 ) {
     val context = LocalContext.current
+    remember(context) { QQCoinBinder.init(context); true }
     val qqUid by QQCoinBinder.qqUid.collectAsState()
     val qqToken by QQCoinBinder.qqToken.collectAsState()
     val qqCoins by QQCoinBinder.coins.collectAsState()
-    val isBound = qqUid.isNotEmpty() && qqToken.isNotEmpty()
+    val isBoundFlow by QQCoinBinder.isBoundFlow.collectAsState()
+    val isBound = isBoundFlow || (qqUid.isNotEmpty() && qqToken.isNotEmpty())
     var showBindDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {

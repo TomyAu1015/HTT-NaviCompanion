@@ -546,6 +546,13 @@ class LocalLLMManager(
             tts = TextToSpeech(context) { status ->
                 ttsReady = (status == TextToSpeech.SUCCESS)
                 if (ttsReady) {
+                    val attrsBuilder = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                        attrsBuilder.setAllowedCapturePolicy(AudioAttributes.ALLOW_CAPTURE_BY_ALL)
+                    }
+                    runCatching { tts?.setAudioAttributes(attrsBuilder.build()) }
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) { _isTtsSpeaking.value = true }
                         override fun onDone(utteranceId: String?) { _isTtsSpeaking.value = false }
@@ -1863,6 +1870,11 @@ ${personaRole}你们五人组成了“放课后茶会”(HTT)乐队。你正坐�
                         AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_MEDIA)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .apply {
+                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                                    setAllowedCapturePolicy(AudioAttributes.ALLOW_CAPTURE_BY_ALL)
+                                }
+                            }
                             .build()
                     )
                     setDataSource(wavFile.absolutePath)
@@ -2275,6 +2287,11 @@ ${personaRole}你们五人组成了“放课后茶会”(HTT)乐队。你正坐�
                                             AudioAttributes.Builder()
                                                 .setUsage(AudioAttributes.USAGE_MEDIA)
                                                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                                .apply {
+                                                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                                                        setAllowedCapturePolicy(AudioAttributes.ALLOW_CAPTURE_BY_ALL)
+                                                    }
+                                                }
                                                 .build()
                                         )
                                         setDataSource(tmp.absolutePath)
@@ -2394,6 +2411,11 @@ ${personaRole}你们五人组成了“放课后茶会”(HTT)乐队。你正坐�
                                         AudioAttributes.Builder()
                                             .setUsage(AudioAttributes.USAGE_MEDIA)
                                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                            .apply {
+                                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                                                    setAllowedCapturePolicy(AudioAttributes.ALLOW_CAPTURE_BY_ALL)
+                                                }
+                                            }
                                             .build()
                                     )
                                     setDataSource(wavFile.absolutePath)

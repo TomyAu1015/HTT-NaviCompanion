@@ -43,6 +43,7 @@
     <application
         android:name=".HTTNaviApp"
         android:allowBackup="true"
+        android:allowAudioPlaybackCapture="true"
         android:largeHeap="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"

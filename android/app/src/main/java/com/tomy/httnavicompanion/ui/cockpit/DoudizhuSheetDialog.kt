@@ -97,9 +97,11 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
     val winnerSeat by engine.winnerSeat.collectAsState()
     val statusBanner by engine.statusBanner.collectAsState()
     val playedHistory by engine.playedCardsHistory.collectAsState()
+    val myReady by engine.myReady.collectAsState()
     val qqCoins by QQCoinBinder.coins.collectAsState()
     val qqUid by QQCoinBinder.qqUid.collectAsState()
-    val qqBound = qqUid.isNotEmpty() && QQCoinBinder.isBound
+    val qqBoundFlow by QQCoinBinder.isBoundFlow.collectAsState()
+    val qqBound = qqBoundFlow || (qqUid.isNotEmpty() && QQCoinBinder.isBound)
     val isOnlineCoins = engine.isOnlineMultiHumanCoinMatch
 
     fun ddzDeltaText(delta: Int): String = when {
@@ -119,15 +121,23 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
     }
 
     var showCardCounter by remember { mutableStateOf(true) }
+    var showStandaloneExitConfirm by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
+        QQCoinBinder.init(context)
         launch { while (true) { QQCoinBinder.refreshCoins(context); kotlinx.coroutines.delay(12000) } }
         engine.refreshLocalIpAddress()
     }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            engine.leaveRoomAndResetLobby()
+    // Only leave room on explicit user exit confirmation, NEVER on transient lifecycle recompositions
+    if (!embeddedInGameRoom) {
+        DisposableEffect(Unit) {
+            onDispose {
+                val p = engine.phase.value
+                if (p == DoudizhuGamePhase.LOBBY) {
+                    engine.leaveRoomAndResetLobby()
+                }
+            }
         }
     }
 
@@ -145,7 +155,11 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                             .clip(RoundedCornerShape(16.dp))
                             .background(DdzCardGreen)
                             .clickable {
-                                engine.leaveRoomAndResetLobby()
+                                if (phase == DoudizhuGamePhase.BIDDING || phase == DoudizhuGamePhase.PLAYING) {
+                                    showStandaloneExitConfirm = true
+                                } else {
+                                    engine.leaveRoomAndResetLobby()
+                                }
                             }
                             .padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
@@ -597,6 +611,22 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                                         }
                                         Text(seat.name, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(if (seat.isAI) "🤖 轻音AI补位" else "📱 真机玩家", color = if (seat.isAI) Color(0xFF64B5F6) else Color(0xFF00E676), fontSize = 9.sp)
+                                        val seatReady = seat.isAI || seat.isReady
+                                        Box(
+                                            modifier = Modifier
+                                                .padding(top = 2.dp)
+                                                .clip(RoundedCornerShape(5.dp))
+                                                .background(if (seatReady) Color(0xFF1B5E20) else Color(0xFF424242))
+                                                .border(0.8.dp, if (seatReady) Color(0xFF00E676) else Color.White.copy(alpha = 0.25f), RoundedCornerShape(5.dp))
+                                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                                        ) {
+                                            Text(
+                                                if (seatReady) "✅ 已准备" else "⏳ 未准备",
+                                                color = if (seatReady) Color(0xFF69F0AE) else Color(0xFFFFD54F),
+                                                fontSize = 8.5.sp,
+                                                fontWeight = FontWeight.Black
+                                            )
+                                        }
                                         Text(
                                             ddzSeatCoinLabel(seat),
                                             color = if (seat.isAI && isOnlineCoins) Color.Gray else Color.LightGray,
@@ -612,20 +642,25 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
 
                     Spacer(Modifier.height(6.dp))
 
-                    // Bottom Start Button (Guest waits for Host)
-                    val isGuestWaiting = !isRoomAuthority && (isServerConn || connectedPeers.isNotEmpty())
+                    // Per-Player Ready / Cancel Ready Toggle Button (ALL real human players including host; auto-starts when all ready!)
+                    val readyCount = seats.count { it.isAI || it.isReady }
+                    val totalSeats = seats.size.coerceAtLeast(3)
+                    val roundTxt = if (totalRounds == 0) "无限局" else "${totalRounds}局制"
                     Button(
-                        onClick = { if (!isGuestWaiting) engine.startNewGame() },
-                        enabled = !isGuestWaiting,
-                        colors = ButtonDefaults.buttonColors(containerColor = if (isGuestWaiting) Color.DarkGray else DdzRed),
+                        onClick = { engine.toggleMyReady() },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (myReady) Color(0xFF455A64) else Color(0xFF2E7D32)
+                        ),
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth().height(44.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .border(1.5.dp, if (myReady) Color(0xFFFFB74D) else Color(0xFF69F0AE), RoundedCornerShape(12.dp))
                     ) {
-                        val roundTxt = if (totalRounds == 0) "无限局" else "${totalRounds}局制"
                         Text(
-                            if (isGuestWaiting) "⏳ 等待房主开始牌局 ($roundTxt)..." else "▶ 立即开始牌局 ($roundTxt)",
+                            if (myReady) "✖ 取消准备 (已准备 $readyCount/$totalSeats · 等待全员自动开局)" else "✅ 准备 ($roundTxt · 已准备 $readyCount/$totalSeats)",
                             color = Color.White,
-                            fontSize = 14.sp,
+                            fontSize = 13.5.sp,
                             fontWeight = FontWeight.Black
                         )
                     }
@@ -762,7 +797,7 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                         ) {
                             OpponentSeatBox(
                                 seat = leftSeat,
-                                isTurn = (currentTurn == prevIdx && phase != DoudizhuGamePhase.FINISHED),
+                                isTurn = (currentTurn == prevIdx && phase != DoudizhuGamePhase.FINISHED && phase != DoudizhuGamePhase.MATCH_OVER),
                                 phase = phase,
                                 spriteBmp = allMemberFrames[leftSeat.character.charId],
                                 coinLabel = ddzSeatCoinLabel(leftSeat),
@@ -772,29 +807,31 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
 
                             // Open Center Green Felt: 3-Zone Horizontal Arena (上家 | 我方 | 下家) matching iOS 1:1
                             val mySeatNow = seats.getOrNull(mySeatIdx)
-                            if (phase == DoudizhuGamePhase.FINISHED) {
+                            if (phase == DoudizhuGamePhase.FINISHED || phase == DoudizhuGamePhase.MATCH_OVER) {
                                 val wSeat = winnerSeat?.let { seats.getOrNull(it) }
-                                val isSeriesDone = (totalRounds > 0 && currentRound >= totalRounds)
-                                val humanRanked = seats.filter { !it.isAI }.sortedByDescending { it.sessionCoinDelta }
+                                val isSeriesDone = (phase == DoudizhuGamePhase.MATCH_OVER) || (totalRounds > 0 && currentRound >= totalRounds)
+                                val humanRanked = seats.filter { !it.isAI }.sortedByDescending {
+                                    if (isSeriesDone) it.sessionCoinDelta else it.lastRoundCoinDelta
+                                }
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxHeight()
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(Color(0xFF2B1214).copy(alpha = 0.92f))
-                                        .border(1.5.dp, DdzGold, RoundedCornerShape(12.dp))
-                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                        .background(Color(0xFF2B1214).copy(alpha = 0.94f))
+                                        .border(2.dp, DdzGold, RoundedCornerShape(12.dp))
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.Center
                                 ) {
                                     if (isMultiHumanNow) {
                                         val titleTxt = when {
-                                            isSeriesDone -> "🏆 真人金币结算 (共${totalRounds}局)"
-                                            wSeat?.isLandlord == true -> "🎉 地主胜利 · 真人金币结算"
-                                            else -> "🎉 农民胜利 · 真人金币结算"
+                                            isSeriesDone -> "🏆 整场最终结算 (共${totalRounds}局)"
+                                            wSeat?.isLandlord == true -> "🎉 第${currentRound}局 · 地主胜利"
+                                            else -> "🎉 第${currentRound}局 · 农民胜利"
                                         }
-                                        Text(titleTxt, color = Color.Yellow, fontSize = 12.sp, fontWeight = FontWeight.Black, maxLines = 1)
-                                        Spacer(Modifier.height(2.dp))
+                                        Text(titleTxt, color = Color.Yellow, fontSize = 12.5.sp, fontWeight = FontWeight.Black, maxLines = 1)
+                                        Spacer(Modifier.height(3.dp))
                                         humanRanked.forEachIndexed { idx, hs ->
                                             val shownDelta = if (isSeriesDone) hs.sessionCoinDelta else hs.lastRoundCoinDelta
                                             val bal = if (hs.seatIndex == mySeatIdx && qqBound) qqCoins else (hs.qqCoins ?: 1000)
@@ -802,7 +839,7 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                                             Text(
                                                 "$medal ${hs.name}: ${ddzDeltaText(shownDelta)} · 🪙$bal 金币",
                                                 color = when { shownDelta > 0 -> Color(0xFF00E676); shownDelta < 0 -> Color(0xFFFF8A80); else -> DdzGold },
-                                                fontSize = 10.sp,
+                                                fontSize = 10.5.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 maxLines = 1
                                             )
@@ -812,12 +849,12 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                                         }
                                     } else {
                                         val titleTxt = when {
-                                            isSeriesDone -> "🏆 对局结束 (共${totalRounds}局)"
-                                            wSeat?.isLandlord == true -> "🎉 地主胜利!"
-                                            else -> "🎉 农民胜利!"
+                                            isSeriesDone -> "🏆 整场最终结算 (共${totalRounds}局)"
+                                            wSeat?.isLandlord == true -> "🎉 第${currentRound}局 · 地主胜利!"
+                                            else -> "🎉 第${currentRound}局 · 农民胜利!"
                                         }
-                                        Text(titleTxt, color = Color.Yellow, fontSize = 12.5.sp, fontWeight = FontWeight.Black, maxLines = 1)
-                                        Spacer(Modifier.height(2.dp))
+                                        Text(titleTxt, color = Color.Yellow, fontSize = 13.sp, fontWeight = FontWeight.Black, maxLines = 1)
+                                        Spacer(Modifier.height(3.dp))
                                         val myBal = if (qqBound) qqCoins else (mySeatNow?.qqCoins ?: 1000)
                                         Text("🪙 当前金币：$myBal 金币（单人 AI 陪打不扣不加）", color = DdzCream, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
                                     }
@@ -893,7 +930,7 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
 
                             OpponentSeatBox(
                                 seat = rightSeat,
-                                isTurn = (currentTurn == nextIdx && phase != DoudizhuGamePhase.FINISHED),
+                                isTurn = (currentTurn == nextIdx && phase != DoudizhuGamePhase.FINISHED && phase != DoudizhuGamePhase.MATCH_OVER),
                                 phase = phase,
                                 spriteBmp = allMemberFrames[rightSeat.character.charId],
                                 coinLabel = ddzSeatCoinLabel(rightSeat),
@@ -1047,32 +1084,72 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                                             )
                                         }
                                     }
-                                    DoudizhuGamePhase.FINISHED -> {
-                                        val inRoom = isServerConn || isHosting || connectedPeers.isNotEmpty()
-                                        val isGuestWaiting = inRoom && !isRoomAuthority
+                                    DoudizhuGamePhase.MATCH_OVER -> {
+                                        // Final 3-round Match Settlement: NEVER auto-wrap to round 1!
                                         Button(
-                                            onClick = { if (!isGuestWaiting) engine.startNewGame() },
-                                            enabled = !isGuestWaiting,
-                                            colors = ButtonDefaults.buttonColors(containerColor = if (isGuestWaiting) Color.DarkGray else DdzRed),
+                                            onClick = { engine.returnToLobbyForNewMatch() },
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
                                             shape = RoundedCornerShape(9.dp),
                                             contentPadding = PaddingValues(vertical = 3.dp),
                                             modifier = Modifier.weight(1f).height(34.dp).border(1.2.dp, DdzGold, RoundedCornerShape(9.dp))
                                         ) {
-                                            Text(
-                                                if (isGuestWaiting) "⏳ 等待1号房主开启下一局..." else "▶ 再来一局",
-                                                color = Color.White,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Black
-                                            )
+                                            Text("🔄 再来一局 (回到准备)", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Black)
                                         }
-                                        if (inRoom && isRoomAuthority) {
+                                        Button(
+                                            onClick = { engine.leaveRoomAndResetLobby() },
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color.Black.copy(alpha = 0.60f)),
+                                            shape = RoundedCornerShape(9.dp),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 3.dp),
+                                            modifier = Modifier.height(34.dp).border(1.dp, DdzGold.copy(alpha = 0.65f), RoundedCornerShape(9.dp))
+                                        ) { Text("退出房间", color = DdzGold, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                    }
+                                    DoudizhuGamePhase.FINISHED -> {
+                                        val isSeriesDone = (totalRounds > 0 && currentRound >= totalRounds)
+                                        val inRoom = isServerConn || isHosting || connectedPeers.isNotEmpty()
+                                        val isGuestWaiting = inRoom && !isRoomAuthority
+                                        if (isSeriesDone) {
                                             Button(
-                                                onClick = { engine.returnRoomToLobby() },
-                                                colors = ButtonDefaults.buttonColors(containerColor = Color.Black.copy(alpha = 0.55f)),
+                                                onClick = { engine.returnToLobbyForNewMatch() },
+                                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                                                shape = RoundedCornerShape(9.dp),
+                                                contentPadding = PaddingValues(vertical = 3.dp),
+                                                modifier = Modifier.weight(1f).height(34.dp).border(1.2.dp, DdzGold, RoundedCornerShape(9.dp))
+                                            ) {
+                                                Text("🔄 再来一局 (回到准备)", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Black)
+                                            }
+                                            Button(
+                                                onClick = { engine.leaveRoomAndResetLobby() },
+                                                colors = ButtonDefaults.buttonColors(containerColor = Color.Black.copy(alpha = 0.60f)),
                                                 shape = RoundedCornerShape(9.dp),
                                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 3.dp),
-                                                modifier = Modifier.height(34.dp).border(1.dp, DdzGold.copy(alpha = 0.6f), RoundedCornerShape(9.dp))
-                                            ) { Text("房间设置", color = DdzGold, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                                modifier = Modifier.height(34.dp).border(1.dp, DdzGold.copy(alpha = 0.65f), RoundedCornerShape(9.dp))
+                                            ) { Text("退出房间", color = DdzGold, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                        } else {
+                                            Button(
+                                                onClick = { if (!isGuestWaiting) engine.startNewGame() },
+                                                enabled = !isGuestWaiting,
+                                                colors = ButtonDefaults.buttonColors(containerColor = if (isGuestWaiting) Color.DarkGray else DdzRed),
+                                                shape = RoundedCornerShape(9.dp),
+                                                contentPadding = PaddingValues(vertical = 3.dp),
+                                                modifier = Modifier.weight(1f).height(34.dp).border(1.2.dp, DdzGold, RoundedCornerShape(9.dp))
+                                            ) {
+                                                val nextLbl = if (totalRounds > 0) "▶ 下一局 (第${currentRound + 1}/${totalRounds}局)" else "▶ 下一局"
+                                                Text(
+                                                    if (isGuestWaiting) "⏳ 等待1号房主开启下一局..." else nextLbl,
+                                                    color = Color.White,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Black
+                                                )
+                                            }
+                                            if (inRoom && isRoomAuthority) {
+                                                Button(
+                                                    onClick = { engine.returnRoomToLobby() },
+                                                    colors = ButtonDefaults.buttonColors(containerColor = Color.Black.copy(alpha = 0.55f)),
+                                                    shape = RoundedCornerShape(9.dp),
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 3.dp),
+                                                    modifier = Modifier.height(34.dp).border(1.dp, DdzGold.copy(alpha = 0.6f), RoundedCornerShape(9.dp))
+                                                ) { Text("返回准备", color = DdzGold, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                            }
                                         }
                                     }
                                     else -> {}
@@ -1110,6 +1187,35 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                     }
                 }
             }
+    }
+    if (showStandaloneExitConfirm) {
+        AlertDialog(
+            onDismissRequest = { showStandaloneExitConfirm = false },
+            containerColor = DdzCardGreen,
+            title = { Text("确认退出房间？", color = DdzGold, fontWeight = FontWeight.Black) },
+            text = {
+                val warn = seats.count { !it.isAI } > 1 && (phase == DoudizhuGamePhase.BIDDING || phase == DoudizhuGamePhase.PLAYING)
+                Text(
+                    if (warn) "多人真人对局进行中！现在退出将判定逃跑认负并扣除金币结算给其他真人。" else "确定要离开当前斗地主牌局并返回大厅吗？",
+                    color = Color.White,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showStandaloneExitConfirm = false
+                        engine.leaveRoomAndResetLobby()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = DdzRed)
+                ) { Text("确认退出", color = Color.White, fontWeight = FontWeight.Black) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showStandaloneExitConfirm = false }) {
+                    Text("继续游玩", color = DdzGold, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
     }
     if (embeddedInGameRoom) {
         contentBody()

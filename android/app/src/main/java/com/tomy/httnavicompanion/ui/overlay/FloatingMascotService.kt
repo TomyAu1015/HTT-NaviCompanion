@@ -72,16 +72,16 @@ class FloatingMascotService : Service() {
         val mgr = HTTNaviApp.instance.audioPlayerManager
 
         btnIdle?.setOnClickListener {
-            mgr.setMascotPose(MascotActionState.IDLE)
+            mgr.setMascotPose(MascotActionState.IDLE, fromDesktopOverlay = true)
         }
         btnWalk?.setOnClickListener {
-            mgr.setMascotPose(MascotActionState.WALK_RIGHT)
+            mgr.setMascotPose(MascotActionState.WALK_RIGHT, fromDesktopOverlay = true)
         }
         btnDance?.setOnClickListener {
-            mgr.setMascotPose(MascotActionState.SPECIAL)
+            mgr.setMascotPose(MascotActionState.SPECIAL, fromDesktopOverlay = true)
         }
         btnTea?.setOnClickListener {
-            mgr.setMascotPose(MascotActionState.TEA_CAKE)
+            mgr.setMascotPose(MascotActionState.TEA_CAKE, fromDesktopOverlay = true)
         }
         btnClose?.setOnClickListener {
             stopSelf()
@@ -136,7 +136,7 @@ class FloatingMascotService : Service() {
                         val dy = (event.rawY - initialTouchY).toInt()
                         if (kotlin.math.abs(dx) > 6 || kotlin.math.abs(dy) > 6) {
                             isMoved = true
-                            mgr.markDragActive(null)
+                            mgr.markDragActive(null, fromDesktopOverlay = true)
                         }
                         params.x = initialX + dx
                         params.y = initialY + dy
@@ -147,7 +147,7 @@ class FloatingMascotService : Service() {
                         if (isMoved) {
                             mgr.finishDraggingMascot(null, 0f, 0f)
                         } else {
-                            mgr.triggerCharacterTap(null)
+                            mgr.triggerCharacterTap(null, fromDesktopOverlay = true)
                         }
                         return true
                     }
