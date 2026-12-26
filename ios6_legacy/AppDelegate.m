@@ -32,11 +32,10 @@
     [[NSUserDefaults standardUserDefaults] synchronize];
     if (self.mainViewController && [self.mainViewController isInActiveGameRoom]) {
         [self endActiveBackgroundTask];
-        __block AppDelegate *weakSelf = self;
+        // Note: Avoid __block under 32-bit armv7 (-fno-objc-arc) + Theos SDK, as
+        // _Block_byref cleanup emits __Unwind_SjLj_* symbols missing in armv7 libunwind.tbd.
         self.bgTaskId = [application beginBackgroundTaskWithExpirationHandler:^{
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [weakSelf endActiveBackgroundTask];
-            });
+            [self endActiveBackgroundTask];
         }];
     }
 }
