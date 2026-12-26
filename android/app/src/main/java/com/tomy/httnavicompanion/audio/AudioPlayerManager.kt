@@ -429,11 +429,19 @@ class AudioPlayerManager(
 
     fun setNavVoiceLanguage(lang: NavVoiceLanguage) {
         _navVoiceLanguage.value = lang
-        context.getSharedPreferences("htt_cockpit_prefs", Context.MODE_PRIVATE).edit().putString("htt_nav_voice_language", lang.code).apply()
+        context.getSharedPreferences("htt_cockpit_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putString("htt_nav_voice_language", lang.code)
+            .commit()
+        // Immediately stop any playing Japanese/previous voice and purge cached temp voice clips
+        stopAudio()
+        runCatching {
+            context.cacheDir.listFiles { _, name -> name.startsWith("htt_voice_") }?.forEach { it.delete() }
+        }
         if (lang == NavVoiceLanguage.JAPANESE) {
             triggerDepartureGreeting()
         } else {
-            val msg = if (lang == NavVoiceLanguage.CANTONESE) "已切換為粵語導航語音♪" else "已切换为国语导航语音♪"
+            val msg = if (lang == NavVoiceLanguage.CANTONESE) "已切換為粵語導航與桌寵語音♪" else "已切换为国语导航与桌宠语音♪"
             _currentSpeechBubble.value = msg
             // 后台确保目标语种语音包解压完成后立即播报，避免主线程卡顿掉帧或首播无声
             Thread {
@@ -943,10 +951,29 @@ class AudioPlayerManager(
     private var demoStepCounter = 0
     private var lastRealLoc: LatLng? = null
 
-    val doudizhuEngine: DoudizhuEngine by lazy { DoudizhuEngine(context, this) }
-    val mahjongEngine: MahjongEngine by lazy { MahjongEngine(context, this) }
-    val rummikubEngine: RummikubEngine by lazy { RummikubEngine(context, this) }
+    @Volatile private var _doudizhuEngine: DoudizhuEngine? = null
+    @Volatile private var _mahjongEngine: MahjongEngine? = null
+    @Volatile private var _rummikubEngine: RummikubEngine? = null
+
+    val doudizhuEngine: DoudizhuEngine
+        get() = _doudizhuEngine ?: synchronized(this) {
+            _doudizhuEngine ?: DoudizhuEngine(context, this).also { _doudizhuEngine = it }
+        }
+    val mahjongEngine: MahjongEngine
+        get() = _mahjongEngine ?: synchronized(this) {
+            _mahjongEngine ?: MahjongEngine(context, this).also { _mahjongEngine = it }
+        }
+    val rummikubEngine: RummikubEngine
+        get() = _rummikubEngine ?: synchronized(this) {
+            _rummikubEngine ?: RummikubEngine(context, this).also { _rummikubEngine = it }
+        }
     val gameRoomAudio: GameRoomAudioEngine by lazy { GameRoomAudioEngine(context, this) }
+
+    fun onAppForegroundResume() {
+        _doudizhuEngine?.onAppForegroundResume()
+        _mahjongEngine?.onAppForegroundResume()
+        _rummikubEngine?.onAppForegroundResume()
+    }
 
     @Volatile var isAppInForeground: Boolean = true
     private var lastBgNotifStep: String = ""
@@ -2071,7 +2098,7 @@ class AudioPlayerManager(
         }
     }
 
-    fun markDragActive(memberId: Int? = null) {
+    fun markDragActive(memberId: Int? = null, fromDesktopOverlay: Boolean = false) {
         dragLastActiveTick = animTick
         val wasDragging = _isDraggingMascot.value && _draggedMemberId.value == memberId
         _isDraggingMascot.value = true
@@ -2079,7 +2106,7 @@ class AudioPlayerManager(
         updateAllSpriteFrames()
         if (!wasDragging) {
             val target = memberId?.let { id -> CharacterFilter.fiveIndividuals.firstOrNull { it.charId == id } }
-            playMascotVoice(target)
+            playMascotVoice(target, allowBackgroundOverlay = fromDesktopOverlay)
         }
     }
 
@@ -2191,7 +2218,7 @@ class AudioPlayerManager(
     fun setMapEnlarged(enlarged: Boolean) { _isMapEnlarged.value = enlarged }
     fun toggleHUDMirror() { _isHUDMirrored.value = !_isHUDMirrored.value }
 
-    fun setMascotPose(pose: MascotActionState) {
+    fun setMascotPose(pose: MascotActionState, fromDesktopOverlay: Boolean = false) {
         val wasTeaTime = (_mascotAction.value == MascotActionState.TEA_CAKE)
         _isDraggingMascot.value = false
         _draggedMemberId.value = null
@@ -2205,9 +2232,9 @@ class AudioPlayerManager(
         _mascotAction.value = pose
         updateAllSpriteFrames()
         if (pose == MascotActionState.TEA_CAKE) {
-            triggerTeaTimeReminder()
+            triggerTeaTimeReminder(fromDesktopOverlay = fromDesktopOverlay)
         } else {
-            playMascotVoice(null)
+            playMascotVoice(null, allowBackgroundOverlay = fromDesktopOverlay)
         }
     }
 
@@ -2301,10 +2328,10 @@ class AudioPlayerManager(
         playVoice(base + offsets.random(), "🚗 巡航陪伴播报 · 注意保持安全车距哦♪")
     }
 
-    fun triggerCharacterTap(member: CharacterFilter? = null) {
+    fun triggerCharacterTap(member: CharacterFilter? = null, fromDesktopOverlay: Boolean = false) {
         _mascotAction.value = MascotActionState.SPECIAL
         val target = member ?: if (_selectedCharacter.value == CharacterFilter.ALL) _activeAllMemberChar.value else _selectedCharacter.value
-        playMascotVoice(target)
+        playMascotVoice(target, allowBackgroundOverlay = fromDesktopOverlay)
     }
 
     fun triggerDepartureGreeting() {
@@ -2332,15 +2359,23 @@ class AudioPlayerManager(
         playVoice(chosenId, msg)
     }
 
-    fun triggerTeaTimeReminder() {
+    fun triggerTeaTimeReminder(fromDesktopOverlay: Boolean = false) {
         _mascotAction.value = MascotActionState.TEA_CAKE
-        val base = activeBaseId()
-        val offset = listOf(73, 121).random()
         val msg = when (_language.value) {
             AppLanguage.ZH_HANS -> "🍰 疲れてるなら休憩しよう♪ (放课后下午茶时间，吃块蛋糕休息一下吧！)"
             AppLanguage.ZH_HANT -> "🍰 疲れてるなら休憩しよう♪ (放學後下午茶時間，吃塊蛋糕休息一下吧！)"
             AppLanguage.EN -> "🍰 Tired from driving? Let's take a Tea & Cake break ♪"
         }
+        if (_navVoiceLanguage.value != NavVoiceLanguage.JAPANESE) {
+            val spk = activeClonedSpeaker()
+            if (playVoicePackEvent("greet_afternoon_tea", character = spk, bubbleText = msg, fallbackToMascot = false)) {
+                return
+            }
+            playMascotVoice(spk, allowBackgroundOverlay = fromDesktopOverlay)
+            return
+        }
+        val base = activeBaseId()
+        val offset = listOf(73, 121).random()
         playVoice(base + offset, msg)
     }
 
@@ -2524,6 +2559,11 @@ class AudioPlayerManager(
                 q.contains("下车") || q.contains("落車") -> "prepare_alight"
                 q.contains("换乘") || q.contains("轉車") -> "transit_metro_transfer"
                 q.contains("生日") -> "birthday_wish"
+                q.contains("掛け合い") || q.contains("互动") || q.contains("互動") || q.contains("彩蛋") || q.contains("巡航陪伴") || q.contains("安全车距") -> listOf("encourage_1", "encourage_2", "mascot_tap_1", "mascot_tap_2", "mascot_tap_3").random()
+                q.contains("GPS") || q.contains("信号") || q.contains("訊號") -> "gps_weak"
+                q.contains("休憩") || q.contains("蛋糕") -> "greet_afternoon_tea"
+                q.contains("モード切替") -> "start_trip"
+                q.contains("制限速度") -> "speed_warn"
                 offset == 43 || q.contains("偏离") || q.contains("走偏") || q.contains("重新规划") -> "reroute"
                 offset == 37 || offset == 38 || q.contains("到达") || q.contains("抵達") -> "arrived_dest"
                 offset == 39 || q.contains("出发") || q.contains("出發") -> "start_trip"
@@ -2535,8 +2575,11 @@ class AudioPlayerManager(
                 offset == 34 -> "go_straight"
                 else -> null
             }
-            if (mappedKey != null && speakClonedNavigation(0, mappedKey, quoteText)) {
-                return
+            if (mappedKey != null) {
+                val targetSpk = if (spk != CharacterFilter.ALL) spk else activeClonedSpeaker()
+                if (playVoicePackEvent(mappedKey, character = targetSpk, bubbleText = quoteText, fallbackToMascot = false)) {
+                    return
+                }
             }
         }
 
@@ -2562,32 +2605,54 @@ class AudioPlayerManager(
         }
     }
 
-    fun playMascotVoice(character: CharacterFilter? = null) {
-        if (!isAppInForeground && !_hasActiveNavigation.value && !_isCruiseModeActive.value) return
+    fun playMascotVoice(character: CharacterFilter? = null, allowBackgroundOverlay: Boolean = false) {
+        if (!allowBackgroundOverlay && !isAppInForeground && !_hasActiveNavigation.value && !_isCruiseModeActive.value) return
         synchronized(voiceQueueLock) { voiceQueue.clear() }
         val target = character ?: if (_selectedCharacter.value == CharacterFilter.ALL) _activeAllMemberChar.value else _selectedCharacter.value
+        val activeVoiceLang = _navVoiceLanguage.value
 
-        // 自动识别当前语音包语种：切换粤语/国语时，自动播放对应角色的 VoicePack v2 互动语音！
-        if (_navVoiceLanguage.value != NavVoiceLanguage.JAPANESE) {
+        // 自动识别当前语音包语种：切换粤语/国语时，立即停止任何旧日语播放并路由至 zh/ 或 yue/ 克隆语音包！
+        if (activeVoiceLang != NavVoiceLanguage.JAPANESE) {
+            audioPlaySeq.incrementAndGet()
+            try { mediaPlayer?.stop() } catch (_: Exception) {}
+            try { mediaPlayer?.release() } catch (_: Exception) {}
+            mediaPlayer = null
             val spk = if (target == CharacterFilter.ALL) CharacterFilter.fiveIndividuals.random() else target
-            val mascotKeys = listOf("mascot_tap_1", "mascot_tap_2", "mascot_tap_3", "encourage_1", "encourage_2")
-            val chosenKey = mascotKeys.random()
-            val ok = KOnVoiceStitcher.playEvent(
-                context = context,
-                lang = _navVoiceLanguage.value.code,
-                charId = spk.id,
-                eventKey = chosenKey,
-                allowVariant = true
-            ) {
-                _isPlaying.value = false
+            val mascotKeys = listOf(
+                "mascot_tap_1", "mascot_tap_2", "mascot_tap_3",
+                "encourage_1", "encourage_2",
+                "greet_morning", "greet_afternoon_tea", "start_trip"
+            ).shuffled()
+            for (chosenKey in mascotKeys) {
+                val ok = KOnVoiceStitcher.playEvent(
+                    context = context,
+                    lang = activeVoiceLang.code,
+                    charId = spk.id,
+                    eventKey = chosenKey,
+                    allowVariant = true
+                ) {
+                    _isPlaying.value = false
+                }
+                if (ok) {
+                    _activeAllMemberChar.value = spk
+                    refreshThemeBackground()
+                    _isPlaying.value = true
+                    val langTag = activeVoiceLang.shortLabel(_language.value)
+                    val zhQuote = when (spk) {
+                        CharacterFilter.YUI -> if (activeVoiceLang == NavVoiceLanguage.CANTONESE) "嗯哒♪ 今日都要开开心心一齐出发呀！" else "嗯哒♪ 今天也要开开心心一起出发哦！"
+                        CharacterFilter.MIO -> if (activeVoiceLang == NavVoiceLanguage.CANTONESE) "唔好突然笃我啦…注意安全驾驶啊！" else "别突然戳我啦…要注意安全驾驶哦！"
+                        CharacterFilter.RITSU -> if (activeVoiceLang == NavVoiceLanguage.CANTONESE) "好耶！充满干劲咁出发啦～！" else "好耶！元气满满地出发吧～！"
+                        CharacterFilter.MUGI -> if (activeVoiceLang == NavVoiceLanguage.CANTONESE) "呵呵，我已经准备咗红茶同蛋糕啦♪" else "呵呵，已经准备好红茶和蛋糕了哦♪"
+                        else -> if (activeVoiceLang == NavVoiceLanguage.CANTONESE) "前辈！要专心睇住前面路况啊！" else "前辈！要认真看前方路况哦！"
+                    }
+                    _currentSpeechBubble.value = "[${spk.displayName(_language.value)} · $langTag] $zhQuote"
+                    return
+                }
             }
-            if (ok) {
-                _activeAllMemberChar.value = spk
-                refreshThemeBackground()
-                _isPlaying.value = true
-                _currentSpeechBubble.value = "[${spk.displayName(_language.value)} · ${_navVoiceLanguage.value.shortLabel(_language.value)}] 放课后茶会角色互动语音♪"
-                return
-            }
+            // If ZH/YUE is active, do NOT silently revert to Japanese original voice!
+            _currentSpeechBubble.value = "[${spk.displayName(_language.value)} · ${activeVoiceLang.shortLabel(_language.value)}] 正在准备${activeVoiceLang.shortLabel(_language.value)}桌宠语音包♪"
+            Thread { KOnVoiceStitcher.ensureBuiltInVoicePackExtracted(context, activeVoiceLang.code, force = true) }.start()
+            return
         }
 
         val entries = if (target == CharacterFilter.ALL) {
@@ -2637,6 +2702,16 @@ class AudioPlayerManager(
         }
     }
 
+    private fun buildCaptureSafeSpeechAttributes(): AudioAttributes {
+        val builder = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            builder.setAllowedCapturePolicy(AudioAttributes.ALLOW_CAPTURE_BY_ALL)
+        }
+        return builder.build()
+    }
+
     private fun playAudioData(audioBytes: ByteArray) {
         val mySeq = audioPlaySeq.incrementAndGet()
         KOnVoiceStitcher.stop()
@@ -2654,12 +2729,7 @@ class AudioPlayerManager(
                 try { mediaPlayer?.release() } catch (_: Exception) {}
                 mediaPlayer = MediaPlayer().apply {
                     setDataSource(tempFile.absolutePath)
-                    setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .build()
-                    )
+                    setAudioAttributes(buildCaptureSafeSpeechAttributes())
                     setOnCompletionListener { player ->
                         try { tempFile.delete() } catch (_: Exception) {}
                         try { player.release() } catch (_: Exception) {}
@@ -2702,12 +2772,7 @@ class AudioPlayerManager(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             abandonAudioFocus()
             val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
+                .setAudioAttributes(buildCaptureSafeSpeechAttributes())
                 .build()
             activeAudioFocusRequest = req
             audioManager.requestAudioFocus(req)

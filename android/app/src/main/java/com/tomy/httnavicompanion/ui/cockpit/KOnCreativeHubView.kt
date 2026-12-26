@@ -120,6 +120,13 @@ object KOnCreativeSpeechHelper {
             fallbackTts = TextToSpeech(context.applicationContext) { st ->
                 if (st == TextToSpeech.SUCCESS) {
                     fallbackReady = true
+                    val ab = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                        ab.setAllowedCapturePolicy(AudioAttributes.ALLOW_CAPTURE_BY_ALL)
+                    }
+                    runCatching { fallbackTts?.setAudioAttributes(ab.build()) }
                     fallbackTts?.language = Locale.SIMPLIFIED_CHINESE
                     val queued = pendingUtterance
                     pendingUtterance = null
@@ -1358,8 +1365,13 @@ object KOnConvoyManager {
                 val mp = MediaPlayer().apply {
                     setAudioAttributes(
                         AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .apply {
+                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                                    setAllowedCapturePolicy(AudioAttributes.ALLOW_CAPTURE_BY_ALL)
+                                }
+                            }
                             .build()
                     )
                     setDataSource(tmp.absolutePath)

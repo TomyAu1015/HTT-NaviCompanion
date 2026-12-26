@@ -431,12 +431,83 @@ object ServerConfig {
     private const val PREF_NAME = "kon_server_prefs"
     private const val KEY_VPS_DOMAIN = "htt_vps_domain"
     private const val KEY_GAME_WSS_URL = "kon_ddz_server_url"
+    private const val BACKUP_FILE_NAME = "htt_server_config_v1.json"
+    private val ioLock = Any()
 
     @Volatile
     private var appContext: Context? = null
+    @Volatile
+    private var cachedWsUrl: String = ""
+    @Volatile
+    private var cachedVpsDomain: String = ""
+
+    private fun backupFile(context: Context): File =
+        File(context.applicationContext.filesDir, BACKUP_FILE_NAME)
 
     fun init(context: Context) {
-        appContext = context.applicationContext
+        val appCtx = context.applicationContext
+        appContext = appCtx
+        synchronized(ioLock) {
+            val sp = appCtx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            var ws = sp.getString(KEY_GAME_WSS_URL, "")?.trim().orEmpty()
+            var dom = sp.getString(KEY_VPS_DOMAIN, "")?.trim().orEmpty()
+            var healed = false
+            if (!isUsableUrl(ws) || !isUsableUrl(dom)) {
+                val bf = backupFile(appCtx)
+                if (bf.exists() && bf.length() > 0) {
+                    runCatching {
+                        val obj = org.json.JSONObject(bf.readText(Charsets.UTF_8))
+                        val bWs = obj.optString(KEY_GAME_WSS_URL, "").trim()
+                        val bDom = obj.optString(KEY_VPS_DOMAIN, "").trim()
+                        if (!isUsableUrl(ws) && isUsableUrl(bWs)) { ws = bWs; healed = true }
+                        if (!isUsableUrl(dom) && isUsableUrl(bDom)) { dom = bDom; healed = true }
+                    }
+                }
+            }
+            if (isUsableUrl(ws)) {
+                val norm = normalizeWsUrl(ws)
+                cachedWsUrl = norm
+                if (!isUsableUrl(dom)) {
+                    extractHost(norm)?.let { if (it.isNotBlank()) dom = it }
+                }
+            }
+            if (isUsableUrl(dom) && !dom.equals("example.com", ignoreCase = true)) {
+                cachedVpsDomain = dom
+            }
+            if (healed || (cachedWsUrl.isNotEmpty() && !backupFile(appCtx).exists())) {
+                persistLocked(appCtx, cachedWsUrl, cachedVpsDomain)
+            }
+        }
+    }
+
+    private fun persistLocked(appCtx: Context, wsUrl: String, domain: String) {
+        runCatching {
+            appCtx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit().apply {
+                if (wsUrl.isNotEmpty()) putString(KEY_GAME_WSS_URL, wsUrl)
+                if (domain.isNotEmpty()) putString(KEY_VPS_DOMAIN, domain)
+                commit()
+            }
+        }
+        if (wsUrl.isNotEmpty() || domain.isNotEmpty()) {
+            runCatching {
+                val bf = backupFile(appCtx)
+                val tmp = File(appCtx.filesDir, "$BACKUP_FILE_NAME.tmp")
+                val payload = org.json.JSONObject().apply {
+                    put(KEY_GAME_WSS_URL, wsUrl)
+                    put(KEY_VPS_DOMAIN, domain)
+                    put("savedAt", System.currentTimeMillis())
+                }.toString().toByteArray(Charsets.UTF_8)
+                java.io.FileOutputStream(tmp).use { fos ->
+                    fos.write(payload)
+                    fos.flush()
+                    runCatching { fos.fd.sync() }
+                }
+                if (!tmp.renameTo(bf)) {
+                    bf.writeBytes(payload)
+                    tmp.delete()
+                }
+            }
+        }
     }
 
     private fun prefs(context: Context? = null) =
@@ -473,29 +544,50 @@ object ServerConfig {
         val trimmed = raw.trim()
         if (!isUsableUrl(trimmed)) return ""
         val normalized = normalizeWsUrl(trimmed)
-        val host = extractHost(normalized)
-        prefs(context)?.edit()?.apply {
-            putString(KEY_GAME_WSS_URL, normalized)
-            if (!host.isNullOrBlank()) putString(KEY_VPS_DOMAIN, host)
-            apply()
+        val host = extractHost(normalized).orEmpty()
+        val appCtx = (context ?: appContext)?.applicationContext
+        synchronized(ioLock) {
+            cachedWsUrl = normalized
+            if (host.isNotBlank() && !host.equals("example.com", ignoreCase = true)) {
+                cachedVpsDomain = host
+            }
+            if (appCtx != null) {
+                appContext = appCtx
+                persistLocked(appCtx, cachedWsUrl, cachedVpsDomain)
+            }
         }
         return normalized
     }
 
     fun savedGameWsUrl(context: Context? = null): String {
+        if (context != null && cachedWsUrl.isEmpty()) init(context)
+        if (isUsableUrl(cachedWsUrl)) return normalizeWsUrl(cachedWsUrl)
         val saved = prefs(context)?.getString(KEY_GAME_WSS_URL, null)?.trim().orEmpty()
-        if (isUsableUrl(saved)) return normalizeWsUrl(saved)
+        if (isUsableUrl(saved)) {
+            val norm = normalizeWsUrl(saved)
+            cachedWsUrl = norm
+            return norm
+        }
         return wsUrl("/ddz")
     }
 
     val vpsDomain: String
         get() {
+            if (isUsableUrl(cachedVpsDomain) && !cachedVpsDomain.equals("example.com", ignoreCase = true)) {
+                return cachedVpsDomain
+            }
             val saved = prefs()?.getString(KEY_VPS_DOMAIN, null)?.trim().orEmpty()
             if (saved.isNotEmpty() && !saved.contains("<") && !saved.contains(">") && !saved.equals("example.com", ignoreCase = true)) {
+                cachedVpsDomain = saved
                 return saved
             }
             val savedWss = prefs()?.getString(KEY_GAME_WSS_URL, null)?.trim().orEmpty()
-            extractHost(savedWss)?.let { if (it.isNotBlank()) return it }
+            extractHost(savedWss)?.let {
+                if (it.isNotBlank() && !it.equals("example.com", ignoreCase = true)) {
+                    cachedVpsDomain = it
+                    return it
+                }
+            }
             return com.tomy.httnavicompanion.BuildConfig.VPS_DOMAIN.trim().ifEmpty { PLACEHOLDER_DOMAIN }
         }
 

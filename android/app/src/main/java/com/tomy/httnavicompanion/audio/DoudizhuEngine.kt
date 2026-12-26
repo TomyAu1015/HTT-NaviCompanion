@@ -135,7 +135,8 @@ enum class DoudizhuGamePhase(val wireName: String) {
     LOBBY("lobby"),
     BIDDING("bidding"),
     PLAYING("playing"),
-    FINISHED("roundOver")
+    FINISHED("roundOver"),
+    MATCH_OVER("roundOver")
 }
 
 enum class DoudizhuNetworkMode {
@@ -175,7 +176,8 @@ data class DoudizhuPlayerSeat(
     val score: Int = 1000,
     val qqCoins: Int? = null,
     val sessionCoinDelta: Int = 0,
-    val lastRoundCoinDelta: Int = 0
+    val lastRoundCoinDelta: Int = 0,
+    val isReady: Boolean = isAI
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", seatIndex)
@@ -189,6 +191,7 @@ data class DoudizhuPlayerSeat(
         if (qqCoins != null) put("qqCoins", qqCoins)
         put("sessionCoinDelta", sessionCoinDelta)
         put("lastRoundCoinDelta", lastRoundCoinDelta)
+        put("isReady", isReady)
         put("hand", JSONArray().apply { hand.forEach { put(it.toJson()) } })
         put("lastPlayedCards", JSONArray().apply { lastPlayed.forEach { put(it.toJson()) } })
     }
@@ -207,11 +210,12 @@ data class DoudizhuPlayerSeat(
             val qqCoins = if (obj.has("qqCoins") && !obj.isNull("qqCoins")) obj.optInt("qqCoins") else null
             val sessionCoinDelta = obj.optInt("sessionCoinDelta", 0)
             val lastRoundCoinDelta = obj.optInt("lastRoundCoinDelta", 0)
+            val isReady = obj.optBoolean("isReady", isAI)
             val hArr = obj.optJSONArray("hand") ?: JSONArray()
             val hand = (0 until hArr.length()).map { DoudizhuCard.fromJson(hArr.getJSONObject(it)) }
             val lpArr = obj.optJSONArray("lastPlayedCards") ?: JSONArray()
             val lastPlayed = (0 until lpArr.length()).map { DoudizhuCard.fromJson(lpArr.getJSONObject(it)) }
-            return DoudizhuPlayerSeat(sid, name, ch, isAI, peer, isL, hand, lastPlayed, lastAct, lastAct == "不出", score, qqCoins, sessionCoinDelta, lastRoundCoinDelta)
+            return DoudizhuPlayerSeat(sid, name, ch, isAI, peer, isL, hand, lastPlayed, lastAct, lastAct == "不出", score, qqCoins, sessionCoinDelta, lastRoundCoinDelta, isReady)
         }
     }
 }
@@ -334,11 +338,24 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
     private val _playedCardsHistory = MutableStateFlow<List<DoudizhuCard>>(emptyList())
     val playedCardsHistory: StateFlow<List<DoudizhuCard>> = _playedCardsHistory
 
+    private val _myReady = MutableStateFlow(false)
+    val myReady: StateFlow<Boolean> = _myReady
+
     private var hintIndex = 0
     private var hasUnmodifiedIosWsPeer = false
     private val _isRoomAuthority = MutableStateFlow(true)
     val isRoomAuthority: StateFlow<Boolean> = _isRoomAuthority
     private val isRoomAuthorityVal: Boolean get() = _isRoomAuthority.value
+
+    private val peerReadyMap = ConcurrentHashMap<String, Boolean>()
+    private var autoStartRunnable: Runnable? = null
+
+    @Volatile private var shouldMaintainOnlineConnection: Boolean = false
+    @Volatile private var savedOnlineServerUrl: String = ""
+    @Volatile private var reconnectAttempt: Int = 0
+    private var reconnectRunnable: Runnable? = null
+    private var disconnectGraceRunnable: Runnable? = null
+    private var heartbeatRunnable: Runnable? = null
 
     // Transport handles
     private interface PeerChannel {
@@ -402,6 +419,102 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
     private fun cancelPendingAI() {
         aiRunnable?.let { mainHandler.removeCallbacks(it) }
         aiRunnable = null
+    }
+
+    private fun cancelAutoStart() {
+        autoStartRunnable?.let { mainHandler.removeCallbacks(it) }
+        autoStartRunnable = null
+    }
+
+    private fun cancelReconnectTimers() {
+        reconnectRunnable?.let { mainHandler.removeCallbacks(it) }
+        reconnectRunnable = null
+        disconnectGraceRunnable?.let { mainHandler.removeCallbacks(it) }
+        disconnectGraceRunnable = null
+    }
+
+    private fun startOnlineHeartbeat() {
+        stopOnlineHeartbeat()
+        val r = object : Runnable {
+            override fun run() {
+                if (!shouldMaintainOnlineConnection) return
+                val ws = webSocket
+                if (ws != null) {
+                    val ping = JSONObject().apply {
+                        put("kind", "convoy_ping")
+                        put("t", System.currentTimeMillis())
+                        put("roomCode", activeConnectedRoomCode.ifEmpty { _roomCode.value.trim() })
+                    }.toString()
+                    runCatching { ws.send(ping) }
+                }
+                if (heartbeatRunnable === this) {
+                    mainHandler.postDelayed(this, 15_000L)
+                }
+            }
+        }
+        heartbeatRunnable = r
+        mainHandler.postDelayed(r, 15_000L)
+    }
+
+    private fun stopOnlineHeartbeat() {
+        heartbeatRunnable?.let { mainHandler.removeCallbacks(it) }
+        heartbeatRunnable = null
+    }
+
+    fun toggleMyReady() {
+        if (_phase.value != DoudizhuGamePhase.LOBBY) return
+        val newReady = !_myReady.value
+        _myReady.value = newReady
+        val myKey = myPeerKey()
+        peerReadyMap[myKey] = newReady
+        _seats.value = _seats.value.map { s ->
+            if (!s.isAI && (s.peerDisplayName == myKey || s.seatIndex == _mySeatIndex.value)) {
+                s.copy(isReady = newReady)
+            } else s
+        }
+        audioMgr.gameRoomAudio.playSfx(GameRoomSfx.UI_CLICK)
+        val inRoom = _isHostingRoom.value || _isServerConnected.value || shouldMaintainOnlineConnection || _connectedPeerNames.value.isNotEmpty() || orderedRoomPeers.size > 1
+        if (inRoom) {
+            sendPacketJson(JSONObject().apply {
+                put("kind", "readyAction")
+                put("roomCode", activeConnectedRoomCode.ifEmpty { _roomCode.value.trim() })
+                put("senderPeerName", myKey)
+                put("senderCharId", _myChar.value.charId)
+                put("isReady", newReady)
+                put("ready", newReady)
+            })
+        }
+        val readyCnt = _seats.value.count { it.isAI || it.isReady }
+        _statusBanner.value = if (newReady) {
+            "✅ 您已准备 ($readyCnt/${_seats.value.size})，全员准备后将自动开局！"
+        } else {
+            "ℹ️ 您已取消准备 ($readyCnt/${_seats.value.size})"
+        }
+        if (!newReady) {
+            cancelAutoStart()
+        }
+        if (isRoomAuthorityVal) {
+            if (inRoom) broadcastFullStateSync()
+            if (newReady) checkAllReadyAndAutoStart()
+        }
+    }
+
+    private fun checkAllReadyAndAutoStart() {
+        if (_phase.value != DoudizhuGamePhase.LOBBY || !isRoomAuthorityVal) return
+        cancelAutoStart()
+        val curSeats = _seats.value
+        if (curSeats.size >= 3 && curSeats.any { !it.isAI } && curSeats.all { it.isAI || it.isReady }) {
+            _statusBanner.value = "✅ 全员已准备 (${curSeats.size}/${curSeats.size})！即将自动开始牌局..."
+            val r = Runnable {
+                autoStartRunnable = null
+                val latest = _seats.value
+                if (_phase.value == DoudizhuGamePhase.LOBBY && isRoomAuthorityVal && latest.size >= 3 && latest.any { !it.isAI } && latest.all { it.isAI || it.isReady }) {
+                    startNewGame()
+                }
+            }
+            autoStartRunnable = r
+            mainHandler.postDelayed(r, 450L)
+        }
     }
 
     private fun ensureTurnTimerRunning() {
@@ -598,7 +711,7 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
     }
 
     private fun rebuildLobbySeats(forceRebuild: Boolean = false) {
-        if (!forceRebuild && _phase.value != DoudizhuGamePhase.LOBBY && _phase.value != DoudizhuGamePhase.FINISHED) return
+        if (!forceRebuild && _phase.value != DoudizhuGamePhase.LOBBY && _phase.value != DoudizhuGamePhase.FINISHED && _phase.value != DoudizhuGamePhase.MATCH_OVER) return
         val lang = currentLang()
         val myKey = myPeerKey()
         val aiPool = CharacterFilter.fiveIndividuals.filter { it != _myChar.value }
@@ -650,7 +763,8 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
                     score = savedScore,
                     qqCoins = realCoins,
                     sessionCoinDelta = prevSessionDeltas[rp.first] ?: 0,
-                    lastRoundCoinDelta = 0
+                    lastRoundCoinDelta = 0,
+                    isReady = if (isMe) _myReady.value else (peerReadyMap[rp.first] ?: false)
                 )
             } else {
                 val aiChar = aiPool[slot % aiPool.size]
@@ -664,7 +778,8 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
                     score = 1000,
                     qqCoins = 1000,
                     sessionCoinDelta = 0,
-                    lastRoundCoinDelta = 0
+                    lastRoundCoinDelta = 0,
+                    isReady = true
                 )
             }
         }
@@ -1355,9 +1470,10 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
     }
 
     // =========================================================================
-    // 3. Online WebSocket Client (`ws://` or `wss://`)
+    // 3. Online WebSocket Client (`ws://` or `wss://`) with Silent Reconnect
     // =========================================================================
     fun connectOnlineServerRoom() {
+        QQCoinBinder.init(context)
         if (!QQCoinBinder.isBound) {
             _statusBanner.value = "🔒 远程服务器联机需先绑定登录 QQ 账号，未登录仅可使用面对面或 AI 游玩！"
             return
@@ -1381,23 +1497,58 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
         _serverUrl.value = url
         stopNetworking()
         activeConnectedRoomCode = code
+        savedOnlineServerUrl = url
+        shouldMaintainOnlineConnection = true
+        reconnectAttempt = 0
         _currentRound.value = 1
+        _myReady.value = false
+        peerReadyMap.clear()
         orderedRoomPeers.clear()
         orderedRoomPeers.add(myPeerKey() to _myChar.value.charId)
         _isRoomAuthority.value = false
         _statusBanner.value = "🌐 正在连接服务器 ($url) 房间 [${_roomCode.value}]..."
+        openOnlineWebSocket(url, isReconnect = false)
+    }
 
+    private fun openOnlineWebSocket(url: String, isReconnect: Boolean) {
         val req = runCatching { Request.Builder().url(url).build() }.getOrElse {
-            _statusBanner.value = "⚠️ 服务器地址格式无效，请检查后重试"
+            if (!isReconnect) {
+                shouldMaintainOnlineConnection = false
+                _statusBanner.value = "⚠️ 服务器地址格式无效，请检查后重试"
+            }
             return
         }
-        webSocket = okHttpClient.newWebSocket(req, object : WebSocketListener() {
+        val stale = webSocket
+        webSocket = null
+        if (stale != null) {
+            runCatching { stale.cancel() }
+        }
+        val newWs = okHttpClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
                 mainHandler.post {
                     if (ws !== webSocket) return@post
+                    cancelReconnectTimers()
+                    reconnectAttempt = 0
                     _isServerConnected.value = true
-                    _statusBanner.value = "✅ 已连接服务器 ($url)，房间号：${_roomCode.value}"
-                    sendJoinRequestPacket()
+                    startOnlineHeartbeat()
+                    if (!isReconnect || _phase.value == DoudizhuGamePhase.LOBBY) {
+                        if (!isReconnect) {
+                            _statusBanner.value = "✅ 已连接服务器 ($url)，房间号：${_roomCode.value}"
+                        }
+                    }
+                    sendJoinRequestPacket(isReconnect = isReconnect)
+                    if (isReconnect) {
+                        if (isRoomAuthorityVal) {
+                            broadcastFullStateSync()
+                        } else {
+                            sendPacketJson(JSONObject().apply {
+                                put("kind", "resyncRequest")
+                                put("roomCode", activeConnectedRoomCode.ifEmpty { _roomCode.value.trim() })
+                                put("senderPeerName", myPeerKey())
+                                put("senderCharId", _myChar.value.charId)
+                            })
+                        }
+                    }
                 }
             }
 
@@ -1419,8 +1570,7 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
                 mainHandler.post {
                     if (ws !== webSocket) return@post
                     webSocket = null
-                    _isServerConnected.value = false
-                    _statusBanner.value = "⚠️ 在线服务器暂未响应，建议在面对面模式创建房间并在iOS端填 ws://${_localIpAddress.value}:$wsPort"
+                    handleUnexpectedOnlineDisconnect()
                 }
             }
 
@@ -1428,10 +1578,75 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
                 mainHandler.post {
                     if (ws !== webSocket) return@post
                     webSocket = null
-                    _isServerConnected.value = false
+                    handleUnexpectedOnlineDisconnect()
                 }
             }
         })
+        webSocket = newWs
+    }
+
+    private fun handleUnexpectedOnlineDisconnect() {
+        stopOnlineHeartbeat()
+        if (!shouldMaintainOnlineConnection || activeConnectedRoomCode.isEmpty() || savedOnlineServerUrl.isEmpty()) {
+            _isServerConnected.value = false
+            return
+        }
+        // Grace window (~4.5s): silently auto-reconnect first without flashing disconnect banners when switching apps
+        if (disconnectGraceRunnable == null) {
+            val grace = Runnable {
+                disconnectGraceRunnable = null
+                if (shouldMaintainOnlineConnection && webSocket == null) {
+                    _isServerConnected.value = false
+                    _statusBanner.value = "🔄 网络波动，正在自动重连房间 [$activeConnectedRoomCode]..."
+                }
+            }
+            disconnectGraceRunnable = grace
+            mainHandler.postDelayed(grace, 4500L)
+        }
+        scheduleSilentOnlineReconnect()
+    }
+
+    private fun scheduleSilentOnlineReconnect() {
+        if (!shouldMaintainOnlineConnection || activeConnectedRoomCode.isEmpty() || savedOnlineServerUrl.isEmpty()) return
+        reconnectRunnable?.let { mainHandler.removeCallbacks(it) }
+        val delays = longArrayOf(600L, 1200L, 2400L, 4500L, 8000L, 15000L)
+        val delayMs = delays[reconnectAttempt.coerceIn(0, delays.lastIndex)]
+        reconnectAttempt = (reconnectAttempt + 1).coerceAtMost(delays.size)
+        val r = Runnable {
+            reconnectRunnable = null
+            if (!shouldMaintainOnlineConnection || activeConnectedRoomCode.isEmpty() || savedOnlineServerUrl.isEmpty()) return@Runnable
+            if (webSocket == null) {
+                openOnlineWebSocket(savedOnlineServerUrl, isReconnect = true)
+            }
+        }
+        reconnectRunnable = r
+        mainHandler.postDelayed(r, delayMs)
+    }
+
+    /** Called on Activity ON_RESUME: seamlessly verify WS health and silently reconnect if Android paused/dropped the socket. */
+    fun onAppForegroundResume() {
+        mainHandler.post {
+            if (!shouldMaintainOnlineConnection || activeConnectedRoomCode.isEmpty() || savedOnlineServerUrl.isEmpty()) return@post
+            val ws = webSocket
+            if (ws == null) {
+                reconnectAttempt = 0
+                reconnectRunnable?.let { mainHandler.removeCallbacks(it) }
+                reconnectRunnable = null
+                openOnlineWebSocket(savedOnlineServerUrl, isReconnect = true)
+            } else {
+                val ping = JSONObject().apply {
+                    put("kind", "convoy_ping")
+                    put("t", System.currentTimeMillis())
+                    put("roomCode", activeConnectedRoomCode)
+                }.toString()
+                val sent = runCatching { ws.send(ping) }.getOrDefault(false)
+                if (!sent) {
+                    webSocket = null
+                    reconnectAttempt = 0
+                    openOnlineWebSocket(savedOnlineServerUrl, isReconnect = true)
+                }
+            }
+        }
     }
 
     private fun acquireWifiMulticastLock() {
@@ -1449,15 +1664,60 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
     }
 
     fun returnRoomToLobby() {
-        val inRoom = _isHostingRoom.value || _isServerConnected.value || _connectedPeerNames.value.isNotEmpty() || orderedRoomPeers.size > 1
+        val inRoom = _isHostingRoom.value || _isServerConnected.value || shouldMaintainOnlineConnection || _connectedPeerNames.value.isNotEmpty() || orderedRoomPeers.size > 1
         if (inRoom && isRoomAuthorityVal) {
+            cancelPendingAI()
+            cancelAutoStart()
+            _myReady.value = false
+            peerReadyMap.clear()
             _phase.value = DoudizhuGamePhase.LOBBY
             rebuildLobbySeats(forceRebuild = true)
-            _statusBanner.value = "⚙️ 房主已带领大家返回房间设置，可调整规则后开启下一局"
+            _statusBanner.value = "⚙️ 已返回房间准备大厅，请各位玩家点击【准备】开启对局"
             broadcastFullStateSync()
         } else {
             leaveRoomAndResetLobby()
         }
+    }
+
+    /** After 3-round Final Match Settlement: cleanly return to lobby ready state for a fresh match without disconnecting. */
+    fun returnToLobbyForNewMatch() {
+        val inRoom = _isHostingRoom.value || _isServerConnected.value || shouldMaintainOnlineConnection || _connectedPeerNames.value.isNotEmpty() || orderedRoomPeers.size > 1
+        cancelPendingAI()
+        cancelAutoStart()
+        if (inRoom && !isRoomAuthorityVal) {
+            sendPacketJson(JSONObject().apply {
+                put("kind", "rematchLobbyAction")
+                put("roomCode", activeConnectedRoomCode.ifEmpty { _roomCode.value.trim() })
+                put("senderPeerName", myPeerKey())
+                put("senderCharId", _myChar.value.charId)
+            })
+            _statusBanner.value = "🔄 已通知房主回到准备大厅，即将开启新一轮对局..."
+            return
+        }
+        roundSettled = false
+        _currentRound.value = 1
+        _myReady.value = false
+        peerReadyMap.clear()
+        _winnerSeat.value = null
+        _lastValidHand.value = null
+        _lastPlaySeat.value = -1
+        _selectedCardIds.value = emptySet()
+        _seats.value = _seats.value.map { s ->
+            s.copy(
+                score = 1000,
+                sessionCoinDelta = 0,
+                lastRoundCoinDelta = 0,
+                hand = emptyList(),
+                lastPlayed = emptyList(),
+                lastActionText = "",
+                passedLast = false,
+                isReady = s.isAI
+            )
+        }
+        _phase.value = DoudizhuGamePhase.LOBBY
+        rebuildLobbySeats(forceRebuild = true)
+        _statusBanner.value = "🔄 已回到准备大厅！请各位玩家点击【准备】，全员准备后自动开始新一轮"
+        if (inRoom) broadcastFullStateSync()
     }
 
     /** 强退/逃跑认负结算（仅对 >1 真人对局生效，AI 永不参与金币结算） */
@@ -1541,6 +1801,8 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
         _phase.value = DoudizhuGamePhase.LOBBY
         _currentRound.value = 1
         _mySeatIndex.value = 0
+        _myReady.value = false
+        peerReadyMap.clear()
         roundSettled = false
         rebuildLobbySeats(forceRebuild = true)
         _statusBanner.value = if (isActiveMultiHuman) {
@@ -1552,6 +1814,12 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
 
     @SuppressLint("MissingPermission")
     fun stopNetworking(forfeited: Boolean = false, forfeitedSeat: Int = -1) {
+        shouldMaintainOnlineConnection = false
+        savedOnlineServerUrl = ""
+        reconnectAttempt = 0
+        cancelReconnectTimers()
+        stopOnlineHeartbeat()
+        cancelAutoStart()
         cancelPendingAI()
         val closingWs = webSocket
         val closingChannels = activeChannels.toList()
@@ -1576,6 +1844,8 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
         }
         activeConnectedRoomCode = ""
         peerCharMap.clear()
+        peerReadyMap.clear()
+        _myReady.value = false
         orderedRoomPeers.clear()
         _isHostingRoom.value = false
         _isScanningRooms.value = false
@@ -1656,13 +1926,16 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
         }
     }
 
-    private fun sendJoinRequestPacket() {
+    private fun sendJoinRequestPacket(isReconnect: Boolean = false) {
         val pkt = JSONObject().apply {
             put("kind", "joinRequest"); if (QQCoinBinder.token.isNotEmpty()) put("qqToken", QQCoinBinder.token)
-            if (_isServerConnected.value && QQCoinBinder.isBound) put("senderQQCoins", QQCoinBinder.coins.value)
-            put("roomCode", _roomCode.value)
+            if ((_isServerConnected.value || shouldMaintainOnlineConnection) && QQCoinBinder.isBound) put("senderQQCoins", QQCoinBinder.coins.value)
+            put("roomCode", activeConnectedRoomCode.ifEmpty { _roomCode.value.trim() })
             put("senderPeerName", myPeerKey())
             put("senderCharId", _myChar.value.charId)
+            put("isReady", _myReady.value)
+            put("ready", _myReady.value)
+            if (isReconnect) put("reconnect", true)
         }
         sendPacketJson(pkt)
     }
@@ -1682,7 +1955,7 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
                 put("forfeit", true)
                 if (forfeitSeat >= 0) put("forfeitSeat", forfeitSeat)
             }
-            put("roomCode", _roomCode.value)
+            put("roomCode", activeConnectedRoomCode.ifEmpty { _roomCode.value.trim() })
             put("senderPeerName", myKey)
             put("senderCharId", _myChar.value.charId)
             put("hostPeerName", myKey)
@@ -1693,6 +1966,7 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
                             put("name", n)
                             put("charId", cid)
                             put("displayName", cleanPeerLabel(n))
+                            put("isReady", if (n == myKey) _myReady.value else (peerReadyMap[n] ?: false))
                         })
                     }
                 })
@@ -1700,6 +1974,7 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
             put("seats", JSONArray().apply { _seats.value.forEach { put(it.toJson()) } })
             put("holeCards", JSONArray().apply { _holeCards.value.forEach { put(it.toJson()) } })
             put("phase", _phase.value.wireName)
+            put("matchOver", _phase.value == DoudizhuGamePhase.MATCH_OVER)
             put("currentTurnSeat", _currentTurnSeat.value)
             put("highestBid", _highestBid.value)
             put("highestBidderSeat", _highestBidderSeat.value)
@@ -1738,7 +2013,7 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
             if (_phase.value == DoudizhuGamePhase.BIDDING || _phase.value == DoudizhuGamePhase.PLAYING) {
                 broadcastFullStateSync()
                 runAITurnsIfNeeded()
-            } else if (_phase.value == DoudizhuGamePhase.LOBBY || _phase.value == DoudizhuGamePhase.FINISHED) {
+            } else if (_phase.value == DoudizhuGamePhase.LOBBY || _phase.value == DoudizhuGamePhase.FINISHED || _phase.value == DoudizhuGamePhase.MATCH_OVER) {
                 if (_phase.value == DoudizhuGamePhase.LOBBY) {
                     rebuildLobbySeats(forceRebuild = true)
                 }
@@ -1790,10 +2065,12 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
                     }
                     orderedRoomPeers.removeAll { it.first == leftPeer || cleanPeerLabel(it.first) == cleanLeft }
                     peerCharMap.remove(leftPeer)
+                    peerReadyMap.remove(leftPeer)
+                    cancelAutoStart()
                     _connectedPeerNames.value = orderedRoomPeers.map { it.first }.filter { it != myPeerKey() && it != _myNickname.value }
                     val newAuth = orderedRoomPeers.isEmpty() || orderedRoomPeers.first().first == myPeerKey() || orderedRoomPeers.first().first == _myNickname.value
                     _isRoomAuthority.value = newAuth
-                    if (_phase.value == DoudizhuGamePhase.LOBBY || _phase.value == DoudizhuGamePhase.FINISHED) {
+                    if (_phase.value == DoudizhuGamePhase.LOBBY || _phase.value == DoudizhuGamePhase.FINISHED || _phase.value == DoudizhuGamePhase.MATCH_OVER) {
                         if (_phase.value == DoudizhuGamePhase.LOBBY) {
                             rebuildLobbySeats(forceRebuild = true)
                         }
@@ -1843,12 +2120,12 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
                     val newAuth = (firstKey == myKey || firstKey == _myNickname.value)
                     _isRoomAuthority.value = newAuth
 
-                    if (_phase.value == DoudizhuGamePhase.LOBBY || _phase.value == DoudizhuGamePhase.FINISHED) {
+                    if (_phase.value == DoudizhuGamePhase.LOBBY || _phase.value == DoudizhuGamePhase.FINISHED || _phase.value == DoudizhuGamePhase.MATCH_OVER) {
                         if (_phase.value == DoudizhuGamePhase.LOBBY) {
                             rebuildLobbySeats(forceRebuild = true)
                         }
                         if (newAuth) {
-                            _statusBanner.value = "👑 您是房间 [$myCode] 的房主 (当前 ${orderedRoomPeers.size}/3 人)，可设置规则并开始牌局"
+                            _statusBanner.value = "👑 您是房间 [$myCode] 的房主 (当前 ${orderedRoomPeers.size}/3 人)，全员点击【准备】后自动开局"
                             if (!prevAuth || orderedRoomPeers.size > 1) {
                                 broadcastFullStateSync()
                             }
@@ -1882,11 +2159,44 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
                         }
                     }
                 }
+                "readyAction", "playerReady" -> {
+                    if (senderName == myKey) return
+                    val rdy = if (obj.has("isReady")) obj.optBoolean("isReady", false) else obj.optBoolean("ready", false)
+                    peerReadyMap[senderName] = rdy
+                    _seats.value = _seats.value.map { s ->
+                        if (!s.isAI && (s.peerDisplayName == senderName || cleanPeerLabel(s.peerDisplayName) == cleanPeerLabel(senderName))) {
+                            s.copy(isReady = rdy)
+                        } else s
+                    }
+                    if (!rdy) cancelAutoStart()
+                    val readyCnt = _seats.value.count { it.isAI || it.isReady }
+                    _statusBanner.value = if (rdy) {
+                        "✅ [${cleanPeerLabel(senderName)}] 已准备 ($readyCnt/${_seats.value.size})"
+                    } else {
+                        "ℹ️ [${cleanPeerLabel(senderName)}] 取消了准备 ($readyCnt/${_seats.value.size})"
+                    }
+                    if (isRoomAuthorityVal) {
+                        broadcastFullStateSync()
+                        if (rdy) checkAllReadyAndAutoStart()
+                    }
+                }
+                "rematchLobbyAction" -> {
+                    if (isRoomAuthorityVal && (_phase.value == DoudizhuGamePhase.MATCH_OVER || _phase.value == DoudizhuGamePhase.FINISHED)) {
+                        returnToLobbyForNewMatch()
+                    }
+                }
+                "resyncRequest" -> {
+                    if (isRoomAuthorityVal) {
+                        broadcastFullStateSync()
+                    }
+                }
                 "joinRequest" -> {
                     if (senderName == myKey) return
                     hasUnmodifiedIosWsPeer = false
-                    if (_isHostingRoom.value && isRoomAuthorityVal) {
-                        val alreadyIn = orderedRoomPeers.any { it.first == senderName }
+                    val isReconn = obj.optBoolean("reconnect", false)
+                    val incomingReady = if (obj.has("isReady")) obj.optBoolean("isReady", false) else obj.optBoolean("ready", false)
+                    if (isRoomAuthorityVal && (_isHostingRoom.value || _isServerConnected.value || shouldMaintainOnlineConnection)) {
+                        val alreadyIn = orderedRoomPeers.any { it.first == senderName || cleanPeerLabel(it.first) == cleanPeerLabel(senderName) }
                         if (!alreadyIn && orderedRoomPeers.size >= 3) {
                             sendPacketJson(JSONObject().apply {
                                 put("kind", "roomFull")
@@ -1904,9 +2214,12 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
                         }
                         if (!alreadyIn) {
                             orderedRoomPeers.add(senderName to senderCid)
+                            peerReadyMap[senderName] = incomingReady
+                            cancelAutoStart()
                         } else {
-                            val idx = orderedRoomPeers.indexOfFirst { it.first == senderName }
+                            val idx = orderedRoomPeers.indexOfFirst { it.first == senderName || cleanPeerLabel(it.first) == cleanPeerLabel(senderName) }
                             if (idx >= 0) orderedRoomPeers[idx] = senderName to senderCid
+                            if (_phase.value == DoudizhuGamePhase.LOBBY) peerReadyMap[senderName] = incomingReady
                         }
                         val peers = _connectedPeerNames.value.toMutableList()
                         peers.removeAll { it == "iOS 玩家" }
@@ -1914,8 +2227,12 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
                             peers.add(senderName)
                         }
                         _connectedPeerNames.value = peers
-                        rebuildLobbySeats(forceRebuild = true)
-                        _statusBanner.value = "🎉 [${cleanPeerLabel(senderName)}] 已加入房间 $myCode！(当前 ${orderedRoomPeers.size}/3 人)"
+                        if (_phase.value == DoudizhuGamePhase.LOBBY) {
+                            rebuildLobbySeats(forceRebuild = true)
+                            if (!isReconn) {
+                                _statusBanner.value = "🎉 [${cleanPeerLabel(senderName)}] 已加入房间 $myCode！(当前 ${orderedRoomPeers.size}/3 人)"
+                            }
+                        }
                         sendPacketJson(JSONObject().apply {
                             put("kind", "roomRoster")
                             put("roomCode", myCode)
@@ -1959,7 +2276,17 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
                         _holeCards.value = (0 until hArr.length()).map { DoudizhuCard.fromJson(hArr.getJSONObject(it)) }
                     }
                     val phStr = obj.optString("phase", "lobby")
-                    val newPhase = DoudizhuGamePhase.values().firstOrNull { it.wireName == phStr } ?: DoudizhuGamePhase.LOBBY
+                    val incomingTotalRounds = if (obj.has("totalRounds")) obj.optInt("totalRounds", _totalRounds.value) else _totalRounds.value
+                    val incomingCurrentRound = if (obj.has("currentRound")) obj.optInt("currentRound", _currentRound.value) else _currentRound.value
+                    val isMatchOverWire = obj.optBoolean("matchOver", false) ||
+                        (phStr == "roundOver" && incomingTotalRounds > 0 && incomingCurrentRound >= incomingTotalRounds)
+                    val newPhase = when {
+                        phStr == "roundOver" && isMatchOverWire -> DoudizhuGamePhase.MATCH_OVER
+                        phStr == "roundOver" -> DoudizhuGamePhase.FINISHED
+                        phStr == "bidding" -> DoudizhuGamePhase.BIDDING
+                        phStr == "playing" -> DoudizhuGamePhase.PLAYING
+                        else -> DoudizhuGamePhase.LOBBY
+                    }
                     var newTurn = obj.optInt("currentTurnSeat", 0)
                     _highestBid.value = obj.optInt("highestBid", 0)
                     _highestBidderSeat.value = obj.optInt("highestBidderSeat", -1)
@@ -1992,6 +2319,7 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
 
                     if (parsedSeats.isNotEmpty()) {
                         _seats.value = parsedSeats
+                        parsedSeats.filter { !it.isAI }.forEach { ps -> peerReadyMap[ps.peerDisplayName] = ps.isReady }
                         val exactIdx = parsedSeats.indexOfFirst { it.peerDisplayName == myKey }
                         if (exactIdx >= 0) {
                             _mySeatIndex.value = exactIdx
@@ -2006,12 +2334,21 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
                             val fallbackIdx = parsedSeats.indexOfFirst { cleanPeerLabel(it.peerDisplayName) == cleanNickname() }
                             if (fallbackIdx >= 0) _mySeatIndex.value = fallbackIdx
                         }
+                        if (newPhase == DoudizhuGamePhase.LOBBY) {
+                            _myReady.value = parsedSeats.getOrNull(_mySeatIndex.value)?.isReady ?: false
+                        }
+                    }
+                    if (newPhase == DoudizhuGamePhase.LOBBY && prevPhase != DoudizhuGamePhase.LOBBY) {
+                        roundSettled = false
+                        _myReady.value = parsedSeats.getOrNull(_mySeatIndex.value)?.isReady ?: false
                     }
                     if (newPhase == DoudizhuGamePhase.BIDDING && prevPhase != DoudizhuGamePhase.BIDDING) {
                         _selectedCardIds.value = emptySet()
                         _playedCardsHistory.value = emptyList()
                         hintIndex = 0
                         roundSettled = false
+                        _myReady.value = false
+                        peerReadyMap.clear()
                     }
                     if (newHand != null && newHand != prevHand) {
                         val sfx = when (newHand.type) {
@@ -2023,7 +2360,9 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
                         }
                         audioMgr.gameRoomAudio.playSfx(sfx)
                     }
-                    if (newPhase == DoudizhuGamePhase.FINISHED && prevPhase != DoudizhuGamePhase.FINISHED) {
+                    val isNowSettled = (newPhase == DoudizhuGamePhase.FINISHED || newPhase == DoudizhuGamePhase.MATCH_OVER)
+                    val wasSettled = (prevPhase == DoudizhuGamePhase.FINISHED || prevPhase == DoudizhuGamePhase.MATCH_OVER)
+                    if (isNowSettled && !wasSettled) {
                         roundSettled = true
                         val isForfeit = obj.optBoolean("forfeit", false)
                         val forfeitSeat = obj.optInt("forfeitSeat", -1)
@@ -2036,7 +2375,11 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
                             wSeat != null && mySeat != null && mySeat.isLandlord == wSeat.isLandlord
                         }
                         audioMgr.gameRoomAudio.playSfx(if (myWon) GameRoomSfx.DDZ_WIN else GameRoomSfx.DDZ_LOSE)
-                        if (isOnlineMultiHumanCoinMatch) refreshQQCoinsAsync()
+                        if (isOnlineMultiHumanCoinMatch) {
+                            val myDelta = mySeat?.lastRoundCoinDelta ?: 0
+                            if (myDelta != 0) QQCoinBinder.applyLocalCoinDelta(context, myDelta)
+                            refreshQQCoinsAsync()
+                        }
                     }
                     _phase.value = newPhase
                     _currentTurnSeat.value = newTurn
@@ -2107,24 +2450,29 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
     }
 
     fun startNewGame() {
-        val inRoom = _isHostingRoom.value || _isServerConnected.value || _connectedPeerNames.value.isNotEmpty() || orderedRoomPeers.size > 1
+        val inRoom = _isHostingRoom.value || _isServerConnected.value || shouldMaintainOnlineConnection || _connectedPeerNames.value.isNotEmpty() || orderedRoomPeers.size > 1
         if (inRoom && !isRoomAuthorityVal) {
             _statusBanner.value = "⏳ 只有1号房主可以开启下一局，请等待房主发牌..."
             return
         }
+        // NEVER wrap back to round 1 automatically after final round (e.g. 3/3) finishes!
+        if (_phase.value == DoudizhuGamePhase.MATCH_OVER ||
+            (_phase.value == DoudizhuGamePhase.FINISHED && _totalRounds.value > 0 && _currentRound.value >= _totalRounds.value)
+        ) {
+            returnToLobbyForNewMatch()
+            return
+        }
         cancelPendingAI()
+        cancelAutoStart()
         roundSettled = false
+        _myReady.value = false
+        peerReadyMap.clear()
         if (!inRoom) {
             _isRoomAuthority.value = true
             _mySeatIndex.value = 0
         }
         if (_phase.value == DoudizhuGamePhase.FINISHED) {
-            if (_totalRounds.value > 0 && _currentRound.value >= _totalRounds.value) {
-                _currentRound.value = 1
-                _seats.value = _seats.value.map { it.copy(score = 1000, sessionCoinDelta = 0, lastRoundCoinDelta = 0) }
-            } else {
-                _currentRound.value += 1
-            }
+            _currentRound.value += 1
         }
         // Rebuild seats from orderedRoomPeers so connected human players never get replaced by AI on Round 2+!
         rebuildLobbySeats(forceRebuild = true)
@@ -2379,7 +2727,8 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
             if (roundSettled) return
             roundSettled = true
             _winnerSeat.value = seatIdx
-            _phase.value = DoudizhuGamePhase.FINISHED
+            val isMatchComplete = (_totalRounds.value > 0 && _currentRound.value >= _totalRounds.value)
+            _phase.value = if (isMatchComplete) DoudizhuGamePhase.MATCH_OVER else DoudizhuGamePhase.FINISHED
             val isMultiHuman = updated.count { !it.isAI } > 1
             val isOnlineCoins = isOnlineMultiHumanCoinMatch
             val settled = if (isMultiHuman) {
@@ -2425,13 +2774,18 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
             val mySeat = settled.getOrNull(_mySeatIndex.value)
             val myWon = mySeat != null && mySeat.isLandlord == winner.isLandlord
             val myCoinDelta = mySeat?.lastRoundCoinDelta ?: 0
-            _statusBanner.value = if (isMultiHuman) {
-                "🎉 本局结束！[${winner.name}] (${if (winner.isLandlord) "🎩 地主" else "🌾 农民"}) 获胜 · 真人金币 ${if (myCoinDelta >= 0) "+$myCoinDelta" else "$myCoinDelta"}"
-            } else {
-                "🎉 本局结束！[${winner.name}] (${if (winner.isLandlord) "🎩 地主" else "🌾 农民"}) 获胜！(倍数 x${_multiplier.value} · 金币不变)"
+            val mySessionDelta = mySeat?.sessionCoinDelta ?: 0
+            _statusBanner.value = when {
+                isMatchComplete && isMultiHuman -> "🏆 整场结束 (${_totalRounds.value}/${_totalRounds.value}局)！最终真人金币结算 ${if (mySessionDelta >= 0) "+$mySessionDelta" else "$mySessionDelta"}"
+                isMatchComplete -> "🏆 整场结束 (${_totalRounds.value}/${_totalRounds.value}局)！[${winner.name}] 赢得收官局"
+                isMultiHuman -> "🎉 第${_currentRound.value}局结束！[${winner.name}] (${if (winner.isLandlord) "🎩 地主" else "🌾 农民"}) 获胜 · 真人金币 ${if (myCoinDelta >= 0) "+$myCoinDelta" else "$myCoinDelta"}"
+                else -> "🎉 第${_currentRound.value}局结束！[${winner.name}] (${if (winner.isLandlord) "🎩 地主" else "🌾 农民"}) 获胜！(倍数 x${_multiplier.value} · 金币不变)"
             }
             audioMgr.gameRoomAudio.playSfx(if (myWon) GameRoomSfx.DDZ_WIN else GameRoomSfx.DDZ_LOSE)
-            if (isOnlineCoins) refreshQQCoinsAsync()
+            if (isOnlineCoins) {
+                if (myCoinDelta != 0) QQCoinBinder.applyLocalCoinDelta(context, myCoinDelta)
+                refreshQQCoinsAsync()
+            }
             runCatching {
                 val detail = if (isMultiHuman) {
                     "真人金币 ${if (myCoinDelta >= 0) "+$myCoinDelta" else "$myCoinDelta"}"

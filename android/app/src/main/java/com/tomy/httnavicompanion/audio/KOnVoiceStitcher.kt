@@ -68,7 +68,7 @@ object KOnVoiceStitcher {
     private const val PACK_VERSION = "v2_1250_seedvc_final"
     private val extractLock = Any()
 
-    fun ensureBuiltInVoicePackExtracted(context: Context, langCode: String? = null) {
+    fun ensureBuiltInVoicePackExtracted(context: Context, langCode: String? = null, force: Boolean = false) {
         synchronized(extractLock) {
             val destDir = File(context.filesDir, "ClonedVoices")
             // 按当前选中语种惰性按需解压，避免冷启动一次性解压 1,250 条双语音频
@@ -91,9 +91,15 @@ object KOnVoiceStitcher {
                 val canonicalPrefix = if (canonicalRoot.endsWith(File.separator)) canonicalRoot else canonicalRoot + File.separator
                 for (code in targetLangs) {
                     val versionFile = File(destDir, ".pack_version_$code")
-                    val probe = File(destDir, "$code/yui/turn_left.mp3")
+                    val probeNav = File(destDir, "$code/yui/turn_left.mp3")
+                    val probeMascot1 = File(destDir, "$code/yui/mascot_tap_1.mp3")
+                    val probeMascot2 = File(destDir, "$code/azusa/mascot_tap_3.mp3")
                     val existingVer = if (versionFile.exists()) runCatching { versionFile.readText().trim() }.getOrDefault("") else ""
-                    if ((existingVer == PACK_VERSION || existingVer.startsWith("custom_")) && probe.exists() && probe.length() > 1000) {
+                    if (!force && (existingVer == PACK_VERSION || existingVer.startsWith("custom_")) &&
+                        probeNav.exists() && probeNav.length() > 1000 &&
+                        probeMascot1.exists() && probeMascot1.length() > 1000 &&
+                        probeMascot2.exists() && probeMascot2.length() > 1000
+                    ) {
                         continue
                     }
                     val assetName = if (code == "zh") "HTT_Cloned_VoicePack_ZH.zip" else "HTT_Cloned_VoicePack_YUE.zip"
@@ -299,18 +305,23 @@ object KOnVoiceStitcher {
     private var activeFocusRequest: AudioFocusRequest? = null
     private var activeAudioManager: AudioManager? = null
 
+    private fun buildCaptureSafeSpeechAttributes(): AudioAttributes {
+        val builder = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            builder.setAllowedCapturePolicy(AudioAttributes.ALLOW_CAPTURE_BY_ALL)
+        }
+        return builder.build()
+    }
+
     private fun requestTransientDuckFocus(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             runCatching {
                 val am = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
                 abandonTransientDuckFocus()
                 val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .build()
-                    )
+                    .setAudioAttributes(buildCaptureSafeSpeechAttributes())
                     .build()
                 activeAudioManager = am
                 activeFocusRequest = req
@@ -338,7 +349,11 @@ object KOnVoiceStitcher {
             }
         var files = lookup(keys)
         if (files.size != keys.size) {
-            ensureBuiltInVoicePackExtracted(context, lang)
+            ensureBuiltInVoicePackExtracted(context, lang, force = false)
+            files = lookup(keys)
+        }
+        if (files.size != keys.size) {
+            ensureBuiltInVoicePackExtracted(context, lang, force = true)
             files = lookup(keys)
         }
         if (files.size != keys.size || files.isEmpty()) return false
@@ -360,12 +375,7 @@ object KOnVoiceStitcher {
         var createdMp: MediaPlayer? = null
         runCatching {
             val mp = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
+                setAudioAttributes(buildCaptureSafeSpeechAttributes())
             }
             createdMp = mp
             synchronized(playerLock) {

@@ -432,14 +432,35 @@ fun KOnGameRoomSheetDialog(onDismiss: () -> Unit) {
         }
     }
 
+    var showExitRoomConfirm by remember { mutableStateOf(false) }
+
+    val isActiveUnsettledMatch = (selectedGame == 0 && (ddzPhase == DoudizhuGamePhase.BIDDING || ddzPhase == DoudizhuGamePhase.PLAYING)) ||
+        (selectedGame == 1 && (mjPhase == MahjongGamePhase.PLAYING || mjPhase == MahjongGamePhase.CLAIM_WINDOW)) ||
+        (selectedGame == 2 && rmkPhase == RmkGamePhase.PLAYING)
+
+    val gameRoomLifecycleOwner = (activity as? androidx.lifecycle.LifecycleOwner)
+        ?: androidx.compose.ui.platform.LocalLifecycleOwner.current
+    DisposableEffect(gameRoomLifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            // NEVER disconnect or forfeit on ON_PAUSE/ON_STOP! On ON_RESUME, silently verify/reconnect WS.
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                manager.onAppForegroundResume()
+            }
+        }
+        gameRoomLifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { gameRoomLifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
     DisposableEffect(Unit) {
         grAudio.enterGameRoom()
         onDispose {
             grAudio.exitGameRoom()
             runCatching { activity?.requestedOrientation = prevOrientation }
-            ddzEngine.leaveRoomAndResetLobby()
-            mjEngine.leaveRoomAndResetLobby()
-            rmkEngine.leaveRoomAndResetLobby()
+            if (activity?.isChangingConfigurations != true) {
+                ddzEngine.leaveRoomAndResetLobby()
+                mjEngine.leaveRoomAndResetLobby()
+                rmkEngine.leaveRoomAndResetLobby()
+            }
         }
     }
 
@@ -485,6 +506,8 @@ fun KOnGameRoomSheetDialog(onDismiss: () -> Unit) {
     BackHandler {
         if (selectedGame == 3) {
             selectedGame = 0
+        } else if (isActiveUnsettledMatch) {
+            showExitRoomConfirm = true
         } else if (!inLobbyNow) {
             if (selectedGame == 0) ddzEngine.leaveRoomAndResetLobby()
             else if (selectedGame == 1) mjEngine.leaveRoomAndResetLobby()
@@ -526,9 +549,13 @@ fun KOnGameRoomSheetDialog(onDismiss: () -> Unit) {
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(MjCardGreen)
                                 .clickable {
-                                    if (selectedGame == 0) ddzEngine.leaveRoomAndResetLobby()
-                                    else if (selectedGame == 1) mjEngine.leaveRoomAndResetLobby()
-                                    else rmkEngine.leaveRoomAndResetLobby()
+                                    if (isActiveUnsettledMatch) {
+                                        showExitRoomConfirm = true
+                                    } else {
+                                        if (selectedGame == 0) ddzEngine.leaveRoomAndResetLobby()
+                                        else if (selectedGame == 1) mjEngine.leaveRoomAndResetLobby()
+                                        else rmkEngine.leaveRoomAndResetLobby()
+                                    }
                                 }
                                 .padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
@@ -756,6 +783,53 @@ fun KOnGameRoomSheetDialog(onDismiss: () -> Unit) {
                 }
             }
         }
+        if (showExitRoomConfirm) {
+            val isMultiHumanActive = when (selectedGame) {
+                0 -> ddzEngine.seats.value.count { !it.isAI } > 1
+                1 -> mjEngine.seats.value.count { !it.isAI } > 1
+                else -> rmkEngine.seats.value.count { !it.isAI } > 1
+            }
+            AlertDialog(
+                onDismissRequest = { showExitRoomConfirm = false },
+                containerColor = Color(0xFF12231B),
+                title = {
+                    Text(
+                        if (isMultiHumanActive) "⚠️ 确认中途退出房间？" else "确认退出当前牌局？",
+                        color = MjGold,
+                        fontWeight = FontWeight.Black
+                    )
+                },
+                text = {
+                    Text(
+                        if (isMultiHumanActive) {
+                            "多人真人对局进行中！切后台回复消息不会掉线，只有确认退出才会判定逃跑认负并扣除金币结算给其他真人玩家。"
+                        } else {
+                            "确定要结束当前对局并退出房间返回大厅吗？"
+                        },
+                        color = Color.White,
+                        fontSize = 13.sp
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showExitRoomConfirm = false
+                            if (selectedGame == 0) ddzEngine.leaveRoomAndResetLobby()
+                            else if (selectedGame == 1) mjEngine.leaveRoomAndResetLobby()
+                            else rmkEngine.leaveRoomAndResetLobby()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = MjRed)
+                    ) {
+                        Text(if (isMultiHumanActive) "确认认负退出" else "确认退出", color = Color.White, fontWeight = FontWeight.Black)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showExitRoomConfirm = false }) {
+                        Text("继续游玩", color = MjGold, fontWeight = FontWeight.Bold)
+                    }
+                }
+            )
+        }
         if (showAudioSettingsDialog) {
             Dialog(onDismissRequest = { showAudioSettingsDialog = false }) {
                 Surface(
@@ -847,6 +921,7 @@ fun KOnGameRoomSheetDialog(onDismiss: () -> Unit) {
 
 @Composable
 fun KOnMahjongSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = false) {
+    val context = LocalContext.current
     val app = HTTNaviApp.instance
     val manager = app.audioPlayerManager
     val engine = manager.mahjongEngine
@@ -891,9 +966,11 @@ fun KOnMahjongSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = f
     val lastWinHasRedDragon by engine.lastWinHasRedDragon.collectAsState()
     val aiDifficulty by engine.aiDifficulty.collectAsState()
     val lastClaimEvent by engine.lastClaimEvent.collectAsState()
+    val myReady by engine.myReady.collectAsState()
     val qqCoins by QQCoinBinder.coins.collectAsState()
     val qqUid by QQCoinBinder.qqUid.collectAsState()
-    val qqBound = qqUid.isNotEmpty() && QQCoinBinder.isBound
+    val qqBoundFlow by QQCoinBinder.isBoundFlow.collectAsState()
+    val qqBound = qqBoundFlow || (qqUid.isNotEmpty() && QQCoinBinder.isBound)
     val isMultiHuman = seats.count { !it.isAI } > 1
 
     fun mjDeltaText(delta: Int): String = when {
@@ -910,8 +987,19 @@ fun KOnMahjongSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = f
         return "🪙 $bal 金币$dTxt"
     }
 
-    LaunchedEffect(Unit) { engine.refreshLocalIpAddress() }
-    DisposableEffect(Unit) { onDispose { engine.leaveRoomAndResetLobby() } }
+    LaunchedEffect(Unit) {
+        QQCoinBinder.init(context)
+        engine.refreshLocalIpAddress()
+    }
+    if (!embeddedInGameRoom) {
+        DisposableEffect(Unit) {
+            onDispose {
+                if (engine.phase.value == MahjongGamePhase.LOBBY) {
+                    engine.leaveRoomAndResetLobby()
+                }
+            }
+        }
+    }
 
     val contentBody: @Composable () -> Unit = {
             Column(modifier = Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp)) {
@@ -1104,7 +1192,7 @@ fun KOnMahjongSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = f
                                 Text(HTTGameRoomLocalizer.localize("3. 广东红中麻将规则 (红中赖子·不能吃·可碰杠)", lang), color = MjGold, fontSize = 11.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
                                 Text(if (canEdit) "第$currentRound/${if (totalRounds == 0) "∞" else totalRounds}局" else "🔒仅房主可改", color = if (canEdit) Color(0xFF00E676) else Color(0xFFFFB74D), fontSize = 10.sp)
                             }
-                            MjRuleRow("局数:", listOf(4 to "4局", 8 to "8局", 16 to "16局", 0 to "无限"), totalRounds, MjRed) { if (canEdit) engine.setTotalRounds(it) }
+                            MjRuleRow("局数:", listOf(3 to "3局", 4 to "4局", 8 to "8局", 0 to "无限"), totalRounds, MjRed) { if (canEdit) engine.setTotalRounds(it) }
                             MjRuleRow("底分:", listOf(50 to "50分", 100 to "100分", 200 to "200分", 500 to "500分"), baseScore, Color(0xFFD99426)) { if (canEdit) engine.setBaseScore(it) }
                             MjRuleRow("AI:", listOf(0 to "休闲 AI", 1 to "标准 AI", 2 to "大师 AI"), aiDifficulty.ordinal, Color(0xFF7E57C2)) { if (canEdit) engine.setAiDifficulty(MahjongAIDifficulty.entries[it]) }
                             MjRuleRow("限时:", listOf(15 to "15秒", 20 to "20秒", 30 to "30秒", 0 to "不限"), turnLimit, MjBlue) { if (canEdit) engine.setTurnTimeLimit(it) }
@@ -1127,6 +1215,22 @@ fun KOnMahjongSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = f
                                         }
                                         Text(s.name, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(if (s.isAI) "🤖 AI" else "📱 真人", color = if (s.isAI) Color(0xFF64B5F6) else Color(0xFF00E676), fontSize = 8.sp)
+                                        val seatReady = s.isAI || s.isReady
+                                        Box(
+                                            modifier = Modifier
+                                                .padding(top = 2.dp)
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(if (seatReady) Color(0xFF1B5E20) else Color(0xFF424242))
+                                                .border(0.7.dp, if (seatReady) Color(0xFF00E676) else Color.White.copy(alpha = 0.25f), RoundedCornerShape(4.dp))
+                                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                                        ) {
+                                            Text(
+                                                if (seatReady) "✅ 已准备" else "⏳ 未准备",
+                                                color = if (seatReady) Color(0xFF69F0AE) else Color(0xFFFFD54F),
+                                                fontSize = 7.5.sp,
+                                                fontWeight = FontWeight.Black
+                                            )
+                                        }
                                         Text(
                                             mjSeatCoinLabel(s),
                                             color = MjGold,
@@ -1141,15 +1245,29 @@ fun KOnMahjongSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = f
                     }
 
                     Spacer(Modifier.height(6.dp))
-                    val isGuestWaiting = !isRoomAuthority && (isServerConn || connectedPeers.isNotEmpty())
+                    val readyCount = seats.count { it.isAI || it.isReady }
+                    val totalSeats = seats.size.coerceAtLeast(4)
+                    val roundTxt = if (totalRounds == 0) "无限局" else "${totalRounds}局制"
                     Button(
-                        onClick = { if (!isGuestWaiting) engine.startNewGame() },
-                        enabled = !isGuestWaiting,
-                        colors = ButtonDefaults.buttonColors(containerColor = if (isGuestWaiting) Color.DarkGray else MjRed),
+                        onClick = { engine.toggleMyReady() },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (myReady) Color(0xFF455A64) else Color(0xFF2E7D32)
+                        ),
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth().height(44.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .border(1.5.dp, if (myReady) Color(0xFFFFB74D) else Color(0xFF69F0AE), RoundedCornerShape(12.dp))
                     ) {
-                        Text(HTTGameRoomLocalizer.localize(if (isGuestWaiting) "⏳ 等待1号房主开始麻将..." else "🀄 立即开始广东红中麻将 (底分 $baseScore)", lang), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
+                        Text(
+                            HTTGameRoomLocalizer.localize(
+                                if (myReady) "✖ 取消准备 (已准备 $readyCount/$totalSeats · 等待全员自动开局)" else "✅ 准备 ($roundTxt · 已准备 $readyCount/$totalSeats)",
+                                lang
+                            ),
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Black
+                        )
                     }
                 } else {
                     // Active 4-Player Mahjong Table (wrapped in Box for full-screen Round Over modal 1:1 with iOS)
@@ -1278,7 +1396,7 @@ fun KOnMahjongSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = f
                                     Spacer(Modifier.height(4.dp))
                                     MjTileCard(cl.tile, 36.dp, 50.dp, isSelected = false, isHighlight = true)
                                 }
-                                phase == MahjongGamePhase.ROUND_OVER -> Column(
+                                phase == MahjongGamePhase.ROUND_OVER || phase == MahjongGamePhase.MATCH_OVER -> Column(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(Color(0xFF0A2E1F).copy(alpha = 0.86f))
@@ -1420,14 +1538,20 @@ fun KOnMahjongSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = f
                                     } else {
                                         Text(HTTGameRoomLocalizer.localize("👉 点选后点击【打出】出牌（再点取消）", lang), color = Color(0xFF00E676), fontSize = 11.sp, fontWeight = FontWeight.Black)
                                     }
+                                } else if (phase == MahjongGamePhase.MATCH_OVER || (phase == MahjongGamePhase.ROUND_OVER && totalRounds > 0 && currentRound >= totalRounds)) {
+                                    Button(onClick = { engine.returnToLobbyForNewMatch() }, contentPadding = PaddingValues(vertical = 4.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)), modifier = Modifier.weight(1f).height(32.dp)) {
+                                        Text("🔄 再来一局 (回到准备)", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Black)
+                                    }
+                                    Button(onClick = { engine.leaveRoomAndResetLobby() }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), colors = ButtonDefaults.buttonColors(containerColor = MjCardGreen), modifier = Modifier.height(32.dp)) { Text("退出房间", color = MjGold, fontSize = 11.sp) }
                                 } else if (phase == MahjongGamePhase.ROUND_OVER) {
                                     val inRoom = isServerConn || isHosting || connectedPeers.isNotEmpty()
                                     val isGuestWaiting = inRoom && !isRoomAuthority
                                     Button(onClick = { if (!isGuestWaiting) engine.startNewGame() }, enabled = !isGuestWaiting, contentPadding = PaddingValues(vertical = 4.dp), colors = ButtonDefaults.buttonColors(containerColor = if (isGuestWaiting) Color.DarkGray else MjRed), modifier = Modifier.weight(1f).height(32.dp)) {
-                                        Text(if (isGuestWaiting) "⏳ 等待房主..." else "▶ 再来一局", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
+                                        val nextLbl = if (totalRounds > 0) "▶ 下一局 (${currentRound + 1}/${totalRounds})" else "▶ 下一局"
+                                        Text(if (isGuestWaiting) "⏳ 等待房主..." else nextLbl, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
                                     }
                                     if (inRoom && isRoomAuthority) {
-                                        Button(onClick = { engine.returnRoomToLobby() }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), colors = ButtonDefaults.buttonColors(containerColor = MjCardGreen), modifier = Modifier.height(32.dp)) { Text("房间设置", color = MjGold, fontSize = 11.sp) }
+                                        Button(onClick = { engine.returnRoomToLobby() }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), colors = ButtonDefaults.buttonColors(containerColor = MjCardGreen), modifier = Modifier.height(32.dp)) { Text("返回准备", color = MjGold, fontSize = 11.sp) }
                                     } else {
                                         Button(onClick = { engine.leaveRoomAndResetLobby() }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), colors = ButtonDefaults.buttonColors(containerColor = MjCardGreen), modifier = Modifier.height(32.dp)) { Text("退出房间", color = MjGold, fontSize = 11.sp) }
                                     }
@@ -1500,8 +1624,9 @@ fun KOnMahjongSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = f
                     }
                     } // end active table Column
 
-                    // Full-Screen Centered Mahjong Round Over Settlement Modal (1:1 with iOS mjRoundOverSettlementOverlay)
-                    if (phase == MahjongGamePhase.ROUND_OVER) {
+                    // Full-Screen Centered Mahjong Round Over / Final Match Settlement Modal
+                    if (phase == MahjongGamePhase.ROUND_OVER || phase == MahjongGamePhase.MATCH_OVER) {
+                        val isMatchFinal = (phase == MahjongGamePhase.MATCH_OVER) || (totalRounds > 0 && currentRound >= totalRounds)
                         val wSeat = winnerSeat?.let { seats.getOrNull(it) }
                         val inRoom = isServerConn || isHosting || connectedPeers.isNotEmpty()
                         val isGuestWaiting = inRoom && !isRoomAuthority
@@ -1521,6 +1646,14 @@ fun KOnMahjongSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = f
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                if (isMatchFinal) {
+                                    Text(
+                                        HTTGameRoomLocalizer.localize("🏆 整场最终结算 (共 ${totalRounds} 局)", lang),
+                                        color = Color.Yellow,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                }
                                 if (wSeat != null) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1636,7 +1769,9 @@ fun KOnMahjongSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = f
 
                                 // Coin Settlement Ranking
                                 if (isMultiHuman) {
-                                    val humanRanked = seats.filter { !it.isAI }.sortedByDescending { it.sessionCoinDelta }
+                                    val humanRanked = seats.filter { !it.isAI }.sortedByDescending {
+                                        if (isMatchFinal) it.sessionCoinDelta else it.lastRoundCoinDelta
+                                    }
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1647,19 +1782,23 @@ fun KOnMahjongSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = f
                                         verticalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
                                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text("🏆 整场金币排名", color = MjGold, fontSize = 10.5.sp, fontWeight = FontWeight.Black)
+                                            Text(
+                                                if (isMatchFinal) "🏆 ${totalRounds}局最终金币排名" else "🏆 第${currentRound}局金币结算",
+                                                color = MjGold, fontSize = 10.5.sp, fontWeight = FontWeight.Black
+                                            )
                                             if (seats.any { it.isAI }) {
                                                 Text("AI 1000金币·不结算", color = MjCream.copy(alpha = 0.75f), fontSize = 9.sp, fontWeight = FontWeight.Bold)
                                             }
                                         }
                                         humanRanked.forEachIndexed { idx, hs ->
+                                            val shownDelta = if (isMatchFinal) hs.sessionCoinDelta else hs.lastRoundCoinDelta
                                             val bal = if (hs.id == mySeatIdx && qqBound) qqCoins else (hs.qqCoins ?: 1000)
                                             val medal = when (idx) { 0 -> "🥇"; 1 -> "🥈"; 2 -> "🥉"; else -> "4." }
                                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                                 Text("$medal ${hs.name}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
                                                 Text(
-                                                    "${mjDeltaText(hs.lastRoundCoinDelta)} · 🪙$bal 金币",
-                                                    color = when { hs.lastRoundCoinDelta > 0 -> Color(0xFF00E676); hs.lastRoundCoinDelta < 0 -> Color(0xFFFF8A80); else -> MjGold },
+                                                    "${mjDeltaText(shownDelta)} · 🪙$bal 金币",
+                                                    color = when { shownDelta > 0 -> Color(0xFF00E676); shownDelta < 0 -> Color(0xFFFF8A80); else -> MjGold },
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.Black
                                                 )
@@ -1672,22 +1811,42 @@ fun KOnMahjongSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = f
                                 }
 
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Button(
-                                        onClick = { if (!isGuestWaiting) engine.startNewGame() },
-                                        enabled = !isGuestWaiting,
-                                        colors = ButtonDefaults.buttonColors(containerColor = if (isGuestWaiting) Color.DarkGray else MjRed),
-                                        contentPadding = PaddingValues(vertical = 4.dp),
-                                        modifier = Modifier.weight(1f).height(34.dp)
-                                    ) {
-                                        Text(if (isGuestWaiting) "⏳ 等待房主开启下一局..." else "▶ 再来一局", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
-                                    }
-                                    Button(
-                                        onClick = { if (inRoom && isRoomAuthority) engine.returnRoomToLobby() else engine.leaveRoomAndResetLobby() },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color.Black.copy(alpha = 0.6f)),
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                                        modifier = Modifier.height(34.dp)
-                                    ) {
-                                        Text(if (inRoom && isRoomAuthority) "房间设置" else "退出房间", color = MjGold, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                    if (isMatchFinal) {
+                                        Button(
+                                            onClick = { engine.returnToLobbyForNewMatch() },
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                                            contentPadding = PaddingValues(vertical = 4.dp),
+                                            modifier = Modifier.weight(1f).height(36.dp).border(1.2.dp, MjGold, RoundedCornerShape(10.dp))
+                                        ) {
+                                            Text("🔄 再来一局 (回到准备)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
+                                        }
+                                        Button(
+                                            onClick = { engine.leaveRoomAndResetLobby() },
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color.Black.copy(alpha = 0.6f)),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                                            modifier = Modifier.height(36.dp).border(1.dp, MjGold.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                                        ) {
+                                            Text("退出房间", color = MjGold, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    } else {
+                                        Button(
+                                            onClick = { if (!isGuestWaiting) engine.startNewGame() },
+                                            enabled = !isGuestWaiting,
+                                            colors = ButtonDefaults.buttonColors(containerColor = if (isGuestWaiting) Color.DarkGray else MjRed),
+                                            contentPadding = PaddingValues(vertical = 4.dp),
+                                            modifier = Modifier.weight(1f).height(34.dp)
+                                        ) {
+                                            val nextLbl = if (totalRounds > 0) "▶ 下一局 (第${currentRound + 1}/${totalRounds}局)" else "▶ 下一局"
+                                            Text(if (isGuestWaiting) "⏳ 等待房主开启下一局..." else nextLbl, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
+                                        }
+                                        Button(
+                                            onClick = { if (inRoom && isRoomAuthority) engine.returnRoomToLobby() else engine.leaveRoomAndResetLobby() },
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color.Black.copy(alpha = 0.6f)),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                                            modifier = Modifier.height(34.dp)
+                                        ) {
+                                            Text(if (inRoom && isRoomAuthority) "返回准备" else "退出房间", color = MjGold, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                        }
                                     }
                                 }
                             }
@@ -1889,10 +2048,15 @@ fun KOnRummikubContent() {
     val oppPlaySeatIdx by rmk.opponentPlayingSeatIndex.collectAsState()
     val oppPlayTile by rmk.opponentPlayingTile.collectAsState()
     val oppPlayTargetMeldId by rmk.opponentPlayingTargetMeldId.collectAsState()
+    val myReady by rmk.myReady.collectAsState()
+    val totalRounds by rmk.totalRounds.collectAsState()
+    val currentRound by rmk.currentRound.collectAsState()
     val qqCoins by QQCoinBinder.coins.collectAsState()
     val qqUid by QQCoinBinder.qqUid.collectAsState()
-    val qqBound = qqUid.isNotEmpty() && QQCoinBinder.isBound
+    val qqBoundFlow by QQCoinBinder.isBoundFlow.collectAsState()
+    val qqBound = qqBoundFlow || (qqUid.isNotEmpty() && QQCoinBinder.isBound)
     val isMultiHuman = seats.count { !it.isAI } > 1
+    var showRmkExitConfirm by remember { mutableStateOf(false) }
 
     fun rmkDeltaText(delta: Int): String = when {
         delta > 0 -> "+$delta 金币"
@@ -2090,19 +2254,51 @@ fun KOnRummikubContent() {
                         }
                     }
                     Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("对局局数:", color = MjGold, fontSize = 10.5.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
+                        listOf(3 to "3局", 5 to "5局", 10 to "10局", 0 to "无限").forEach { (rVal, rLbl) ->
+                            val isRSel = (totalRounds == rVal)
+                            Box(
+                                modifier = Modifier.padding(start = 5.dp).clip(RoundedCornerShape(6.dp))
+                                    .background(if (isRSel) MjRed else Color.White.copy(alpha = 0.12f))
+                                    .border(1.dp, if (isRSel) MjGold else Color.Transparent, RoundedCornerShape(6.dp))
+                                    .clickable(enabled = !isConn || isAuth) { rmk.setTotalRounds(rVal) }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(rLbl, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
                     Text("• 轻音部定制106张牌：唯(红)/澪(蓝)/律(黄)/紬(绿) 1~13各2张 + 梓喵百搭牌2张\n• 支持 2~4 人自由开房，不足人数由轻音AI补位，真人进房自动替换AI\n• 首次破冰 ≥30分（仅用自己牌架）；破冰后可自由拆解重组桌面；每回合限时60秒", color = Color.White.copy(alpha = 0.88f), fontSize = 10.sp)
                 }
                 Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color.Black.copy(alpha = 0.45f)).padding(8.dp)) {
-                    Text("4. 牌桌座位预览 (${playerCnt}人局 · 1号为房主，真人进房自动替换AI)", color = MjGold, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                    Text("4. 牌桌座位预览 (${playerCnt}人局 · 全员点击准备自动开局)", color = MjGold, fontSize = 11.sp, fontWeight = FontWeight.Black)
                     Spacer(Modifier.height(4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         seats.forEach { s ->
+                            val seatReady = s.isAI || s.isReady
                             Column(modifier = Modifier.weight(1f).clip(RoundedCornerShape(7.dp)).background(Color.White.copy(alpha = 0.09f))
                                 .border(1.dp, if (s.isAI) Color.White.copy(alpha = 0.2f) else Color(0xFF00E676), RoundedCornerShape(7.dp)).padding(vertical = 4.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally) {
                                 allFrames[s.characterId]?.let { bmp -> Image(bitmap = bmp.asImageBitmap(), contentDescription = null, modifier = Modifier.size(26.dp)) }
                                 Text(s.name, color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(if (s.isAI) "🤖 AI补位" else "📱 真人玩家", color = if (s.isAI) MjGold else Color(0xFF00E676), fontSize = 7.sp, fontWeight = FontWeight.Bold)
+                                Box(
+                                    modifier = Modifier
+                                        .padding(top = 2.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(if (seatReady) Color(0xFF1B5E20) else Color(0xFF424242))
+                                        .border(0.7.dp, if (seatReady) Color(0xFF00E676) else Color.White.copy(alpha = 0.25f), RoundedCornerShape(4.dp))
+                                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                                ) {
+                                    Text(
+                                        if (seatReady) "✅ 已准备" else "⏳ 未准备",
+                                        color = if (seatReady) Color(0xFF69F0AE) else Color(0xFFFFD54F),
+                                        fontSize = 7.5.sp,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                }
                                 Text(rmkSeatCoinLabel(s), color = MjGold, fontSize = 8.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
@@ -2110,10 +2306,25 @@ fun KOnRummikubContent() {
                 }
             }
             Spacer(Modifier.height(6.dp))
-            val guestWait = isConn && !isAuth
-            Box(modifier = Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(10.dp)).background(if (guestWait) Color.Gray else Color(0xFFFB8C00))
-                .border(1.5.dp, MjGold, RoundedCornerShape(10.dp)).clickable(enabled = !guestWait) { rmk.startNewRound() }, contentAlignment = Alignment.Center) {
-                Text(if (guestWait) "⏳ 等待 1 号房主开始拉密数字牌..." else "🔢 立即开始拉密数字牌 (${playerCnt}人局 · 30分破冰)", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
+            val readyCount = seats.count { it.isAI || it.isReady }
+            val totalSeats = seats.size.coerceAtLeast(2)
+            val roundTxt = if (totalRounds == 0) "无限局" else "${totalRounds}局制"
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (myReady) Color(0xFF455A64) else Color(0xFF2E7D32))
+                    .border(1.5.dp, if (myReady) Color(0xFFFFB74D) else Color(0xFF69F0AE), RoundedCornerShape(10.dp))
+                    .clickable { rmk.toggleMyReady() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    if (myReady) "✖ 取消准备 (已准备 $readyCount/$totalSeats · 等待全员自动开局)" else "✅ 准备 (${playerCnt}人·$roundTxt · 已准备 $readyCount/$totalSeats)",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Black
+                )
             }
         }
     } else {
@@ -2731,7 +2942,13 @@ fun KOnRummikubContent() {
                             .clip(RoundedCornerShape(17.dp))
                             .background(Color.White.copy(alpha = 0.14f))
                             .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(17.dp))
-                            .clickable { rmk.leaveRoomAndResetLobby() },
+                            .clickable {
+                                if (phase == RmkGamePhase.PLAYING) {
+                                    showRmkExitConfirm = true
+                                } else {
+                                    rmk.leaveRoomAndResetLobby()
+                                }
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Text("«", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Black)
@@ -2823,8 +3040,9 @@ fun KOnRummikubContent() {
                 }
             }
 
-            // End-of-Round Coin Settlement Modal Overlay
-            if (phase == RmkGamePhase.ROUND_OVER) {
+            // End-of-Round / Final 3-Round Match Settlement Modal Overlay
+            if (phase == RmkGamePhase.ROUND_OVER || phase == RmkGamePhase.MATCH_OVER) {
+                val isMatchFinal = (phase == RmkGamePhase.MATCH_OVER) || (totalRounds > 0 && currentRound >= totalRounds)
                 val isHosting by rmk.isHostingRoom.collectAsState()
                 val isGuestWaiting = (isConn || isHosting) && !isAuth
                 Box(
@@ -2833,22 +3051,41 @@ fun KOnRummikubContent() {
                         .background(Color.Black.copy(alpha = 0.58f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    val ranked = seats.sortedWith(Comparator { a, b ->
-                        if (a.hand.size != b.hand.size) a.hand.size - b.hand.size else b.lastRoundCoinDelta - a.lastRoundCoinDelta
-                    })
+                    val ranked = if (isMatchFinal && isMultiHuman) {
+                        seats.sortedWith(Comparator { a, b ->
+                            if (a.isAI != b.isAI) (if (a.isAI) 1 else -1)
+                            else b.sessionCoinDelta - a.sessionCoinDelta
+                        })
+                    } else {
+                        seats.sortedWith(Comparator { a, b ->
+                            if (a.hand.size != b.hand.size) a.hand.size - b.hand.size else b.lastRoundCoinDelta - a.lastRoundCoinDelta
+                        })
+                    }
                     Column(
                         modifier = Modifier
-                            .width(388.dp)
+                            .width(400.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .background(Color(0xFF142952))
-                            .border(1.5.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                            .border(2.dp, MjGold, RoundedCornerShape(16.dp))
                             .padding(16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(if (isMultiHuman) "🏆 整场金币排名" else "游戏结束 · 金币战绩", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Black)
+                        Text(
+                            when {
+                                isMatchFinal && isMultiHuman -> "🏆 整场最终结算 (共 ${totalRounds} 局)"
+                                isMatchFinal -> "🏆 整场结束 (共 ${totalRounds} 局)"
+                                isMultiHuman -> "🏆 第 ${currentRound}/${if (totalRounds == 0) "∞" else totalRounds} 局金币结算"
+                                else -> "第 ${currentRound}/${if (totalRounds == 0) "∞" else totalRounds} 局结束 · 金币战绩"
+                            },
+                            color = if (isMatchFinal) Color.Yellow else Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Black
+                        )
                         ranked.forEachIndexed { idx, s ->
                             val bal = rmkSeatCoinBalance(s)
+                            val shownDelta = if (isMatchFinal) s.sessionCoinDelta else s.lastRoundCoinDelta
+                            val medal = when (idx) { 0 -> "🥇"; 1 -> "🥈"; 2 -> "🥉"; else -> "${idx + 1}" }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -2857,7 +3094,7 @@ fun KOnRummikubContent() {
                                     .padding(horizontal = 12.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("${idx + 1}", color = if (idx == 0) MjGold else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Black, modifier = Modifier.width(22.dp))
+                                Text(medal, color = if (idx == 0) MjGold else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Black, modifier = Modifier.width(26.dp))
                                 allFrames[s.characterId]?.let { bmp ->
                                     Image(bitmap = bmp.asImageBitmap(), contentDescription = null, modifier = Modifier.size(24.dp))
                                     Spacer(Modifier.width(8.dp))
@@ -2868,8 +3105,8 @@ fun KOnRummikubContent() {
                                         Text("🪙 1000 金币(不结算)", color = Color.White.copy(alpha = 0.72f), fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                                     } else {
                                         Text(
-                                            "${rmkDeltaText(s.lastRoundCoinDelta)} · 🪙$bal",
-                                            color = when { s.lastRoundCoinDelta > 0 -> Color(0xFF59F573); s.lastRoundCoinDelta < 0 -> Color(0xFFFF8A80); else -> MjGold },
+                                            "${rmkDeltaText(shownDelta)} · 🪙$bal",
+                                            color = when { shownDelta > 0 -> Color(0xFF59F573); shownDelta < 0 -> Color(0xFFFF8A80); else -> MjGold },
                                             fontSize = 11.5.sp,
                                             fontWeight = FontWeight.Black
                                         )
@@ -2882,32 +3119,87 @@ fun KOnRummikubContent() {
                         if (isMultiHuman && seats.any { it.isAI }) {
                             Text("AI 玩家默认 1000 金币 · 多人真人局不增减 AI 金币", color = MjGold.copy(alpha = 0.85f), fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(width = 136.dp, height = 38.dp)
-                                    .clip(RoundedCornerShape(19.dp))
-                                    .background(if (isGuestWaiting) Color.Gray else Color(0xFF288E5F))
-                                    .border(1.5.dp, if (isGuestWaiting) Color.White.copy(alpha = 0.35f) else Color(0xFF59F573), RoundedCornerShape(19.dp))
-                                    .clickable(enabled = !isGuestWaiting) { rmk.nextRound() },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(if (isGuestWaiting) "⏳ 等待房主..." else "再玩一次", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Black)
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(width = 130.dp, height = 38.dp)
-                                    .clip(RoundedCornerShape(19.dp))
-                                    .background(Color(0xFF2B4B7E))
-                                    .border(1.5.dp, Color.Cyan, RoundedCornerShape(19.dp))
-                                    .clickable { rmk.leaveRoomAndResetLobby() },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text("返回菜单", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Black)
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (isMatchFinal) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(38.dp)
+                                        .clip(RoundedCornerShape(19.dp))
+                                        .background(Color(0xFF2E7D32))
+                                        .border(1.5.dp, Color(0xFF59F573), RoundedCornerShape(19.dp))
+                                        .clickable { rmk.returnToLobbyForNewMatch() },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("🔄 再来一局 (回到准备)", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Black)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 112.dp, height = 38.dp)
+                                        .clip(RoundedCornerShape(19.dp))
+                                        .background(Color(0xFF2B4B7E))
+                                        .border(1.5.dp, Color.Cyan, RoundedCornerShape(19.dp))
+                                        .clickable { rmk.leaveRoomAndResetLobby() },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("退出房间", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 152.dp, height = 38.dp)
+                                        .clip(RoundedCornerShape(19.dp))
+                                        .background(if (isGuestWaiting) Color.Gray else Color(0xFF288E5F))
+                                        .border(1.5.dp, if (isGuestWaiting) Color.White.copy(alpha = 0.35f) else Color(0xFF59F573), RoundedCornerShape(19.dp))
+                                        .clickable(enabled = !isGuestWaiting) { rmk.nextRound() },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    val nextLbl = if (totalRounds > 0) "▶ 下一局 (${currentRound + 1}/${totalRounds})" else "▶ 下一局"
+                                    Text(if (isGuestWaiting) "⏳ 等待房主..." else nextLbl, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 118.dp, height = 38.dp)
+                                        .clip(RoundedCornerShape(19.dp))
+                                        .background(Color(0xFF2B4B7E))
+                                        .border(1.5.dp, Color.Cyan, RoundedCornerShape(19.dp))
+                                        .clickable { rmk.leaveRoomAndResetLobby() },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("退出房间", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
+                                }
                             }
                         }
                     }
                 }
+            }
+            if (showRmkExitConfirm) {
+                AlertDialog(
+                    onDismissRequest = { showRmkExitConfirm = false },
+                    containerColor = Color(0xFF142952),
+                    title = { Text(if (isMultiHuman) "⚠️ 确认中途退出房间？" else "确认退出拉密牌局？", color = MjGold, fontWeight = FontWeight.Black) },
+                    text = {
+                        Text(
+                            if (isMultiHuman) "多人真人对局进行中！切后台回复消息不会掉线，只有确认退出才会判定逃跑认负并扣除金币结算给其他真人。" else "确定要离开当前拉密牌局并返回大厅吗？",
+                            color = Color.White,
+                            fontSize = 13.sp
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                showRmkExitConfirm = false
+                                rmk.leaveRoomAndResetLobby()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = MjRed)
+                        ) { Text(if (isMultiHuman) "确认认负退出" else "确认退出", color = Color.White, fontWeight = FontWeight.Black) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showRmkExitConfirm = false }) {
+                            Text("继续游玩", color = MjGold, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                )
             }
 
             // Top-level Floating Table Drag Tile Overlay (never clipped inside meld row box!)
@@ -3076,6 +3368,14 @@ private class HttDeductionJsBridge(
     }
 
     @android.webkit.JavascriptInterface
+    fun saveServerUrl(url: String?) {
+        val u = url?.trim().orEmpty()
+        if (com.tomy.httnavicompanion.data.ServerConfig.isUsableUrl(u)) {
+            com.tomy.httnavicompanion.data.ServerConfig.saveServerUrl(u, context)
+        }
+    }
+
+    @android.webkit.JavascriptInterface
     fun refreshQQCoins() {
         bridgeScope.launch {
             QQCoinBinder.init(context)
@@ -3108,6 +3408,7 @@ fun KOnSakuragaokaDeductionAndroidView(
     }
     val qqCoinsVal by QQCoinBinder.coins.collectAsState()
     val qqUidVal by QQCoinBinder.qqUid.collectAsState()
+    val qqBoundVal by QQCoinBinder.isBoundFlow.collectAsState()
     val nick = remember {
         java.net.URLEncoder.encode(
             context.getSharedPreferences("kon_ddz_prefs", Context.MODE_PRIVATE)
@@ -3164,15 +3465,27 @@ fun KOnSakuragaokaDeductionAndroidView(
             if (webViewDestroyed.get()) return@LifecycleEventObserver
             val wv = webViewHolder[0] ?: return@LifecycleEventObserver
             when (event) {
-                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> runCatching { wv.onResume() }
-                androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> runCatching { wv.onPause() }
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
+                    runCatching { wv.onResume() }
+                    runCatching { wv.resumeTimers() }
+                    runCatching {
+                        wv.evaluateJavascript("window.__httAppVisibility && window.__httAppVisibility(true);", null)
+                    }
+                }
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> {
+                    // Do NOT call wv.onPause() or pauseTimers() on transient backgrounding so active online/LAN
+                    // WebSockets & JS heartbeats stay alive when replying to a message in another app!
+                    runCatching {
+                        wv.evaluateJavascript("window.__httAppVisibility && window.__httAppVisibility(false);", null)
+                    }
+                }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
-    LaunchedEffect(qqCoinsVal, qqUidVal) {
+    LaunchedEffect(qqCoinsVal, qqUidVal, qqBoundVal) {
         val wv = webViewHolder[0]
         if (!webViewDestroyed.get() && wv != null && wv.isAttachedToWindow) {
             val obj = org.json.JSONObject().apply {
