@@ -161,11 +161,15 @@ struct MahjongNetPacket: Codable {
     var totalRounds: Int? = nil
     var currentRound: Int? = nil
     var baseScore: Int? = nil
+    var maxMultiplier: Int? = nil
+    var capMultiplier: Int? = nil
+    var lastWinMultiplier: Int? = nil
     var turnTimeLimit: Int? = nil
     var tileId: String? = nil
     var actionType: String? = nil // "hu", "kong", "pong", "pass", "selfHu", "selfKong"
     var qqToken: String? = nil
     var coinAnte: Int? = nil
+    var ante: Int? = nil
     var senderQQCoins: Int? = nil
     var forfeit: Bool? = nil
     var forfeitSeat: Int? = nil
@@ -901,6 +905,37 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
     @Published var readyPeerNames: Set<String> = []
     @Published var isAutoStartingCountdown: Bool = false
     @Published var baseScore: Int = 100
+    @Published var maxMultiplier: Int = 32
+    @Published var lastWinMultiplier: Int = 1
+    static let allowedMultiplierCaps: [Int] = [8, 16, 32, 64, 0]
+    static func normalizedMultiplierCap(_ raw: Int) -> Int {
+        return allowedMultiplierCaps.contains(raw) ? raw : 32
+    }
+    var effectiveCoinAnte: Int {
+        let v = syncedCoinAnte > 0 ? syncedCoinAnte : KOnQQCoinBinder.shared.coinAnte
+        return KOnQQCoinBinder.normalizedAnte(v)
+    }
+    var capDisplayText: String {
+        maxMultiplier > 0 ? "\(maxMultiplier)倍" : "不封顶"
+    }
+    func applyMultiplierCap(_ raw: Int) -> Int {
+        let safe = max(1, raw)
+        return maxMultiplier > 0 ? min(safe, maxMultiplier) : safe
+    }
+    func setHostCoinAnte(_ newAnte: Int) {
+        let norm = KOnQQCoinBinder.normalizedAnte(newAnte)
+        syncedCoinAnte = norm
+        UserDefaults.standard.set(norm, forKey: "htt_mj_ante")
+        KOnQQCoinBinder.shared.coinAnte = norm
+        KOnQQCoinBinder.shared.save()
+        syncRulesIfHost()
+    }
+    func setHostMaxMultiplier(_ newCap: Int) {
+        let norm = Self.normalizedMultiplierCap(newCap)
+        maxMultiplier = norm
+        UserDefaults.standard.set(norm, forKey: "htt_mj_max_mult")
+        syncRulesIfHost()
+    }
     @Published var turnTimeLimit: Int = 20
     @Published var turnRemainingSeconds: Int = 20
     @Published var statusBanner: String = "欢迎来到广东红中麻将！红中为赖子，不能吃，可碰杠胡"
@@ -1008,6 +1043,18 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
 
     override init() {
         super.init()
+        let ud = UserDefaults.standard
+        if ud.object(forKey: "htt_mj_max_mult") != nil {
+            self.maxMultiplier = Self.normalizedMultiplierCap(ud.integer(forKey: "htt_mj_max_mult"))
+        }
+        if ud.object(forKey: "htt_mj_ante") != nil {
+            let savedAnte = ud.integer(forKey: "htt_mj_ante")
+            if savedAnte > 0 {
+                self.syncedCoinAnte = KOnQQCoinBinder.normalizedAnte(savedAnte)
+            }
+        } else {
+            self.syncedCoinAnte = KOnQQCoinBinder.normalizedAnte(KOnQQCoinBinder.shared.coinAnte)
+        }
         let devName = UIDevice.current.name
         if myNickname == "轻音雀友" && !devName.isEmpty && devName != "iPhone" {
             self.myNickname = devName
@@ -1444,7 +1491,7 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
         turnTimer?.invalidate()
         turnTimer = nil
 
-        let stake = max(1, syncedCoinAnte > 0 ? syncedCoinAnte : KOnQQCoinBinder.shared.coinAnte)
+        let stake = effectiveCoinAnte
         let penalty = stake * remainingHumans.count
         for i in 0..<seats.count {
             seats[i].lastRoundCoinDelta = 0
@@ -1490,7 +1537,7 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
     func leaveCurrentRoomAndReset() {
         let isActiveMultiHuman = (phase == .playing || phase == .claimWindow) && seats.filter({ !$0.isAI }).count > 1 && !roundSettled
         if isActiveMultiHuman, mySeatIndex >= 0, mySeatIndex < seats.count, !seats[mySeatIndex].isAI {
-            let stake = max(1, syncedCoinAnte > 0 ? syncedCoinAnte : KOnQQCoinBinder.shared.coinAnte)
+            let stake = effectiveCoinAnte
             let otherHumans = seats.indices.filter { !seats[$0].isAI && $0 != mySeatIndex }
             let penalty = stake * max(1, otherHumans.count)
             if isRoomAuthority {
@@ -1508,8 +1555,11 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
                     roomCode: "MJ_\(activeConnectedRoomCode)",
                     senderPeerName: myPeerID.displayName,
                     senderCharId: myCharacter.charId,
+                    maxMultiplier: maxMultiplier,
+                    capMultiplier: maxMultiplier,
                     qqToken: isOnlineConnected ? KOnQQCoinBinder.shared.onlineTokenOrNil : nil,
                     coinAnte: stake,
+                    ante: stake,
                     forfeit: true,
                     forfeitSeat: mySeatIndex
                 )
@@ -2185,7 +2235,49 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
         roundSettled = true
         turnTimer?.invalidate()
         turnTimer = nil
-        let mult = (2 + horseHits) * (laiziCount >= 4 ? 2 : (hasRedDragon ? 1 : 2))
+
+        // 广东红中麻将番数/摸马倍数计算，并严格应用封顶（0 = 不封顶）
+        let winnerHand = seats[winner].hand
+        let winnerMelds = seats[winner].melds
+        var fanTags: [String] = []
+        var specialFactor = 1
+        if laiziCount >= 4 {
+            specialFactor *= 2
+            fanTags.append("四红中x2")
+        } else if !hasRedDragon {
+            specialFactor *= 2
+            fanTags.append("无红中x2")
+        }
+        // 七对判定
+        if winnerMelds.isEmpty && winnerHand.count == 14 {
+            var counts = [Int](repeating: 0, count: 33)
+            var hz = 0
+            for t in winnerHand {
+                if t.isLaizi { hz += 1 }
+                else if t.typeKey >= 0 && t.typeKey < 33 { counts[t.typeKey] += 1 }
+            }
+            let singles = counts.filter { $0 % 2 == 1 }.count
+            if hz >= singles && (hz - singles) % 2 == 0 {
+                specialFactor *= 2
+                fanTags.append("七对x2")
+            }
+        }
+        // 清一色判定（非红中牌全属同一花色）
+        let nonLaiziSuits = Set((winnerHand + winnerMelds.map { $0.tile }).filter { !$0.isLaizi }.map { $0.suit })
+        if nonLaiziSuits.count == 1 {
+            specialFactor *= 2
+            fanTags.append("清一色x2")
+        }
+        // 杠牌加番
+        let kongCount = winnerMelds.filter { $0.kind == .exposedKong || $0.kind == .concealedKong }.count
+        if kongCount > 0 {
+            specialFactor *= (1 << min(kongCount, 3))
+            fanTags.append("\(kongCount)杠")
+        }
+        let rawMult = max(1, (2 + horseHits) * specialFactor)
+        let mult = applyMultiplierCap(rawMult)
+        lastWinMultiplier = mult
+
         let isMultiHuman = seats.filter({ !$0.isAI }).count > 1
         let isOnlineCoins = isOnlineMultiHumanCoinMatch
         for i in 0..<seats.count {
@@ -2197,14 +2289,15 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
             }
         }
         if isMultiHuman {
-            // 真人专属金币结算：AI 默认 1000 金币不扣不加，仅在真人之间按底注零和结算
-            let stake = max(1, syncedCoinAnte > 0 ? syncedCoinAnte : KOnQQCoinBinder.shared.coinAnte)
+            // 真人专属金币结算：AI 默认 1000 金币不扣不加，仅在真人之间按 底注×番马倍数（含封顶）零和结算
+            let ante = effectiveCoinAnte
+            let unitStake = ante * mult
             if !seats[winner].isAI {
                 let otherHumans = seats.indices.filter { !seats[$0].isAI && $0 != winner }
-                let totalGain = stake * otherHumans.count
+                let totalGain = unitStake * otherHumans.count
                 seats[winner].lastRoundCoinDelta = totalGain
                 for oh in otherHumans {
-                    seats[oh].lastRoundCoinDelta = -stake
+                    seats[oh].lastRoundCoinDelta = -unitStake
                 }
                 for i in 0..<seats.count where !seats[i].isAI {
                     let d = seats[i].lastRoundCoinDelta ?? 0
@@ -2227,8 +2320,10 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
         pendingClaim = nil
         winnerSeat = winner
         let ruleTag = hasRedDragon ? "有红中摸4马" : "无红中摸6马"
+        let fanDesc = fanTags.isEmpty ? "" : " · \(fanTags.joined(separator: "·"))"
+        let capNote = (maxMultiplier > 0 && rawMult > maxMultiplier) ? "·封顶\(maxMultiplier)倍" : (maxMultiplier == 0 ? "·不封顶" : "")
         let horseDesc = horseCount > 0 ? " · \(ruleTag) · 摸马中\(horseHits)匹\(horseHits > 0 ? "[\(horseNames.joined(separator: ","))]" : "")" : ""
-        winReason = (laiziCount >= 4 ? "四红中自摸" : "自摸胡牌") + " (x\(mult))" + horseDesc
+        winReason = (laiziCount >= 4 ? "四红中自摸" : "自摸胡牌") + " (底注\(effectiveCoinAnte)×\(mult)\(capNote))" + fanDesc + horseDesc
         isFinalMatchSettlement = (totalRounds > 0 && currentRound >= totalRounds)
         phase = .roundOver
         seats[winner].lastActionText = "🎉 自摸胡!"
@@ -2321,8 +2416,12 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
             totalRounds: totalRounds,
             currentRound: currentRound,
             baseScore: baseScore,
+            maxMultiplier: maxMultiplier,
+            capMultiplier: maxMultiplier,
+            lastWinMultiplier: lastWinMultiplier,
             turnTimeLimit: turnTimeLimit,
-            coinAnte: isOnlineConnected ? KOnQQCoinBinder.shared.coinAnte : nil,
+            coinAnte: effectiveCoinAnte,
+            ante: effectiveCoinAnte,
             forfeit: forfeit,
             forfeitSeat: forfeitSeat,
             readyPeerNames: Array(readyPeerNames),
@@ -2555,7 +2654,9 @@ class KOnMahjongManager: NSObject, ObservableObject, MCSessionDelegate, MCNearby
                 isRoomAuthority = false
             }
             if !isRoomAuthority { aiWorkItem?.cancel(); aiWorkItem = nil }
-            if let ca = pkt.coinAnte, ca > 0 { syncedCoinAnte = ca }
+            if let ca = pkt.coinAnte ?? pkt.ante, ca > 0 { syncedCoinAnte = KOnQQCoinBinder.normalizedAnte(ca) }
+            if let mm = pkt.maxMultiplier ?? pkt.capMultiplier { maxMultiplier = Self.normalizedMultiplierCap(mm) }
+            if let wm = pkt.lastWinMultiplier, wm > 0 { lastWinMultiplier = wm }
             let prevPhase = phase
             if let s = pkt.seats {
                 // Detect if any seat just discarded a new tile to trigger discard flight animation on guest devices

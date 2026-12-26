@@ -9627,8 +9627,11 @@ private struct KOnDoudizhuRuleRowView: View {
                 }) {
                     Text(title)
                         .font(.system(size: 10, weight: .bold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 5)
+                        .padding(.horizontal, 2)
                         .background(selected == val ? activeColor : Color.white.opacity(0.12))
                         .foregroundColor(.white)
                         .cornerRadius(6)
@@ -9653,7 +9656,7 @@ private struct KOnDoudizhuHostRulesCardView: View {
         let canEditRules = ddz.isRoomAuthority || (!ddz.isHostingRoom && !ddz.isOnlineConnected && ddz.connectedPeerNames.isEmpty)
         VStack(alignment: .leading, spacing: 5) {
             HStack {
-                Text(tr("3. 房主房间规则设置 (局数/底分/封顶/倒计时)", "3. 房主房間規則設置 (局數/底分/封頂/倒計時)", "3. Host Room Rules"))
+                Text(tr("3. 房主房间规则设置 (局数/底注/封顶/倒计时)", "3. 房主房間規則設置 (局數/底注/封頂/倒計時)", "3. Host Room Rules"))
                     .font(.system(size: 11, weight: .black))
                     .foregroundColor(httGold)
                 Spacer()
@@ -9665,11 +9668,11 @@ private struct KOnDoudizhuHostRulesCardView: View {
             KOnDoudizhuRuleRowView(label: tr("对局局数:", "對局局數:", "Rounds:"), options: [(3, tr("3局", "3局", "3R")), (5, tr("5局", "5局", "5R")), (10, tr("10局", "10局", "10R")), (0, tr("无限局", "無限局", "∞"))], selected: ddz.totalRounds, activeColor: httCrimson, enabled: canEditRules) {
                 ddz.totalRounds = $0; ddz.syncRulesIfHost()
             }
-            KOnDoudizhuRuleRowView(label: tr("每局底分:", "每局底分:", "Base:"), options: [(50, tr("50分", "50分", "50")), (100, tr("100分", "100分", "100")), (200, tr("200分", "200分", "200")), (500, tr("500分", "500分", "500"))], selected: ddz.baseScore, activeColor: Color(red: 0.85, green: 0.58, blue: 0.15), enabled: canEditRules) {
-                ddz.baseScore = $0; ddz.syncRulesIfHost()
+            KOnDoudizhuRuleRowView(label: tr("每局底注:", "每局底注:", "Ante:"), options: [(1, tr("1 金币", "1 金幣", "1 🪙")), (3, tr("3 金币", "3 金幣", "3 🪙")), (5, tr("5 金币", "5 金幣", "5 🪙"))], selected: ddz.effectiveCoinAnte, activeColor: Color(red: 0.85, green: 0.58, blue: 0.15), enabled: canEditRules) {
+                ddz.setHostCoinAnte($0)
             }
-            KOnDoudizhuRuleRowView(label: tr("倍数封顶:", "倍數封頂:", "Max Mult:"), options: [(16, tr("16倍", "16倍", "16x")), (32, tr("32倍", "32倍", "32x")), (64, tr("64倍", "64倍", "64x")), (0, tr("不封顶", "不封頂", "No Cap"))], selected: ddz.maxMultiplier, activeColor: .purple, enabled: canEditRules) {
-                ddz.maxMultiplier = $0; ddz.syncRulesIfHost()
+            KOnDoudizhuRuleRowView(label: tr("倍数封顶:", "倍數封頂:", "Max Mult:"), options: [(8, tr("8倍", "8倍", "8x")), (16, tr("16倍", "16倍", "16x")), (32, tr("32倍", "32倍", "32x")), (64, tr("64倍", "64倍", "64x")), (0, tr("不封顶", "不封頂", "∞"))], selected: ddz.maxMultiplier, activeColor: .purple, enabled: canEditRules) {
+                ddz.setHostMaxMultiplier($0)
             }
             KOnDoudizhuRuleRowView(label: tr("出牌限时:", "出牌限時:", "Timer:"), options: [(15, tr("15秒", "15秒", "15s")), (25, tr("25秒", "25秒", "25s")), (30, tr("30秒", "30秒", "30s")), (0, tr("不限时", "不限時", "∞"))], selected: ddz.turnTimeLimit, activeColor: .blue, enabled: canEditRules) {
                 ddz.turnTimeLimit = $0; ddz.turnRemainingSeconds = $0; ddz.syncRulesIfHost()
@@ -10037,6 +10040,9 @@ private struct KOnDoudizhuFinalSettlementModalView: View {
                 Text(tr("🏆 最终结算 · 共 \(ddz.totalRounds)/\(ddz.totalRounds) 局", "🏆 最終結算 · 共 \(ddz.totalRounds)/\(ddz.totalRounds) 局", "🏆 Final Settlement (\(ddz.totalRounds)/\(ddz.totalRounds)R)"))
                     .font(.system(size: 17, weight: .black))
                     .foregroundColor(.yellow)
+                Text(tr("底注 \(ddz.effectiveCoinAnte) 金币 · 封顶：\(ddz.maxMultiplier > 0 ? "\(ddz.maxMultiplier)倍" : "不封顶")", "底注 \(ddz.effectiveCoinAnte) 金幣 · 封頂：\(ddz.maxMultiplier > 0 ? "\(ddz.maxMultiplier)倍" : "不封頂")", "Ante \(ddz.effectiveCoinAnte) 🪙 · Cap: \(ddz.maxMultiplier > 0 ? "\(ddz.maxMultiplier)x" : "Unlimited")"))
+                    .font(.system(size: 11, weight: .black))
+                    .foregroundColor(httGold)
                 Text(isMultiHuman
                      ? tr("整场真人 QQ 金币累计排名（AI 默认 1000 金币不参与结算）", "整場真人 QQ 金幣累計排名（AI 默認 1000 金幣不參與結算）", "3-Round Real-Player Coin Summary (AI excluded at 1000)")
                      : tr("本场 \(ddz.totalRounds) 局已全部结束（单人练习不扣增金币）", "本場 \(ddz.totalRounds) 局已全部結束（單人練習不扣增金幣）", "Match complete (Solo practice)"))
@@ -10319,6 +10325,15 @@ private struct KOnDoudizhuHoleCardsTopRowView: View {
                 .foregroundColor(httGold)
                 .cornerRadius(8)
 
+            Text(tr("底\(ddz.effectiveCoinAnte)·\(ddz.maxMultiplier > 0 ? "封\(ddz.maxMultiplier)倍" : "不封顶")", "底\(ddz.effectiveCoinAnte)·\(ddz.maxMultiplier > 0 ? "封\(ddz.maxMultiplier)倍" : "不封頂")", "A\(ddz.effectiveCoinAnte)·\(ddz.maxMultiplier > 0 ? "\(ddz.maxMultiplier)x" : "∞")"))
+                .font(.system(size: isCompact ? 9.5 : 10.5, weight: .bold))
+                .lineLimit(1)
+                .padding(.horizontal, isCompact ? 5 : 7)
+                .padding(.vertical, 5)
+                .background(Color.purple.opacity(0.75))
+                .foregroundColor(.white)
+                .cornerRadius(8)
+
             Text("⏱\(ddz.turnRemainingSeconds)s")
                 .font(.system(size: isCompact ? 10 : 11, weight: .bold, design: .monospaced))
                 .padding(.horizontal, isCompact ? 5 : 7)
@@ -10498,7 +10513,12 @@ private struct KOnDoudizhuRoundOverBannerView: View {
         let isSeriesDone = (ddz.totalRounds > 0 && ddz.currentRound >= ddz.totalRounds)
         let isMultiHuman = ddz.seats.filter { !$0.isAI }.count > 1
         let humanRanked = ddz.seats.filter { !$0.isAI }.sorted { ($0.sessionCoinDelta ?? 0) > ($1.sessionCoinDelta ?? 0) }
+        let capText = ddz.maxMultiplier > 0 ? tr("\(ddz.maxMultiplier)倍封顶", "\(ddz.maxMultiplier)倍封頂", "Cap \(ddz.maxMultiplier)x") : tr("不封顶", "不封頂", "Unlimited")
+        let springText = ddz.lastRoundWasSpring ? tr(" · 🌸春天x2", " · 🌸春天x2", " · 🌸Spring x2") : ""
         VStack(spacing: 3) {
+            Text(tr("底注 \(ddz.effectiveCoinAnte) 金币 · x\(ddz.multiplier) (\(capText))\(springText)", "底注 \(ddz.effectiveCoinAnte) 金幣 · x\(ddz.multiplier) (\(capText))\(springText)", "Ante \(ddz.effectiveCoinAnte) · x\(ddz.multiplier) (\(capText))\(springText)"))
+                .font(.system(size: 9.5, weight: .black))
+                .foregroundColor(httGold)
             if isMultiHuman {
                 Text(isSeriesDone
                      ? tr("🏆 整场金币排名 (共\(ddz.totalRounds)局)", "🏆 整場金幣排名 (共\(ddz.totalRounds)局)", "🏆 Coins Ranking (\(ddz.totalRounds)R)")
@@ -11397,8 +11417,11 @@ private struct KOnMahjongLobbyRulesCardView: View {
             KOnDoudizhuRuleRowView(label: mjTr("局数:", "局數:", "Rounds:"), options: [(3, mjTr("3局", "3局", "3R")), (4, mjTr("4局", "4局", "4R")), (8, mjTr("8局", "8局", "8R")), (0, mjTr("无限", "無限", "∞"))], selected: mj.totalRounds, activeColor: httCrimson, enabled: canEdit) {
                 mj.totalRounds = $0; mj.syncRulesIfHost()
             }
-            KOnDoudizhuRuleRowView(label: mjTr("底分:", "底分:", "Base:"), options: [(50, mjTr("50分", "50分", "50")), (100, mjTr("100分", "100分", "100")), (200, mjTr("200分", "200分", "200")), (500, mjTr("500分", "500分", "500"))], selected: mj.baseScore, activeColor: Color.orange, enabled: canEdit) {
-                mj.baseScore = $0; mj.syncRulesIfHost()
+            KOnDoudizhuRuleRowView(label: mjTr("底注:", "底注:", "Ante:"), options: [(1, mjTr("1 金币", "1 金幣", "1 🪙")), (3, mjTr("3 金币", "3 金幣", "3 🪙")), (5, mjTr("5 金币", "5 金幣", "5 🪙"))], selected: mj.effectiveCoinAnte, activeColor: Color.orange, enabled: canEdit) {
+                mj.setHostCoinAnte($0)
+            }
+            KOnDoudizhuRuleRowView(label: mjTr("封顶:", "封頂:", "Cap:"), options: [(8, mjTr("8倍", "8倍", "8x")), (16, mjTr("16倍", "16倍", "16x")), (32, mjTr("32倍", "32倍", "32x")), (64, mjTr("64倍", "64倍", "64x")), (0, mjTr("不封顶", "不封頂", "∞"))], selected: mj.maxMultiplier, activeColor: Color.purple, enabled: canEdit) {
+                mj.setHostMaxMultiplier($0)
             }
             HStack(spacing: 5) {
                 Text("AI:").font(.system(size: 10, weight: .bold)).foregroundColor(httCream).frame(width: 54, alignment: .leading)
@@ -11647,6 +11670,9 @@ private struct KOnMahjongFinalSettlementHeaderView: View {
             Text(mjTr("🏆 最终结算 · 共 \(mj.totalRounds)/\(mj.totalRounds) 局", "🏆 最終結算 · 共 \(mj.totalRounds)/\(mj.totalRounds) 局", "🏆 Final Settlement (\(mj.totalRounds)/\(mj.totalRounds)R)"))
                 .font(.system(size: 17, weight: .black))
                 .foregroundColor(.yellow)
+            Text(mjTr("底注 \(mj.effectiveCoinAnte) 金币 · 封顶：\(mj.maxMultiplier > 0 ? "\(mj.maxMultiplier)倍" : "不封顶")", "底注 \(mj.effectiveCoinAnte) 金幣 · 封頂：\(mj.maxMultiplier > 0 ? "\(mj.maxMultiplier)倍" : "不封頂")", "Ante \(mj.effectiveCoinAnte) 🪙 · Cap: \(mj.maxMultiplier > 0 ? "\(mj.maxMultiplier)x" : "Unlimited")"))
+                .font(.system(size: 10.5, weight: .black))
+                .foregroundColor(.cyan)
             if let wIdx = mj.winnerSeat, wIdx < mj.seats.count {
                 Text(mjTr("终局胜者：\(mj.seats[wIdx].name) · \(mj.winReason)", "終局勝者：\(mj.seats[wIdx].name) · \(mj.winReason)", "Final Round Winner: \(mj.seats[wIdx].name)"))
                     .font(.system(size: 11, weight: .bold))
@@ -11720,6 +11746,8 @@ private struct KOnMahjongRoundOverHeaderView: View {
                 }
                 Text(HTTGameRoomLocalizer.localize(winner.name, manager.language))
                     .font(.system(size: 14, weight: .heavy)).foregroundColor(.white)
+                Text(mjTr("底注 \(mj.effectiveCoinAnte) 金币 · \(mj.lastWinMultiplier)倍 · 封顶：\(mj.maxMultiplier > 0 ? "\(mj.maxMultiplier)倍" : "不封顶")", "底注 \(mj.effectiveCoinAnte) 金幣 · \(mj.lastWinMultiplier)倍 · 封頂：\(mj.maxMultiplier > 0 ? "\(mj.maxMultiplier)倍" : "不封頂")", "Ante \(mj.effectiveCoinAnte) · \(mj.lastWinMultiplier)x · Cap: \(mj.maxMultiplier > 0 ? "\(mj.maxMultiplier)x" : "Unlimited")"))
+                    .font(.system(size: 10, weight: .black)).foregroundColor(.cyan)
                 Text(HTTGameRoomLocalizer.localize(mj.winReason, manager.language))
                     .font(.system(size: 10.5, weight: .bold)).foregroundColor(httGold).lineLimit(2)
             }
@@ -12001,7 +12029,7 @@ private struct KOnMahjongTableView: View {
                     KOnMahjongDiscardFlightOverlayView(manager: manager, flight: flight, mjFlightProgress: $mjFlightProgress)
                 }
 
-                if mj.phase == .roundOver && mj.winnerSeat != nil {
+                if mj.phase == .roundOver && (mj.isFinalMatchSettlement || mj.winnerSeat != nil) {
                     KOnMahjongRoundOverOverlayView(manager: manager, usableW: usableW)
                 }
 
@@ -12075,6 +12103,10 @@ private struct KOnMahjongTableTopRowView: View {
                     }
                 }
                 Text(mjTr("余 \(mj.wallCount) 张", "餘 \(mj.wallCount) 張", "Left: \(mj.wallCount)")).font(.system(size: 11, weight: .black, design: .monospaced)).foregroundColor(httGold)
+                Text(mjTr("底\(mj.effectiveCoinAnte)·\(mj.maxMultiplier > 0 ? "封\(mj.maxMultiplier)倍" : "不封顶")", "底\(mj.effectiveCoinAnte)·\(mj.maxMultiplier > 0 ? "封\(mj.maxMultiplier)倍" : "不封頂")", "A\(mj.effectiveCoinAnte)·\(mj.maxMultiplier > 0 ? "\(mj.maxMultiplier)x" : "∞")"))
+                    .font(.system(size: 10, weight: .bold))
+                    .padding(.horizontal, 5).padding(.vertical, 2)
+                    .background(Color.purple.opacity(0.75)).foregroundColor(.white).cornerRadius(5)
                 Text(mjTr("第\(mj.currentRound)局", "第\(mj.currentRound)局", "R\(mj.currentRound)")).font(.system(size: 11, weight: .bold)).foregroundColor(httCream)
                 Text("⏱ \(mj.turnRemainingSeconds)s").font(.system(size: 11, weight: .black, design: .monospaced))
                     .foregroundColor(mj.turnRemainingSeconds <= 5 ? .red : .green)
@@ -12266,7 +12298,10 @@ private struct KOnMahjongCenterRoundOverSummaryView: View {
         let isSeriesDone = (mj.totalRounds > 0 && mj.currentRound >= mj.totalRounds)
         let isMultiHuman = mj.seats.filter { !$0.isAI }.count > 1
         let humanRanked = mj.seats.filter { !$0.isAI }.sorted { ($0.sessionCoinDelta ?? 0) > ($1.sessionCoinDelta ?? 0) }
+        let capLabel = mj.maxMultiplier > 0 ? mjTr("\(mj.maxMultiplier)倍封顶", "\(mj.maxMultiplier)倍封頂", "Cap \(mj.maxMultiplier)x") : mjTr("不封顶", "不封頂", "Unlimited")
         VStack(spacing: 2) {
+            Text(mjTr("底注 \(mj.effectiveCoinAnte) 金币 · \(capLabel)", "底注 \(mj.effectiveCoinAnte) 金幣 · \(capLabel)", "Ante \(mj.effectiveCoinAnte) · \(capLabel)"))
+                .font(.system(size: 9, weight: .black)).foregroundColor(.cyan)
             if isMultiHuman {
                 Text(isSeriesDone
                      ? mjTr("🏆 整场金币排名", "🏆 整場金幣排名", "🏆 Coins Ranking")
@@ -13129,9 +13164,20 @@ private struct KOnGameRoomQQBindSheetView: View {
                         .font(.caption).foregroundColor(.secondary).multilineTextAlignment(.center)
                     HStack(spacing: 6) {
                         Text("房主联机底注:").font(.caption.bold()).lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                        ForEach([5, 10, 20, 50], id: \.self) { amt in
-                            Button(action: { qqBinder.coinAnte = amt; qqBinder.save() }) {
-                                Text("\(amt)🪙").font(.caption.bold()).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                        ForEach([1, 3, 5], id: \.self) { amt in
+                            Button(action: {
+                                qqBinder.coinAnte = amt
+                                qqBinder.save()
+                                let ddz = KOnDoudizhuManager.shared
+                                if ddz.isRoomAuthority || (!ddz.isHostingRoom && !ddz.isOnlineConnected) {
+                                    ddz.setHostCoinAnte(amt)
+                                }
+                                let mj = KOnMahjongManager.shared
+                                if mj.isRoomAuthority || (!mj.isHostingRoom && !mj.isOnlineConnected) {
+                                    mj.setHostCoinAnte(amt)
+                                }
+                            }) {
+                                Text("\(amt) 金币").font(.caption.bold()).lineLimit(1).fixedSize(horizontal: true, vertical: false)
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(qqBinder.coinAnte == amt ? .orange : .gray.opacity(0.5))

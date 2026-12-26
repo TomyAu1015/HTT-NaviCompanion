@@ -367,10 +367,18 @@ final class KOnQQCoinBinder: ObservableObject {
     private static let anteKey = "htt_qq_ante"
     private static let boundKey = "htt_qq_bound"
 
+    static let allowedAntes: [Int] = [1, 3, 5]
+    static func normalizedAnte(_ raw: Int) -> Int {
+        if allowedAntes.contains(raw) { return raw }
+        if raw <= 1 { return 1 }
+        if raw <= 3 { return 3 }
+        return 5
+    }
+
     @Published var qqUid: String = ""
     @Published var qqToken: String = ""
     @Published var coins: Int = 0
-    @Published var coinAnte: Int = 10
+    @Published var coinAnte: Int = 1
     @Published var statusText: String = ""
     @Published var isBusy: Bool = false
     private var isRefreshingCoins: Bool = false
@@ -406,18 +414,20 @@ final class KOnQQCoinBinder: ObservableObject {
         }()
 
         let resolvedAnte: Int = {
-            let udAnte = ud.integer(forKey: Self.anteKey)
-            if udAnte >= 5 { return udAnte }
-            if let kcAnteStr = KOnKeychainStore.load(key: Self.anteKey), let kcAnte = Int(kcAnteStr), kcAnte >= 5 {
-                return kcAnte
+            if ud.object(forKey: Self.anteKey) != nil {
+                let udAnte = ud.integer(forKey: Self.anteKey)
+                if udAnte > 0 { return Self.normalizedAnte(udAnte) }
             }
-            return 10
+            if let kcAnteStr = KOnKeychainStore.load(key: Self.anteKey), let kcAnte = Int(kcAnteStr), kcAnte > 0 {
+                return Self.normalizedAnte(kcAnte)
+            }
+            return 1
         }()
 
         self.qqUid = resolvedUid
         self.qqToken = resolvedTok
         self.coins = resolvedCoins
-        self.coinAnte = max(5, resolvedAnte)
+        self.coinAnte = Self.normalizedAnte(resolvedAnte)
 
         // Heal/mirror both stores if either one had the binding while the other was empty
         if !resolvedUid.isEmpty && !resolvedTok.isEmpty {
@@ -430,6 +440,8 @@ final class KOnQQCoinBinder: ObservableObject {
         let cleanUid = qqUid.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanTok = qqToken.trimmingCharacters(in: .whitespacesAndNewlines)
         let bound = !cleanUid.isEmpty && !cleanTok.isEmpty
+        let normalized = Self.normalizedAnte(coinAnte)
+        if coinAnte != normalized { coinAnte = normalized }
 
         if bound {
             ud.set(cleanUid, forKey: Self.uidKey)
@@ -629,6 +641,9 @@ struct DoudizhuNetPacket: Codable {
     var aiDifficulty: String?
     var qqToken: String? = nil
     var coinAnte: Int? = nil
+    var ante: Int? = nil
+    var capMultiplier: Int? = nil
+    var isSpring: Bool? = nil
     var senderQQCoins: Int? = nil
     var forfeit: Bool? = nil
     var forfeitSeat: Int? = nil
@@ -812,6 +827,38 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
     @Published var isAutoStartingCountdown: Bool = false
     @Published var baseScore: Int = 100
     @Published var maxMultiplier: Int = 32
+    @Published var lastRoundWasSpring: Bool = false
+    private var landlordPlayCount: Int = 0
+    private var farmerPlayCount: Int = 0
+    static let allowedMultiplierCaps: [Int] = [8, 16, 32, 64, 0]
+    static func normalizedMultiplierCap(_ raw: Int) -> Int {
+        return allowedMultiplierCaps.contains(raw) ? raw : 32
+    }
+    var effectiveCoinAnte: Int {
+        let v = syncedCoinAnte > 0 ? syncedCoinAnte : KOnQQCoinBinder.shared.coinAnte
+        return KOnQQCoinBinder.normalizedAnte(v)
+    }
+    var capDisplayText: String {
+        maxMultiplier > 0 ? "\(maxMultiplier)倍" : "不封顶"
+    }
+    func applyMultiplierCap(_ raw: Int) -> Int {
+        let safe = max(1, raw)
+        return maxMultiplier > 0 ? min(safe, maxMultiplier) : safe
+    }
+    func setHostCoinAnte(_ newAnte: Int) {
+        let norm = KOnQQCoinBinder.normalizedAnte(newAnte)
+        syncedCoinAnte = norm
+        UserDefaults.standard.set(norm, forKey: "htt_ddz_ante")
+        KOnQQCoinBinder.shared.coinAnte = norm
+        KOnQQCoinBinder.shared.save()
+        syncRulesIfHost()
+    }
+    func setHostMaxMultiplier(_ newCap: Int) {
+        let norm = Self.normalizedMultiplierCap(newCap)
+        maxMultiplier = norm
+        UserDefaults.standard.set(norm, forKey: "htt_ddz_max_mult")
+        syncRulesIfHost()
+    }
     @Published var turnTimeLimit: Int = 25
     @Published var turnRemainingSeconds: Int = 25
     @Published var allowCardCounter: Bool = true
@@ -889,6 +936,18 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
     
     override init() {
         super.init()
+        let ud = UserDefaults.standard
+        if ud.object(forKey: "htt_ddz_max_mult") != nil {
+            self.maxMultiplier = Self.normalizedMultiplierCap(ud.integer(forKey: "htt_ddz_max_mult"))
+        }
+        if ud.object(forKey: "htt_ddz_ante") != nil {
+            let savedAnte = ud.integer(forKey: "htt_ddz_ante")
+            if savedAnte > 0 {
+                self.syncedCoinAnte = KOnQQCoinBinder.normalizedAnte(savedAnte)
+            }
+        } else {
+            self.syncedCoinAnte = KOnQQCoinBinder.normalizedAnte(KOnQQCoinBinder.shared.coinAnte)
+        }
         let devName = UIDevice.current.name
         if myNickname == "轻音车友" && !devName.isEmpty && devName != "iPhone" {
             self.myNickname = devName
@@ -1374,7 +1433,9 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         turnCountdownTimer?.invalidate()
         turnCountdownTimer = nil
 
-        let stake = max(1, syncedCoinAnte > 0 ? syncedCoinAnte : KOnQQCoinBinder.shared.coinAnte)
+        let ante = effectiveCoinAnte
+        let effMult = applyMultiplierCap(multiplier)
+        let stake = ante * effMult
         let penalty = stake * remainingHumans.count
         for i in 0..<seats.count {
             seats[i].lastRoundCoinDelta = 0
@@ -1417,7 +1478,9 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         let isActiveMultiHuman = (phase == .bidding || phase == .playing) && seats.filter({ !$0.isAI }).count > 1 && !roundSettled
         if isActiveMultiHuman, mySeatIndex >= 0, mySeatIndex < seats.count, !seats[mySeatIndex].isAI {
             let myNick = cleanNickname()
-            let stake = max(1, syncedCoinAnte > 0 ? syncedCoinAnte : KOnQQCoinBinder.shared.coinAnte)
+            let ante = effectiveCoinAnte
+            let effMult = applyMultiplierCap(multiplier)
+            let stake = ante * effMult
             let otherHumans = seats.indices.filter { !seats[$0].isAI && $0 != mySeatIndex }
             let penalty = stake * max(1, otherHumans.count)
             if isRoomAuthority {
@@ -1435,8 +1498,12 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                     roomCode: activeConnectedRoomCode,
                     senderPeerName: myPeerID.displayName,
                     senderCharId: myCharacter.charId,
+                    multiplier: effMult,
+                    maxMultiplier: maxMultiplier,
                     qqToken: isOnlineConnected ? KOnQQCoinBinder.shared.onlineTokenOrNil : nil,
-                    coinAnte: stake,
+                    coinAnte: ante,
+                    ante: ante,
+                    capMultiplier: maxMultiplier,
                     forfeit: true,
                     forfeitSeat: mySeatIndex
                 )
@@ -1795,6 +1862,9 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         highestBidderSeat = -1
         bidsCount = 0
         multiplier = 1
+        landlordPlayCount = 0
+        farmerPlayCount = 0
+        lastRoundWasSpring = false
         lastValidHand = nil
         lastPlaySeat = -1
         winnerSeat = nil
@@ -1899,7 +1969,7 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         if score > highestBid {
             highestBid = score
             highestBidderSeat = actor
-            multiplier = max(1, score)
+            multiplier = applyMultiplierCap(max(1, score))
         }
         bidsCount += 1
         
@@ -1928,6 +1998,9 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         phase = .playing
         currentTurnSeat = seatIdx
         turnRemainingSeconds = turnTimeLimit
+        landlordPlayCount = 0
+        farmerPlayCount = 0
+        lastRoundWasSpring = false
         lastValidHand = nil
         lastPlaySeat = seatIdx
         statusBanner = "🎩 [\(seats[seatIdx].name)] 成为地主！获得三张底牌并优先出牌"
@@ -2039,10 +2112,14 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
         seats[actor].hand.removeAll { playedIds.contains($0.id) }
         seats[actor].lastPlayedCards = cards.sorted { $0.rank > $1.rank }
         seats[actor].lastActionText = eval.category.localizedName(AudioPlayerManager.shared.language)
+        if seats[actor].isLandlord {
+            landlordPlayCount += 1
+        } else {
+            farmerPlayCount += 1
+        }
         
         if eval.category == .bomb || eval.category == .rocket {
-            let nextM = multiplier * 2
-            multiplier = maxMultiplier > 0 ? min(nextM, maxMultiplier) : nextM
+            multiplier = applyMultiplierCap(multiplier * 2)
         }
         
         lastValidHand = eval
@@ -2072,9 +2149,18 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
             isFinalMatchSettlement = (totalRounds > 0 && currentRound >= totalRounds)
             phase = .roundOver
             let landlordWon = seats[actor].isLandlord
+            // 春天 / 反春天判定（加倍并遵守封顶；0 = 不封顶）
+            let isSpringWin = (landlordWon && farmerPlayCount == 0) || (!landlordWon && landlordPlayCount <= 1)
+            lastRoundWasSpring = isSpringWin
+            if isSpringWin {
+                multiplier = applyMultiplierCap(multiplier * 2)
+            }
+            let finalMult = applyMultiplierCap(multiplier)
+            multiplier = finalMult
             let isMultiHuman = seats.filter({ !$0.isAI }).count > 1
             let isOnlineCoins = isOnlineMultiHumanCoinMatch
-            let stake = max(1, syncedCoinAnte > 0 ? syncedCoinAnte : KOnQQCoinBinder.shared.coinAnte)
+            let ante = effectiveCoinAnte
+            let stake = ante * finalMult
             for i in 0..<seats.count {
                 seats[i].lastRoundCoinDelta = 0
                 if seats[i].isAI {
@@ -2084,7 +2170,7 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                 }
             }
             if isMultiHuman {
-                // 真人专属金币结算：严格排除 AI（AI 保持默认 1000 金币，不扣不加），仅在真人之间零和结算
+                // 真人专属金币结算：严格排除 AI（AI 保持默认 1000 金币，不扣不加），仅在真人之间按 底注×倍数 零和结算
                 let winHumans = seats.indices.filter { !seats[$0].isAI && seats[$0].isLandlord == landlordWon }
                 let loseHumans = seats.indices.filter { !seats[$0].isAI && seats[$0].isLandlord != landlordWon }
                 if !winHumans.isEmpty && !loseHumans.isEmpty {
@@ -2111,16 +2197,17 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
                     }
                 }
             }
+            let springTag = isSpringWin ? (landlordWon ? " · 🌸春天x2" : " · 🌸反春天x2") : ""
             let roleTitle = landlordWon ? "🎩 地主获胜！" : "🌾 农民联手获胜！"
             let mySideWon = (mySeatIndex < seats.count) ? (seats[mySeatIndex].isLandlord == landlordWon) : (actor == mySeatIndex)
             let myCoinDelta = (mySeatIndex < seats.count) ? (seats[mySeatIndex].lastRoundCoinDelta ?? 0) : 0
             statusBanner = isMultiHuman
-                ? "🎉 牌局结束：[\(seats[actor].name)] \(roleTitle) · 真人金币 \(myCoinDelta >= 0 ? "+\(myCoinDelta)" : "\(myCoinDelta)")"
-                : "🎉 牌局结束：[\(seats[actor].name)] 出完手牌，\(roleTitle) (倍数 x\(multiplier) · 金币不变)"
+                ? "🎉 牌局结束：[\(seats[actor].name)] \(roleTitle)\(springTag) · 底注\(ante) ×\(finalMult)(\(capDisplayText)) · 真人金币 \(myCoinDelta >= 0 ? "+\(myCoinDelta)" : "\(myCoinDelta)")"
+                : "🎉 牌局结束：[\(seats[actor].name)] 出完手牌，\(roleTitle)\(springTag) (底注\(ante) · 倍数 x\(finalMult) · \(capDisplayText) · 金币不变)"
             KOnGameRoomAudioEngine.shared.playSfx(mySideWon ? .ddzWin : .ddzLose)
             let recDetail = isMultiHuman
-                ? "\(roleTitle) 真人金币 \(myCoinDelta >= 0 ? "+\(myCoinDelta)" : "\(myCoinDelta)")"
-                : "\(roleTitle) 倍数 x\(multiplier)"
+                ? "\(roleTitle)\(springTag) 底注\(ante)×\(finalMult) 真人金币 \(myCoinDelta >= 0 ? "+\(myCoinDelta)" : "\(myCoinDelta)")"
+                : "\(roleTitle)\(springTag) 倍数 x\(finalMult)(\(capDisplayText))"
             KOnLocalLLMManager.shared.recordGameOutcome(gameName: "放课后斗地主", didWin: mySideWon, detail: recDetail)
             broadcastFullState()
             return
@@ -2231,7 +2318,10 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
             turnTimeLimit: turnTimeLimit,
             allowCardCounter: allowCardCounter,
             aiDifficulty: aiDifficulty,
-            coinAnte: isOnlineConnected ? KOnQQCoinBinder.shared.coinAnte : nil,
+            coinAnte: effectiveCoinAnte,
+            ante: effectiveCoinAnte,
+            capMultiplier: maxMultiplier,
+            isSpring: lastRoundWasSpring,
             forfeit: forfeit,
             forfeitSeat: forfeitSeat,
             readyPeerNames: Array(readyPeerNames),
@@ -2529,11 +2619,12 @@ class KOnDoudizhuManager: NSObject, ObservableObject, MCSessionDelegate, MCNearb
             if let tr = pkt.totalRounds { self.totalRounds = tr }
             if let cr = pkt.currentRound { self.currentRound = cr }
             if let bs = pkt.baseScore { self.baseScore = bs }
-            if let mm = pkt.maxMultiplier { self.maxMultiplier = mm }
+            if let mm = pkt.maxMultiplier ?? pkt.capMultiplier { self.maxMultiplier = Self.normalizedMultiplierCap(mm) }
             if let ttl = pkt.turnTimeLimit { self.turnTimeLimit = ttl }
             if let acc = pkt.allowCardCounter { self.allowCardCounter = acc }
             if let aid = pkt.aiDifficulty { self.aiDifficulty = aid }
-            if let ca = pkt.coinAnte, ca > 0 { self.syncedCoinAnte = ca }
+            if let ca = pkt.coinAnte ?? pkt.ante, ca > 0 { self.syncedCoinAnte = KOnQQCoinBinder.normalizedAnte(ca) }
+            if let sp = pkt.isSpring { self.lastRoundWasSpring = sp }
             let prevPhase = self.phase
             let prevLastHand = self.lastValidHand
             if let p = pkt.phase {

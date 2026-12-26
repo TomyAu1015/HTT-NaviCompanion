@@ -1205,6 +1205,8 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
         attachStreamFailureObservers(to: item, song: song)
         sp.playImmediately(atRate: 1.0)
+        self.beginBackgroundKeepAlive()
+        AudioPlayerManager.shared.ensureBackgroundKeepAliveRunning()
         startProgressTimer()
         updateNowPlayingInfo()
     }
@@ -1412,46 +1414,94 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    private let ytWebUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    private let ytWebUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+    private let ytRemixClientVersion = "1.20250401.01.00"
     private var ytVisitorData: String = ""
     private var ytStreamCache: [String: (url: URL, headers: [String: String], contentLength: Int64, isVideoMP4: Bool, expiresAt: Date)] = [:]
 
-    private func applyYouTubeAuthHeaders(_ req: inout URLRequest) {
+    private func extractYTCookieValue(_ name: String, from cookieHeader: String) -> String {
+        for part in cookieHeader.split(separator: ";") {
+            let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.hasPrefix(name + "=") {
+                return String(trimmed.dropFirst(name.count + 1))
+            }
+        }
+        return ""
+    }
+
+    private func buildSAPISIDAuthorizationHeader(origin: String) -> String? {
+        guard !ytCookie.isEmpty else { return nil }
+        let ts = Int(Date().timeIntervalSince1970)
+        let sapisid = extractYTCookieValue("SAPISID", from: ytCookie)
+        let sapisid1p = extractYTCookieValue("__Secure-1PAPISID", from: ytCookie)
+        let sapisid3p = extractYTCookieValue("__Secure-3PAPISID", from: ytCookie)
+        let primary = !sapisid.isEmpty ? sapisid : (!sapisid3p.isEmpty ? sapisid3p : (!sapisid1p.isEmpty ? sapisid1p : ytSapisid))
+        guard !primary.isEmpty else { return nil }
+        var parts: [String] = []
+        parts.append("SAPISIDHASH \(ts)_\(sha1Hex("\(ts) \(primary) \(origin)"))")
+        if !sapisid1p.isEmpty {
+            parts.append("SAPISID1PHASH \(ts)_\(sha1Hex("\(ts) \(sapisid1p) \(origin)"))")
+        }
+        if !sapisid3p.isEmpty {
+            parts.append("SAPISID3PHASH \(ts)_\(sha1Hex("\(ts) \(sapisid3p) \(origin)"))")
+        }
+        return parts.joined(separator: " ")
+    }
+
+    private func applyYouTubeAuthHeaders(_ req: inout URLRequest, origin: String = "https://music.youtube.com") {
         req.setValue(ytWebUserAgent, forHTTPHeaderField: "User-Agent")
-        req.setValue("https://music.youtube.com", forHTTPHeaderField: "Origin")
-        req.setValue("https://music.youtube.com/", forHTTPHeaderField: "Referer")
-        req.setValue("https://music.youtube.com", forHTTPHeaderField: "X-Origin")
+        req.setValue(origin, forHTTPHeaderField: "Origin")
+        req.setValue("\(origin)/", forHTTPHeaderField: "Referer")
+        req.setValue(origin, forHTTPHeaderField: "X-Origin")
         req.setValue("67", forHTTPHeaderField: "X-Youtube-Client-Name")
-        req.setValue("1.20241120.01.00", forHTTPHeaderField: "X-Youtube-Client-Version")
+        req.setValue(ytRemixClientVersion, forHTTPHeaderField: "X-Youtube-Client-Version")
+        if !ytVisitorData.isEmpty {
+            req.setValue(ytVisitorData, forHTTPHeaderField: "X-Goog-Visitor-Id")
+        }
         if !ytSapisid.isEmpty && !ytCookie.isEmpty {
             req.setValue(ytCookie, forHTTPHeaderField: "Cookie")
-            let ts = Int(Date().timeIntervalSince1970)
-            let hash = sha1Hex("\(ts) \(ytSapisid) https://music.youtube.com")
-            req.setValue("SAPISIDHASH \(ts)_\(hash)", forHTTPHeaderField: "Authorization")
+            if let auth = buildSAPISIDAuthorizationHeader(origin: origin) {
+                req.setValue(auth, forHTTPHeaderField: "Authorization")
+            }
             req.setValue("0", forHTTPHeaderField: "X-Goog-AuthUser")
             req.setValue("true", forHTTPHeaderField: "X-Youtube-Bootstrap-Logged-In")
         }
     }
 
     func saveYouTubeLogin(cookieHeader: String, sapisid: String) {
-        guard !sapisid.isEmpty else {
+        let resolvedSapisid: String = {
+            if !sapisid.isEmpty { return sapisid }
+            let a = extractYTCookieValue("SAPISID", from: cookieHeader)
+            if !a.isEmpty { return a }
+            let b = extractYTCookieValue("__Secure-3PAPISID", from: cookieHeader)
+            if !b.isEmpty { return b }
+            return extractYTCookieValue("__Secure-1PAPISID", from: cookieHeader)
+        }()
+        guard !resolvedSapisid.isEmpty, !cookieHeader.isEmpty else {
             self.libraryStatusMessage = "⚠️ 未检测到 Google 登录凭证，请在网页完成登录后再点击「同步并返回」"
             return
         }
         self.ytCookie = cookieHeader
-        self.ytSapisid = sapisid
+        self.ytSapisid = resolvedSapisid
+        self.ytStreamCache.removeAll()
         UserDefaults.standard.set(cookieHeader, forKey: "htt_yt_cookie")
-        UserDefaults.standard.set(sapisid, forKey: "htt_yt_sapisid")
+        UserDefaults.standard.set(resolvedSapisid, forKey: "htt_yt_sapisid")
         self.libraryStatusMessage = "✅ 已同步 Google / YouTube Music 账号，正在拉取你的歌单..."
         fetchMyYouTubePlaylists()
     }
 
     func logoutYouTube() {
         ytCookie = ""; ytSapisid = ""; ytUserPlaylists = []
+        ytStreamCache.removeAll()
         UserDefaults.standard.removeObject(forKey: "htt_yt_cookie")
         UserDefaults.standard.removeObject(forKey: "htt_yt_sapisid")
         UserDefaults.standard.removeObject(forKey: "htt_yt_playlists_cache")
         UserDefaults.standard.removeObject(forKey: "htt_yt_last_tracks")
+        WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cookies in
+            for c in cookies where c.domain.contains("youtube.com") || c.domain.contains("google.com") {
+                WKWebsiteDataStore.default().httpCookieStore.delete(c)
+            }
+        }
         self.playlist.removeAll { $0.category == .youtube }
         libraryStatusMessage = "已退出 YouTube Music 账号"
     }
@@ -1459,9 +1509,9 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func fetchMyYouTubePlaylists() {
         guard !ytSapisid.isEmpty, !ytCookie.isEmpty,
               let url = URL(string: "https://music.youtube.com/youtubei/v1/browse") else { return }
-        let browseIds = ["FEmusic_liked_playlists", "FEmusic_library_landing"]
+        let browseIds = ["FEmusic_liked_playlists", "FEmusic_library_landing", "FEmusic_liked_videos"]
         var combined: [(id: String, name: String)] = [("LM", "我点赞的音乐")]
-        var seen = Set<String>(["LM"])
+        var seen = Set<String>(["LM", "VLLM"])
         let group = DispatchGroup()
 
         func extractRunsText(_ obj: Any?) -> String {
@@ -1477,18 +1527,23 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             if let dict = node as? [String: Any] {
                 let navBr = (dict["navigationEndpoint"] as? [String: Any])?["browseEndpoint"] as? [String: Any]
                 let directBr = dict["browseEndpoint"] as? [String: Any]
-                if let bid = (navBr?["browseId"] as? String) ?? (directBr?["browseId"] as? String),
-                   (bid.hasPrefix("VL") || bid.hasPrefix("PL")), !seen.contains(bid) {
-                    var nm = extractRunsText(dict["title"])
-                    if nm.isEmpty,
-                       let flex = dict["flexColumns"] as? [[String: Any]],
-                       let firstCol = flex.first?["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any] {
-                        nm = extractRunsText(firstCol["text"])
-                    }
-                    if nm.isEmpty, let t = dict["text"] as? String { nm = t }
-                    if !nm.isEmpty {
-                        seen.insert(bid)
-                        list.append((id: bid, name: nm))
+                if let rawBid = (navBr?["browseId"] as? String) ?? (directBr?["browseId"] as? String),
+                   (rawBid.hasPrefix("VL") || rawBid.hasPrefix("PL") || rawBid.hasPrefix("OLAK") || rawBid.hasPrefix("RDCLAK")),
+                   !seen.contains(rawBid) {
+                    let normKey = rawBid == "VLLM" ? "LM" : rawBid
+                    if !seen.contains(normKey) {
+                        var nm = extractRunsText(dict["title"])
+                        if nm.isEmpty,
+                           let flex = dict["flexColumns"] as? [[String: Any]],
+                           let firstCol = flex.first?["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any] {
+                            nm = extractRunsText(firstCol["text"])
+                        }
+                        if nm.isEmpty, let t = dict["text"] as? String { nm = t }
+                        if !nm.isEmpty {
+                            seen.insert(rawBid)
+                            seen.insert(normKey)
+                            list.append((id: rawBid, name: nm))
+                        }
                     }
                 }
                 for (_, v) in dict { walk(v, into: &list) }
@@ -1500,13 +1555,15 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let combineLock = NSLock()
         for bid in browseIds {
             group.enter()
+            var clientObj: [String: Any] = [
+                "clientName": "WEB_REMIX",
+                "clientVersion": ytRemixClientVersion,
+                "hl": "zh-TW",
+                "gl": "HK"
+            ]
+            if !ytVisitorData.isEmpty { clientObj["visitorData"] = ytVisitorData }
             let bodyDict: [String: Any] = [
-                "context": ["client": [
-                    "clientName": "WEB_REMIX",
-                    "clientVersion": "1.20241120.01.00",
-                    "hl": "zh-TW",
-                    "gl": "HK"
-                ]],
+                "context": ["client": clientObj],
                 "browseId": bid
             ]
             var req = URLRequest(url: url, timeoutInterval: 15)
@@ -1665,7 +1722,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         var listId: String? = nil
         if let m = raw.range(of: #"list=([A-Za-z0-9_-]+)"#, options: .regularExpression) {
             listId = String(raw[m]).replacingOccurrences(of: "list=", with: "")
-        } else if raw == "LM" || raw.hasPrefix("PL") || raw.hasPrefix("VL") || raw.hasPrefix("OLAK") {
+        } else if raw == "LM" || raw.hasPrefix("PL") || raw.hasPrefix("VL") || raw.hasPrefix("OLAK") || raw.hasPrefix("RDCLAK") || raw.hasPrefix("FEmusic_") {
             listId = raw
         }
 
@@ -1673,17 +1730,30 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             ? "https://music.youtube.com/youtubei/v1/browse"
             : "https://music.youtube.com/youtubei/v1/search"
         guard let url = URL(string: endpoint) else { return }
-        var bodyDict: [String: Any] = [
-            "context": ["client": [
-                "clientName": "WEB_REMIX",
-                "clientVersion": "1.20241120.01.00",
-                "hl": "zh-TW",
-                "gl": "HK"
-            ]]
+        var clientObj: [String: Any] = [
+            "clientName": "WEB_REMIX",
+            "clientVersion": ytRemixClientVersion,
+            "hl": "zh-TW",
+            "gl": "HK"
         ]
+        if !ytVisitorData.isEmpty { clientObj["visitorData"] = ytVisitorData }
+        var bodyDict: [String: Any] = [
+            "context": ["client": clientObj]
+        ]
+        let resolvedBrowseId: String?
         if let lid = listId {
-            bodyDict["browseId"] = (lid == "LM" || lid.hasPrefix("VL")) ? lid : "VL\(lid)"
+            let bid: String
+            if lid == "LM" {
+                bid = "VLLM"
+            } else if lid.hasPrefix("VL") || lid.hasPrefix("FEmusic_") {
+                bid = lid
+            } else {
+                bid = "VL\(lid)"
+            }
+            resolvedBrowseId = bid
+            bodyDict["browseId"] = bid
         } else {
+            resolvedBrowseId = nil
             bodyDict["query"] = raw
             bodyDict["params"] = "EgWKAQIIAWoMEAMQBBAJEAoQBRAV"
         }
@@ -1722,7 +1792,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             let cBody: [String: Any] = [
                 "context": ["client": [
                     "clientName": "WEB_REMIX",
-                    "clientVersion": "1.20241120.01.00",
+                    "clientVersion": ytRemixClientVersion,
                     "hl": "zh-TW",
                     "gl": "HK"
                 ]],
@@ -1778,6 +1848,8 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             // Fallback for search: retry without strict filter params or via standard YouTube search
             if listId == nil {
                 self.fallbackYouTubeSearch(query: raw)
+            } else if resolvedBrowseId == "VLLM" {
+                self.fetchEmbeddedYouTubePlaylist("FEmusic_liked_videos")
             } else {
                 DispatchQueue.main.async {
                     self.isFetchingOnline = false
@@ -1877,19 +1949,103 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
+    private func validatePlayableStreamURL(_ url: URL, headers: [String: String], completion: @escaping (Bool, Int64) -> Void) {
+        let isHLS = url.absoluteString.lowercased().contains(".m3u8")
+        var req = URLRequest(url: url, timeoutInterval: 4.5)
+        req.httpMethod = "GET"
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        if !isHLS {
+            req.setValue("bytes=0-1023", forHTTPHeaderField: "Range")
+        }
+        URLSession.shared.dataTask(with: req) { data, resp, err in
+            guard err == nil, let http = resp as? HTTPURLResponse,
+                  (http.statusCode == 200 || http.statusCode == 206),
+                  let d = data, !d.isEmpty else {
+                completion(false, 0)
+                return
+            }
+            let ctype = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+            if isHLS {
+                let text = String(data: d.prefix(512), encoding: .utf8) ?? ""
+                let ok = text.contains("#EXTM3U") || ctype.contains("mpegurl") || ctype.contains("apple")
+                completion(ok, 0)
+                return
+            }
+            if ctype.contains("text/html") || ctype.contains("application/json") || ctype.contains("text/plain") {
+                completion(false, 0)
+                return
+            }
+            let bytes = [UInt8](d.prefix(8))
+            if let first = bytes.first, first == 0x3C || first == 0x7B || first == 0x5B {
+                completion(false, 0)
+                return
+            }
+            var parsedTotal: Int64 = 0
+            if let cr = http.value(forHTTPHeaderField: "Content-Range") ?? http.value(forHTTPHeaderField: "content-range"),
+               let slash = cr.split(separator: "/").last,
+               let tot = Int64(slash.trimmingCharacters(in: .whitespaces)), tot > 0 {
+                parsedTotal = tot
+            } else if http.statusCode == 200,
+                      let clStr = http.value(forHTTPHeaderField: "Content-Length"),
+                      let cl = Int64(clStr), cl > 0 {
+                parsedTotal = cl
+            }
+            completion(true, parsedTotal)
+        }.resume()
+    }
+
+    private func validatePlayableCandidates(
+        videoId: String,
+        candidates: [(url: String, contentLength: Int64, isVideoMP4: Bool)],
+        index: Int,
+        headers: [String: String],
+        onFound: @escaping ((url: URL, headers: [String: String], contentLength: Int64, isVideoMP4: Bool)) -> Void,
+        onExhausted: @escaping () -> Void
+    ) {
+        guard index < candidates.count else {
+            onExhausted()
+            return
+        }
+        let cand = candidates[index]
+        guard let u = URL(string: cand.url) else {
+            validatePlayableCandidates(videoId: videoId, candidates: candidates, index: index + 1, headers: headers, onFound: onFound, onExhausted: onExhausted)
+            return
+        }
+        validatePlayableStreamURL(u, headers: headers) { [weak self] ok, probedLen in
+            guard let self = self else { onExhausted(); return }
+            if ok {
+                let finalLen = cand.contentLength > 0 ? cand.contentLength : probedLen
+                DispatchQueue.main.async {
+                    self.ytStreamCache[videoId] = (u, headers, finalLen, cand.isVideoMP4, Date().addingTimeInterval(1500))
+                    onFound((u, headers, finalLen, cand.isVideoMP4))
+                }
+            } else {
+                self.validatePlayableCandidates(videoId: videoId, candidates: candidates, index: index + 1, headers: headers, onFound: onFound, onExhausted: onExhausted)
+            }
+        }
+    }
+
     private func resolveYouTubeStreamURL(videoId: String, completion: @escaping ((url: URL, headers: [String: String], contentLength: Int64, isVideoMP4: Bool)?) -> Void) {
         if let cached = ytStreamCache[videoId], cached.expiresAt > Date() {
             DispatchQueue.main.async { completion((cached.url, cached.headers, cached.contentLength, cached.isVideoMP4)) }
             return
         }
-        let clients: [(clientName: String, clientVersion: String, clientId: String, ua: String, extra: [String: Any], useAuth: Bool)] = [
-            ("ANDROID_VR", "1.60.19", "28", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip", ["deviceMake": "Oculus", "deviceModel": "Quest 3", "osName": "Android", "osVersion": "12L", "androidSdkVersion": 32], false),
-            ("IOS", "19.45.4", "5", "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X)", ["deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.1.0.22B83"], false),
-            ("ANDROID", "19.44.38", "3", "com.google.android.youtube/19.44.38 (Linux; U; Android 14) gzip", ["androidSdkVersion": 34], false),
-            ("MWEB", "2.20241120.01.00", "2", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1", [:], true)
+        let clients: [(endpoint: String, origin: String, clientName: String, clientVersion: String, clientId: String, ua: String, extra: [String: Any], useAuth: Bool)] = [
+            ("https://www.youtube.com/youtubei/v1/player", "https://www.youtube.com", "IOS", "20.10.4", "5", "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)", ["deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.3.2.22D82"], false),
+            ("https://www.youtube.com/youtubei/v1/player", "https://www.youtube.com", "ANDROID_VR", "1.62.27", "28", "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip", ["deviceMake": "Oculus", "deviceModel": "Quest 3", "osName": "Android", "osVersion": "12L", "androidSdkVersion": 32], false),
+            ("https://music.youtube.com/youtubei/v1/player", "https://music.youtube.com", "WEB_REMIX", ytRemixClientVersion, "67", ytWebUserAgent, [:], true),
+            ("https://m.youtube.com/youtubei/v1/player", "https://m.youtube.com", "MWEB", "2.20250401.01.00", "2", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1", [:], true),
+            ("https://www.youtube.com/youtubei/v1/player", "https://www.youtube.com", "ANDROID", "20.10.38", "3", "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip", ["androidSdkVersion": 34], false)
         ]
 
-        func pickPlayableURL(from sd: [String: Any]) -> (url: String, contentLength: Int64, isVideoMP4: Bool)? {
+        func pickPlayableCandidates(from sd: [String: Any]) -> [(url: String, contentLength: Int64, isVideoMP4: Bool)] {
+            var out: [(url: String, contentLength: Int64, isVideoMP4: Bool)] = []
+            var seenURLs = Set<String>()
+            func appendUnique(_ u: String, _ cl: Int64, _ isVid: Bool) {
+                guard !u.isEmpty, !seenURLs.contains(u) else { return }
+                seenURLs.insert(u)
+                out.append((u, cl, isVid))
+            }
             let formats = ((sd["adaptiveFormats"] as? [[String: Any]]) ?? []) + ((sd["formats"] as? [[String: Any]]) ?? [])
             let audioMP4s = formats.filter { f in
                 let mime = (f["mimeType"] as? String ?? "").lowercased()
@@ -1899,38 +2055,50 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                           audioMP4s.min(by: { ($0["bitrate"] as? Int ?? 999_999) < ($1["bitrate"] as? Int ?? 999_999) }),
                let u = best["url"] as? String {
                 let cl = Int64(best["contentLength"] as? String ?? "") ?? Int64(best["contentLength"] as? Int ?? 0)
-                return (u, cl, false)
+                appendUnique(u, cl, false)
+            }
+            if let hls = sd["hlsManifestUrl"] as? String, !hls.isEmpty {
+                appendUnique(hls, 0, false)
             }
             for f in formats {
                 let mime = (f["mimeType"] as? String ?? "").lowercased()
                 if mime.contains("mp4"), let u = f["url"] as? String, !u.isEmpty {
                     let cl = Int64(f["contentLength"] as? String ?? "") ?? Int64(f["contentLength"] as? Int ?? 0)
-                    return (u, cl, true)
+                    appendUnique(u, cl, !mime.contains("audio/"))
+                    if out.count >= 3 { break }
                 }
             }
-            if let hls = sd["hlsManifestUrl"] as? String, !hls.isEmpty {
-                return (hls, 0, false)
-            }
-            return nil
+            return out
         }
 
         func tryClient(index: Int) {
-            guard index < clients.count,
-                  let url = URL(string: "https://www.youtube.com/youtubei/v1/player") else {
+            guard index < clients.count else {
                 DispatchQueue.main.async {
-                    KOnYTStreamWebResolver.shared.resolve(videoId: videoId) { [weak self] url in
-                        if let u = url {
-                            let hdrs = ["User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"]
-                            self?.ytStreamCache[videoId] = (u, hdrs, 0, false, Date().addingTimeInterval(1500))
-                            completion((u, hdrs, 0, false))
-                        } else {
-                            completion(nil)
+                    KOnYTStreamWebResolver.shared.resolve(videoId: videoId) { [weak self] resolved in
+                        guard let self = self else { completion(nil); return }
+                        guard let r = resolved else { completion(nil); return }
+                        self.validatePlayableStreamURL(r.url, headers: r.headers) { ok, probedLen in
+                            DispatchQueue.main.async {
+                                if ok {
+                                    let finalLen = r.contentLength > 0 ? r.contentLength : probedLen
+                                    self.ytStreamCache[videoId] = (r.url, r.headers, finalLen, r.isVideoMP4, Date().addingTimeInterval(1500))
+                                    completion((r.url, r.headers, finalLen, r.isVideoMP4))
+                                } else {
+                                    // Still allow direct AVPlayer attempt if probe was strict on HLS/redirect
+                                    self.ytStreamCache[videoId] = (r.url, r.headers, r.contentLength, r.isVideoMP4, Date().addingTimeInterval(600))
+                                    completion(r)
+                                }
+                            }
                         }
                     }
                 }
                 return
             }
             let c = clients[index]
+            guard let url = URL(string: c.endpoint) else {
+                tryClient(index: index + 1)
+                return
+            }
             var clientDict: [String: Any] = [
                 "clientName": c.clientName,
                 "clientVersion": c.clientVersion,
@@ -1947,7 +2115,7 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 "racyCheckOk": true,
                 "context": ["client": clientDict]
             ]
-            var req = URLRequest(url: url, timeoutInterval: 4.5)
+            var req = URLRequest(url: url, timeoutInterval: 5.5)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue(c.ua, forHTTPHeaderField: "User-Agent")
@@ -1956,26 +2124,39 @@ class KOnMusicManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
             if !ytVisitorData.isEmpty {
                 req.setValue(ytVisitorData, forHTTPHeaderField: "X-Goog-Visitor-Id")
             }
+            var streamHeaders: [String: String] = ["User-Agent": c.ua]
             if c.useAuth && !ytSapisid.isEmpty && !ytCookie.isEmpty {
                 req.setValue(ytCookie, forHTTPHeaderField: "Cookie")
-                req.setValue("https://m.youtube.com", forHTTPHeaderField: "Origin")
-                let ts = Int(Date().timeIntervalSince1970)
-                let hash = sha1Hex("\(ts) \(ytSapisid) https://m.youtube.com")
-                req.setValue("SAPISIDHASH \(ts)_\(hash)", forHTTPHeaderField: "Authorization")
+                req.setValue(c.origin, forHTTPHeaderField: "Origin")
+                req.setValue(c.origin, forHTTPHeaderField: "X-Origin")
+                req.setValue("\(c.origin)/", forHTTPHeaderField: "Referer")
+                req.setValue("0", forHTTPHeaderField: "X-Goog-AuthUser")
+                req.setValue("true", forHTTPHeaderField: "X-Youtube-Bootstrap-Logged-In")
+                if let auth = buildSAPISIDAuthorizationHeader(origin: c.origin) {
+                    req.setValue(auth, forHTTPHeaderField: "Authorization")
+                }
+                streamHeaders["Cookie"] = ytCookie
+                streamHeaders["Origin"] = c.origin
+                streamHeaders["Referer"] = "\(c.origin)/"
             }
             req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-            URLSession.shared.dataTask(with: req) { data, _, _ in
+            URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
+                guard let self = self else { completion(nil); return }
                 if let data = data,
                    let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                   let sd = root["streamingData"] as? [String: Any],
-                   let picked = pickPlayableURL(from: sd),
-                   let u = URL(string: picked.url) {
-                    let hdrs = ["User-Agent": c.ua]
-                    DispatchQueue.main.async {
-                        self.ytStreamCache[videoId] = (u, hdrs, picked.contentLength, picked.isVideoMP4, Date().addingTimeInterval(1500))
-                        completion((u, hdrs, picked.contentLength, picked.isVideoMP4))
+                   let sd = root["streamingData"] as? [String: Any] {
+                    let candidates = pickPlayableCandidates(from: sd)
+                    if !candidates.isEmpty {
+                        self.validatePlayableCandidates(
+                            videoId: videoId,
+                            candidates: candidates,
+                            index: 0,
+                            headers: streamHeaders,
+                            onFound: { completion($0) },
+                            onExhausted: { tryClient(index: index + 1) }
+                        )
+                        return
                     }
-                    return
                 }
                 tryClient(index: index + 1)
             }.resume()
@@ -3187,55 +3368,48 @@ private struct KOnMusicSearchAndFilterBarView: View {
 private struct KOnMusicOnlineAuthButtonView: View {
     @ObservedObject var musicManager: KOnMusicManager
 
+    private var isLoggedIn: Bool {
+        if musicManager.selectedCategory == .netease { return !musicManager.neteaseCookie.isEmpty }
+        if musicManager.selectedCategory == .kugou { return !musicManager.kugouCookie.isEmpty }
+        return !musicManager.ytSapisid.isEmpty
+    }
+
     var body: some View {
-        Group {
+        Button(action: {
             if musicManager.selectedCategory == .netease {
-                Button(action: {
-                    if musicManager.neteaseCookie.isEmpty { musicManager.showNeteaseLoginSheet = true }
-                    else { musicManager.logoutNetease() }
-                }) {
-                    Text(musicManager.neteaseCookie.isEmpty ? "登录" : "已登")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 9).padding(.vertical, 7)
-                        .background(musicManager.neteaseCookie.isEmpty ? Color.red.opacity(0.85) : Color.green.opacity(0.75))
-                        .cornerRadius(8)
-                }
-                .sheet(isPresented: $musicManager.showNeteaseLoginSheet) {
-                    KOnNeteaseQRLoginSheet(musicManager: musicManager)
-                }
+                if musicManager.neteaseCookie.isEmpty { musicManager.showNeteaseLoginSheet = true }
+                else { musicManager.logoutNetease() }
             } else if musicManager.selectedCategory == .kugou {
-                Button(action: {
-                    if musicManager.kugouCookie.isEmpty { musicManager.showKugouLoginSheet = true }
-                    else { musicManager.logoutKugou() }
-                }) {
-                    Text(musicManager.kugouCookie.isEmpty ? "登录" : "已登")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 9).padding(.vertical, 7)
-                        .background(musicManager.kugouCookie.isEmpty ? Color.red.opacity(0.85) : Color.green.opacity(0.75))
-                        .cornerRadius(8)
-                }
-                .sheet(isPresented: $musicManager.showKugouLoginSheet) {
-                    KOnKugouAuthSyncSheet(musicManager: musicManager)
-                }
+                if musicManager.kugouCookie.isEmpty { musicManager.showKugouLoginSheet = true }
+                else { musicManager.logoutKugou() }
             } else {
-                Button(action: {
-                    if musicManager.ytSapisid.isEmpty { musicManager.showYouTubeLoginSheet = true }
-                    else { musicManager.logoutYouTube() }
-                }) {
-                    Text(musicManager.ytSapisid.isEmpty ? "登录" : "已登")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 9).padding(.vertical, 7)
-                        .background(musicManager.ytSapisid.isEmpty ? Color.red.opacity(0.85) : Color.green.opacity(0.75))
-                        .cornerRadius(8)
-                }
-                .sheet(isPresented: $musicManager.showYouTubeLoginSheet) {
-                    KOnYouTubeAuthSyncSheet(musicManager: musicManager)
-                }
+                if musicManager.ytSapisid.isEmpty { musicManager.showYouTubeLoginSheet = true }
+                else { musicManager.logoutYouTube() }
             }
+        }) {
+            Text(isLoggedIn ? "已登" : "登录")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(.white)
+                .padding(.horizontal, 9).padding(.vertical, 7)
+                .background(isLoggedIn ? Color.green.opacity(0.75) : Color.red.opacity(0.85))
+                .cornerRadius(8)
         }
+        .background(
+            ZStack {
+                Color.clear
+                    .sheet(isPresented: $musicManager.showNeteaseLoginSheet) {
+                        KOnNeteaseQRLoginSheet(musicManager: musicManager)
+                    }
+                Color.clear
+                    .sheet(isPresented: $musicManager.showKugouLoginSheet) {
+                        KOnKugouAuthSyncSheet(musicManager: musicManager)
+                    }
+                Color.clear
+                    .sheet(isPresented: $musicManager.showYouTubeLoginSheet) {
+                        KOnYouTubeAuthSyncSheet(musicManager: musicManager)
+                    }
+            }
+        )
     }
 }
 
@@ -3926,92 +4100,433 @@ struct KOnNeteaseWebLoginView: UIViewRepresentable {
     }
 }
 
-struct KOnYouTubeAuthSyncSheet: View {
-    @ObservedObject var musicManager: KOnMusicManager
-    @Environment(\.presentationMode) var presentationMode
-    @State private var syncTrigger: Bool = false
+private struct KOnYTAuthTopBarView: View {
+    let isLoading: Bool
+    let onSync: () -> Void
+    let onReload: () -> Void
+    let onCancel: () -> Void
 
     var body: some View {
-        NavigationView {
-            KOnYTAuthWebView(syncTrigger: $syncTrigger) { cookieStr, sapisid in
-                musicManager.saveYouTubeLogin(cookieHeader: cookieStr, sapisid: sapisid)
-                presentationMode.wrappedValue.dismiss()
+        HStack(spacing: 10) {
+            Button(action: onSync) {
+                Text("同步并返回")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(.black)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color(red: 0.92, green: 0.74, blue: 0.28))
+                    .cornerRadius(8)
             }
-            .navigationBarTitle("登录 YT Music 同步歌单", displayMode: .inline)
-            .navigationBarItems(
-                leading: Button("同步并返回") { syncTrigger = true },
-                trailing: Button("取消") { presentationMode.wrappedValue.dismiss() }
-            )
+            Spacer()
+            Text("登录 YT Music 同步歌单")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundColor(.white)
+                .lineLimit(1)
+            Spacer()
+            Button(action: onReload) {
+                Image(systemName: isLoading ? "arrow.triangle.2.circlepath" : "arrow.clockwise")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(.white.opacity(0.9))
+            }
+            Button(action: onCancel) {
+                Text("取消")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.85))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(Color(red: 0.11, green: 0.11, blue: 0.15))
+    }
+}
+
+private struct KOnYTAuthStatusBarView: View {
+    let progress: Double
+    let isLoading: Bool
+    let currentHost: String
+    let hintText: String
+    let errorMessage: String?
+    let onSwitchGoogleLogin: () -> Void
+    let onSwitchYTMusicHome: () -> Void
+    let onRetry: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if isLoading || (progress > 0 && progress < 1.0) {
+                ProgressView(value: min(1.0, max(0.05, progress)))
+                    .progressViewStyle(LinearProgressViewStyle(tint: Color(red: 0.92, green: 0.74, blue: 0.28)))
+                    .frame(height: 3)
+            }
+            HStack(spacing: 6) {
+                Text(currentHost.isEmpty ? "正在连接 Google 登录..." : currentHost)
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.75))
+                    .lineLimit(1)
+                Spacer()
+                Button("Google登录", action: onSwitchGoogleLogin)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundColor(.yellow)
+                Button("YTM首页", action: onSwitchYTMusicHome)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundColor(.cyan)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .background(Color.black.opacity(0.82))
+
+            if !hintText.isEmpty {
+                Text(hintText)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.yellow)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(Color.orange.opacity(0.22))
+            }
+            if let err = errorMessage, !err.isEmpty {
+                HStack(spacing: 8) {
+                    Text("⚠️ \(err)")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(.white)
+                        .lineLimit(2)
+                    Spacer()
+                    Button("重试", action: onRetry)
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(.black)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color.yellow)
+                        .cornerRadius(6)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Color.red.opacity(0.85))
+            }
         }
     }
 }
 
+struct KOnYouTubeAuthSyncSheet: View {
+    let musicManager: KOnMusicManager
+    @Environment(\.presentationMode) var presentationMode
+    @State private var syncNonce: Int = 0
+    @State private var reloadNonce: Int = 0
+    @State private var targetURLString: String = KOnYTAuthWebView.googleLoginURLString
+    @State private var urlNonce: Int = 0
+    @State private var loadProgress: Double = 0.05
+    @State private var isLoading: Bool = true
+    @State private var currentHost: String = "accounts.google.com"
+    @State private var errorMessage: String? = nil
+    @State private var hintText: String = ""
+
+    var body: some View {
+        VStack(spacing: 0) {
+            KOnYTAuthTopBarView(
+                isLoading: isLoading,
+                onSync: {
+                    hintText = "正在提取 Google / YT Music 登录凭证..."
+                    syncNonce += 1
+                },
+                onReload: {
+                    errorMessage = nil
+                    reloadNonce += 1
+                },
+                onCancel: {
+                    musicManager.showYouTubeLoginSheet = false
+                    presentationMode.wrappedValue.dismiss()
+                }
+            )
+            KOnYTAuthStatusBarView(
+                progress: loadProgress,
+                isLoading: isLoading,
+                currentHost: currentHost,
+                hintText: hintText,
+                errorMessage: errorMessage,
+                onSwitchGoogleLogin: {
+                    errorMessage = nil
+                    hintText = ""
+                    targetURLString = KOnYTAuthWebView.googleLoginURLString
+                    urlNonce += 1
+                },
+                onSwitchYTMusicHome: {
+                    errorMessage = nil
+                    hintText = ""
+                    targetURLString = "https://music.youtube.com/"
+                    urlNonce += 1
+                },
+                onRetry: {
+                    errorMessage = nil
+                    reloadNonce += 1
+                }
+            )
+            KOnYTAuthWebView(
+                targetURLString: targetURLString,
+                urlNonce: urlNonce,
+                reloadNonce: reloadNonce,
+                syncNonce: syncNonce,
+                onProgress: { p, loading, host in
+                    loadProgress = p
+                    isLoading = loading
+                    if !host.isEmpty { currentHost = host }
+                },
+                onError: { err in
+                    errorMessage = err
+                },
+                onSyncMissing: {
+                    hintText = "未检测到登录凭证，请先在下方网页完成 Google 账号登录后再点「同步并返回」"
+                },
+                onSynced: { cookieStr, sapisid in
+                    musicManager.saveYouTubeLogin(cookieHeader: cookieStr, sapisid: sapisid)
+                    musicManager.showYouTubeLoginSheet = false
+                    presentationMode.wrappedValue.dismiss()
+                }
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(Color(red: 0.08, green: 0.08, blue: 0.11).ignoresSafeArea())
+    }
+}
+
 struct KOnYTAuthWebView: UIViewRepresentable {
-    @Binding var syncTrigger: Bool
+    static let googleLoginURLString = "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fmusic.youtube.com%2F&hl=zh-TW"
+    static let mobileSafariUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"
+
+    let targetURLString: String
+    let urlNonce: Int
+    let reloadNonce: Int
+    let syncNonce: Int
+    let onProgress: (Double, Bool, String) -> Void
+    let onError: (String?) -> Void
+    let onSyncMissing: () -> Void
     let onSynced: (String, String) -> Void
-    func makeCoordinator() -> Coordinator { Coordinator(onSynced: onSynced) }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(
+            onProgress: onProgress,
+            onError: onError,
+            onSyncMissing: onSyncMissing,
+            onSynced: onSynced
+        )
+    }
+
     func makeUIView(context: Context) -> WKWebView {
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .default()
-        let wv = WKWebView(frame: .zero, configuration: cfg)
-        wv.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+        cfg.allowsInlineMediaPlayback = true
+        cfg.preferences.javaScriptCanOpenWindowsAutomatically = true
+        cfg.defaultWebpagePreferences.allowsContentJavaScript = true
+        cfg.defaultWebpagePreferences.preferredContentMode = .mobile
+
+        let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 640), configuration: cfg)
+        wv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        wv.isOpaque = false
+        let darkBg = UIColor(red: 0.08, green: 0.08, blue: 0.11, alpha: 1.0)
+        wv.backgroundColor = darkBg
+        wv.scrollView.backgroundColor = darkBg
+        wv.allowsBackForwardNavigationGestures = true
+        wv.customUserAgent = Self.mobileSafariUA
         wv.navigationDelegate = context.coordinator
+        wv.uiDelegate = context.coordinator
+
+        context.coordinator.lastUrlNonce = urlNonce
+        context.coordinator.lastReloadNonce = reloadNonce
+        context.coordinator.lastSyncNonce = syncNonce
+        context.coordinator.attachObservers(to: wv)
         context.coordinator.startPolling(webView: wv)
-        if let u = URL(string: "https://music.youtube.com/") {
-            wv.load(URLRequest(url: u))
+
+        if let u = URL(string: targetURLString) {
+            var req = URLRequest(url: u, cachePolicy: .useProtocolCachePolicy, timeoutInterval: 20)
+            req.setValue("zh-TW,zh;q=0.9,en;q=0.8", forHTTPHeaderField: "Accept-Language")
+            wv.load(req)
         }
         return wv
     }
+
     func updateUIView(_ uiView: WKWebView, context: Context) {
-        if syncTrigger {
+        if context.coordinator.lastUrlNonce != urlNonce {
+            context.coordinator.lastUrlNonce = urlNonce
+            if let u = URL(string: targetURLString) {
+                uiView.load(URLRequest(url: u, cachePolicy: .useProtocolCachePolicy, timeoutInterval: 20))
+            }
+        }
+        if context.coordinator.lastReloadNonce != reloadNonce {
+            context.coordinator.lastReloadNonce = reloadNonce
+            if uiView.url != nil {
+                uiView.reload()
+            } else if let u = URL(string: targetURLString) {
+                uiView.load(URLRequest(url: u, cachePolicy: .useProtocolCachePolicy, timeoutInterval: 20))
+            }
+        }
+        if context.coordinator.lastSyncNonce != syncNonce {
+            context.coordinator.lastSyncNonce = syncNonce
             context.coordinator.extractCookies(from: uiView, force: true)
         }
     }
+
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
-        coordinator.done = true
-        coordinator.timer?.invalidate()
-        coordinator.timer = nil
+        coordinator.teardown()
         uiView.stopLoading()
         uiView.navigationDelegate = nil
+        uiView.uiDelegate = nil
     }
 
-    class Coordinator: NSObject, WKNavigationDelegate {
+    class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+        let onProgress: (Double, Bool, String) -> Void
+        let onError: (String?) -> Void
+        let onSyncMissing: () -> Void
         let onSynced: (String, String) -> Void
+
         var done = false
         var timer: Timer? = nil
-        init(onSynced: @escaping (String, String) -> Void) { self.onSynced = onSynced }
-        deinit { timer?.invalidate() }
+        var lastUrlNonce: Int = 0
+        var lastReloadNonce: Int = 0
+        var lastSyncNonce: Int = 0
+        private var progressObs: NSKeyValueObservation?
+        private var loadingObs: NSKeyValueObservation?
+        private var urlObs: NSKeyValueObservation?
+
+        init(
+            onProgress: @escaping (Double, Bool, String) -> Void,
+            onError: @escaping (String?) -> Void,
+            onSyncMissing: @escaping () -> Void,
+            onSynced: @escaping (String, String) -> Void
+        ) {
+            self.onProgress = onProgress
+            self.onError = onError
+            self.onSyncMissing = onSyncMissing
+            self.onSynced = onSynced
+        }
+
+        deinit {
+            teardown()
+        }
+
+        func teardown() {
+            done = true
+            timer?.invalidate()
+            timer = nil
+            progressObs?.invalidate()
+            progressObs = nil
+            loadingObs?.invalidate()
+            loadingObs = nil
+            urlObs?.invalidate()
+            urlObs = nil
+        }
+
+        func attachObservers(to webView: WKWebView) {
+            progressObs = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] wv, _ in
+                let host = wv.url?.host ?? ""
+                DispatchQueue.main.async { self?.onProgress(wv.estimatedProgress, wv.isLoading, host) }
+            }
+            loadingObs = webView.observe(\.isLoading, options: [.new]) { [weak self] wv, _ in
+                let host = wv.url?.host ?? ""
+                DispatchQueue.main.async { self?.onProgress(wv.estimatedProgress, wv.isLoading, host) }
+            }
+            urlObs = webView.observe(\.url, options: [.new]) { [weak self] wv, _ in
+                let host = wv.url?.host ?? ""
+                DispatchQueue.main.async { self?.onProgress(wv.estimatedProgress, wv.isLoading, host) }
+            }
+        }
 
         func startPolling(webView: WKWebView) {
-            timer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: true) { [weak self, weak webView] _ in
+            timer = Timer.scheduledTimer(withTimeInterval: 1.4, repeats: true) { [weak self, weak webView] _ in
                 guard let self = self, !self.done, let wv = webView else { return }
-                let host = wv.url?.host ?? ""
-                if host.contains("music.youtube.com") {
+                let host = (wv.url?.host ?? "").lowercased()
+                if host.contains("music.youtube.com") || host.contains("m.youtube.com") || host.contains("www.youtube.com") {
                     self.extractCookies(from: wv, force: false)
                 }
             }
         }
 
+        // Handle Google OAuth / YouTube target="_blank" and window.open popups in-place!
+        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+            if let reqURL = navigationAction.request.url {
+                let scheme = (reqURL.scheme ?? "").lowercased()
+                if scheme == "http" || scheme == "https" {
+                    webView.load(navigationAction.request)
+                }
+            }
+            return nil
+        }
+
+        // Allow all HTTP/HTTPS navigations (including accounts.google.com <-> music.youtube.com) and block custom app-scheme hijacks (youtubemusic://, itms-apps://, intent://)
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            guard let url = navigationAction.request.url else {
+                decisionHandler(.allow)
+                return
+            }
+            let scheme = (url.scheme ?? "").lowercased()
+            if scheme == "http" || scheme == "https" || scheme == "about" || scheme == "blob" || scheme == "data" {
+                decisionHandler(.allow)
+            } else {
+                decisionHandler(.cancel)
+            }
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            DispatchQueue.main.async { self.onError(nil) }
+        }
+
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            if let host = webView.url?.host, host.contains("music.youtube.com") {
+            DispatchQueue.main.async {
+                self.onError(nil)
+                self.onProgress(1.0, false, webView.url?.host ?? "")
+            }
+            let host = (webView.url?.host ?? "").lowercased()
+            if host.contains("music.youtube.com") || host.contains("m.youtube.com") || host.contains("www.youtube.com") {
                 extractCookies(from: webView, force: false)
             }
+        }
+
+        private func handleNavigationFailure(_ error: Error) {
+            let nsErr = error as NSError
+            if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled { return }
+            if nsErr.domain == "WebKitErrorDomain" && nsErr.code == 102 { return }
+            DispatchQueue.main.async {
+                self.onError("页面加载失败（\(nsErr.localizedDescription)），请确认当前网络可访问 Google / YouTube")
+            }
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            handleNavigationFailure(error)
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            handleNavigationFailure(error)
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            webView.reload()
         }
 
         func extractCookies(from webView: WKWebView, force: Bool) {
             guard !done else { return }
             webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
-                let ytFirst = cookies.filter { $0.domain.contains("youtube.com") }
                 let gRest = cookies.filter { $0.domain.contains("google.com") && !$0.domain.contains("youtube.com") }
+                let ytGeneral = cookies.filter { $0.domain.contains("youtube.com") && !$0.domain.contains("music.youtube.com") }
+                let ytMusic = cookies.filter { $0.domain.contains("music.youtube.com") }
                 var map: [String: String] = [:]
                 for c in gRest { map[c.name] = c.value }
-                for c in ytFirst { map[c.name] = c.value }
+                for c in ytGeneral { map[c.name] = c.value }
+                for c in ytMusic { map[c.name] = c.value }
+
                 let sapisid = map["SAPISID"] ?? map["__Secure-3PAPISID"] ?? map["__Secure-1PAPISID"] ?? ""
-                if !sapisid.isEmpty || force {
+                let hasSession = !(map["SID"] ?? "").isEmpty
+                    || !(map["__Secure-1PSID"] ?? "").isEmpty
+                    || !(map["__Secure-3PSID"] ?? "").isEmpty
+                    || !(map["LOGIN_INFO"] ?? "").isEmpty
+                    || !(map["APISID"] ?? "").isEmpty
+                    || !(map["HSID"] ?? "").isEmpty
+                    || !(map["SSID"] ?? "").isEmpty
+
+                if !sapisid.isEmpty && (hasSession || force) {
                     self.done = true
                     self.timer?.invalidate()
+                    self.timer = nil
                     let header = map.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
                     DispatchQueue.main.async { self.onSynced(header, sapisid) }
+                } else if force {
+                    DispatchQueue.main.async { self.onSyncMissing() }
                 }
             }
         }
@@ -4020,15 +4535,17 @@ struct KOnYTAuthWebView: UIViewRepresentable {
 
 
 // MARK: - Hidden WKWebView Stream Resolver (Fallback when YouTube InnerTube player API requires JS poToken/signature)
-final class KOnYTStreamWebResolver: NSObject, WKNavigationDelegate {
+final class KOnYTStreamWebResolver: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     static let shared = KOnYTStreamWebResolver()
+    private static let mobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"
     private var webView: WKWebView?
     private var pollTimer: Timer?
     private var timeoutWork: DispatchWorkItem?
-    private var completion: ((URL?) -> Void)?
+    private var completion: (((url: URL, headers: [String: String], contentLength: Int64, isVideoMP4: Bool)?) -> Void)?
     private var finished = false
+    private var capturedFallbackURL: (url: URL, contentLength: Int64, isVideoMP4: Bool)? = nil
 
-    func resolve(videoId: String, completion: @escaping (URL?) -> Void) {
+    func resolve(videoId: String, completion: @escaping ((url: URL, headers: [String: String], contentLength: Int64, isVideoMP4: Bool)?) -> Void) {
         let prevCompletion = self.completion
         cleanup()
         if let prev = prevCompletion {
@@ -4036,16 +4553,48 @@ final class KOnYTStreamWebResolver: NSObject, WKNavigationDelegate {
         }
         self.completion = completion
         self.finished = false
+        self.capturedFallbackURL = nil
 
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .default()
         cfg.allowsInlineMediaPlayback = true
         cfg.mediaTypesRequiringUserActionForPlayback = []
+        cfg.defaultWebpagePreferences.allowsContentJavaScript = true
+
+        // Hook fetch & XMLHttpRequest at document start so MSE audio/HLS requests (complete with JS poToken & deciphered sig!) are captured immediately.
+        let hookJS = """
+        (function() {
+            function report(u) {
+                if (!u || typeof u !== 'string') return;
+                if (u.indexOf('googlevideo.com/videoplayback') !== -1 || u.indexOf('.m3u8') !== -1) {
+                    try { window.webkit.messageHandlers.ytStreamSniff.postMessage(u); } catch(e) {}
+                }
+            }
+            var origFetch = window.fetch;
+            if (origFetch) {
+                window.fetch = function(input) {
+                    try { report(typeof input === 'string' ? input : (input && input.url)); } catch(e) {}
+                    return origFetch.apply(this, arguments);
+                };
+            }
+            var origOpen = XMLHttpRequest.prototype.open;
+            if (origOpen) {
+                XMLHttpRequest.prototype.open = function(m, url) {
+                    try { report(url); } catch(e) {}
+                    return origOpen.apply(this, arguments);
+                };
+            }
+        })();
+        """
+        let ucc = WKUserContentController()
+        ucc.addUserScript(WKUserScript(source: hookJS, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        ucc.add(self, name: "ytStreamSniff")
+        cfg.userContentController = ucc
 
         let wv = WKWebView(frame: CGRect(x: -10, y: -10, width: 2, height: 2), configuration: cfg)
         wv.isHidden = true
         wv.alpha = 0.01
-        wv.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"
+        wv.customUserAgent = Self.mobileUA
         wv.navigationDelegate = self
         if let win = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })
@@ -4064,10 +4613,62 @@ final class KOnYTStreamWebResolver: NSObject, WKNavigationDelegate {
         }
 
         let to = DispatchWorkItem { [weak self] in
-            self?.finish(with: nil)
+            guard let self = self, !self.finished else { return }
+            if let fb = self.capturedFallbackURL {
+                self.finishWithCookies(url: fb.url, contentLength: fb.contentLength, isVideoMP4: fb.isVideoMP4)
+            } else {
+                self.finish(with: nil)
+            }
         }
         timeoutWork = to
         DispatchQueue.main.asyncAfter(deadline: .now() + 14.0, execute: to)
+    }
+
+    private func sanitizeCapturedURL(_ raw: String) -> (url: URL, contentLength: Int64, isAudio: Bool, isHLS: Bool)? {
+        guard var comps = URLComponents(string: raw),
+              let scheme = comps.scheme?.lowercased(), (scheme == "http" || scheme == "https") else { return nil }
+        let lower = raw.lowercased()
+        let isHLS = lower.contains(".m3u8")
+        if isHLS {
+            guard let u = comps.url else { return nil }
+            return (u, 0, true, true)
+        }
+        var clen: Int64 = 0
+        var isAudio = false
+        var isMp4 = false
+        if let items = comps.queryItems {
+            var filtered: [URLQueryItem] = []
+            for item in items {
+                let k = item.name.lowercased()
+                let v = (item.value ?? "").lowercased()
+                if k == "range" { continue }
+                if k == "clen", let n = Int64(v), n > 0 { clen = n }
+                if k == "mime" {
+                    if v.contains("audio") { isAudio = true }
+                    if v.contains("mp4") || v.contains("m4a") { isMp4 = true }
+                }
+                if k == "itag" {
+                    if v == "140" || v == "139" || v == "141" || v == "258" || v == "256" { isAudio = true; isMp4 = true }
+                    if v == "18" || v == "22" { isMp4 = true }
+                }
+                filtered.append(item)
+            }
+            comps.queryItems = filtered
+        }
+        // Reject audio/webm (opus) that AVPlayer on iOS cannot natively decode
+        if lower.contains("webm") && !isMp4 { return nil }
+        guard let u = comps.url else { return nil }
+        return (u, clen, isAudio, false)
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard !finished, message.name == "ytStreamSniff", let raw = message.body as? String else { return }
+        guard let parsed = sanitizeCapturedURL(raw) else { return }
+        if parsed.isHLS || parsed.isAudio {
+            finishWithCookies(url: parsed.url, contentLength: parsed.contentLength, isVideoMP4: false)
+        } else if capturedFallbackURL == nil {
+            capturedFallbackURL = (parsed.url, parsed.contentLength, true)
+        }
     }
 
     private func checkVideoSrc() {
@@ -4081,6 +4682,23 @@ final class KOnYTStreamWebResolver: NSObject, WKNavigationDelegate {
                 var s = v.currentSrc || v.src || '';
                 if (s && s.indexOf('http') === 0 && s.indexOf('blob:') !== 0) return s;
             }
+            try {
+                var pr = window.ytInitialPlayerResponse || (document.querySelector('#movie_player') && document.querySelector('#movie_player').getPlayerResponse && document.querySelector('#movie_player').getPlayerResponse());
+                var sd = pr && pr.streamingData;
+                if (sd) {
+                    if (sd.hlsManifestUrl) return sd.hlsManifestUrl;
+                    var all = (sd.adaptiveFormats || []).concat(sd.formats || []);
+                    for (var i = 0; i < all.length; i++) {
+                        var f = all[i];
+                        var m = (f.mimeType || '').toLowerCase();
+                        if ((m.indexOf('audio/mp4') !== -1 || m.indexOf('audio/m4a') !== -1) && f.url) return f.url;
+                    }
+                    for (var j = 0; j < all.length; j++) {
+                        var fm = all[j];
+                        if ((fm.mimeType || '').toLowerCase().indexOf('mp4') !== -1 && fm.url) return fm.url;
+                    }
+                }
+            } catch(e) {}
             var btn = document.querySelector('.ytp-large-play-button, button[aria-label*="Play"], button[aria-label*="播放"]');
             if (btn) { try { btn.click(); } catch(e) {} }
             return '';
@@ -4089,17 +4707,47 @@ final class KOnYTStreamWebResolver: NSObject, WKNavigationDelegate {
         wv.evaluateJavaScript(js) { [weak self] res, _ in
             guard let self = self, !self.finished,
                   let s = res as? String, !s.isEmpty,
-                  let u = URL(string: s) else { return }
-            self.finish(with: u)
+                  let parsed = self.sanitizeCapturedURL(s) else { return }
+            self.finishWithCookies(url: parsed.url, contentLength: parsed.contentLength, isVideoMP4: !parsed.isAudio && !parsed.isHLS)
         }
     }
 
-    private func finish(with url: URL?) {
+    private func finishWithCookies(url: URL, contentLength: Int64, isVideoMP4: Bool) {
         guard !finished else { return }
-        finished = true
-        let cb = completion
-        cleanup()
-        DispatchQueue.main.async { cb?(url) }
+        var hdrs: [String: String] = [
+            "User-Agent": Self.mobileUA,
+            "Origin": "https://m.youtube.com",
+            "Referer": "https://m.youtube.com/"
+        ]
+        guard let wv = webView else {
+            finish(with: (url, hdrs, contentLength, isVideoMP4))
+            return
+        }
+        wv.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
+            guard let self = self, !self.finished else { return }
+            let ytCookies = cookies.filter { $0.domain.contains("youtube.com") || $0.domain.contains("google.com") }
+            if !ytCookies.isEmpty {
+                var map: [String: String] = [:]
+                for c in ytCookies { map[c.name] = c.value }
+                hdrs["Cookie"] = map.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
+            }
+            self.finish(with: (url, hdrs, contentLength, isVideoMP4))
+        }
+    }
+
+    private func finish(with result: (url: URL, headers: [String: String], contentLength: Int64, isVideoMP4: Bool)?) {
+        let doFinish = {
+            guard !self.finished else { return }
+            self.finished = true
+            let cb = self.completion
+            self.cleanup()
+            cb?(result)
+        }
+        if Thread.isMainThread {
+            doFinish()
+        } else {
+            DispatchQueue.main.async(execute: doFinish)
+        }
     }
 
     private func cleanup() {
@@ -4108,6 +4756,8 @@ final class KOnYTStreamWebResolver: NSObject, WKNavigationDelegate {
         timeoutWork?.cancel()
         timeoutWork = nil
         completion = nil
+        capturedFallbackURL = nil
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "ytStreamSniff")
         webView?.navigationDelegate = nil
         webView?.stopLoading()
         webView?.removeFromSuperview()
@@ -4521,6 +5171,14 @@ final class KOnYTResourceLoader: NSObject, AVAssetResourceLoaderDelegate {
         for i in 0..<totalChunks {
             guard let c = chunks[i] else { savedToCache = false; return }
             out.append(c)
+        }
+        // Reject HTML/JSON/text error pages before caching locally
+        if out.count >= 8 {
+            let head = [UInt8](out.prefix(8))
+            if head[0] == 0x3C || head[0] == 0x7B || head[0] == 0x5B {
+                savedToCache = false
+                return
+            }
         }
         let dest = FileManager.default.temporaryDirectory.appendingPathComponent("yt_\(videoId).m4a")
         try? out.write(to: dest, options: .atomic)
