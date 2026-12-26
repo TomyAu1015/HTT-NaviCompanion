@@ -31,7 +31,31 @@ object QQCoinBinder {
     val isBoundFlow: StateFlow<Boolean> = _isBoundFlow
     private val _coins = MutableStateFlow(0)
     val coins: StateFlow<Int> = _coins
-    private val _coinAnte = MutableStateFlow(10)
+    val VALID_ANTES = listOf(1, 3, 5)
+    val VALID_MULTIPLIER_CAPS = listOf(8, 16, 32, 64, 0)
+
+    fun normalizeAnte(raw: Int): Int = when (raw) {
+        1, 3, 5 -> raw
+        else -> when {
+            raw <= 1 -> 1
+            raw <= 3 -> 3
+            else -> 5
+        }
+    }
+
+    fun normalizeMultiplierCap(raw: Int): Int = when (raw) {
+        0, 8, 16, 32, 64 -> raw
+        else -> if (raw < 0) 0 else when {
+            raw <= 8 -> 8
+            raw <= 16 -> 16
+            raw <= 32 -> 32
+            else -> 64
+        }
+    }
+
+    fun formatMultiplierCap(cap: Int): String = if (cap <= 0) "不封顶" else "${cap}倍"
+
+    private val _coinAnte = MutableStateFlow(1)
     val coinAnte: StateFlow<Int> = _coinAnte
     private val _status = MutableStateFlow("")
     val status: StateFlow<String> = _status
@@ -57,7 +81,7 @@ object QQCoinBinder {
             var loadedUid = sp.getString("qq", "")?.trim().orEmpty()
             var loadedToken = sp.getString("token", "")?.trim().orEmpty()
             var loadedCoins = sp.getInt("coins", 0)
-            var loadedAnte = sp.getInt("ante", 10)
+            var loadedAnte = sp.getInt("ante", 1)
             var healedFromBackup = false
 
             // Fallback to redundant JSON backup file in filesDir if SharedPreferences was lost/delayed
@@ -82,7 +106,7 @@ object QQCoinBinder {
             _qqUid.value = loadedUid
             _qqToken.value = loadedToken
             _coins.value = loadedCoins.coerceAtLeast(0)
-            _coinAnte.value = if (loadedAnte >= 5) loadedAnte else 10
+            _coinAnte.value = if (loadedAnte in VALID_ANTES) loadedAnte else 1
             updateBoundFlag()
             initialized = true
 
@@ -97,7 +121,7 @@ object QQCoinBinder {
         val uid = _qqUid.value.trim()
         val tok = _qqToken.value.trim()
         val coinVal = _coins.value.coerceAtLeast(0)
-        val anteVal = _coinAnte.value.coerceAtLeast(5)
+        val anteVal = normalizeAnte(_coinAnte.value)
         val boundFlag = uid.isNotEmpty() && tok.isNotEmpty()
 
         // 1. Synchronous SharedPreferences.edit().commit() so killing the app immediately never loses state
@@ -150,7 +174,7 @@ object QQCoinBinder {
 
     fun setAnte(context: Context, amt: Int) {
         init(context)
-        _coinAnte.value = amt.coerceAtLeast(5)
+        _coinAnte.value = normalizeAnte(amt)
         save(context)
     }
 

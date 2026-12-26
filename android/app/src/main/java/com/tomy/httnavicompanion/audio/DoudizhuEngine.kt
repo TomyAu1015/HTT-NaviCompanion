@@ -277,11 +277,15 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
     private val _currentRound = MutableStateFlow(1)
     val currentRound: StateFlow<Int> = _currentRound
 
-    private val _baseScore = MutableStateFlow(5) // 50, 100, 200, 500
+    private val _ante = MutableStateFlow(QQCoinBinder.normalizeAnte(QQCoinBinder.coinAnte.value)) // 1, 3, 5 金币
+    val ante: StateFlow<Int> = _ante
+
+    private val _baseScore = MutableStateFlow(_ante.value)
     val baseScore: StateFlow<Int> = _baseScore
 
-    private val _maxMultiplier = MutableStateFlow(32) // 16, 32, 64, 0=不封顶
+    private val _maxMultiplier = MutableStateFlow(32) // 8, 16, 32, 64, 0=不封顶
     val maxMultiplier: StateFlow<Int> = _maxMultiplier
+    val capMultiplier: StateFlow<Int> get() = _maxMultiplier
 
     private val _turnTimeLimit = MutableStateFlow(25) // 15, 25, 30, 0=不限时
     val turnTimeLimit: StateFlow<Int> = _turnTimeLimit
@@ -322,6 +326,11 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
 
     private val _multiplier = MutableStateFlow(1)
     val multiplier: StateFlow<Int> = _multiplier
+
+    private val _lastSpringLabel = MutableStateFlow("")
+    val lastSpringLabel: StateFlow<String> = _lastSpringLabel
+
+    private val playCountsBySeat = IntArray(3)
 
     private val _lastValidHand = MutableStateFlow<EvaluatedDoudizhuHand?>(null)
     val lastValidHand: StateFlow<EvaluatedDoudizhuHand?> = _lastValidHand
@@ -667,11 +676,47 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
         }
     }
     fun setTotalRounds(rounds: Int) { _totalRounds.value = rounds ; syncRulesIfHost() }
-    fun setBaseScore(score: Int) { _baseScore.value = score ; syncRulesIfHost() }
-    fun setMaxMultiplier(maxM: Int) { _maxMultiplier.value = maxM ; syncRulesIfHost() }
+    fun setAnte(anteVal: Int) {
+        val valid = QQCoinBinder.normalizeAnte(anteVal)
+        _ante.value = valid
+        _baseScore.value = valid
+        syncedCoinAnte = valid
+        QQCoinBinder.setAnte(context, valid)
+        syncRulesIfHost()
+    }
+    fun setAnteIfLobbyAuthority(anteVal: Int) {
+        if (_phase.value == DoudizhuGamePhase.LOBBY && isRoomAuthorityVal) {
+            val valid = QQCoinBinder.normalizeAnte(anteVal)
+            _ante.value = valid
+            _baseScore.value = valid
+            syncedCoinAnte = valid
+            syncRulesIfHost()
+        }
+    }
+    fun setBaseScore(score: Int) { setAnte(score) }
+    fun setMaxMultiplier(maxM: Int) {
+        _maxMultiplier.value = QQCoinBinder.normalizeMultiplierCap(maxM)
+        syncRulesIfHost()
+    }
+    fun setCapMultiplier(cap: Int) { setMaxMultiplier(cap) }
     fun setTurnTimeLimit(secs: Int) { _turnTimeLimit.value = secs; _turnRemainingSeconds.value = secs ; syncRulesIfHost() }
     fun setAllowCardCounter(allow: Boolean) { _allowCardCounter.value = allow ; syncRulesIfHost() }
     fun setAIDifficulty(diff: DoudizhuAIDifficulty) { _aiDifficulty.value = diff ; syncRulesIfHost() }
+
+    private fun clampMultiplier(raw: Int): Int {
+        val safe = maxOf(1, raw)
+        val cap = _maxMultiplier.value
+        return if (cap > 0) minOf(safe, cap) else safe
+    }
+
+    private fun effectiveAnte(): Int {
+        val raw = when {
+            _ante.value > 0 -> _ante.value
+            syncedCoinAnte > 0 -> syncedCoinAnte
+            else -> QQCoinBinder.coinAnte.value
+        }
+        return QQCoinBinder.normalizeAnte(raw)
+    }
 
     private fun currentLang(): AppLanguage {
         return try {
@@ -1702,6 +1747,9 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
         _lastValidHand.value = null
         _lastPlaySeat.value = -1
         _selectedCardIds.value = emptySet()
+        _multiplier.value = 1
+        _lastSpringLabel.value = ""
+        playCountsBySeat.fill(0)
         _seats.value = _seats.value.map { s ->
             s.copy(
                 score = 1000,
@@ -1732,7 +1780,9 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
 
         roundSettled = true
         cancelPendingAI()
-        val stake = maxOf(1, if (syncedCoinAnte > 0) syncedCoinAnte else QQCoinBinder.coinAnte.value)
+        val unitAnte = effectiveAnte()
+        val curMult = clampMultiplier(_multiplier.value)
+        val stake = unitAnte * curMult
         val penalty = stake * remainingHumans.size
         val settled = cur.map { s ->
             if (s.isAI) {
@@ -1770,7 +1820,9 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
         val myIdx = _mySeatIndex.value
         val mySeat = _seats.value.getOrNull(myIdx)
         if (isActiveMultiHuman && mySeat != null && !mySeat.isAI) {
-            val stake = maxOf(1, if (syncedCoinAnte > 0) syncedCoinAnte else QQCoinBinder.coinAnte.value)
+            val unitAnte = effectiveAnte()
+            val curMult = clampMultiplier(_multiplier.value)
+            val stake = unitAnte * curMult
             val otherHumans = _seats.value.count { !it.isAI && it.seatIndex != myIdx }.coerceAtLeast(1)
             val penalty = stake * otherHumans
             if (isRoomAuthorityVal) {
@@ -1788,7 +1840,11 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
                     put("senderPeerName", myPeerKey())
                     put("senderCharId", _myChar.value.charId)
                     if (QQCoinBinder.token.isNotEmpty()) put("qqToken", QQCoinBinder.token)
-                    put("coinAnte", stake)
+                    put("ante", unitAnte)
+                    put("coinAnte", unitAnte)
+                    put("maxMultiplier", _maxMultiplier.value)
+                    put("capMultiplier", _maxMultiplier.value)
+                    put("multiplier", curMult)
                     put("forfeit", true)
                     put("forfeitSeat", myIdx)
                 }.toString()
@@ -1802,6 +1858,13 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
         _currentRound.value = 1
         _mySeatIndex.value = 0
         _myReady.value = false
+        _multiplier.value = 1
+        _lastSpringLabel.value = ""
+        playCountsBySeat.fill(0)
+        val restoredAnte = QQCoinBinder.normalizeAnte(QQCoinBinder.coinAnte.value)
+        _ante.value = restoredAnte
+        _baseScore.value = restoredAnte
+        syncedCoinAnte = restoredAnte
         peerReadyMap.clear()
         roundSettled = false
         rebuildLobbySeats(forceRebuild = true)
@@ -1949,8 +2012,11 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
     private fun broadcastFullStateSync(forfeit: Boolean = false, forfeitSeat: Int = -1) {
         if (!isRoomAuthorityVal && !hasUnmodifiedIosWsPeer) return
         val myKey = myPeerKey()
+        val curAnte = effectiveAnte()
         val pkt = JSONObject().apply {
-            put("kind", "stateSync"); put("coinAnte", QQCoinBinder.coinAnte.value)
+            put("kind", "stateSync")
+            put("ante", curAnte)
+            put("coinAnte", curAnte)
             if (forfeit) {
                 put("forfeit", true)
                 if (forfeitSeat >= 0) put("forfeitSeat", forfeitSeat)
@@ -1979,14 +2045,16 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
             put("highestBid", _highestBid.value)
             put("highestBidderSeat", _highestBidderSeat.value)
             put("multiplier", _multiplier.value)
+            if (_lastSpringLabel.value.isNotEmpty()) put("springLabel", _lastSpringLabel.value)
             _lastValidHand.value?.let { put("lastValidHand", it.toJson()) }
             put("lastPlaySeat", _lastPlaySeat.value)
             _winnerSeat.value?.let { put("winnerSeat", it) }
             put("statusBanner", _statusBanner.value)
             put("totalRounds", _totalRounds.value)
             put("currentRound", _currentRound.value)
-            put("baseScore", _baseScore.value)
+            put("baseScore", curAnte)
             put("maxMultiplier", _maxMultiplier.value)
+            put("capMultiplier", _maxMultiplier.value)
             put("turnTimeLimit", _turnTimeLimit.value)
             put("allowCardCounter", _allowCardCounter.value)
             put("aiDifficulty", _aiDifficulty.value.label)
@@ -2290,11 +2358,31 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
                     var newTurn = obj.optInt("currentTurnSeat", 0)
                     _highestBid.value = obj.optInt("highestBid", 0)
                     _highestBidderSeat.value = obj.optInt("highestBidderSeat", -1)
-                    _multiplier.value = obj.optInt("multiplier", 1)
-                    if (obj.has("coinAnte")) {
-                        val ca = obj.optInt("coinAnte", syncedCoinAnte)
-                        if (ca > 0) syncedCoinAnte = ca
+                    val parsedAnte = when {
+                        obj.has("ante") && !obj.isNull("ante") -> obj.optInt("ante", -1)
+                        obj.has("coinAnte") && !obj.isNull("coinAnte") -> obj.optInt("coinAnte", -1)
+                        obj.has("baseScore") && !obj.isNull("baseScore") -> {
+                            val bs = obj.optInt("baseScore", -1)
+                            if (bs in QQCoinBinder.VALID_ANTES) bs else -1
+                        }
+                        else -> -1
                     }
+                    if (parsedAnte > 0) {
+                        val normalizedAnte = QQCoinBinder.normalizeAnte(parsedAnte)
+                        _ante.value = normalizedAnte
+                        _baseScore.value = normalizedAnte
+                        syncedCoinAnte = normalizedAnte
+                    }
+                    val parsedCap = when {
+                        obj.has("maxMultiplier") && !obj.isNull("maxMultiplier") -> obj.optInt("maxMultiplier", -1)
+                        obj.has("capMultiplier") && !obj.isNull("capMultiplier") -> obj.optInt("capMultiplier", -1)
+                        else -> -1
+                    }
+                    if (parsedCap >= 0) {
+                        _maxMultiplier.value = QQCoinBinder.normalizeMultiplierCap(parsedCap)
+                    }
+                    _multiplier.value = clampMultiplier(obj.optInt("multiplier", 1))
+                    _lastSpringLabel.value = obj.optString("springLabel", "")
                     val prevPhase = _phase.value
                     val prevHand = _lastValidHand.value
                     val newHand = EvaluatedDoudizhuHand.fromJson(obj.optJSONObject("lastValidHand"))
@@ -2304,8 +2392,6 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
                     _statusBanner.value = obj.optString("statusBanner", _statusBanner.value)
                     if (obj.has("totalRounds")) _totalRounds.value = obj.optInt("totalRounds", _totalRounds.value)
                     if (obj.has("currentRound")) _currentRound.value = obj.optInt("currentRound", _currentRound.value)
-                    if (obj.has("baseScore")) _baseScore.value = obj.optInt("baseScore", _baseScore.value)
-                    if (obj.has("maxMultiplier")) _maxMultiplier.value = obj.optInt("maxMultiplier", _maxMultiplier.value)
                     if (obj.has("turnTimeLimit")) {
                         val ttl = obj.optInt("turnTimeLimit", _turnTimeLimit.value)
                         _turnTimeLimit.value = ttl
@@ -2498,6 +2584,8 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
         _highestBidderSeat.value = -1
         _bidsCount.value = 0
         _multiplier.value = 1
+        _lastSpringLabel.value = ""
+        playCountsBySeat.fill(0)
         _lastValidHand.value = null
         _lastPlaySeat.value = -1
         _winnerSeat.value = null
@@ -2555,7 +2643,7 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
         if (bid > _highestBid.value) {
             _highestBid.value = bid
             _highestBidderSeat.value = seatIdx
-            _multiplier.value = maxOf(1, bid)
+            _multiplier.value = clampMultiplier(maxOf(1, bid))
         }
         _bidsCount.value += 1
         audioMgr.gameRoomAudio.playSfx(if (bid > 0) GameRoomSfx.DDZ_BID else GameRoomSfx.DDZ_PASS)
@@ -2601,6 +2689,8 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
             }
         }
         _seats.value = updated
+        playCountsBySeat.fill(0)
+        _lastSpringLabel.value = ""
         _currentTurnSeat.value = landlordIdx
         _turnRemainingSeconds.value = _turnTimeLimit.value
         _lastValidHand.value = null
@@ -2693,9 +2783,11 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
 
     private fun executePlay(seatIdx: Int, eval: EvaluatedDoudizhuHand) {
         cancelPendingAI()
+        if (seatIdx in playCountsBySeat.indices) {
+            playCountsBySeat[seatIdx] += 1
+        }
         if (eval.type == DoudizhuHandType.BOMB || eval.type == DoudizhuHandType.ROCKET) {
-            val nextM = _multiplier.value * 2
-            _multiplier.value = if (_maxMultiplier.value > 0) minOf(nextM, _maxMultiplier.value) else nextM
+            _multiplier.value = clampMultiplier(_multiplier.value * 2)
         }
         _lastValidHand.value = eval
         _lastPlaySeat.value = seatIdx
@@ -2727,12 +2819,31 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
             if (roundSettled) return
             roundSettled = true
             _winnerSeat.value = seatIdx
+            // Spring (春天) / Anti-Spring (反春) doubles multiplier, clamped only when cap > 0
+            val landlordIdx = updated.indexOfFirst { it.isLandlord }
+            val isSpring = winner.isLandlord && updated.filter { !it.isLandlord }.all { playCountsBySeat[it.seatIndex] == 0 }
+            val isAntiSpring = !winner.isLandlord && landlordIdx >= 0 && playCountsBySeat[landlordIdx] <= 1
+            if (isSpring) {
+                _multiplier.value = clampMultiplier(_multiplier.value * 2)
+                _lastSpringLabel.value = "春天"
+            } else if (isAntiSpring) {
+                _multiplier.value = clampMultiplier(_multiplier.value * 2)
+                _lastSpringLabel.value = "反春"
+            } else {
+                _multiplier.value = clampMultiplier(_multiplier.value)
+                _lastSpringLabel.value = ""
+            }
+            val finalMult = _multiplier.value
+            val unitAnte = effectiveAnte()
+            val stake = unitAnte * finalMult
+            val capLabel = QQCoinBinder.formatMultiplierCap(_maxMultiplier.value)
+            val springTag = if (_lastSpringLabel.value.isNotEmpty()) " · 🌸${_lastSpringLabel.value}" else ""
+
             val isMatchComplete = (_totalRounds.value > 0 && _currentRound.value >= _totalRounds.value)
             _phase.value = if (isMatchComplete) DoudizhuGamePhase.MATCH_OVER else DoudizhuGamePhase.FINISHED
             val isMultiHuman = updated.count { !it.isAI } > 1
             val isOnlineCoins = isOnlineMultiHumanCoinMatch
             val settled = if (isMultiHuman) {
-                val stake = maxOf(1, if (syncedCoinAnte > 0) syncedCoinAnte else QQCoinBinder.coinAnte.value)
                 val winHumans = updated.filter { !it.isAI && it.isLandlord == winner.isLandlord }.map { it.seatIndex }
                 val loseHumans = updated.filter { !it.isAI && it.isLandlord != winner.isLandlord }.map { it.seatIndex }
                 val deltas = HashMap<Int, Int>()
@@ -2776,10 +2887,10 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
             val myCoinDelta = mySeat?.lastRoundCoinDelta ?: 0
             val mySessionDelta = mySeat?.sessionCoinDelta ?: 0
             _statusBanner.value = when {
-                isMatchComplete && isMultiHuman -> "🏆 整场结束 (${_totalRounds.value}/${_totalRounds.value}局)！最终真人金币结算 ${if (mySessionDelta >= 0) "+$mySessionDelta" else "$mySessionDelta"}"
-                isMatchComplete -> "🏆 整场结束 (${_totalRounds.value}/${_totalRounds.value}局)！[${winner.name}] 赢得收官局"
-                isMultiHuman -> "🎉 第${_currentRound.value}局结束！[${winner.name}] (${if (winner.isLandlord) "🎩 地主" else "🌾 农民"}) 获胜 · 真人金币 ${if (myCoinDelta >= 0) "+$myCoinDelta" else "$myCoinDelta"}"
-                else -> "🎉 第${_currentRound.value}局结束！[${winner.name}] (${if (winner.isLandlord) "🎩 地主" else "🌾 农民"}) 获胜！(倍数 x${_multiplier.value} · 金币不变)"
+                isMatchComplete && isMultiHuman -> "🏆 整场结束 (${_totalRounds.value}/${_totalRounds.value}局)！底注${unitAnte}🪙·x$finalMult($capLabel)$springTag · 最终真人金币 ${if (mySessionDelta >= 0) "+$mySessionDelta" else "$mySessionDelta"}"
+                isMatchComplete -> "🏆 整场结束 (${_totalRounds.value}/${_totalRounds.value}局)！[${winner.name}] 赢得收官局 (底注${unitAnte}🪙·x$finalMult/$capLabel$springTag)"
+                isMultiHuman -> "🎉 第${_currentRound.value}局结束！[${winner.name}] (${if (winner.isLandlord) "🎩 地主" else "🌾 农民"}) 获胜 · 底注${unitAnte}🪙×${finalMult}倍($capLabel)$springTag · 真人金币 ${if (myCoinDelta >= 0) "+$myCoinDelta" else "$myCoinDelta"}"
+                else -> "🎉 第${_currentRound.value}局结束！[${winner.name}] (${if (winner.isLandlord) "🎩 地主" else "🌾 农民"}) 获胜！(底注${unitAnte}🪙·倍数 x$finalMult/$capLabel$springTag · 金币不变)"
             }
             audioMgr.gameRoomAudio.playSfx(if (myWon) GameRoomSfx.DDZ_WIN else GameRoomSfx.DDZ_LOSE)
             if (isOnlineCoins) {
@@ -2788,9 +2899,9 @@ class DoudizhuEngine(private val context: Context, private val audioMgr: AudioPl
             }
             runCatching {
                 val detail = if (isMultiHuman) {
-                    "真人金币 ${if (myCoinDelta >= 0) "+$myCoinDelta" else "$myCoinDelta"}"
+                    "底注${unitAnte}🪙 x$finalMult($capLabel)$springTag 真人金币 ${if (myCoinDelta >= 0) "+$myCoinDelta" else "$myCoinDelta"}"
                 } else {
-                    "倍数 x${_multiplier.value}"
+                    "底注${unitAnte}🪙 倍数 x$finalMult($capLabel)$springTag"
                 }
                 com.tomy.httnavicompanion.HTTNaviApp.instance.localLLMManager.recordGameOutcome("放课后斗地主", myWon, detail)
             }
