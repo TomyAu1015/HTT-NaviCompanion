@@ -468,6 +468,9 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
     private val _lastWinScoreDelta = MutableStateFlow(0)
     val lastWinScoreDelta: StateFlow<Int> = _lastWinScoreDelta
 
+    private val _lastWinMultiplier = MutableStateFlow(1)
+    val lastWinMultiplier: StateFlow<Int> = _lastWinMultiplier
+
     private val _lastWinHasRedDragon = MutableStateFlow(true)
     val lastWinHasRedDragon: StateFlow<Boolean> = _lastWinHasRedDragon
 
@@ -502,8 +505,15 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
     private val _currentRound = MutableStateFlow(1)
     val currentRound: StateFlow<Int> = _currentRound
 
-    private val _baseScore = MutableStateFlow(5)
+    private val _ante = MutableStateFlow(QQCoinBinder.normalizeAnte(QQCoinBinder.coinAnte.value)) // 1, 3, 5 金币
+    val ante: StateFlow<Int> = _ante
+
+    private val _baseScore = MutableStateFlow(_ante.value)
     val baseScore: StateFlow<Int> = _baseScore
+
+    private val _maxMultiplier = MutableStateFlow(32) // 8, 16, 32, 64, 0=不封顶
+    val maxMultiplier: StateFlow<Int> = _maxMultiplier
+    val capMultiplier: StateFlow<Int> get() = _maxMultiplier
 
     private val _turnTimeLimit = MutableStateFlow(25)
     val turnTimeLimit: StateFlow<Int> = _turnTimeLimit
@@ -785,8 +795,45 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
         }
     }
     fun setTotalRounds(r: Int) { _totalRounds.value = r; syncRulesIfHost() }
-    fun setBaseScore(b: Int) { _baseScore.value = b; syncRulesIfHost() }
+    fun setAnte(anteVal: Int) {
+        val valid = QQCoinBinder.normalizeAnte(anteVal)
+        _ante.value = valid
+        _baseScore.value = valid
+        syncedCoinAnte = valid
+        QQCoinBinder.setAnte(context, valid)
+        syncRulesIfHost()
+    }
+    fun setAnteIfLobbyAuthority(anteVal: Int) {
+        if (_phase.value == MahjongGamePhase.LOBBY && isRoomAuthorityVal) {
+            val valid = QQCoinBinder.normalizeAnte(anteVal)
+            _ante.value = valid
+            _baseScore.value = valid
+            syncedCoinAnte = valid
+            syncRulesIfHost()
+        }
+    }
+    fun setBaseScore(b: Int) { setAnte(b) }
+    fun setMaxMultiplier(maxM: Int) {
+        _maxMultiplier.value = QQCoinBinder.normalizeMultiplierCap(maxM)
+        syncRulesIfHost()
+    }
+    fun setCapMultiplier(cap: Int) { setMaxMultiplier(cap) }
     fun setTurnTimeLimit(t: Int) { _turnTimeLimit.value = t; _turnRemainingSeconds.value = t; syncRulesIfHost() }
+
+    private fun clampMultiplier(raw: Int): Int {
+        val safe = maxOf(1, raw)
+        val cap = _maxMultiplier.value
+        return if (cap > 0) minOf(safe, cap) else safe
+    }
+
+    private fun effectiveAnte(): Int {
+        val raw = when {
+            _ante.value > 0 -> _ante.value
+            syncedCoinAnte > 0 -> syncedCoinAnte
+            else -> QQCoinBinder.coinAnte.value
+        }
+        return QQCoinBinder.normalizeAnte(raw)
+    }
 
     private fun syncRulesIfHost() {
         if (isRoomAuthorityVal && (_isHostingRoom.value || _isServerConnected.value)) broadcastFullStateSync()
@@ -1217,6 +1264,7 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
         _selectedTileId.value = null
         _winnerSeat.value = null
         _winReason.value = ""
+        _lastWinMultiplier.value = 1
         _horseTiles.value = emptyList()
         _hitHorseIds.value = emptySet()
         _seats.value = _seats.value.map { s ->
@@ -1248,7 +1296,8 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
 
         roundSettled = true
         cancelPendingAI()
-        val stake = maxOf(1, if (syncedCoinAnte > 0) syncedCoinAnte else QQCoinBinder.coinAnte.value)
+        val unitAnte = effectiveAnte()
+        val stake = unitAnte
         val penalty = stake * remainingHumans.size
         val settled = cur.map { s ->
             if (s.isAI) {
@@ -1289,7 +1338,8 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
         val myIdx = _mySeatIndex.value
         val mySeat = _seats.value.getOrNull(myIdx)
         if (isActiveMultiHuman && mySeat != null && !mySeat.isAI) {
-            val stake = maxOf(1, if (syncedCoinAnte > 0) syncedCoinAnte else QQCoinBinder.coinAnte.value)
+            val unitAnte = effectiveAnte()
+            val stake = unitAnte
             val otherHumans = _seats.value.count { !it.isAI && it.id != myIdx }.coerceAtLeast(1)
             val penalty = stake * otherHumans
             if (isRoomAuthorityVal) {
@@ -1305,7 +1355,9 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
                     put("kind", "forfeitAction"); put("roomCode", "MJ_$activeConnectedRoomCode")
                     put("senderPeerName", myPeerKey()); put("senderCharId", _myChar.value.charId)
                     if (QQCoinBinder.token.isNotEmpty()) put("qqToken", QQCoinBinder.token)
-                    put("coinAnte", stake); put("forfeit", true); put("forfeitSeat", myIdx)
+                    put("ante", unitAnte); put("coinAnte", unitAnte)
+                    put("maxMultiplier", _maxMultiplier.value); put("capMultiplier", _maxMultiplier.value)
+                    put("forfeit", true); put("forfeitSeat", myIdx)
                 }.toString()
                 try { webSocket?.send(fRaw) } catch (_: Exception) {}
                 Thread { activeChannels.forEach { try { it.sendJson(fRaw) } catch (_: Exception) {} } }.start()
@@ -1321,7 +1373,12 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
         _selectedTileId.value = null
         _winnerSeat.value = null
         _winReason.value = ""
+        _lastWinMultiplier.value = 1
         _wallCount.value = 0
+        val restoredAnte = QQCoinBinder.normalizeAnte(QQCoinBinder.coinAnte.value)
+        _ante.value = restoredAnte
+        _baseScore.value = restoredAnte
+        syncedCoinAnte = restoredAnte
         roundSettled = false
         rebuildLobbySeats(forceRebuild = true)
         _statusBanner.value = if (isActiveMultiHuman) {
@@ -1420,8 +1477,11 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
     private fun broadcastFullStateSync(forfeit: Boolean = false, forfeitSeat: Int = -1) {
         if (!isRoomAuthorityVal) return
         val myKey = myPeerKey()
+        val curAnte = effectiveAnte()
         val pkt = JSONObject().apply {
-            put("kind", "stateSync"); put("coinAnte", QQCoinBinder.coinAnte.value)
+            put("kind", "stateSync")
+            put("ante", curAnte)
+            put("coinAnte", curAnte)
             if (forfeit) {
                 put("forfeit", true)
                 if (forfeitSeat >= 0) put("forfeitSeat", forfeitSeat)
@@ -1454,7 +1514,10 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
             put("statusBanner", _statusBanner.value)
             put("totalRounds", _totalRounds.value)
             put("currentRound", _currentRound.value)
-            put("baseScore", _baseScore.value)
+            put("baseScore", curAnte)
+            put("maxMultiplier", _maxMultiplier.value)
+            put("capMultiplier", _maxMultiplier.value)
+            put("multiplier", _lastWinMultiplier.value)
             put("turnTimeLimit", _turnTimeLimit.value)
             put("hitMaCount", lastHitMaCount)
             put("lastKongFromSeat", lastKongFromSeat)
@@ -1690,9 +1753,31 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
                     }
                     val hName = obj.optString("hostPeerName")
                     _isRoomAuthority.value = hName.isNotEmpty() && (hName == myKey || hName == _myNickname.value)
-                    if (obj.has("coinAnte")) {
-                        val ca = obj.optInt("coinAnte", syncedCoinAnte)
-                        if (ca > 0) syncedCoinAnte = ca
+                    val parsedAnte = when {
+                        obj.has("ante") && !obj.isNull("ante") -> obj.optInt("ante", -1)
+                        obj.has("coinAnte") && !obj.isNull("coinAnte") -> obj.optInt("coinAnte", -1)
+                        obj.has("baseScore") && !obj.isNull("baseScore") -> {
+                            val bs = obj.optInt("baseScore", -1)
+                            if (bs in QQCoinBinder.VALID_ANTES) bs else -1
+                        }
+                        else -> -1
+                    }
+                    if (parsedAnte > 0) {
+                        val normalizedAnte = QQCoinBinder.normalizeAnte(parsedAnte)
+                        _ante.value = normalizedAnte
+                        _baseScore.value = normalizedAnte
+                        syncedCoinAnte = normalizedAnte
+                    }
+                    val parsedCap = when {
+                        obj.has("maxMultiplier") && !obj.isNull("maxMultiplier") -> obj.optInt("maxMultiplier", -1)
+                        obj.has("capMultiplier") && !obj.isNull("capMultiplier") -> obj.optInt("capMultiplier", -1)
+                        else -> -1
+                    }
+                    if (parsedCap >= 0) {
+                        _maxMultiplier.value = QQCoinBinder.normalizeMultiplierCap(parsedCap)
+                    }
+                    if (obj.has("multiplier") && !obj.isNull("multiplier")) {
+                        _lastWinMultiplier.value = maxOf(0, obj.optInt("multiplier", _lastWinMultiplier.value))
                     }
                     val prevSeats = _seats.value
                     val prevPhase = _phase.value
@@ -1715,7 +1800,6 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
                     _wallCount.value = obj.optInt("wallCount", _wallCount.value)
                     if (obj.has("totalRounds")) _totalRounds.value = obj.optInt("totalRounds")
                     if (obj.has("currentRound")) _currentRound.value = obj.optInt("currentRound")
-                    if (obj.has("baseScore")) _baseScore.value = obj.optInt("baseScore")
                     if (obj.has("turnTimeLimit")) {
                         val t = obj.optInt("turnTimeLimit")
                         _turnTimeLimit.value = t; _turnRemainingSeconds.value = t
@@ -1846,6 +1930,7 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
         _horseTiles.value = emptyList()
         _hitHorseIds.value = emptySet()
         _lastWinScoreDelta.value = 0
+        _lastWinMultiplier.value = 1
         _activeDiscardFlight.value = null
         _phase.value = MahjongGamePhase.PLAYING
         _currentTurnSeat.value = dealerIdx
@@ -2079,6 +2164,7 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
             val isMatchComplete = (_totalRounds.value > 0 && _currentRound.value >= _totalRounds.value)
             _phase.value = if (isMatchComplete) MahjongGamePhase.MATCH_OVER else MahjongGamePhase.ROUND_OVER
             _winnerSeat.value = null
+            _lastWinMultiplier.value = 0
             _winReason.value = "荒庄流局（牌墙已摸完）"
             _statusBanner.value = if (isMatchComplete) {
                 "🏆 整场结束 (${_totalRounds.value}/${_totalRounds.value}局) · 末局荒庄流局"
@@ -2141,12 +2227,16 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
         _hitHorseIds.value = hitIds
         _wallCount.value = wall.size
 
-        val mult = (2 + horseHits) * (if (laizi >= 4) 2 else if (hasRedDragon) 1 else 2)
+        val rawMult = (2 + horseHits) * (if (laizi >= 4) 2 else if (hasRedDragon) 1 else 2)
+        val mult = clampMultiplier(rawMult)
+        _lastWinMultiplier.value = mult
         lastHitMaCount = horseHits
+        val unitAnte = effectiveAnte()
+        val stake = unitAnte * mult
+        val capLabel = QQCoinBinder.formatMultiplierCap(_maxMultiplier.value)
         val isMultiHuman = cur.count { !it.isAI } > 1
         val isOnlineCoins = isOnlineMultiHumanCoinMatch
         val settled = if (isMultiHuman) {
-            val stake = maxOf(1, if (syncedCoinAnte > 0) syncedCoinAnte else QQCoinBinder.coinAnte.value)
             val winnerIsHuman = !cur[winner].isAI
             val otherHumanCount = cur.indices.count { !cur[it].isAI && it != winner }
             _lastWinScoreDelta.value = if (winnerIsHuman) stake * otherHumanCount else 0
@@ -2184,8 +2274,9 @@ class MahjongEngine(private val context: Context, private val audioMgr: AudioPla
         _pendingClaim.value = null
         _winnerSeat.value = winner
         val ruleTag = if (hasRedDragon) "有红中摸4马" else "无红中摸6马"
+        val capTag = if (_maxMultiplier.value > 0 && rawMult > mult) "·封顶${_maxMultiplier.value}倍" else "·$capLabel"
         val horseDesc = if (horseCount > 0) " · $ruleTag · 摸马中${horseHits}匹${if (horseNames.isNotEmpty()) "[${horseNames.joinToString(",")}]" else ""}" else ""
-        _winReason.value = (if (laizi >= 4) "四红中自摸" else "自摸胡牌") + " (x$mult)" + horseDesc
+        _winReason.value = (if (laizi >= 4) "四红中自摸" else "自摸胡牌") + " (底注${unitAnte}🪙·x$mult$capTag)" + horseDesc
         val isMatchComplete = (_totalRounds.value > 0 && _currentRound.value >= _totalRounds.value)
         _phase.value = if (isMatchComplete) MahjongGamePhase.MATCH_OVER else MahjongGamePhase.ROUND_OVER
         _statusBanner.value = if (isMatchComplete) {

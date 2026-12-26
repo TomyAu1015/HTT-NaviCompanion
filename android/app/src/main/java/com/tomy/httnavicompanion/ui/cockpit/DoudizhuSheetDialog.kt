@@ -78,8 +78,10 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
 
     val totalRounds by engine.totalRounds.collectAsState()
     val currentRound by engine.currentRound.collectAsState()
-    val baseScore by engine.baseScore.collectAsState()
+    val ante by engine.ante.collectAsState()
     val maxMult by engine.maxMultiplier.collectAsState()
+    val capLabel = QQCoinBinder.formatMultiplierCap(maxMult)
+    val lastSpringLabel by engine.lastSpringLabel.collectAsState()
     val turnLimit by engine.turnTimeLimit.collectAsState()
     val turnRem by engine.turnRemainingSeconds.collectAsState()
     val allowCounter by engine.allowCardCounter.collectAsState()
@@ -540,13 +542,15 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 val canEditRules = isRoomAuthority || (!isHosting && !isServerConn && connectedPeers.isEmpty())
-                                Text("3. 房主房间规则设置 (局数/底分/封顶/倒计时/AI难度)", color = DdzGold, fontSize = 11.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
+                                Text("3. 房主房间规则设置 (局数/底注/封顶/倒计时/AI难度)", color = DdzGold, fontSize = 11.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
                                 Text(if (canEditRules) "第 $currentRound / ${if (totalRounds == 0) "∞" else totalRounds} 局" else "🔒 仅房主可改", color = if (canEditRules) Color(0xFF00E676) else Color(0xFFFFB74D), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
 
-                            RuleOptionRow("对局局数:", listOf(3 to "3局", 5 to "5局", 10 to "10局", 0 to "无限局"), totalRounds, DdzRed) { if (isRoomAuthority || (!isHosting && !isServerConn && connectedPeers.isEmpty())) engine.setTotalRounds(it) }
-                            RuleOptionRow("倍数封顶:", listOf(16 to "16倍", 32 to "32倍", 64 to "64倍", 0 to "不封顶"), maxMult, Color(0xFF9C27B0)) { if (isRoomAuthority || (!isHosting && !isServerConn && connectedPeers.isEmpty())) engine.setMaxMultiplier(it) }
-                            RuleOptionRow("出牌限时:", listOf(15 to "15秒", 25 to "25秒", 30 to "30秒", 0 to "不限时"), turnLimit, DdzBlue) { if (isRoomAuthority || (!isHosting && !isServerConn && connectedPeers.isEmpty())) engine.setTurnTimeLimit(it) }
+                            val canEditRulesRow = isRoomAuthority || (!isHosting && !isServerConn && connectedPeers.isEmpty())
+                            RuleOptionRow("对局局数:", listOf(3 to "3局", 5 to "5局", 10 to "10局", 0 to "无限局"), totalRounds, DdzRed) { if (canEditRulesRow) engine.setTotalRounds(it) }
+                            RuleOptionRow("基础底注:", listOf(1 to "1金币", 3 to "3金币", 5 to "5金币"), ante, Color(0xFFD99426)) { if (canEditRulesRow) engine.setAnte(it) }
+                            RuleOptionRow("倍数封顶:", listOf(8 to "8倍", 16 to "16倍", 32 to "32倍", 64 to "64倍", 0 to "不封顶"), maxMult, Color(0xFF9C27B0)) { if (canEditRulesRow) engine.setMaxMultiplier(it) }
+                            RuleOptionRow("出牌限时:", listOf(15 to "15秒", 25 to "25秒", 30 to "30秒", 0 to "不限时"), turnLimit, DdzBlue) { if (canEditRulesRow) engine.setTurnTimeLimit(it) }
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -693,10 +697,19 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFF8C5A0B))
+                                .padding(horizontal = 7.dp, vertical = 4.dp)
+                        ) {
+                            Text("底注${ante}🪙", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Black)
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
                                 .background(DdzRed)
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
-                            Text("x$multiplier", color = DdzGold, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Black)
+                            Text("x$multiplier · $capLabel", color = DdzGold, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Black)
                         }
 
                         Box(
@@ -831,7 +844,14 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                                             else -> "🎉 第${currentRound}局 · 农民胜利"
                                         }
                                         Text(titleTxt, color = Color.Yellow, fontSize = 12.5.sp, fontWeight = FontWeight.Black, maxLines = 1)
-                                        Spacer(Modifier.height(3.dp))
+                                        Text(
+                                            "底注 ${ante}金币 · 本局 x$multiplier (封顶: $capLabel)${if (lastSpringLabel.isNotEmpty()) " · 🌸$lastSpringLabel" else ""}",
+                                            color = DdzGold,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                        Spacer(Modifier.height(2.dp))
                                         humanRanked.forEachIndexed { idx, hs ->
                                             val shownDelta = if (isSeriesDone) hs.sessionCoinDelta else hs.lastRoundCoinDelta
                                             val bal = if (hs.seatIndex == mySeatIdx && qqBound) qqCoins else (hs.qqCoins ?: 1000)
@@ -854,7 +874,14 @@ fun KOnDoudizhuSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = 
                                             else -> "🎉 第${currentRound}局 · 农民胜利!"
                                         }
                                         Text(titleTxt, color = Color.Yellow, fontSize = 13.sp, fontWeight = FontWeight.Black, maxLines = 1)
-                                        Spacer(Modifier.height(3.dp))
+                                        Text(
+                                            "底注 ${ante}金币 · 本局 x$multiplier (封顶: $capLabel)${if (lastSpringLabel.isNotEmpty()) " · 🌸$lastSpringLabel" else ""}",
+                                            color = DdzGold,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                        Spacer(Modifier.height(2.dp))
                                         val myBal = if (qqBound) qqCoins else (mySeatNow?.qqCoins ?: 1000)
                                         Text("🪙 当前金币：$myBal 金币（单人 AI 陪打不扣不加）", color = DdzCream, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
                                     }
@@ -1546,7 +1573,7 @@ private fun RuleOptionRow(
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(label, color = Color.LightGray, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(56.dp))
         options.forEach { (v, txt) ->
@@ -1560,7 +1587,7 @@ private fun RuleOptionRow(
                     .padding(vertical = 5.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text(txt, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(txt, color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
             }
         }
     }

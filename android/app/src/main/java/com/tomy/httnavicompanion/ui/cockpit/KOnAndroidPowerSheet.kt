@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.tomy.httnavicompanion.HTTNaviApp
 import com.tomy.httnavicompanion.audio.QQCoinBinder
 import com.tomy.httnavicompanion.data.*
 import kotlinx.coroutines.launch
@@ -365,17 +366,24 @@ fun KOnQQBindDialog(onDismiss: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("联机底注:", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    listOf(5, 10, 20, 50).forEach { amt ->
+                    QQCoinBinder.VALID_ANTES.forEach { amt ->
                         val sel = anteState == amt
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (sel) Color(0xFFF59E0B) else Color.White.copy(alpha = 0.14f))
-                                .clickable { QQCoinBinder.setAnte(context, amt) }
+                                .clickable {
+                                    QQCoinBinder.setAnte(context, amt)
+                                    runCatching {
+                                        val mgr = HTTNaviApp.instance.audioPlayerManager
+                                        mgr.doudizhuEngine.setAnteIfLobbyAuthority(amt)
+                                        mgr.mahjongEngine.setAnteIfLobbyAuthority(amt)
+                                    }
+                                }
                                 .padding(horizontal = 8.dp, vertical = 5.dp)
                         ) {
                             Text(
-                                "${amt}🪙",
+                                "${amt}金币",
                                 color = if (sel) Color.Black else Color.White,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold

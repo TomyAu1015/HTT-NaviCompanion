@@ -108,6 +108,13 @@ object HTTGameRoomLocalizer {
         "有红中摸4马" to "With Red Dragon: 4 Horses",
         "无红中摸6马" to "No Red Dragon: 6 Horses",
         "摸马中" to "Horses Hit: ",
+        "基础底注" to "Ante",
+        "底注" to "Ante",
+        "不封顶" to "No Cap",
+        "倍数封顶" to "Cap",
+        "封顶" to "Cap",
+        "春天" to "Spring",
+        "反春" to "Anti-Spring",
         "四红中自摸" to "4 Red Dragons Self-Draw",
         "自摸胡牌" to "Self-Draw Win",
         "自摸胡!" to "Self-Draw Win!",
@@ -222,7 +229,9 @@ object HTTGameRoomLocalizer {
         "设置" to "設置",
         "局数" to "局數",
         "无限" to "無限",
+        "不封顶" to "不封頂",
         "封顶" to "封頂",
+        "底注" to "底注",
         "限时" to "限時",
         "辅助" to "輔助",
         "记牌器" to "記牌器",
@@ -945,7 +954,10 @@ fun KOnMahjongSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = f
 
     val totalRounds by engine.totalRounds.collectAsState()
     val currentRound by engine.currentRound.collectAsState()
-    val baseScore by engine.baseScore.collectAsState()
+    val ante by engine.ante.collectAsState()
+    val maxMult by engine.maxMultiplier.collectAsState()
+    val capLabel = QQCoinBinder.formatMultiplierCap(maxMult)
+    val lastWinMult by engine.lastWinMultiplier.collectAsState()
     val turnLimit by engine.turnTimeLimit.collectAsState()
     val turnRem by engine.turnRemainingSeconds.collectAsState()
     val statusBanner by engine.statusBanner.collectAsState()
@@ -1193,7 +1205,8 @@ fun KOnMahjongSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = f
                                 Text(if (canEdit) "第$currentRound/${if (totalRounds == 0) "∞" else totalRounds}局" else "🔒仅房主可改", color = if (canEdit) Color(0xFF00E676) else Color(0xFFFFB74D), fontSize = 10.sp)
                             }
                             MjRuleRow("局数:", listOf(3 to "3局", 4 to "4局", 8 to "8局", 0 to "无限"), totalRounds, MjRed) { if (canEdit) engine.setTotalRounds(it) }
-                            MjRuleRow("底分:", listOf(50 to "50分", 100 to "100分", 200 to "200分", 500 to "500分"), baseScore, Color(0xFFD99426)) { if (canEdit) engine.setBaseScore(it) }
+                            MjRuleRow("底注:", listOf(1 to "1金币", 3 to "3金币", 5 to "5金币"), ante, Color(0xFFD99426)) { if (canEdit) engine.setAnte(it) }
+                            MjRuleRow("封顶:", listOf(8 to "8倍", 16 to "16倍", 32 to "32倍", 64 to "64倍", 0 to "不封顶"), maxMult, Color(0xFF9C27B0)) { if (canEdit) engine.setMaxMultiplier(it) }
                             MjRuleRow("AI:", listOf(0 to "休闲 AI", 1 to "标准 AI", 2 to "大师 AI"), aiDifficulty.ordinal, Color(0xFF7E57C2)) { if (canEdit) engine.setAiDifficulty(MahjongAIDifficulty.entries[it]) }
                             MjRuleRow("限时:", listOf(15 to "15秒", 20 to "20秒", 30 to "30秒", 0 to "不限"), turnLimit, MjBlue) { if (canEdit) engine.setTurnTimeLimit(it) }
                         }
@@ -1303,7 +1316,13 @@ fun KOnMahjongSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = f
                                     }
                                 }
                             }
-                            Text(HTTGameRoomLocalizer.localize("余 $wallCount 张 · 第${currentRound}局 · ⏱${turnRem}s", lang), color = MjGold, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                            Text(
+                                HTTGameRoomLocalizer.localize("余 $wallCount 张 · 第${currentRound}局 · 底${ante}🪙 · $capLabel · ⏱${turnRem}s", lang),
+                                color = MjGold,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1
+                            )
                         }
                     }
 
@@ -1654,6 +1673,20 @@ fun KOnMahjongSheetDialog(onDismiss: () -> Unit, embeddedInGameRoom: Boolean = f
                                         fontWeight = FontWeight.Black
                                     )
                                 }
+                                Text(
+                                    HTTGameRoomLocalizer.localize(
+                                        "底注 ${ante}金币 · ${if (wSeat != null && lastWinMult > 0) "本局 x$lastWinMult · " else ""}封顶: $capLabel",
+                                        lang
+                                    ),
+                                    color = MjGold,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color.Black.copy(alpha = 0.45f))
+                                        .border(1.dp, MjGold.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
                                 if (wSeat != null) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1890,7 +1923,7 @@ private fun MjRuleRow(title: String, opts: List<Pair<Int, String>>, selected: In
                 modifier = Modifier.weight(1f).clip(RoundedCornerShape(6.dp)).background(if (sel) accent else Color.Black.copy(alpha = 0.35f)).clickable { onSelect(v) }.padding(vertical = 4.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text(lbl, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text(lbl, color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
             }
         }
     }
