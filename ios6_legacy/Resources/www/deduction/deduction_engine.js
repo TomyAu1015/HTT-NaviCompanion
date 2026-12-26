@@ -157,9 +157,15 @@
     lanUrl: initLan ? initWs : lsGet("htt_gd_lan_ws", ""),
     ws: null,
     wsConnected: false,
+    wsWasConnected: false,
     wsManualClose: false,
     wsRetryCount: 0,
     wsRetryTimer: null,
+    wsPingTimer: null,
+    wsGraceTimer: null,
+    wsGraceActive: false,
+    wsLastPongAt: 0,
+    wsForegroundCheckTimer: null,
     lanHostActive: false,
     lanHostUrl: "",
     lanHostLocalUrl: "",
@@ -442,14 +448,23 @@
   }
   function connectWs(isRetry) {
     if (state.wsRetryTimer) { clearTimeout(state.wsRetryTimer); state.wsRetryTimer = null; }
+    if (state.wsForegroundCheckTimer) { clearTimeout(state.wsForegroundCheckTimer); state.wsForegroundCheckTimer = null; }
     disconnectWs(true);
     state.wsManualClose = false;
     if (!isRetry) state.wsRetryCount = 0;
     lsSet("htt_gd_nick", state.myName);
     lsSet("htt_gd_char", state.myChar);
     lsSet("htt_gd_room", state.roomNum);
-    if (state.netMode === "online") lsSet("htt_gd_ws", state.serverUrl);
-    else if (state.lanUrl) lsSet("htt_gd_lan_ws", state.lanUrl);
+    if (state.netMode === "online") {
+      lsSet("htt_gd_ws", state.serverUrl);
+      try {
+        if (window.parent && window.parent !== window && typeof window.parent.callNative === "function" && state.serverUrl && state.serverUrl.indexOf("<VPS_DOMAIN>") < 0) {
+          window.parent.callNative("savecrserver?payload=" + encodeURIComponent(JSON.stringify({ url: state.serverUrl })));
+        }
+      } catch (eSave) {}
+    } else if (state.lanUrl) {
+      lsSet("htt_gd_lan_ws", state.lanUrl);
+    }
 
     var url = activeWsUrl();
     if (!url) { showToast("⚠️ 请先创建局域网房或填写房主地址"); return; }
@@ -458,37 +473,99 @@
       state.ws = ws;
       ws.onopen = function () {
         if (state.ws !== ws) return;
+        var hadGrace = !!state.wsGraceActive;
+        if (state.wsGraceTimer) { clearTimeout(state.wsGraceTimer); state.wsGraceTimer = null; }
+        state.wsGraceActive = false;
         state.wsConnected = true;
+        state.wsWasConnected = true;
         state.wsRetryCount = 0;
-        sendWs("gd_hello", { name: state.myName, charKey: state.myChar, swatch: state.mySwatch, ready: state.myReady, coins: state.qqCoins });
+        state.wsLastPongAt = Date.now();
+        var meNow = state.players[state.myId];
+        sendWs("gd_hello", {
+          name: state.myName,
+          charKey: state.myChar,
+          swatch: state.mySwatch,
+          ready: state.myReady,
+          coins: state.qqCoins,
+          reconnect: !!isRetry
+        });
+        if (isRetry || state.phase !== "lobby") {
+          sendWs("gd_sync_req", {
+            phase: state.phase,
+            x: meNow ? Math.round(meNow.x) : 422,
+            y: meNow ? Math.round(meNow.y) : 442
+          });
+        }
         sendWs("convoy_ping", { t: Date.now() });
-        pushChat("系统", "✅ 已连接" + (state.netMode === "local" ? "面对面局域网" : "在线跨端房") + " #" + state.roomNum, true);
-        showToast("✅ 已连接房间 #" + state.roomNum);
+        if (state.wsPingTimer) clearInterval(state.wsPingTimer);
+        state.wsPingTimer = setInterval(function () {
+          if (state.ws && state.ws.readyState === 1) {
+            sendWs("convoy_ping", { t: Date.now() });
+          }
+        }, 20000);
+        if (!isRetry) {
+          pushChat("系统", "✅ 已连接" + (state.netMode === "local" ? "面对面局域网" : "在线跨端房") + " #" + state.roomNum, true);
+          showToast("✅ 已连接房间 #" + state.roomNum);
+        } else if (!hadGrace) {
+          showToast("✅ 已自动重连房间 #" + state.roomNum);
+        }
         updateLobbyHud();
       };
       ws.onmessage = function (ev) {
         if (state.ws !== ws) return;
+        state.wsLastPongAt = Date.now();
         try { var obj = JSON.parse(ev.data); if (obj && obj.kind) handleWsMsg(obj); } catch (e) {}
       };
       ws.onclose = function () {
         if (state.ws !== ws) return;
         state.wsConnected = false;
-        updateLobbyHud();
-        if (!state.wsManualClose && state.wsRetryCount < 4) {
-          state.wsRetryCount++;
-          state.wsRetryTimer = setTimeout(function () { connectWs(true); }, 1500 * state.wsRetryCount);
+        if (state.wsPingTimer) { clearInterval(state.wsPingTimer); state.wsPingTimer = null; }
+        if (!state.wsManualClose && state.wsWasConnected) {
+          // 4.5s silent grace window before surfacing disconnect UI; auto-reconnect with exponential backoff!
+          if (!state.wsGraceActive && !state.wsGraceTimer) {
+            state.wsGraceActive = true;
+            state.wsGraceTimer = setTimeout(function () {
+              state.wsGraceTimer = null;
+              state.wsGraceActive = false;
+              if (!state.wsConnected && !state.wsManualClose) {
+                updateLobbyHud();
+              }
+            }, 4500);
+          }
+          if (state.wsRetryCount < 30) {
+            state.wsRetryCount++;
+            var backoff = Math.min(15000, Math.round(1100 * Math.pow(1.45, Math.min(state.wsRetryCount - 1, 6))));
+            if (state.wsRetryTimer) clearTimeout(state.wsRetryTimer);
+            state.wsRetryTimer = setTimeout(function () {
+              state.wsRetryTimer = null;
+              if (!state.wsManualClose) connectWs(true);
+            }, backoff);
+          }
+        } else {
+          updateLobbyHud();
         }
       };
-      ws.onerror = function () { state.wsConnected = false; updateLobbyHud(); };
+      ws.onerror = function () {
+        if (state.ws !== ws) return;
+        state.wsConnected = false;
+        if (!state.wsGraceActive && !state.wsWasConnected) updateLobbyHud();
+      };
     } catch (e) {}
   }
   function disconnectWs(silent) {
     state.wsManualClose = !silent;
     if (state.wsRetryTimer) { clearTimeout(state.wsRetryTimer); state.wsRetryTimer = null; }
+    if (state.wsPingTimer) { clearInterval(state.wsPingTimer); state.wsPingTimer = null; }
+    if (state.wsForegroundCheckTimer) { clearTimeout(state.wsForegroundCheckTimer); state.wsForegroundCheckTimer = null; }
+    if (!silent) {
+      if (state.wsGraceTimer) { clearTimeout(state.wsGraceTimer); state.wsGraceTimer = null; }
+      state.wsGraceActive = false;
+      state.wsWasConnected = false;
+    }
     if (state.ws) {
       var old = state.ws; state.ws = null;
       try {
-        if (old.readyState === 1) {
+        if (!silent && old.readyState === 1) {
           old.send(JSON.stringify({ kind: "gd_leave", roomCode: wireRoomCode(), pid: state.myId }));
           old.send(JSON.stringify({ kind: "leaveRoom", roomCode: wireRoomCode(), pid: state.myId }));
         }
@@ -497,6 +574,39 @@
     }
     state.wsConnected = false;
   }
+  window.onAppForeground = function () {
+    if (state.wsManualClose || !state.wsWasConnected) return;
+    state.wsRetryCount = 0;
+    if (state.wsRetryTimer) { clearTimeout(state.wsRetryTimer); state.wsRetryTimer = null; }
+    if (!state.ws || state.ws.readyState !== 1) {
+      state.wsGraceActive = true;
+      if (state.wsGraceTimer) clearTimeout(state.wsGraceTimer);
+      state.wsGraceTimer = setTimeout(function () {
+        state.wsGraceTimer = null;
+        state.wsGraceActive = false;
+        if (!state.wsConnected && !state.wsManualClose) updateLobbyHud();
+      }, 4500);
+      connectWs(true);
+      return;
+    }
+    var fgStart = Date.now();
+    try {
+      sendWs("convoy_ping", { t: fgStart });
+      sendWs("gd_hello", { name: state.myName, charKey: state.myChar, swatch: state.mySwatch, ready: state.myReady, coins: state.qqCoins, reconnect: true });
+      sendWs("gd_sync_req", { phase: state.phase });
+    } catch (e) {
+      connectWs(true);
+      return;
+    }
+    if (state.wsForegroundCheckTimer) clearTimeout(state.wsForegroundCheckTimer);
+    state.wsForegroundCheckTimer = setTimeout(function () {
+      state.wsForegroundCheckTimer = null;
+      if (state.wsManualClose || !state.wsWasConnected) return;
+      if (state.wsLastPongAt < fgStart || !state.ws || state.ws.readyState !== 1) {
+        connectWs(true);
+      }
+    }, 3000);
+  };
   function stopNativeLan() {
     state.lanHostActive = false; state.lanScanning = false;
     try {
@@ -536,9 +646,9 @@
     resizeCanvas(w, h);
     resetJoyVisual();
   };
+  // NOTE: NEVER trigger gd_forfeit or disconnect on visibilitychange, pagehide, blur, or beforeunload!
+  // Forfeit ONLY executes when the user explicitly taps Exit Room and confirms.
   window.addEventListener("beforeunload", function () {
-    executeMidGameForfeit(true);
-    disconnectWs(true);
     stopNativeLan();
   }, false);
 
@@ -598,6 +708,12 @@
           }
         }
         checkVictoryConditions();
+      }
+    } else if (obj.kind === "gd_sync_req") {
+      sendWs("gd_hello_ack", { name: state.myName, charKey: state.myChar, swatch: state.mySwatch, ready: state.myReady, coins: state.qqCoins });
+      var meSync = state.players[state.myId];
+      if (meSync) {
+        sendWs("gd_pos", { x: Math.round(meSync.x), y: Math.round(meSync.y), dir: meSync.dir, vx: Math.round(meSync.vx), vy: Math.round(meSync.vy), hiddenIn: meSync.hiddenIn });
       }
     } else if (obj.kind === "gd_pos" && state.players[pid]) {
       var p = state.players[pid];
@@ -1405,7 +1521,8 @@
     syncCoinBadges();
     var netEl = document.getElementById("lobby-net-badge");
     if (netEl) {
-      netEl.textContent = state.wsConnected
+      var showConnected = state.wsConnected || state.wsGraceActive;
+      netEl.textContent = showConnected
         ? (state.netMode === "local" ? "📡 局域网已连" : "🌐 在线已连")
         : "🌐 在线 / 局域网联机";
     }
@@ -2775,6 +2892,9 @@
       triggerVictory(fac || "goose", fac === "duck" ? "鸭子 胜利" : "鹅 胜利", "测试对局结算！", getFactionPlayers(fac || "goose"));
     },
 
+    hasActiveRoom: function () {
+      return !!(state.wsConnected || state.wsWasConnected || state.phase !== "lobby");
+    },
     onToggleHideCode: function () {
       playSfx("click");
       state.hideCode = !state.hideCode;
@@ -2886,7 +3006,7 @@
       if (isMultiHumanActiveMatch()) {
         executeMidGameForfeit(false);
       }
-      disconnectWs(true);
+      disconnectWs(false);
       stopNativeLan();
       try {
         if (window.parent && window.parent !== window && window.parent.closeIos6Deduction) {

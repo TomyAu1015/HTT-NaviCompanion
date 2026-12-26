@@ -3,4 +3,6 @@
 #import <AVFoundation/AVFoundation.h>
 
 @interface ViewController : UIViewController <UIWebViewDelegate, CLLocationManagerDelegate, AVAudioPlayerDelegate>
+- (BOOL)isInActiveGameRoom;
+- (void)notifyWebViewAppForeground;
 @end

@@ -39,6 +39,9 @@
 @property (nonatomic, retain) NSTimer *qrPollTimer;
 @property (nonatomic, copy) NSString *qrActiveKey;
 @property (nonatomic, copy) NSString *qrActiveProv;
+@property (nonatomic, assign) BOOL inActiveGameRoom;
+@property (nonatomic, assign) BOOL webViewHasLoaded;
+@property (nonatomic, assign) NSTimeInterval lastForegroundNotifyTs;
 @end
 
 @interface HTTWeakTimerTarget : NSObject
@@ -76,6 +79,7 @@ static NSString *const kHTTPlaceholderDomain = @"<VPS_DOMAIN>";
 }
 
 - (void)dealloc {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [self closeLoginOverlay];
     [_loginProvider release];
@@ -290,6 +294,24 @@ static NSString *const kHTTPlaceholderDomain = @"<VPS_DOMAIN>";
             [self.webView stringByEvaluatingJavaScriptFromString:js];
         });
     }
+}
+
+- (BOOL)isInActiveGameRoom {
+    if (self.inActiveGameRoom) return YES;
+    if (self.webViewHasLoaded && self.webView && [NSThread isMainThread]) {
+        NSString *res = [self.webView stringByEvaluatingJavaScriptFromString:
+                         @"(function(){try{return (window.__httHasActiveGameRoom && window.__httHasActiveGameRoom()) ? '1' : '0';}catch(e){return '0';}})();"];
+        if ([res isEqualToString:@"1"]) return YES;
+    }
+    return NO;
+}
+
+- (void)notifyWebViewAppForeground {
+    if (!self.webViewHasLoaded || !self.webView) return;
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    if (now - self.lastForegroundNotifyTs < 0.6) return;
+    self.lastForegroundNotifyTs = now;
+    [self evalJS:@"if(window.onAppForeground){window.onAppForeground();}"];
 }
 
 - (NSString *)escapeJSString:(NSString *)str {
@@ -527,6 +549,12 @@ static NSString *const kHTTPlaceholderDomain = @"<VPS_DOMAIN>";
     NSInteger qqCoins = [ud integerForKey:@"htt_qq_coins"];
     NSInteger qqAnte = [ud integerForKey:@"htt_qq_ante"];
     if (qqAnte <= 0) qqAnte = 10;
+    NSString *crWsUrl = [ud stringForKey:@"htt_cr_ws_url"] ? [ud stringForKey:@"htt_cr_ws_url"] : @"";
+    if (crWsUrl.length == 0) {
+        NSString *dom = [self configuredVpsDomain];
+        if (dom.length > 0) crWsUrl = [NSString stringWithFormat:@"wss://%@/ddz", dom];
+    }
+    NSString *voiceLang = [self currentVoiceLang];
     NSString *sysVer = [[UIDevice currentDevice] systemVersion];
 
     NSDictionary *cfg = [NSDictionary dictionaryWithObjectsAndKeys:
@@ -539,12 +567,71 @@ static NSString *const kHTTPlaceholderDomain = @"<VPS_DOMAIN>";
                          qqToken, @"qqToken",
                          [NSNumber numberWithInteger:qqCoins], @"qqCoins",
                          [NSNumber numberWithInteger:qqAnte], @"qqAnte",
+                         crWsUrl, @"crWsUrl",
+                         voiceLang, @"voiceLang",
                          nil];
     NSData *cData = [NSJSONSerialization dataWithJSONObject:cfg options:0 error:nil];
     NSString *cStr = cData ? [[[NSString alloc] initWithData:cData encoding:NSUTF8StringEncoding] autorelease] : @"{}";
 
     NSString *js = [NSString stringWithFormat:@"if(window.onNativeInit){window.onNativeInit(%@, %@);}", jStr, cStr];
     [self evalJS:js];
+    [self pushPersistedQQStateToWeb];
+}
+
+- (void)pushPersistedQQStateToWeb {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    NSString *qqUid = [ud stringForKey:@"htt_qq_uid"] ? [ud stringForKey:@"htt_qq_uid"] : @"";
+    NSString *qqToken = [ud stringForKey:@"htt_qq_token"] ? [ud stringForKey:@"htt_qq_token"] : @"";
+    NSInteger qqCoins = [ud integerForKey:@"htt_qq_coins"];
+    NSInteger qqAnte = [ud integerForKey:@"htt_qq_ante"];
+    if (qqAnte <= 0) qqAnte = 10;
+    NSString *crWsUrl = [ud stringForKey:@"htt_cr_ws_url"] ? [ud stringForKey:@"htt_cr_ws_url"] : @"";
+    if (crWsUrl.length == 0) {
+        NSString *dom = [self configuredVpsDomain];
+        if (dom.length > 0) crWsUrl = [NSString stringWithFormat:@"wss://%@/ddz", dom];
+    }
+    NSString *js = [NSString stringWithFormat:
+                    @"if(window.onNativeQQRestore){window.onNativeQQRestore('%@','%@',%ld,%ld,'%@');}",
+                    [self escapeJSString:qqUid],
+                    [self escapeJSString:qqToken],
+                    (long)qqCoins,
+                    (long)qqAnte,
+                    [self escapeJSString:crWsUrl]];
+    [self evalJS:js];
+}
+
+- (void)savePersistedQQBind:(NSDictionary *)params {
+    if (!params) return;
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    NSString *uid = [params objectForKey:@"uid"];
+    NSString *tok = [params objectForKey:@"token"];
+    id coinsObj = [params objectForKey:@"coins"];
+    id anteObj = [params objectForKey:@"ante"];
+    NSString *wsUrl = [params objectForKey:@"wsUrl"];
+    if ([uid isKindOfClass:[NSString class]] && uid.length > 0 &&
+        [tok isKindOfClass:[NSString class]] && tok.length > 0) {
+        [ud setObject:uid forKey:@"htt_qq_uid"];
+        [ud setObject:tok forKey:@"htt_qq_token"];
+    }
+    if (coinsObj && [coinsObj respondsToSelector:@selector(integerValue)]) {
+        [ud setInteger:[coinsObj integerValue] forKey:@"htt_qq_coins"];
+    }
+    if (anteObj && [anteObj respondsToSelector:@selector(integerValue)]) {
+        NSInteger a = [anteObj integerValue];
+        if (a >= 5) [ud setInteger:a forKey:@"htt_qq_ante"];
+    }
+    if ([wsUrl isKindOfClass:[NSString class]]) {
+        NSString *trimmed = [wsUrl stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (trimmed.length > 0 && [trimmed rangeOfString:@"<"].location == NSNotFound && [trimmed rangeOfString:@"VPS_DOMAIN"].location == NSNotFound) {
+            [ud setObject:trimmed forKey:@"htt_cr_ws_url"];
+            NSURL *u = [NSURL URLWithString:trimmed];
+            if (u.host.length > 0) {
+                NSString *hostPort = u.port ? [NSString stringWithFormat:@"%@:%@", u.host, u.port] : u.host;
+                [ud setObject:hostPort forKey:@"htt_vps_domain"];
+            }
+        }
+    }
+    [ud synchronize];
 }
 
 - (void)playMusicAtIndex:(NSInteger)idx {
@@ -1209,17 +1296,96 @@ static NSString *const kHTTPlaceholderDomain = @"<VPS_DOMAIN>";
 #pragma mark - Voices
 
 - (void)loadVoiceManifest {
+    NSMutableDictionary *merged = [NSMutableDictionary dictionary];
     NSString *mPath = [[NSBundle mainBundle] pathForResource:@"manifest" ofType:@"json" inDirectory:@"voices"];
     if (!mPath) {
         mPath = [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"voices/manifest.json"];
     }
-    if (!mPath || ![[NSFileManager defaultManager] fileExistsAtPath:mPath]) return;
-    NSData *d = [NSData dataWithContentsOfFile:mPath];
-    if (!d) return;
-    id obj = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
-    if ([obj isKindOfClass:[NSDictionary class]]) {
-        self.voiceManifest = (NSDictionary *)obj;
+    if (mPath && [[NSFileManager defaultManager] fileExistsAtPath:mPath]) {
+        NSData *d = [NSData dataWithContentsOfFile:mPath];
+        if (d) {
+            id obj = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+            if ([obj isKindOfClass:[NSDictionary class]]) {
+                [merged addEntriesFromDictionary:(NSDictionary *)obj];
+            }
+        }
     }
+    // Also scan voices/ directory directly so v2_<lang>_<char>_*.mp3 clips are ALWAYS routed even if manifest.json lacked them
+    NSString *voicesDir = [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"voices"];
+    NSArray *diskFiles = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:voicesDir error:nil];
+    if (diskFiles && diskFiles.count > 0) {
+        NSArray *sorted = [diskFiles sortedArrayUsingSelector:@selector(compare:)];
+        NSDictionary *charMap = [NSDictionary dictionaryWithObjectsAndKeys:
+                                 @"1", @"yui", @"2", @"mio", @"3", @"ritsu", @"4", @"mugi", @"5", @"azusa", nil];
+        NSMutableDictionary *eventsMap = [NSMutableDictionary dictionary];
+        if ([[merged objectForKey:@"events"] isKindOfClass:[NSDictionary class]]) {
+            [eventsMap addEntriesFromDictionary:[merged objectForKey:@"events"]];
+        }
+        NSMutableDictionary *diskCharPrimary = [NSMutableDictionary dictionary];
+        NSMutableDictionary *diskCharSecondary = [NSMutableDictionary dictionary];
+        NSMutableDictionary *diskTips = [NSMutableDictionary dictionary];
+        for (NSString *fn in sorted) {
+            if (![fn hasPrefix:@"v2_"] || ![fn hasSuffix:@".mp3"]) continue;
+            NSString *rest = [fn substringFromIndex:3]; // <lang>_<char>_<stem>.mp3
+            NSRange u1 = [rest rangeOfString:@"_"];
+            if (u1.location == NSNotFound) continue;
+            NSString *lg = [rest substringToIndex:u1.location];
+            if (![lg isEqualToString:@"zh"] && ![lg isEqualToString:@"yue"]) continue;
+            NSString *rest2 = [rest substringFromIndex:(u1.location + 1)];
+            NSRange u2 = [rest2 rangeOfString:@"_"];
+            if (u2.location == NSNotFound) continue;
+            NSString *cname = [rest2 substringToIndex:u2.location];
+            NSString *cidStr = [charMap objectForKey:cname];
+            if (!cidStr) continue;
+            NSString *clipFile = [rest2 substringFromIndex:(u2.location + 1)];
+            NSString *stem = [clipFile stringByDeletingPathExtension];
+            NSString *evKey = [NSString stringWithFormat:@"%@_%@_%@", lg, cidStr, stem];
+            if (![eventsMap objectForKey:evKey]) {
+                [eventsMap setObject:fn forKey:evKey];
+            }
+            NSString *ck = [NSString stringWithFormat:@"%@_char_%@", lg, cidStr];
+            if ([clipFile hasPrefix:@"mascot_tap"]) {
+                NSMutableArray *arr = [diskCharPrimary objectForKey:ck];
+                if (!arr) { arr = [NSMutableArray array]; [diskCharPrimary setObject:arr forKey:ck]; }
+                [arr addObject:fn];
+            } else if ([clipFile hasPrefix:@"encourage"] || [clipFile hasPrefix:@"greet_"] || [clipFile hasPrefix:@"birthday_wish"] || [clipFile hasPrefix:@"good_weather"]) {
+                NSMutableArray *arr = [diskCharSecondary objectForKey:ck];
+                if (!arr) { arr = [NSMutableArray array]; [diskCharSecondary setObject:arr forKey:ck]; }
+                [arr addObject:fn];
+            }
+            if ([clipFile hasPrefix:@"start_trip"] || [clipFile hasPrefix:@"go_straight"] || [clipFile hasPrefix:@"turn_"] ||
+                [clipFile hasPrefix:@"speed_warn"] || [clipFile hasPrefix:@"arrived_"] || [clipFile hasPrefix:@"greet_"] ||
+                [clipFile hasPrefix:@"weather_"]) {
+                NSString *tk = [NSString stringWithFormat:@"%@_tips", lg];
+                NSMutableArray *tArr = [diskTips objectForKey:tk];
+                if (!tArr) { tArr = [NSMutableArray array]; [diskTips setObject:tArr forKey:tk]; }
+                [tArr addObject:fn];
+            }
+        }
+        if (eventsMap.count > 0) [merged setObject:eventsMap forKey:@"events"];
+        NSArray *langs = [NSArray arrayWithObjects:@"zh", @"yue", nil];
+        for (NSString *lg in langs) {
+            for (int c = 1; c <= 5; c++) {
+                NSString *ck = [NSString stringWithFormat:@"%@_char_%d", lg, c];
+                NSArray *cur = [merged objectForKey:ck];
+                if (![cur isKindOfClass:[NSArray class]] || cur.count == 0) {
+                    NSMutableArray *comb = [NSMutableArray array];
+                    NSArray *p = [diskCharPrimary objectForKey:ck];
+                    NSArray *s = [diskCharSecondary objectForKey:ck];
+                    if (p) [comb addObjectsFromArray:p];
+                    if (s) [comb addObjectsFromArray:s];
+                    if (comb.count > 0) [merged setObject:comb forKey:ck];
+                }
+            }
+            NSString *tk = [NSString stringWithFormat:@"%@_tips", lg];
+            NSArray *curT = [merged objectForKey:tk];
+            if (![curT isKindOfClass:[NSArray class]] || curT.count == 0) {
+                NSArray *dt = [diskTips objectForKey:tk];
+                if (dt && dt.count > 0) [merged setObject:dt forKey:tk];
+            }
+        }
+    }
+    self.voiceManifest = merged;
 }
 
 - (NSString *)currentVoiceLang {
@@ -1230,8 +1396,30 @@ static NSString *const kHTTPlaceholderDomain = @"<VPS_DOMAIN>";
     return @"zh";
 }
 
-- (void)playEventVoice:(NSString *)eventKey charId:(NSInteger)charId {
+- (void)setActiveVoiceLang:(NSString *)lg {
+    if ([lg isEqualToString:@"zh"] || [lg isEqualToString:@"yue"] || [lg isEqualToString:@"ja"]) {
+        [[NSUserDefaults standardUserDefaults] setObject:lg forKey:@"htt_voice_lang"];
+        [[NSUserDefaults standardUserDefaults] synchronize];
+    }
+}
+
+- (NSString *)queryParam:(NSString *)key fromQuery:(NSString *)query {
+    if (!query || query.length == 0 || !key || key.length == 0) return nil;
+    NSString *prefix = [key stringByAppendingString:@"="];
+    NSArray *parts = [query componentsSeparatedByString:@"&"];
+    for (NSString *p in parts) {
+        if ([p hasPrefix:prefix]) {
+            NSString *val = [p substringFromIndex:prefix.length];
+            NSString *dec = [val stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
+            return dec ? dec : val;
+        }
+    }
+    return nil;
+}
+
+- (void)playEventVoice:(NSString *)eventKey charId:(NSInteger)charId langOverride:(NSString *)langOverride {
     NSInteger safeId = (charId >= 1 && charId <= 5) ? charId : 1;
+    if (langOverride && langOverride.length > 0) [self setActiveVoiceLang:langOverride];
     NSString *lang = [self currentVoiceLang];
     if (![lang isEqualToString:@"ja"] && eventKey.length > 0) {
         NSDictionary *events = [self.voiceManifest objectForKey:@"events"];
@@ -1244,14 +1432,35 @@ static NSString *const kHTTPlaceholderDomain = @"<VPS_DOMAIN>";
             }
         }
     }
-    [self playCharVoice:safeId];
+    [self playCharVoice:safeId langOverride:lang];
 }
 
 - (void)playCharVoice:(NSInteger)charId {
+    [self playCharVoice:charId langOverride:nil];
+}
+
+- (void)playCharVoice:(NSInteger)charId langOverride:(NSString *)langOverride {
     NSInteger safeId = (charId >= 1 && charId <= 5) ? charId : 1;
+    if (langOverride && langOverride.length > 0) [self setActiveVoiceLang:langOverride];
     NSString *lang = [self currentVoiceLang];
     NSString *langKey = [NSString stringWithFormat:@"%@_char_%ld", lang, (long)safeId];
     NSArray *files = [self.voiceManifest objectForKey:langKey];
+    if ((![files isKindOfClass:[NSArray class]] || files.count == 0) && ![lang isEqualToString:@"ja"]) {
+        // Fallback lookup in events dict for mascot_tap / greet / encourage clips in the selected language
+        NSDictionary *events = [self.voiceManifest objectForKey:@"events"];
+        if ([events isKindOfClass:[NSDictionary class]]) {
+            NSMutableArray *evFallback = [NSMutableArray array];
+            NSArray *cands = [NSArray arrayWithObjects:
+                              @"mascot_tap_1", @"mascot_tap_2", @"mascot_tap_3",
+                              @"encourage_1", @"encourage_2", @"greet_afternoon_tea",
+                              @"greet_morning", @"greet_evening", @"birthday_wish", nil];
+            for (NSString *stem in cands) {
+                NSString *fn = [events objectForKey:[NSString stringWithFormat:@"%@_%ld_%@", lang, (long)safeId, stem]];
+                if ([fn isKindOfClass:[NSString class]] && fn.length > 0) [evFallback addObject:fn];
+            }
+            if (evFallback.count > 0) files = evFallback;
+        }
+    }
     if (![files isKindOfClass:[NSArray class]] || files.count == 0) {
         files = [self.voiceManifest objectForKey:[NSString stringWithFormat:@"char_%ld", (long)safeId]];
     }
@@ -1267,6 +1476,11 @@ static NSString *const kHTTPlaceholderDomain = @"<VPS_DOMAIN>";
 }
 
 - (void)playTipVoice {
+    [self playTipVoiceWithLangOverride:nil];
+}
+
+- (void)playTipVoiceWithLangOverride:(NSString *)langOverride {
+    if (langOverride && langOverride.length > 0) [self setActiveVoiceLang:langOverride];
     NSString *lang = [self currentVoiceLang];
     NSArray *files = [self.voiceManifest objectForKey:[NSString stringWithFormat:@"%@_tips", lang]];
     if (![files isKindOfClass:[NSArray class]] || files.count == 0) {
@@ -1396,13 +1610,18 @@ static NSString *const kHTTPlaceholderDomain = @"<VPS_DOMAIN>";
 }
 
 - (void)qqRefreshCoins {
-    NSString *dom = [self configuredVpsDomain];
-    if (!dom) return;
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     NSString *tok = [ud stringForKey:@"htt_qq_token"];
     NSString *uid = [ud stringForKey:@"htt_qq_uid"] ? [ud stringForKey:@"htt_qq_uid"] : @"";
-    if (!tok || tok.length == 0) {
-        [self evalJS:@"if(window.onQQBindEvent){window.onQQBindEvent('refresh',false,'尚未绑定 QQ 账号',0,'');}"];
+    NSInteger cachedCoins = [ud integerForKey:@"htt_qq_coins"];
+    if (!tok || tok.length == 0 || uid.length == 0) {
+        [self evalJS:@"if(window.onQQBindEvent){window.onQQBindEvent('refresh',false,'尚未绑定 QQ 账号',0,'','');}"];
+        return;
+    }
+    NSString *dom = [self configuredVpsDomain];
+    if (!dom) {
+        [self evalJS:[NSString stringWithFormat:@"if(window.onQQBindEvent){window.onQQBindEvent('refresh',false,'未配置服务器域名，已保留本地缓存金币',%ld,'%@','%@');}",
+                      (long)cachedCoins, [self escapeJSString:uid], [self escapeJSString:tok]]];
         return;
     }
     NSString *encTok = (NSString *)CFURLCreateStringByAddingPercentEscapes(NULL, (CFStringRef)tok, NULL, (CFStringRef)@"!*'();:@&=+$,/?%#[]", kCFStringEncodingUTF8);
@@ -1415,7 +1634,8 @@ static NSString *const kHTTPlaceholderDomain = @"<VPS_DOMAIN>";
     [req setValue:@"no-cache" forHTTPHeaderField:@"Cache-Control"];
     [NSURLConnection sendAsynchronousRequest:req queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *resp, NSData *data, NSError *err) {
         if (err || !data) {
-            [self evalJS:@"if(window.onQQBindEvent){window.onQQBindEvent('refresh',false,'刷新失败，请检查网络',0,'');}"];
+            [self evalJS:[NSString stringWithFormat:@"if(window.onQQBindEvent){window.onQQBindEvent('refresh',false,'网络波动，已保留已绑定 QQ 与缓存金币',%ld,'%@','%@');}",
+                          (long)cachedCoins, [self escapeJSString:uid], [self escapeJSString:tok]]];
             return;
         }
         NSDictionary *obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
@@ -1427,8 +1647,10 @@ static NSString *const kHTTPlaceholderDomain = @"<VPS_DOMAIN>";
             [self evalJS:[NSString stringWithFormat:@"if(window.onQQBindEvent){window.onQQBindEvent('refresh',true,'%@',%ld,'%@','%@');}",
                           [self escapeJSString:msg], (long)coins, [self escapeJSString:uid], [self escapeJSString:tok]]];
         } else {
-            NSString *msg = ([obj isKindOfClass:[NSDictionary class]] && [obj objectForKey:@"error"]) ? [obj objectForKey:@"error"] : @"刷新失败，请重新绑定";
-            [self evalJS:[NSString stringWithFormat:@"if(window.onQQBindEvent){window.onQQBindEvent('refresh',false,'%@',0,'');}", [self escapeJSString:msg]]];
+            NSString *rawErr = ([obj isKindOfClass:[NSDictionary class]] && [obj objectForKey:@"error"]) ? [obj objectForKey:@"error"] : @"刷新失败";
+            NSString *msg = [NSString stringWithFormat:@"%@（已保留当前绑定状态与缓存金币）", rawErr];
+            [self evalJS:[NSString stringWithFormat:@"if(window.onQQBindEvent){window.onQQBindEvent('refresh',false,'%@',%ld,'%@','%@');}",
+                          [self escapeJSString:msg], (long)cachedCoins, [self escapeJSString:uid], [self escapeJSString:tok]]];
         }
     }];
 }
@@ -2382,7 +2604,9 @@ static NSMutableArray *s_diagLogs = nil;
         }
         return;
     }
+    self.webViewHasLoaded = YES;
     [self pushInitStateToWeb];
+    [self performSelector:@selector(pushPersistedQQStateToWeb) withObject:nil afterDelay:0.35];
     [self fetchWeatherForLat:s_lastWeatherLat lon:s_lastWeatherLon force:YES];
     NSString *neC = [[NSUserDefaults standardUserDefaults] stringForKey:@"htt_ne_cookie"];
     if (neC && neC.length > 0) [self fetchNeteaseAccountAndPlaylists:neC];
@@ -2425,22 +2649,24 @@ static NSMutableArray *s_diagLogs = nil;
         } else if ([host isEqualToString:@"beep"]) {
             [self playTapSound];
         } else if ([host isEqualToString:@"charvoice"]) {
-            NSInteger cid = [[query stringByReplacingOccurrencesOfString:@"id=" withString:@""] integerValue];
-            [self playCharVoice:cid];
+            NSString *idStr = [self queryParam:@"id" fromQuery:query];
+            NSString *lg = [self queryParam:@"lang" fromQuery:query];
+            NSInteger cid = idStr ? [idStr integerValue] : [[query stringByReplacingOccurrencesOfString:@"id=" withString:@""] integerValue];
+            [self playCharVoice:cid langOverride:lg];
         } else if ([host isEqualToString:@"tipvoice"]) {
-            [self playTipVoice];
+            NSString *lg = [self queryParam:@"lang" fromQuery:query];
+            [self playTipVoiceWithLangOverride:lg];
         } else if ([host isEqualToString:@"setvoicelang"]) {
-            NSString *lg = [[query stringByReplacingOccurrencesOfString:@"lang=" withString:@""] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-            if ([lg isEqualToString:@"zh"] || [lg isEqualToString:@"yue"] || [lg isEqualToString:@"ja"]) {
-                [[NSUserDefaults standardUserDefaults] setObject:lg forKey:@"htt_voice_lang"];
-                [[NSUserDefaults standardUserDefaults] synchronize];
-            }
+            NSString *lg = [self queryParam:@"lang" fromQuery:query];
+            if (!lg) lg = [[query stringByReplacingOccurrencesOfString:@"lang=" withString:@""] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            [self setActiveVoiceLang:lg];
         } else if ([host isEqualToString:@"eventvoice"]) {
             NSDictionary *p = [self parseJSONPayloadFromQuery:query];
             if (p) {
                 NSInteger cid = [[p objectForKey:@"char"] integerValue];
                 NSString *ek = [p objectForKey:@"key"];
-                [self playEventVoice:(ek ?: @"") charId:(cid >= 1 && cid <= 5 ? cid : 1)];
+                NSString *lg = [p objectForKey:@"lang"];
+                [self playEventVoice:(ek ?: @"") charId:(cid >= 1 && cid <= 5 ? cid : 1) langOverride:lg];
             }
         } else if ([host isEqualToString:@"savecrserver"]) {
             NSDictionary *p = [self parseJSONPayloadFromQuery:query];
@@ -2567,6 +2793,13 @@ static NSMutableArray *s_diagLogs = nil;
             [self qqRefreshCoins];
         } else if ([host isEqualToString:@"qqunbind"]) {
             [self qqUnbind];
+        } else if ([host isEqualToString:@"qqsavebind"]) {
+            NSDictionary *p = [self parseJSONPayloadFromQuery:query];
+            if (p) [self savePersistedQQBind:p];
+        } else if ([host isEqualToString:@"qqloadstate"]) {
+            [self pushPersistedQQStateToWeb];
+        } else if ([host isEqualToString:@"gameroomstate"]) {
+            self.inActiveGameRoom = ([query rangeOfString:@"active=1"].location != NSNotFound);
         } else if ([host isEqualToString:@"qqsaveante"]) {
             NSInteger ante = [[query stringByReplacingOccurrencesOfString:@"ante=" withString:@""] integerValue];
             if (ante >= 5) {

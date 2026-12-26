@@ -28,9 +28,15 @@
   W.crOpts = { rounds: 3, curRound: 1, base: 10, cap: 32, timer: 25, tracker: true, ai: 'std', rmkPlayers: 4 };
   W.crRoomActive = false;
   W.crIsHost = true;
-  W.crPeers = []; // [{ name, charId, coins }]
+  W.crMyReady = false;
+  W.crPeers = []; // [{ name, charId, coins, ready }]
   W.crWS = null;
   W.crWsPingTimer = null;
+  W.crWsRetryTimer = null;
+  W.crWsRetryCount = 0;
+  W.crManualDisconnect = false;
+  W.crSavedRoomCode = '';
+  W.crLastPongAt = 0;
   W.crTurnTimer = null;
   W.crTurnSec = 25;
   W.crLocalCoins = AI_DEFAULT_COINS;
@@ -40,6 +46,11 @@
   } catch (e) {}
 
   var crPendingLeaveAction = null;
+  var crAutoStartTimer = null;
+  var crForegroundCheckTimer = null;
+  var crDisconnectGraceTimer = null;
+  var crMatchSession = { totals: {}, wins: {}, roundsPlayed: 0, finalSettled: false, seatMeta: {} };
+  var crLastFinalArgs = null;
 
   // Helpers
   function byId(id) { return document.getElementById(id); }
@@ -65,12 +76,18 @@
     if (!delta) return;
     if (isQQBound()) {
       W.qqState.coins = Math.max(0, (parseInt(W.qqState.coins, 10) || 0) + delta);
+      if (typeof W.persistQQBindingState === 'function') W.persistQQBindingState();
     } else {
       W.crLocalCoins = Math.max(0, (parseInt(W.crLocalCoins, 10) || 0) + delta);
       try { localStorage.setItem('htt_cr_local_coins', String(W.crLocalCoins)); } catch (e) {}
     }
     if (typeof W.updateQQCoinUI === 'function') W.updateQQCoinUI();
     updateTableHeaderCoins();
+  }
+  function notifyNativeGameRoomState(active) {
+    if (typeof W.callNative === 'function') {
+      W.callNative('gameroomstate?active=' + (active ? '1' : '0'));
+    }
   }
   function getStake() {
     var a = (W.qqState && W.qqState.ante > 0) ? W.qqState.ante : (W.crOpts.base || 10);
@@ -318,24 +335,27 @@
     if (W.crGame === 0) { ddz.status = headline; ddzRender(); }
     else if (W.crGame === 1) { mj.status = headline; mjRender(); }
     else { rmk.status = headline; rmkRender(); }
-    showSettlementModal(t3('\u5bf9\u624b\u5f3a\u9000\u7ed3\u7b97', '\u5c0d\u624b\u5f37\u9000\u7d50\u7b97', 'Forfeit Settlement'), headline, g.seats, true, null);
+    showSettlementModal(t3('\u5bf9\u624b\u5f3a\u9000\u7ed3\u7b97', '\u5c0d\u624b\u5f37\u9000\u7d50\u7b97', 'Forfeit Settlement'), headline, g.seats, true, null, { isForfeit: true });
     if (isQQBound() && typeof W.callNative === 'function') {
       setTimeout(function () { W.callNative('qqcoinsrefresh'); }, 1200);
     }
   }
 
-  W.addEventListener('beforeunload', function () {
-    executeLocalForfeitSettlement(true);
-  }, false);
+  // NOTE: NEVER trigger forfeit or disconnect on visibilitychange, pagehide, blur, or beforeunload!
+  // Forfeit ONLY happens when the user explicitly clicks Exit Room and confirms in crForfeitMask.
 
   W.closeCardRoom = function () {
     requestGuardedExit(function () {
       clearAllGameTimers();
       hideSettlementModal();
       W.stopCRNet();
+      notifyNativeGameRoomState(false);
       if (typeof W.callNative === 'function') W.callNative('orientation?mode=portrait');
       byId('crTableView').style.display = 'none';
       byId('crLobbyView').style.display = 'block';
+      ddz.phase = 'lobby';
+      mj.phase = 'lobby';
+      rmk.phase = 'lobby';
       var m = byId('modalCardRoom');
       if (m) m.className = 'modal-mask';
       if (typeof W.closeModal === 'function') W.closeModal('modalCardRoom');
@@ -353,6 +373,10 @@
       ddz.phase = 'lobby';
       mj.phase = 'lobby';
       rmk.phase = 'lobby';
+      W.crOpts.curRound = 1;
+      crMatchSession.finalSettled = false;
+      resetAllReadyStates(true);
+      notifyNativeGameRoomState(W.crRoomActive || (!!W.crSavedRoomCode && !W.crManualDisconnect));
       W.renderCRSeats();
     });
   };
@@ -369,6 +393,7 @@
       }
       var rmkRow = byId('crRmkCountRow');
       if (rmkRow) rmkRow.style.display = (idx === 2) ? 'block' : 'none';
+      resetAllReadyStates(true);
       W.renderCRSeats();
       if (isCardTableVisible()) {
         W.startSelectedCardGame();
@@ -442,6 +467,7 @@
       if (isMe) {
         list.push({
           id: i, isMe: true, isAI: false, wasAI: false,
+          ready: !!W.crMyReady,
           charKey: myKey, charId: myCharId(),
           name: nick, peerName: nick,
           coins: getMyCoins(), sessionCoinDelta: 0, lastRoundCoinDelta: 0
@@ -450,6 +476,7 @@
         var pck = charKeyFromId(peer.charId);
         list.push({
           id: i, isMe: false, isAI: false, wasAI: false,
+          ready: !!peer.ready,
           charKey: pck, charId: peer.charId || 2,
           name: peer.name, peerName: peer.name,
           coins: (typeof peer.coins === 'number') ? peer.coins : AI_DEFAULT_COINS,
@@ -459,6 +486,7 @@
         var ack = aiPool[(i - 1) % aiPool.length];
         list.push({
           id: i, isMe: false, isAI: true, wasAI: true,
+          ready: true, // AI seats always default to Ready
           charKey: ack, charId: (W.CHARS && W.CHARS[ack]) ? W.CHARS[ack].id : ((i % 5) + 1),
           name: charLabel(ack) + ' (AI)', peerName: 'AI_' + i,
           coins: AI_DEFAULT_COINS, sessionCoinDelta: 0, lastRoundCoinDelta: 0
@@ -468,6 +496,99 @@
     return list;
   }
 
+  function updateReadyButtonUI(seats) {
+    var btn = byId('crReadyBtn');
+    var sum = byId('crReadySummary');
+    if (btn) {
+      if (W.crMyReady) {
+        btn.className = 'act-btn gold';
+        btn.innerHTML = t3('\u2715 \u53d6\u6d88\u51c6\u5907', '\u2715 \u53d6\u6d88\u6e96\u5099', 'Cancel Ready');
+      } else {
+        btn.className = 'act-btn green';
+        btn.innerHTML = t3('\u2713 \u51c6\u5907', '\u2713 \u6e96\u5099', 'Ready');
+      }
+    }
+    if (sum && seats) {
+      var readyCnt = 0;
+      for (var i = 0; i < seats.length; i++) if (seats[i].ready) readyCnt++;
+      if (readyCnt === seats.length) {
+        sum.innerHTML = t3(
+          '\u2705 \u5168\u5458\u5df2\u51c6\u5907 (' + readyCnt + '/' + seats.length + ')\uff0c\u5373\u5c06\u81ea\u52a8\u5f00\u5c40...',
+          '\u2705 \u5168\u54e1\u5df2\u6e96\u5099 (' + readyCnt + '/' + seats.length + ')\uff0c\u5373\u5c07\u81ea\u52d5\u958b\u5c40...',
+          'All Ready (' + readyCnt + '/' + seats.length + ') - Starting...'
+        );
+      } else {
+        sum.innerHTML = t3(
+          '\u5df2\u51c6\u5907 ' + readyCnt + '/' + seats.length + '\uff08\u5168\u5458\u51c6\u5907\u540e\u81ea\u52a8\u5f00\u5c40 \u00b7 AI \u5df2\u81ea\u52a8\u51c6\u5907\uff09',
+          '\u5df2\u6e96\u5099 ' + readyCnt + '/' + seats.length + '\uff08\u5168\u54e1\u6e96\u5099\u5f8c\u81ea\u52d5\u958b\u5c40 \u00b7 AI \u5df2\u81ea\u52d5\u6e96\u5099\uff09',
+          'Ready ' + readyCnt + '/' + seats.length + ' (Auto-starts when all Ready; AI auto-ready)'
+        );
+      }
+    }
+  }
+
+  function resetAllReadyStates(broadcast) {
+    if (crAutoStartTimer) { clearTimeout(crAutoStartTimer); crAutoStartTimer = null; }
+    W.crMyReady = false;
+    for (var i = 0; i < W.crPeers.length; i++) {
+      W.crPeers[i].ready = false;
+    }
+    if (broadcast) {
+      sendCRPacket({
+        kind: 'playerReady',
+        roomCode: wireRoomCodeForGame(W.crGame),
+        game: W.crGame,
+        senderPeerName: getMyNick(),
+        senderCharId: myCharId(),
+        senderQQCoins: getMyCoins(),
+        ready: false
+      });
+    }
+  }
+
+  function checkAllSeatsReadyAndAutoStart() {
+    if (isCardTableVisible()) return;
+    var need = (W.crGame === 0) ? 3 : (W.crGame === 1 ? 4 : (W.crOpts.rmkPlayers || 4));
+    var seats = buildLobbySeatModels(need);
+    updateReadyButtonUI(seats);
+    var allReady = true;
+    for (var i = 0; i < seats.length; i++) {
+      if (!seats[i].ready) { allReady = false; break; }
+    }
+    if (!allReady) {
+      if (crAutoStartTimer) { clearTimeout(crAutoStartTimer); crAutoStartTimer = null; }
+      return;
+    }
+    if (crAutoStartTimer) clearTimeout(crAutoStartTimer);
+    if (W.crPeers.length === 0 || W.crIsHost) {
+      crAutoStartTimer = setTimeout(function () {
+        crAutoStartTimer = null;
+        if (isCardTableVisible()) return;
+        var checkSeats = buildLobbySeatModels(need);
+        for (var j = 0; j < checkSeats.length; j++) {
+          if (!checkSeats[j].ready) return;
+        }
+        W.startSelectedCardGame();
+      }, 550);
+    }
+  }
+
+  W.toggleCRReady = function () {
+    if (isCardTableVisible()) return;
+    W.crMyReady = !W.crMyReady;
+    sendCRPacket({
+      kind: 'playerReady',
+      roomCode: wireRoomCodeForGame(W.crGame),
+      game: W.crGame,
+      senderPeerName: getMyNick(),
+      senderCharId: myCharId(),
+      senderQQCoins: getMyCoins(),
+      ready: W.crMyReady
+    });
+    W.renderCRSeats();
+    checkAllSeatsReadyAndAutoStart();
+  };
+
   W.renderCRSeats = function () {
     var box = byId('crSeats');
     if (!box) return;
@@ -476,51 +597,125 @@
     var html = '<table class="seat-table"><tr>';
     for (var i = 0; i < list.length; i++) {
       var s = list[i];
-      var sub = s.isMe ? t3('\ud83d\udc51 1\u53f7\u623f\u4e3b', '\ud83d\udc51 1\u865f\u623f\u4e3b', 'Host')
+      var sub = s.isMe ? (W.crIsHost ? t3('\ud83d\udc51 1\u53f7\u623f\u4e3b', '\ud83d\udc51 1\u865f\u623f\u4e3b', 'Host') : t3('\ud83d\udcf1 \u6211', '\ud83d\udcf1 \u6211', 'Me'))
         : (!s.isAI ? t3('\ud83d\udcf1 \u771f\u4eba\u5df2\u5165\u5ea7', '\ud83d\udcf1 \u771f\u4eba\u5df2\u5165\u5ea7', 'Human')
           : t3('\ud83e\udd16 \u8f7b\u97f3AI\u8865\u4f4d', '\ud83e\udd16 \u8f15\u97f3AI\u88dc\u4f4d', 'HTT AI'));
+      var rBadge = s.ready
+        ? ('<div class="cr-ready-badge ready">\u2713 ' + t3('\u5df2\u51c6\u5907', '\u5df2\u6e96\u5099', 'Ready') + '</div>')
+        : ('<div class="cr-ready-badge wait">' + t3('\u7b49\u5f85\u51c6\u5907', '\u7b49\u5f85\u6e96\u5099', 'Waiting') + '</div>');
       html += '<td class="seat-card' + (s.isMe ? ' host' : (!s.isAI ? ' human-peer' : '')) + '">';
       html += '<img class="cr-avatar-sm" src="sprites/' + s.charKey + '.png">';
       html += '<div style="font-weight:bold;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(s.name) + '</div>';
       html += '<div style="color:' + (s.isAI ? '#fad048' : '#6df2a3') + ';font-size:9px;margin-top:2px;">' + sub + '</div>';
       html += '<div style="color:#ffe49c;font-size:9px;font-weight:bold;margin-top:1px;">' + seatCoinText(s, false) + '</div>';
+      html += rBadge;
       html += '</td>';
     }
     html += '</tr></table>';
     box.innerHTML = html;
+    updateReadyButtonUI(list);
   };
 
-  W.stopCRNet = function () {
+  function closeWsSocketOnly() {
     if (W.crWsPingTimer) { clearInterval(W.crWsPingTimer); W.crWsPingTimer = null; }
+    if (W.crWsRetryTimer) { clearTimeout(W.crWsRetryTimer); W.crWsRetryTimer = null; }
+    if (crForegroundCheckTimer) { clearTimeout(crForegroundCheckTimer); crForegroundCheckTimer = null; }
+    if (crDisconnectGraceTimer) { clearTimeout(crDisconnectGraceTimer); crDisconnectGraceTimer = null; }
+    if (W.crWS) {
+      var old = W.crWS;
+      W.crWS = null;
+      try { old.close(); } catch (e) {}
+    }
+    W.crRoomActive = false;
+  }
+
+  W.stopCRNet = function () {
+    W.crManualDisconnect = true;
+    if (crAutoStartTimer) { clearTimeout(crAutoStartTimer); crAutoStartTimer = null; }
+    if (W.crWsPingTimer) { clearInterval(W.crWsPingTimer); W.crWsPingTimer = null; }
+    if (W.crWsRetryTimer) { clearTimeout(W.crWsRetryTimer); W.crWsRetryTimer = null; }
+    if (crForegroundCheckTimer) { clearTimeout(crForegroundCheckTimer); crForegroundCheckTimer = null; }
+    if (crDisconnectGraceTimer) { clearTimeout(crDisconnectGraceTimer); crDisconnectGraceTimer = null; }
     var code = wireRoomCodeForGame(W.crGame);
     if (code && (W.crRoomActive || W.crPeers.length > 0)) {
       sendCRPacket({ kind: 'leaveRoom', roomCode: code, senderPeerName: getMyNick(), senderCharId: myCharId() });
     }
     if (typeof W.callNative === 'function') W.callNative('p2pstop');
-    if (W.crWS) { try { W.crWS.close(); } catch (e) {} W.crWS = null; }
+    if (W.crWS) {
+      var old = W.crWS;
+      W.crWS = null;
+      try { old.close(); } catch (e) {}
+    }
     W.crRoomActive = false;
+    W.crSavedRoomCode = '';
+    W.crWsRetryCount = 0;
+    W.crMyReady = false;
     W.crPeers = [];
+    notifyNativeGameRoomState(false);
+  };
+
+  W.crHasActiveRoom = function () {
+    return !!(isCardTableVisible() || W.crRoomActive || (W.crSavedRoomCode && !W.crManualDisconnect));
+  };
+
+  W.crOnAppForeground = function () {
+    if (W.crConnMode !== 'online' || !W.crSavedRoomCode || W.crManualDisconnect) return;
+    W.crWsRetryCount = 0;
+    if (W.crWsRetryTimer) { clearTimeout(W.crWsRetryTimer); W.crWsRetryTimer = null; }
+    if (!W.crWS || W.crWS.readyState !== 1) {
+      connectCRRoom(W.crIsHost ? 'host' : 'join', W.crSavedRoomCode, true);
+      return;
+    }
+    var fgStart = Date.now();
+    try {
+      sendCRPacket({ kind: 'convoy_ping', t: fgStart, roomCode: wireRoomCodeForGame(W.crGame) });
+      sendCRPacket({
+        kind: 'joinRequest',
+        roomCode: wireRoomCodeForGame(W.crGame),
+        senderPeerName: getMyNick(),
+        senderCharId: myCharId(),
+        qqToken: (W.qqState && W.qqState.token) ? W.qqState.token : null,
+        senderQQCoins: getMyCoins(),
+        ready: !!W.crMyReady,
+        reconnect: true
+      });
+      if (!W.crIsHost) {
+        sendCRPacket({ kind: 'legacySyncRequest', game: W.crGame, roomCode: wireRoomCodeForGame(W.crGame), senderPeerName: getMyNick() });
+      }
+    } catch (e) {
+      connectCRRoom(W.crIsHost ? 'host' : 'join', W.crSavedRoomCode, true);
+      return;
+    }
+    if (crForegroundCheckTimer) clearTimeout(crForegroundCheckTimer);
+    crForegroundCheckTimer = setTimeout(function () {
+      crForegroundCheckTimer = null;
+      if (W.crManualDisconnect || !W.crSavedRoomCode) return;
+      if (W.crLastPongAt < fgStart || !W.crWS || W.crWS.readyState !== 1) {
+        connectCRRoom(W.crIsHost ? 'host' : 'join', W.crSavedRoomCode, true);
+      }
+    }, 3000);
   };
 
   W.crCreateRoom = function () {
     var code = roomCodeVal();
     if (!code) { byId('crBanner').innerHTML = t3('\u8bf7\u5148\u586b\u5199\u623f\u53f7\uff08\u4f8b\u5982 8888\uff09\uff01', '\u8acb\u5148\u586b\u5beb\u623f\u865f\uff08\u4f8b\u5982 8888\uff09\uff01', 'Please enter a room code!'); return; }
     W.crIsHost = true;
-    connectCRRoom('host', code);
+    connectCRRoom('host', code, false);
   };
   W.crJoinRoom = function () {
     var code = roomCodeVal();
     if (!code) { byId('crBanner').innerHTML = t3('\u8bf7\u5148\u586b\u5199\u623f\u53f7\uff08\u4f8b\u5982 8888\uff09\uff01', '\u8acb\u5148\u586b\u5beb\u623f\u865f\uff08\u4f8b\u5982 8888\uff09\uff01', 'Please enter a room code!'); return; }
     W.crIsHost = false;
-    connectCRRoom('join', code);
+    connectCRRoom('join', code, false);
   };
 
-  function addOrUpdatePeer(name, charId, coins) {
+  function addOrUpdatePeer(name, charId, coins, ready) {
     if (!name || name === getMyNick()) return;
     for (var i = 0; i < W.crPeers.length; i++) {
       if (W.crPeers[i].name === name) {
         if (charId) W.crPeers[i].charId = charId;
         if (typeof coins === 'number') W.crPeers[i].coins = coins;
+        if (typeof ready === 'boolean') W.crPeers[i].ready = ready;
         return;
       }
     }
@@ -529,7 +724,8 @@
       W.crPeers.push({
         name: name,
         charId: charId || ((W.crPeers.length + 1) % 5) + 1,
-        coins: (typeof coins === 'number') ? coins : AI_DEFAULT_COINS
+        coins: (typeof coins === 'number') ? coins : AI_DEFAULT_COINS,
+        ready: !!ready
       });
     }
   }
@@ -541,6 +737,7 @@
 
   function handleIncomingCRPacket(msg) {
     if (!msg || typeof msg !== 'object') return;
+    W.crLastPongAt = Date.now();
     var kind = msg.kind || msg.type || '';
     var sender = msg.senderPeerName || msg.senderName || msg.name || '';
     if (sender && sender === getMyNick() && kind !== 'roomAck' && kind !== 'roomRoster') return;
@@ -558,13 +755,51 @@
         handleRemoteForfeit(sender, msg);
       } else {
         W.renderCRSeats();
+        checkAllSeatsReadyAndAutoStart();
         var b = byId('crBanner');
         if (b) b.innerHTML = '\u2139\ufe0f \u73a9\u5bb6 [' + esc(sender) + '] \u5df2\u79bb\u5f00\u623f\u95f4';
       }
       return;
     }
+    if (kind === 'playerReady' || kind === 'readyState' || kind === 'toggleReady') {
+      var rFlag = !!(msg.ready || msg.isReady);
+      addOrUpdatePeer(sender, msg.senderCharId || 2, typeof msg.senderQQCoins === 'number' ? msg.senderQQCoins : undefined, rFlag);
+      W.renderCRSeats();
+      checkAllSeatsReadyAndAutoStart();
+      return;
+    }
+    if (kind === 'returnToLobby' && !W.crIsHost) {
+      clearAllGameTimers();
+      hideSettlementModal();
+      if (typeof W.callNative === 'function') W.callNative('orientation?mode=portrait');
+      byId('modalCardRoom').className = 'modal-mask open';
+      byId('crTableView').style.display = 'none';
+      byId('crLobbyView').style.display = 'block';
+      ddz.phase = 'lobby';
+      mj.phase = 'lobby';
+      rmk.phase = 'lobby';
+      W.crOpts.curRound = 1;
+      crMatchSession.finalSettled = false;
+      resetAllReadyStates(false);
+      W.renderCRSeats();
+      return;
+    }
+    if (kind === 'legacySyncRequest' && W.crIsHost) {
+      sendCRPacket({
+        kind: 'roomRoster',
+        roomCode: wireRoomCodeForGame(W.crGame),
+        senderPeerName: getMyNick(),
+        senderCharId: myCharId(),
+        senderQQCoins: getMyCoins(),
+        coinAnte: getStake(),
+        roomPeers: [{ name: getMyNick(), charId: myCharId(), coins: getMyCoins(), ready: !!W.crMyReady }].concat(W.crPeers)
+      });
+      if (isCardTableVisible()) broadcastStateSync(W.crGame);
+      return;
+    }
     if (kind === 'joinRequest') {
-      addOrUpdatePeer(sender, msg.senderCharId || 2, typeof msg.senderQQCoins === 'number' ? msg.senderQQCoins : AI_DEFAULT_COINS);
+      var peerReady = (typeof msg.ready === 'boolean') ? msg.ready : undefined;
+      addOrUpdatePeer(sender, msg.senderCharId || 2, typeof msg.senderQQCoins === 'number' ? msg.senderQQCoins : AI_DEFAULT_COINS, peerReady);
       W.renderCRSeats();
       if (W.crIsHost) {
         sendCRPacket({
@@ -574,23 +809,31 @@
           senderCharId: myCharId(),
           senderQQCoins: getMyCoins(),
           coinAnte: getStake(),
-          roomPeers: [{ name: getMyNick(), charId: myCharId(), coins: getMyCoins() }].concat(W.crPeers)
+          roomPeers: [{ name: getMyNick(), charId: myCharId(), coins: getMyCoins(), ready: !!W.crMyReady }].concat(W.crPeers)
         });
+        if (isCardTableVisible()) broadcastStateSync(W.crGame);
       }
-      var b2 = byId('crBanner');
-      if (b2) b2.innerHTML = '\ud83c\udf89 \u73a9\u5bb6 [' + esc(sender) + '] \u5df2\u52a0\u5165\u623f\u95f4\uff08\u5f53\u524d ' + (W.crPeers.length + 1) + ' \u540d\u771f\u4eba\uff09';
+      if (!msg.reconnect) {
+        var b2 = byId('crBanner');
+        if (b2) b2.innerHTML = '\ud83c\udf89 \u73a9\u5bb6 [' + esc(sender) + '] \u5df2\u52a0\u5165\u623f\u95f4\uff08\u5f53\u524d ' + (W.crPeers.length + 1) + ' \u540d\u771f\u4eba\uff09';
+      }
+      checkAllSeatsReadyAndAutoStart();
       return;
     }
     if (kind === 'roomRoster' && msg.roomPeers && msg.roomPeers.length) {
+      var prevReadyMap = {};
+      for (var pr = 0; pr < W.crPeers.length; pr++) prevReadyMap[W.crPeers[pr].name] = !!W.crPeers[pr].ready;
       W.crPeers = [];
       for (var r = 0; r < msg.roomPeers.length; r++) {
         var rp = msg.roomPeers[r];
         if (rp && rp.name && rp.name !== getMyNick()) {
-          addOrUpdatePeer(rp.name, rp.charId, rp.coins);
+          var rVal = (typeof rp.ready === 'boolean') ? rp.ready : !!prevReadyMap[rp.name];
+          addOrUpdatePeer(rp.name, rp.charId, rp.coins, rVal);
         }
       }
       if (msg.coinAnte > 0 && W.qqState) W.qqState.ante = msg.coinAnte;
       W.renderCRSeats();
+      checkAllSeatsReadyAndAutoStart();
       return;
     }
     if (kind === 'roomAck' && msg.roster && msg.roster.length) {
@@ -631,7 +874,8 @@
         highestBidder: ddz.highestBidder, bidsCount: ddz.bidsCount,
         multiplier: ddz.multiplier, lastValid: ddz.lastValid,
         lastPlaySeat: ddz.lastPlaySeat, winnerSeat: ddz.winnerSeat,
-        status: ddz.status, settled: ddz.settled, multiHumanMatch: ddz.multiHumanMatch
+        status: ddz.status, settled: ddz.settled, multiHumanMatch: ddz.multiHumanMatch,
+        curRound: W.crOpts.curRound, rounds: W.crOpts.rounds, matchSession: crMatchSession
       };
     } else if (gameIdx === 1) {
       st = {
@@ -640,13 +884,15 @@
         pendingClaim: mj.pendingClaim, winnerSeat: mj.winnerSeat,
         winReason: mj.winReason, horseTiles: mj.horseTiles,
         hitHorseIds: mj.hitHorseIds, status: mj.status,
-        settled: mj.settled, multiHumanMatch: mj.multiHumanMatch
+        settled: mj.settled, multiHumanMatch: mj.multiHumanMatch,
+        curRound: W.crOpts.curRound, rounds: W.crOpts.rounds, matchSession: crMatchSession
       };
     } else if (gameIdx === 2) {
       st = {
         phase: rmk.phase, seats: rmk.seats, deckLen: rmk.deck.length,
         melds: rmk.melds, currentTurn: rmk.currentTurn, status: rmk.status,
-        settled: rmk.settled, multiHumanMatch: rmk.multiHumanMatch
+        settled: rmk.settled, multiHumanMatch: rmk.multiHumanMatch,
+        curRound: W.crOpts.curRound, rounds: W.crOpts.rounds, matchSession: crMatchSession
       };
     }
     if (st) {
@@ -663,8 +909,14 @@
   function applyRemoteStateSync(gameIdx, st) {
     if (!st || !st.seats) return;
     W.crGame = gameIdx;
+    if (typeof st.curRound === 'number' && st.curRound > 0) W.crOpts.curRound = st.curRound;
+    if (typeof st.rounds === 'number' && st.rounds >= 0) W.crOpts.rounds = st.rounds;
+    if (st.matchSession && typeof st.matchSession === 'object') {
+      crMatchSession = st.matchSession;
+    }
     if (!isCardTableVisible()) {
       if (typeof W.callNative === 'function') W.callNative('orientation?mode=landscape');
+      notifyNativeGameRoomState(true);
       var modal = byId('modalCardRoom');
       if (modal) modal.className = 'modal-mask open cr-landscape' + (gameIdx === 2 ? ' cr-rmk-theme' : '');
       if (byId('crLobbyView')) byId('crLobbyView').style.display = 'none';
@@ -689,6 +941,9 @@
       ddz.winnerSeat = st.winnerSeat; ddz.status = st.status || '';
       ddz.settled = !!st.settled; ddz.multiHumanMatch = !!st.multiHumanMatch;
       ddzRender();
+      if (st.phase === 'over' && crMatchSession.finalSettled) {
+        showFinalMatchSettlementModal(t3('\u6597\u5730\u4e3b\u7ec8\u5c40', '\u9b25\u5730\u4e3b\u7d42\u5c40', 'Doudizhu Final'), ddz.status, ddz.seats, ddz.multiHumanMatch, null);
+      }
     } else if (gameIdx === 1) {
       mj.phase = st.phase; mj.seats = st.seats; mj.mySeatIndex = myIdx;
       mj.wall = new Array(st.wallLen || 0);
@@ -698,6 +953,9 @@
       mj.hitHorseIds = st.hitHorseIds || {}; mj.status = st.status || '';
       mj.settled = !!st.settled; mj.multiHumanMatch = !!st.multiHumanMatch;
       mjRender();
+      if (st.phase === 'over' && crMatchSession.finalSettled) {
+        showFinalMatchSettlementModal(t3('\u5e7f\u4e1c\u9ebb\u5c06\u7ec8\u5c40', '\u5ee3\u6771\u9ebb\u96c0\u7d42\u5c40', 'Mahjong Final'), mj.status, mj.seats, mj.multiHumanMatch, null);
+      }
     } else if (gameIdx === 2) {
       rmk.phase = st.phase; rmk.seats = st.seats; rmk.mySeatIndex = myIdx;
       rmk.deck = new Array(st.deckLen || 0);
@@ -705,6 +963,9 @@
       rmk.status = st.status || ''; rmk.settled = !!st.settled;
       rmk.multiHumanMatch = !!st.multiHumanMatch;
       rmkRender();
+      if (st.phase === 'over' && crMatchSession.finalSettled) {
+        showFinalMatchSettlementModal(t3('\u62c9\u5bc6\u7ec8\u5c40', '\u62c9\u5bc6\u7d42\u5c40', 'Rummikub Final'), rmk.status, rmk.seats, rmk.multiHumanMatch, null);
+      }
     }
   }
 
@@ -736,11 +997,19 @@
     }
   }
 
-  function connectCRRoom(role, code) {
-    W.stopCRNet();
+  function connectCRRoom(role, code, isReconnect) {
+    if (isReconnect) {
+      closeWsSocketOnly();
+    } else {
+      W.stopCRNet();
+      W.crWsRetryCount = 0;
+    }
+    W.crManualDisconnect = false;
+    W.crSavedRoomCode = code;
     var nick = getMyNick();
     if (W.crConnMode === 'p2p') {
       var svc = (W.crGame === 0) ? 'htt-ddz-v1' : (W.crGame === 1 ? 'htt-mj-v1' : 'htt-rmk-v1');
+      notifyNativeGameRoomState(true);
       if (typeof W.callNative === 'function') {
         W.callNative('p2pstart?payload=' + encodeURIComponent(JSON.stringify({ mode: role, service: svc, nick: nick, room: code })));
       }
@@ -750,38 +1019,50 @@
 
     var wsUrl = (byId('crWsUrl').value || 'wss://<VPS_DOMAIN>/ddz').replace(/^\s+|\s+$/g, '');
     if (wsUrl.indexOf('<VPS_DOMAIN>') >= 0) {
-      byId('crBanner').innerHTML = '\u5f53\u524d\u672a\u914d\u7f6e\u5728\u7ebf\u8054\u673a\u57df\u540d\uff0c\u53ef\u76f4\u63a5\u70b9\u51fb\u4e0b\u65b9\u5f00\u59cb\u724c\u5c40\u6216\u586b\u5199\u670d\u52a1\u5668\u5730\u5740\u266a';
+      byId('crBanner').innerHTML = '\u5f53\u524d\u672a\u914d\u7f6e\u5728\u7ebf\u8054\u673a\u57df\u540d\uff0c\u53ef\u76f4\u63a5\u70b9\u51fb\u4e0b\u65b9\u3010\u51c6\u5907\u3011\u4e0e AI \u5bf9\u5c40\uff0c\u6216\u586b\u5199\u670d\u52a1\u5668\u5730\u5740\u266a';
       return;
     }
     if (wsUrl.indexOf('://') < 0) wsUrl = 'wss://' + wsUrl + '/ddz';
     byId('crWsUrl').value = wsUrl;
     if (typeof W.saveCRWsUrl === 'function') W.saveCRWsUrl();
+    if (typeof W.persistQQBindingState === 'function') W.persistQQBindingState();
     var isLan = (wsUrl.indexOf('://192.168.') >= 0 || wsUrl.indexOf('://10.') >= 0 || wsUrl.indexOf('://172.') >= 0);
     if (!isLan && !isQQBound()) {
-      byId('crBanner').innerHTML = '\u8fdc\u7a0b\u5728\u7ebf\u670d\u52a1\u5668\u8054\u673a\u9700\u5148\u70b9\u51fb\u53f3\u4e0a\u89d2\u3010\u7ed1\u5b9aQQ\u3011\uff01\u672a\u7ed1\u5b9a\u53ef\u76f4\u63a5\u5f00\u59cb AI \u7ec3\u4e60\u5c40\u3002';
+      byId('crBanner').innerHTML = '\u8fdc\u7a0b\u5728\u7ebf\u670d\u52a1\u5668\u8054\u673a\u9700\u5148\u70b9\u51fb\u53f3\u4e0a\u89d2\u3010\u7ed1\u5b9aQQ\u3011\uff01\u672a\u7ed1\u5b9a\u53ef\u76f4\u63a5\u70b9\u51fb\u3010\u51c6\u5907\u3011\u8fdb\u5165 AI \u7ec3\u4e60\u5c40\u3002';
       return;
     }
+    notifyNativeGameRoomState(true);
     try {
       var ws = new WebSocket(wsUrl);
       W.crWS = ws;
       ws.onopen = function () {
         if (W.crWS !== ws) return;
         W.crRoomActive = true;
+        W.crWsRetryCount = 0;
+        W.crLastPongAt = Date.now();
+        if (crDisconnectGraceTimer) { clearTimeout(crDisconnectGraceTimer); crDisconnectGraceTimer = null; }
         sendCRPacket({
           kind: 'joinRequest',
           roomCode: wireRoomCodeForGame(W.crGame),
           senderPeerName: nick,
           senderCharId: myCharId(),
           qqToken: (W.qqState && W.qqState.token) ? W.qqState.token : null,
-          senderQQCoins: getMyCoins()
+          senderQQCoins: getMyCoins(),
+          ready: !!W.crMyReady,
+          reconnect: !!isReconnect
         });
+        if ((isReconnect || isCardTableVisible()) && !W.crIsHost) {
+          sendCRPacket({ kind: 'legacySyncRequest', game: W.crGame, roomCode: wireRoomCodeForGame(W.crGame), senderPeerName: nick });
+        }
         if (W.crWsPingTimer) clearInterval(W.crWsPingTimer);
         W.crWsPingTimer = setInterval(function () {
           if (W.crWS && W.crWS.readyState === 1) {
             sendCRPacket({ kind: 'convoy_ping', t: Date.now(), roomCode: wireRoomCodeForGame(W.crGame) });
           }
         }, 20000);
-        byId('crBanner').innerHTML = '\u2705 \u5df2\u8fde\u63a5\u5728\u7ebf\u623f\u95f4 [' + esc(code) + '] \u00b7 \u70b9\u51fb\u4e0b\u65b9\u3010\u7acb\u5373\u5f00\u59cb\u724c\u5c40\u3011\u5373\u53ef\u5f00\u6253\uff01';
+        if (!isReconnect) {
+          byId('crBanner').innerHTML = '\u2705 \u5df2\u8fde\u63a5\u5728\u7ebf\u623f\u95f4 [' + esc(code) + '] \u00b7 \u70b9\u51fb\u4e0b\u65b9\u3010\u51c6\u5907\u3011\uff0c\u5168\u5458\u51c6\u5907\u540e\u81ea\u52a8\u5f00\u5c40\uff01';
+        }
       };
       ws.onmessage = function (ev) {
         if (W.crWS !== ws) return;
@@ -794,20 +1075,48 @@
         if (W.crWS !== ws) return;
         W.crRoomActive = false;
         if (W.crWsPingTimer) { clearInterval(W.crWsPingTimer); W.crWsPingTimer = null; }
+        // Silent reconnect with exponential backoff + 4.5s grace window before surfacing disconnect notice!
+        if (!W.crManualDisconnect && W.crConnMode === 'online' && W.crSavedRoomCode) {
+          if (!crDisconnectGraceTimer) {
+            crDisconnectGraceTimer = setTimeout(function () {
+              crDisconnectGraceTimer = null;
+              if (!W.crRoomActive && !W.crManualDisconnect && W.crSavedRoomCode && !isCardTableVisible()) {
+                var b = byId('crBanner');
+                if (b) b.innerHTML = '\u7f51\u7edc\u6ce2\u52a8\uff0c\u6b63\u5728\u81ea\u52a8\u91cd\u8fde\u623f\u95f4 [' + esc(W.crSavedRoomCode) + ']...';
+              }
+            }, 4500);
+          }
+          if (W.crWsRetryCount < 30) {
+            W.crWsRetryCount++;
+            var delay = Math.min(15000, Math.round(1100 * Math.pow(1.45, Math.min(W.crWsRetryCount - 1, 6))));
+            if (W.crWsRetryTimer) clearTimeout(W.crWsRetryTimer);
+            W.crWsRetryTimer = setTimeout(function () {
+              W.crWsRetryTimer = null;
+              if (!W.crManualDisconnect && W.crConnMode === 'online' && W.crSavedRoomCode) {
+                connectCRRoom(W.crIsHost ? 'host' : 'join', W.crSavedRoomCode, true);
+              }
+            }, delay);
+          }
+        }
       };
       ws.onerror = function () {
         if (W.crWS !== ws) return;
         W.crRoomActive = false;
-        byId('crBanner').innerHTML = '\u5728\u7ebf\u670d\u52a1\u5668\u8fde\u63a5\u5931\u8d25\uff0c\u53ef\u76f4\u63a5\u70b9\u51fb\u3010\u7acb\u5373\u5f00\u59cb\u724c\u5c40\u3011\u4e0e\u8f7b\u97f3 AI \u7545\u73a9\uff01';
+        // Do NOT immediately flash disconnect banner on brief background switch; let onclose grace timer handle it!
+        if (!isReconnect && !W.crSavedRoomCode) {
+          byId('crBanner').innerHTML = '\u5728\u7ebf\u670d\u52a1\u5668\u8fde\u63a5\u5931\u8d25\uff0c\u53ef\u76f4\u63a5\u70b9\u51fb\u3010\u51c6\u5907\u3011\u4e0e\u8f7b\u97f3 AI \u7545\u73a9\uff01';
+        }
       };
     } catch (e) {
-      byId('crBanner').innerHTML = '\u5f53\u524d\u7cfb\u7edf WebSocket \u53d7\u9650\uff0c\u53ef\u76f4\u63a5\u70b9\u51fb\u3010\u7acb\u5373\u5f00\u59cb\u724c\u5c40\u3011\u4e0e\u8f7b\u97f3 AI \u5bf9\u5c40\uff01';
+      if (!isReconnect) {
+        byId('crBanner').innerHTML = '\u5f53\u524d\u7cfb\u7edf WebSocket \u53d7\u9650\uff0c\u53ef\u76f4\u63a5\u70b9\u51fb\u3010\u51c6\u5907\u3011\u4e0e\u8f7b\u97f3 AI \u5bf9\u5c40\uff01';
+      }
     }
   }
 
   W.onP2PEvent = function (ev, info) {
     if (ev === 'connected') {
-      addOrUpdatePeer(info, 2, AI_DEFAULT_COINS);
+      addOrUpdatePeer(info, 2, AI_DEFAULT_COINS, false);
       W.crRoomActive = true;
       W.renderCRSeats();
       byId('crBanner').innerHTML = '\u2705 \u9762\u5bf9\u9762\u8054\u673a\u5df2\u52a0\u5165\u73a9\u5bb6\uff1a' + esc(info);
@@ -816,7 +1125,8 @@
         roomCode: wireRoomCodeForGame(W.crGame),
         senderPeerName: getMyNick(),
         senderCharId: myCharId(),
-        senderQQCoins: getMyCoins()
+        senderQQCoins: getMyCoins(),
+        ready: !!W.crMyReady
       });
     } else if (ev === 'disconnected') {
       removePeerByName(info);
@@ -884,10 +1194,65 @@
     }
   }
 
-  function showSettlementModal(title, subtitle, seats, isMultiHuman, extraHtml) {
+  function resetMatchSession() {
+    crMatchSession = { totals: {}, wins: {}, roundsPlayed: 0, finalSettled: false, seatMeta: {} };
+    crLastFinalArgs = null;
+  }
+  function isCurrentRoundFinal() {
+    return !!(W.crOpts.rounds > 0 && W.crOpts.curRound >= W.crOpts.rounds);
+  }
+  function recordRoundIntoSession(seats, winnerSeatIndices) {
+    var winMap = {};
+    var i;
+    if (winnerSeatIndices) {
+      for (i = 0; i < winnerSeatIndices.length; i++) winMap[winnerSeatIndices[i]] = true;
+    }
+    crMatchSession.roundsPlayed++;
+    for (i = 0; i < seats.length; i++) {
+      var s = seats[i];
+      var key = s.peerName || ('seat_' + i);
+      if (typeof crMatchSession.totals[key] !== 'number') crMatchSession.totals[key] = 0;
+      if (typeof crMatchSession.wins[key] !== 'number') crMatchSession.wins[key] = 0;
+      if (!s.isAI) {
+        crMatchSession.totals[key] += (s.lastRoundCoinDelta || 0);
+      } else {
+        crMatchSession.totals[key] = 0;
+      }
+      if (winMap[i]) crMatchSession.wins[key]++;
+      s.sessionCoinDelta = crMatchSession.totals[key];
+      crMatchSession.seatMeta[key] = {
+        name: s.name,
+        charKey: s.charKey,
+        isAI: !!s.isAI,
+        isMe: !!s.isMe,
+        coins: s.isAI ? AI_DEFAULT_COINS : (s.isMe ? getMyCoins() : (typeof s.coins === 'number' ? s.coins : AI_DEFAULT_COINS))
+      };
+    }
+  }
+
+  function configureSettleButtons(primaryText, primaryAction, primaryClass, secondaryText, secondaryAction) {
+    var pBtn = byId('crSettlePrimaryBtn');
+    var sBtn = byId('crSettleSecondaryBtn');
+    if (pBtn) {
+      pBtn.innerHTML = primaryText;
+      pBtn.className = 'act-btn ' + (primaryClass || 'red');
+      pBtn.onclick = function () { if (typeof W.playTap === 'function') W.playTap(); primaryAction(); };
+    }
+    if (sBtn) {
+      sBtn.innerHTML = secondaryText;
+      sBtn.className = 'act-btn gray';
+      sBtn.onclick = function () { if (typeof W.playTap === 'function') W.playTap(); secondaryAction(); };
+    }
+  }
+
+  function showSettlementModal(title, subtitle, seats, isMultiHuman, extraHtml, opts) {
     var mask = byId('crSettleMask');
     if (!mask) return;
-    byId('crSettleTitle').innerHTML = title;
+    var isForfeit = !!(opts && opts.isForfeit);
+    var roundTag = (!isForfeit && W.crOpts.rounds > 0)
+      ? t3('\u7b2c ' + W.crOpts.curRound + '/' + W.crOpts.rounds + ' \u5c40 \u00b7 ', '\u7b2c ' + W.crOpts.curRound + '/' + W.crOpts.rounds + ' \u5c40 \u00b7 ', 'R' + W.crOpts.curRound + '/' + W.crOpts.rounds + ' \u00b7 ')
+      : '';
+    byId('crSettleTitle').innerHTML = roundTag + title;
     byId('crSettleSub').innerHTML = subtitle;
     var extra = byId('crSettleExtra');
     if (extra) {
@@ -917,25 +1282,178 @@
       rows += '</tr></table></div>';
     }
     byId('crSettleRows').innerHTML = rows;
+    if (isForfeit) {
+      configureSettleButtons(
+        t3('\u518d\u6765\u4e00\u5c40 (\u56de\u5230\u51c6\u5907)', '\u518d\u4f86\u4e00\u5c40 (\u56de\u5230\u6e96\u5099)', 'Play Again (Ready Lobby)'),
+        W.crReturnToReadyFromFinal,
+        'green',
+        t3('\u9000\u51fa\u623f\u95f4', '\u9000\u51fa\u623f\u9593', 'Exit Room'),
+        W.crExitRoomFromSettle
+      );
+    } else {
+      var nextLabel = W.crOpts.rounds > 0
+        ? t3('\u25b6 \u4e0b\u4e00\u5c40 (\u7b2c' + (W.crOpts.curRound + 1) + '/' + W.crOpts.rounds + '\u5c40)', '\u25b6 \u4e0b\u4e00\u5c40 (\u7b2c' + (W.crOpts.curRound + 1) + '/' + W.crOpts.rounds + '\u5c40)', 'Next Round (' + (W.crOpts.curRound + 1) + '/' + W.crOpts.rounds + ')')
+        : t3('\u25b6 \u518d\u6765\u4e00\u5c40', '\u25b6 \u518d\u4f86\u4e00\u5c40', 'Next Round');
+      configureSettleButtons(
+        nextLabel,
+        W.crPlayAgainFromSettle,
+        'red',
+        t3('\u9000\u51fa\u623f\u95f4', '\u9000\u51fa\u623f\u9593', 'Exit Room'),
+        W.crExitRoomFromSettle
+      );
+    }
     mask.style.display = 'block';
   }
 
-  W.crPlayAgainFromSettle = function () {
-    hideSettlementModal();
-    if (W.crOpts.rounds > 0 && W.crOpts.curRound >= W.crOpts.rounds) {
-      W.crOpts.curRound = 1;
-    } else {
-      W.crOpts.curRound++;
+  function showFinalMatchSettlementModal(roundTitle, roundSub, seats, isMultiHuman, extraHtml) {
+    var mask = byId('crSettleMask');
+    if (!mask) return;
+    crMatchSession.finalSettled = true;
+    crLastFinalArgs = { roundTitle: roundTitle, roundSub: roundSub, seats: seats, isMultiHuman: isMultiHuman, extraHtml: extraHtml };
+    var totalR = W.crOpts.rounds || crMatchSession.roundsPlayed || 3;
+
+    // Build ranked final scoreboard (real-human coin summary excluding AI; AI stays 1000 default coins)
+    var ranked = [];
+    for (var i = 0; i < seats.length; i++) {
+      var s = seats[i];
+      var key = s.peerName || ('seat_' + i);
+      var totDelta = s.isAI ? 0 : (typeof crMatchSession.totals[key] === 'number' ? crMatchSession.totals[key] : (s.sessionCoinDelta || 0));
+      var wCnt = typeof crMatchSession.wins[key] === 'number' ? crMatchSession.wins[key] : 0;
+      ranked.push({
+        seat: s,
+        totalDelta: totDelta,
+        wins: wCnt,
+        sortCoins: s.isAI ? 0 : totDelta
+      });
     }
+    ranked.sort(function (a, b) {
+      if (b.sortCoins !== a.sortCoins) return b.sortCoins - a.sortCoins;
+      if (b.wins !== a.wins) return b.wins - a.wins;
+      if (a.seat.isAI !== b.seat.isAI) return a.seat.isAI ? 1 : -1;
+      return a.seat.id - b.seat.id;
+    });
+
+    var champ = ranked.length > 0 ? ranked[0].seat.name : '';
+    byId('crSettleTitle').innerHTML = t3(
+      '\ud83c\udfc6 ' + totalR + '\u5c40\u603b\u7ed3\u7b97 \u00b7 \u7ec8\u5c40\u699c\u5355',
+      '\ud83c\udfc6 ' + totalR + '\u5c40\u7e3d\u7d50\u7b97 \u00b7 \u7d42\u5c40\u699c\u55ae',
+      totalR + '-Round Final Match Settlement'
+    );
+    byId('crSettleSub').innerHTML = esc(roundTitle) + ' \u00b7 ' + esc(roundSub) +
+      (champ ? ('<br><b style="color:#fde047;">' + t3('\u672c\u573a\u51a0\u519b\uff1a', '\u672c\u5834\u51a0\u8ecd\uff1a', 'Match Champion: ') + esc(champ) + '</b>') : '');
+
+    var extra = byId('crSettleExtra');
+    if (extra) {
+      extra.innerHTML = extraHtml || '';
+      extra.style.display = extraHtml ? 'block' : 'none';
+    }
+
+    var modeNote = isMultiHuman
+      ? t3('\ud83c\udfc6 ' + totalR + '\u5c40\u771f\u4eba\u91d1\u5e01\u603b\u7ed3\u7b97\uff08AI \u4fdd\u6301 1000 \u9ed8\u8ba4\u91d1\u5e01\u4e14\u4e0d\u53c2\u4e0e\u7ed3\u7b97\uff09', '\ud83c\udfc6 ' + totalR + '\u5c40\u771f\u4eba\u91d1\u5e63\u7e3d\u7d50\u7b97\uff08AI \u4fdd\u6301 1000 \u9810\u8a2d\u91d1\u5e63\u4e14\u4e0d\u53c3\u8207\u7d50\u7b97\uff09', totalR + '-Round Real-Human Coin Summary (AI stays 1000 & excluded)')
+      : t3('\ud83e\udd16 ' + totalR + '\u5c40\u7ec3\u4e60\u8d5b\u5df2\u5b8c\u7ed3 \u00b7 \u91d1\u5e01\u4e0d\u6263\u4e0d\u52a0\uff08AI \u4fdd\u6301 1000 \u91d1\u5e01\uff09', '\ud83e\udd16 ' + totalR + '\u5c40\u7df4\u7fd2\u8cfd\u5df2\u5b8c\u7d50 \u00b7 \u91d1\u5e63\u4e0d\u6263\u4e0d\u52a0\uff08AI \u4fdd\u6301 1000 \u91d1\u5e63\uff09', totalR + '-Round Practice Complete (AI stays 1000 coins)');
+    var rows = '<div class="cr-settle-note">' + modeNote + '</div>';
+    for (var r = 0; r < ranked.length; r++) {
+      var item = ranked[r];
+      var s2 = item.seat;
+      var rkCls = r === 0 ? 'cr-rank-1' : (r === 1 ? 'cr-rank-2' : (r === 2 ? 'cr-rank-3' : 'cr-rank-n'));
+      var rkTxt = r === 0 ? '\ud83e\udd47 1' : (r === 1 ? '\ud83e\udd48 2' : (r === 2 ? '\ud83e\udd49 3' : String(r + 1)));
+      var td = item.totalDelta;
+      var dCls = s2.isAI ? 'ai' : (td > 0 ? 'pos' : (td < 0 ? 'neg' : 'zero'));
+      var dLbl = s2.isAI
+        ? (isMultiHuman ? t3('AI \u4e0d\u7ed3\u7b97', 'AI \u4e0d\u7d50\u7b97', 'AI Exempt') : ('0 ' + coinUnit()))
+        : (t3('\u7d2f\u8ba1 ', '\u7d2f\u8a08 ', 'Total ') + deltaCoinText(td));
+      rows += '<div class="cr-settle-row' + (s2.isMe ? ' me' : '') + '">';
+      rows += '<table style="width:100%;border-collapse:collapse;"><tr>';
+      rows += '<td style="width:32px;text-align:center;"><span class="cr-rank-badge ' + rkCls + '">' + rkTxt + '</span></td>';
+      rows += '<td style="width:26px;"><img class="cr-settle-ava" src="sprites/' + s2.charKey + '.png"></td>';
+      rows += '<td style="text-align:left;padding-left:5px;"><div style="font-size:11px;font-weight:bold;color:#fff;">' + esc(s2.name) + ' <span style="font-size:9px;color:#86efac;">(' + t3('\u80dc' + item.wins + '\u5c40', '\u52dd' + item.wins + '\u5c40', item.wins + 'W') + ')</span></div>';
+      rows += '<div style="font-size:9.5px;color:#ffe49c;">' + seatCoinText(s2, false) + '</div></td>';
+      rows += '<td style="text-align:right;white-space:nowrap;"><span class="cr-delta ' + dCls + '">' + dLbl + '</span></td>';
+      rows += '</tr></table></div>';
+    }
+    byId('crSettleRows').innerHTML = rows;
+
+    // STOP on Final Match Settlement modal — NEVER wrap back to round 1 automatically!
+    configureSettleButtons(
+      t3('\u518d\u6765\u4e00\u5c40 (\u56de\u5230\u51c6\u5907)', '\u518d\u4f86\u4e00\u5c40 (\u56de\u5230\u6e96\u5099)', 'Play Again (Ready Lobby)'),
+      W.crReturnToReadyFromFinal,
+      'green',
+      t3('\u9000\u51fa\u623f\u95f4', '\u9000\u51fa\u623f\u9593', 'Exit Room'),
+      W.crExitRoomFromSettle
+    );
+    mask.style.display = 'block';
+  }
+
+  W.crReopenFinalSettle = function () {
+    if (crLastFinalArgs) {
+      showFinalMatchSettlementModal(
+        crLastFinalArgs.roundTitle,
+        crLastFinalArgs.roundSub,
+        crLastFinalArgs.seats,
+        crLastFinalArgs.isMultiHuman,
+        crLastFinalArgs.extraHtml
+      );
+    } else {
+      W.crReturnToReadyFromFinal();
+    }
+  };
+
+  W.crReturnToReadyFromFinal = function () {
+    clearAllGameTimers();
+    hideSettlementModal();
+    if (typeof W.callNative === 'function') W.callNative('orientation?mode=portrait');
+    byId('modalCardRoom').className = 'modal-mask open';
+    byId('crTableView').style.display = 'none';
+    byId('crLobbyView').style.display = 'block';
+    ddz.phase = 'lobby';
+    mj.phase = 'lobby';
+    rmk.phase = 'lobby';
+    W.crOpts.curRound = 1;
+    resetMatchSession();
+    resetAllReadyStates(true);
+    if (W.crIsHost && W.crPeers.length > 0) {
+      sendCRPacket({ kind: 'returnToLobby', roomCode: wireRoomCodeForGame(W.crGame), senderPeerName: getMyNick() });
+    }
+    notifyNativeGameRoomState(W.crRoomActive || (!!W.crSavedRoomCode && !W.crManualDisconnect));
+    W.renderCRSeats();
+  };
+
+  W.crExitRoomFromSettle = function () {
+    clearAllGameTimers();
+    hideSettlementModal();
+    W.stopCRNet();
+    if (typeof W.callNative === 'function') W.callNative('orientation?mode=portrait');
+    byId('modalCardRoom').className = 'modal-mask open';
+    byId('crTableView').style.display = 'none';
+    byId('crLobbyView').style.display = 'block';
+    ddz.phase = 'lobby';
+    mj.phase = 'lobby';
+    rmk.phase = 'lobby';
+    W.crOpts.curRound = 1;
+    resetMatchSession();
+    W.renderCRSeats();
+  };
+
+  W.crPlayAgainFromSettle = function () {
+    // NEVER wrap back to round 1 when final round (e.g., 3/3) has completed!
+    if (crMatchSession.finalSettled || isCurrentRoundFinal()) {
+      W.crReturnToReadyFromFinal();
+      return;
+    }
+    hideSettlementModal();
+    W.crOpts.curRound++;
     if (W.crGame === 0) ddzStart();
     else if (W.crGame === 1) mjStart();
     else rmkStart();
   };
 
   W.startSelectedCardGame = function () {
+    if (crAutoStartTimer) { clearTimeout(crAutoStartTimer); crAutoStartTimer = null; }
     clearAllGameTimers();
     hideSettlementModal();
     W.crOpts.curRound = 1;
+    resetMatchSession();
+    notifyNativeGameRoomState(true);
     if (typeof W.callNative === 'function') W.callNative('orientation?mode=landscape');
     var modal = byId('modalCardRoom');
     modal.className = 'modal-mask open cr-landscape' + (W.crGame === 2 ? ' cr-rmk-theme' : '');
@@ -1471,13 +1989,27 @@
       }
     }
 
+    var ddzWinners = [];
+    for (i = 0; i < 3; i++) {
+      if (ddz.seats[i].isLandlord === landlordWon) ddzWinners.push(i);
+    }
+    recordRoundIntoSession(ddz.seats, ddzWinners);
+
     var myWon = (ddz.seats[ddz.mySeatIndex].isLandlord === landlordWon);
     safeGameVoice(myWon ? 'ddz_win' : 'ddz_lose', myCharId());
     var title = landlordWon ? t3('\ud83c\udfa9 \u5730\u4e3b\u83b7\u80dc\uff01', '\ud83c\udfa9 \u5730\u4e3b\u7372\u52dd\uff01', 'Landlord Wins!') : t3('\ud83c\udf3e \u519c\u6c11\u8054\u624b\u83b7\u80dc\uff01', '\ud83c\udf3e \u8fb2\u6c11\u806f\u624b\u7372\u52dd\uff01', 'Peasants Win!');
     var sub = '[' + ddz.seats[winnerIdx].name + '] ' + t3('\u7387\u5148\u51fa\u5b8c\u624b\u724c \u00b7 \u500d\u6570 x' + ddz.multiplier, '\u7387\u5148\u51fa\u5b8c\u624b\u724c \u00b7 \u500d\u6578 x' + ddz.multiplier, 'cleared hand (x' + ddz.multiplier + ')');
     ddz.status = title + ' ' + sub;
-    ddzRender();
-    showSettlementModal(title, sub, ddz.seats, ddz.multiHumanMatch, null);
+    if (isCurrentRoundFinal()) {
+      crMatchSession.finalSettled = true;
+      ddzRender();
+      broadcastStateSync(0);
+      showFinalMatchSettlementModal(title, sub, ddz.seats, ddz.multiHumanMatch, null);
+    } else {
+      ddzRender();
+      broadcastStateSync(0);
+      showSettlementModal(title, sub, ddz.seats, ddz.multiHumanMatch, null);
+    }
   }
 
   // DDZ UI Handlers
@@ -1714,7 +2246,11 @@
         actBox.innerHTML = '<span style="font-size:10.5px;color:#fad048;font-weight:bold;">' + t3('\u7b49\u5f85 [' + ddz.seats[ddz.currentTurn].name + '] \u51fa\u724c...', '\u7b49\u5f85\u51fa\u724c...', 'Waiting...') + '</span>';
       }
     } else {
-      actBox.innerHTML = '<span class="ddz-abtn red big" onclick="playTap();crPlayAgainFromSettle()">\u25b6 ' + t3('\u518d\u6765\u4e00\u5c40', '\u518d\u4f86\u4e00\u5c40', 'Play Again') + '</span>';
+      if (crMatchSession.finalSettled || isCurrentRoundFinal()) {
+        actBox.innerHTML = '<span class="ddz-abtn red big" onclick="playTap();crReopenFinalSettle()">\ud83c\udfc6 ' + t3('\u67e5\u770b\u603b\u7ed3\u7b97', '\u67e5\u770b\u7e3d\u7d50\u7b97', 'Final Summary') + '</span>';
+      } else {
+        actBox.innerHTML = '<span class="ddz-abtn red big" onclick="playTap();crPlayAgainFromSettle()">\u25b6 ' + t3('\u4e0b\u4e00\u5c40', '\u4e0b\u4e00\u5c40', 'Next Round') + '</span>';
+      }
     }
 
     // Dynamic Zero-Crowding Fitted Hand Fan (1:1 iOS 15+ fittedCardRowView)
@@ -2203,9 +2739,18 @@
     mj.winnerSeat = -1;
     mj.winReason = t3('\u8352\u5e84\u6d41\u5c40\uff08\u724c\u5899\u5df2\u6478\u5b8c\uff09', '\u8352\u838a\u6d41\u5c40', 'Wall Empty - Draw');
     for (var i = 0; i < 4; i++) mj.seats[i].lastRoundCoinDelta = 0;
+    recordRoundIntoSession(mj.seats, []);
     mj.status = '\ud83c\udf0a ' + mj.winReason;
-    mjRender();
-    showSettlementModal('\ud83c\udf0a ' + t3('\u6d41\u5c40', '\u6d41\u5c40', 'Draw Game'), mj.winReason, mj.seats, mj.multiHumanMatch, null);
+    if (isCurrentRoundFinal()) {
+      crMatchSession.finalSettled = true;
+      mjRender();
+      broadcastStateSync(1);
+      showFinalMatchSettlementModal('\ud83c\udf0a ' + t3('\u6d41\u5c40', '\u6d41\u5c40', 'Draw Game'), mj.winReason, mj.seats, mj.multiHumanMatch, null);
+    } else {
+      mjRender();
+      broadcastStateSync(1);
+      showSettlementModal('\ud83c\udf0a ' + t3('\u6d41\u5c40', '\u6d41\u5c40', 'Draw Game'), mj.winReason, mj.seats, mj.multiHumanMatch, null);
+    }
   }
 
   function mjExecuteWin(winnerIdx) {
@@ -2258,6 +2803,8 @@
       }
     }
 
+    recordRoundIntoSession(mj.seats, [winnerIdx]);
+
     mj.pendingClaim = null;
     mj.winnerSeat = winnerIdx;
     mj.phase = 'over';
@@ -2265,7 +2812,6 @@
     wSeat.lastAction = '\ud83c\udf89 \u81ea\u6478\u80e1!';
     mj.status = '\ud83c\udf89 [' + wSeat.name + '] ' + mj.winReason;
     safeGameVoice('mj_hu', wSeat.charId);
-    mjRender();
 
     // Build Horse Tiles + Winning Hand Extra HTML
     var extra = '<div style="margin-bottom:5px;text-align:center;">';
@@ -2292,7 +2838,16 @@
       }
       extra += '</div>';
     }
-    showSettlementModal('\ud83c\udf89 ' + t3('\u80e1\u724c\u5927\u5409\uff01', '\u7cca\u724c\u5927\u5409\uff01', 'Mahjong Win!'), '[' + wSeat.name + '] ' + mj.winReason, mj.seats, mj.multiHumanMatch, extra);
+    if (isCurrentRoundFinal()) {
+      crMatchSession.finalSettled = true;
+      mjRender();
+      broadcastStateSync(1);
+      showFinalMatchSettlementModal('\ud83c\udf89 ' + t3('\u80e1\u724c\u5927\u5409\uff01', '\u7cca\u724c\u5927\u5409\uff01', 'Mahjong Win!'), '[' + wSeat.name + '] ' + mj.winReason, mj.seats, mj.multiHumanMatch, extra);
+    } else {
+      mjRender();
+      broadcastStateSync(1);
+      showSettlementModal('\ud83c\udf89 ' + t3('\u80e1\u724c\u5927\u5409\uff01', '\u7cca\u724c\u5927\u5409\uff01', 'Mahjong Win!'), '[' + wSeat.name + '] ' + mj.winReason, mj.seats, mj.multiHumanMatch, extra);
+    }
   }
 
   // Mahjong UI handlers
@@ -2396,7 +2951,7 @@
       '<td style="vertical-align:middle;text-align:center;white-space:nowrap;">' +
       '<span class="mj-back-tray">' + mjBackRowHtml(opp.hand.length, false) + '</span></td>' +
       '<td style="vertical-align:middle;text-align:right;white-space:nowrap;">' +
-      '<span class="mj-wall-pill">\u4f59 ' + mj.wall.length + ' \u5f20 \u00b7 \u7b2c' + W.crOpts.curRound + '\u5c40 \u00b7 <span id="mjTimerPill">\u23f1' + W.crTurnSec + 's</span></span></td>' +
+      '<span class="mj-wall-pill">\u4f59 ' + mj.wall.length + ' \u5f20 \u00b7 \u7b2c' + W.crOpts.curRound + '/' + (W.crOpts.rounds || '\u221e') + '\u5c40 \u00b7 <span id="mjTimerPill">\u23f1' + W.crTurnSec + 's</span></span></td>' +
       '</tr></table>';
 
     byId('mjOppRiver').innerHTML = mjMeldsHtml(opp.melds, true) + mjRiverHtml(opp.discards, 14);
@@ -2468,7 +3023,11 @@
       if (mj.selectedTileId) actHtml += '<span class="ddz-abtn green" onclick="playTap();mjDiscardSelected()">\u6253\u51fa</span>';
       else actHtml += '<span style="font-size:9.5px;color:#6df2a3;font-weight:bold;">\ud83d\udc49 \u70b9\u724c\u9009\u4e2d/\u518d\u70b9\u6253\u51fa</span>';
     } else if (mj.phase === 'over') {
-      actHtml += '<span class="ddz-abtn red" onclick="playTap();crPlayAgainFromSettle()">\u25b6 \u518d\u6765\u4e00\u5c40</span>';
+      if (crMatchSession.finalSettled || isCurrentRoundFinal()) {
+        actHtml += '<span class="ddz-abtn red" onclick="playTap();crReopenFinalSettle()">\ud83c\udfc6 ' + t3('\u67e5\u770b\u603b\u7ed3\u7b97', '\u67e5\u770b\u7e3d\u7d50\u7b97', 'Final Summary') + '</span>';
+      } else {
+        actHtml += '<span class="ddz-abtn red" onclick="playTap();crPlayAgainFromSettle()">\u25b6 ' + t3('\u4e0b\u4e00\u5c40', '\u4e0b\u4e00\u5c40', 'Next Round') + '</span>';
+      }
     } else {
       actHtml += '<span style="font-size:9.5px;color:#fad048;">\u7b49\u5f85\u5bf9\u624b...</span>';
     }
@@ -2858,11 +3417,21 @@
       }
     }
 
+    recordRoundIntoSession(rmk.seats, [winnerIdx]);
+
     safeGameVoice(winnerIdx === rmk.mySeatIndex ? 'ddz_win' : 'ddz_lose', myCharId());
     var sub = '[' + wSeat.name + '] ' + t3('\u6210\u529f\u83b7\u80dc\uff01', '\u6210\u529f\u7372\u52dd\uff01', 'wins the round!');
     rmk.status = '\ud83c\udfc6 ' + sub;
-    rmkRender();
-    showSettlementModal('\ud83c\udfc6 ' + t3('\u62c9\u5bc6\u7ed3\u7b97', '\u62c9\u5bc6\u7d50\u7b97', 'Rummikub Round Over'), sub, rmk.seats, rmk.multiHumanMatch, null);
+    if (isCurrentRoundFinal()) {
+      crMatchSession.finalSettled = true;
+      rmkRender();
+      broadcastStateSync(2);
+      showFinalMatchSettlementModal('\ud83c\udfc6 ' + t3('\u62c9\u5bc6\u7ed3\u7b97', '\u62c9\u5bc6\u7d50\u7b97', 'Rummikub Round Over'), sub, rmk.seats, rmk.multiHumanMatch, null);
+    } else {
+      rmkRender();
+      broadcastStateSync(2);
+      showSettlementModal('\ud83c\udfc6 ' + t3('\u62c9\u5bc6\u7ed3\u7b97', '\u62c9\u5bc6\u7d50\u7b97', 'Rummikub Round Over'), sub, rmk.seats, rmk.multiHumanMatch, null);
+    }
   }
 
   // Rummikub UI Handlers
@@ -2996,7 +3565,7 @@
     }
     byId('rmkLeftSeats').innerHTML = sHtml;
 
-    byId('rmkStatus').innerHTML = esc(rmk.status);
+    byId('rmkStatus').innerHTML = t3('\u7b2c' + W.crOpts.curRound + '/' + (W.crOpts.rounds || '\u221e') + '\u5c40 \u00b7 ', '\u7b2c' + W.crOpts.curRound + '/' + (W.crOpts.rounds || '\u221e') + '\u5c40 \u00b7 ', 'R' + W.crOpts.curRound + '/' + (W.crOpts.rounds || '\u221e') + ' \u00b7 ') + esc(rmk.status);
 
     // Public Table Melds
     var pHtml = '';
@@ -3050,7 +3619,11 @@
         ch += '<div class="rmk-act-btn draw" onclick="playTap();rmkDraw()"><div style="font-size:18px;line-height:1;">+</div><div style="font-size:9px;margin-top:2px;">\u4f59' + rmk.deck.length + '</div></div>';
       }
     } else if (rmk.phase === 'over') {
-      ch += '<div class="rmk-act-btn red" onclick="playTap();crPlayAgainFromSettle()">\u518d\u6765\u4e00\u5c40</div>';
+      if (crMatchSession.finalSettled || isCurrentRoundFinal()) {
+        ch += '<div class="rmk-act-btn red" onclick="playTap();crReopenFinalSettle()">' + t3('\u603b\u7ed3\u7b97', '\u7e3d\u7d50\u7b97', 'Final') + '</div>';
+      } else {
+        ch += '<div class="rmk-act-btn red" onclick="playTap();crPlayAgainFromSettle()">' + t3('\u4e0b\u4e00\u5c40', '\u4e0b\u4e00\u5c40', 'Next') + '</div>';
+      }
     } else {
       ch += '<div class="rmk-act-btn dis"><div style="font-size:14px;">+</div><div style="font-size:9px;">\u4f59' + rmk.deck.length + '</div></div>';
     }

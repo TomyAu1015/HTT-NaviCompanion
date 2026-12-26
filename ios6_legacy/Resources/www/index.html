@@ -920,6 +920,20 @@ body {
 .cr-delta.neg { background: rgba(239,68,68,0.28); color: #fca5a5; border: 1px solid #f87171; }
 .cr-delta.zero { background: rgba(148,163,184,0.22); color: #cbd5e1; }
 .cr-delta.ai { background: rgba(250,208,72,0.14); color: #d6cbb5; font-size: 9.5px; }
+.cr-ready-badge {
+  display: inline-block; padding: 1px 6px; border-radius: 8px;
+  font-size: 9px; font-weight: bold; margin-top: 2px;
+}
+.cr-ready-badge.ready { background: #16a34a; color: #fff; border: 1px solid #86efac; }
+.cr-ready-badge.wait { background: rgba(255,255,255,0.12); color: #cbd5e1; border: 1px solid rgba(255,255,255,0.24); }
+.cr-rank-badge {
+  display: inline-block; min-width: 22px; padding: 1px 5px; border-radius: 7px;
+  font-size: 9.5px; font-weight: bold; text-align: center; margin-right: 4px;
+}
+.cr-rank-1 { background: #eab308; color: #1c1917; }
+.cr-rank-2 { background: #cbd5e1; color: #1e293b; }
+.cr-rank-3 { background: #b45309; color: #fff; }
+.cr-rank-n { background: rgba(255,255,255,0.16); color: #e2e8f0; }
 .played-mini { display: inline-block; width: 28px; height: 40px; margin: 0 1px; border-radius: 4px; vertical-align: middle; overflow: hidden; background: #fff; }
 .played-mini img { width: 100%; height: 100%; display: block; }
 
@@ -1319,7 +1333,8 @@ body {
         <div id="crSeats"></div>
       </div>
 
-      <div class="act-btn" style="width:100%;padding:10px;font-size:13px;" onclick="playTap();startSelectedCardGame()" data-i18n="cr_start_now">立即开始牌局</div>
+      <div id="crReadyBtn" class="act-btn green" style="width:100%;padding:10px;font-size:13px;" onclick="playTap();toggleCRReady()">✓ 准备</div>
+      <div id="crReadySummary" style="text-align:center;font-size:10.5px;color:#bfe0cd;margin-top:5px;"></div>
     </div>
 
     <!-- 牌局内视图 (1:1 对齐 iOS 15+：全屏横屏绿毡/蓝毡牌桌、金币处处可见、已彻底移除房主重置按钮) -->
@@ -1422,8 +1437,8 @@ body {
         <div id="crSettleRows"></div>
         <table style="width:100%;border-collapse:separate;border-spacing:6px 0;margin-top:8px;table-layout:fixed;">
           <tr>
-            <td class="act-btn red" style="padding:8px 4px;font-size:11.5px;" onclick="playTap();crPlayAgainFromSettle()">▶ 再来一局</td>
-            <td class="act-btn gray" style="padding:8px 4px;font-size:11.5px;" onclick="playTap();backToCRLobby()">返回大厅</td>
+            <td id="crSettlePrimaryBtn" class="act-btn red" style="padding:8px 4px;font-size:11.5px;" onclick="playTap();crPlayAgainFromSettle()">▶ 下一局</td>
+            <td id="crSettleSecondaryBtn" class="act-btn gray" style="padding:8px 4px;font-size:11.5px;" onclick="playTap();crExitRoomFromSettle()">退出房间</td>
           </tr>
         </table>
       </div>
@@ -1711,11 +1726,12 @@ function cycleVoiceLang() {
   try { localStorage.setItem('htt_voice_lang', CUR_VOICE_LANG); } catch (e) {}
   updateVoiceLangBadge();
   callNative('setvoicelang?lang=' + CUR_VOICE_LANG);
-  callNative('charvoice?id=' + ((typeof crCharIdx === 'number' ? crCharIdx : 0) + 1));
+  var demoCid = (typeof curChar === 'string' && curChar !== 'all' && CHARS[curChar]) ? CHARS[curChar].id : 1;
+  callNative('charvoice?id=' + demoCid + '&lang=' + CUR_VOICE_LANG);
 }
 function playGameVoice(eventKey, charId) {
   var cid = (charId && charId >= 1 && charId <= 5) ? charId : ((typeof crCharIdx === 'number' ? crCharIdx : 0) + 1);
-  callNative('eventvoice?payload=' + encodeURIComponent(JSON.stringify({ key: eventKey, char: cid })));
+  callNative('eventvoice?payload=' + encodeURIComponent(JSON.stringify({ key: eventKey, char: cid, lang: CUR_VOICE_LANG })));
 }
 function saveCRWsUrl() {
   var inp = document.getElementById('crWsUrl');
@@ -1729,7 +1745,6 @@ function saveCRWsUrl() {
 }
 setTimeout(function() {
   updateVoiceLangBadge();
-  callNative('setvoicelang?lang=' + CUR_VOICE_LANG);
   try {
     var savedWs = localStorage.getItem('htt_cr_ws_url');
     var inp = document.getElementById('crWsUrl');
@@ -2057,7 +2072,7 @@ function setQuote(who, text) {
 
 function playVoiceForKey(ck) {
   var cid = (ck && CHARS[ck]) ? CHARS[ck].id : (1 + Math.floor(Math.random() * 5));
-  callNative('charvoice?id=' + cid);
+  callNative('charvoice?id=' + cid + '&lang=' + CUR_VOICE_LANG);
 }
 
 function actionDepart() {
@@ -2066,7 +2081,7 @@ function actionDepart() {
   setQuote(tr('act_depart'), CUR_LANG === 'en' ? 'All set! Let us roll out~!' : '准备 OK！出发进行~！');
 }
 function actionBanter() {
-  callNative('tipvoice');
+  callNative('tipvoice?lang=' + CUR_VOICE_LANG);
   setPose('special');
   setQuote(tr('act_banter'), CUR_LANG === 'en' ? 'Ritsu: Practice? Yui: Cake first!' : '律：今天练习吗？唯：先吃小紬的草莓蛋糕再说！');
 }
@@ -2077,7 +2092,7 @@ function actionTeaTime() {
   setQuote(tr('act_tea'), CUR_LANG === 'en' ? 'Mugi: Fresh black tea and cake are ready~' : '紬：刚泡好的红茶和松软蛋糕端上来啦~');
 }
 function playBonusVoice() {
-  callNative('tipvoice');
+  callNative('tipvoice?lang=' + CUR_VOICE_LANG);
   setQuote(tr('btn_bonus'), CUR_LANG === 'en' ? 'Playing special HTT bonus voice!' : '正在播放放课后茶会特典语音~');
 }
 
@@ -2109,7 +2124,7 @@ function setCruiseInterval(m) {
   updateCruiseIvUI();
   if (cruiseTimer) {
     clearInterval(cruiseTimer);
-    cruiseTimer = setInterval(function() { callNative('tipvoice'); }, cruiseMinutes * 60000);
+    cruiseTimer = setInterval(function() { callNative('tipvoice?lang=' + CUR_VOICE_LANG); }, cruiseMinutes * 60000);
   }
   closeModal('modalCruiseIv');
 }
@@ -2122,8 +2137,8 @@ function toggleCruise() {
   } else {
     box.className = 'cruise-box on';
     document.getElementById('cruiseTitle').innerHTML = tr('cruise_on');
-    callNative('tipvoice');
-    cruiseTimer = setInterval(function() { callNative('tipvoice'); }, cruiseMinutes * 60000);
+    callNative('tipvoice?lang=' + CUR_VOICE_LANG);
+    cruiseTimer = setInterval(function() { callNative('tipvoice?lang=' + CUR_VOICE_LANG); }, cruiseMinutes * 60000);
   }
 }
 
@@ -2675,11 +2690,61 @@ window.onCloudAIReply = function(ok, text) {
   box.scrollTop = box.scrollHeight;
 };
 
-// ==================== 6. QQ 群金币绑定 (与现代端一致) ====================
+// ==================== 6. QQ 群金币绑定 (永久持久化 NSUserDefaults + localStorage 双保险) ====================
 var qqState = { uid: '', token: '', coins: 0, ante: 10 };
+function persistQQToLocalStorage() {
+  try {
+    if (qqState.uid && qqState.token) {
+      localStorage.setItem('htt_qq_uid', String(qqState.uid));
+      localStorage.setItem('htt_qq_token', String(qqState.token));
+      localStorage.setItem('htt_qq_coins', String(parseInt(qqState.coins, 10) || 0));
+    } else {
+      localStorage.removeItem('htt_qq_uid');
+      localStorage.removeItem('htt_qq_token');
+      localStorage.removeItem('htt_qq_coins');
+    }
+    localStorage.setItem('htt_qq_ante', String(parseInt(qqState.ante, 10) || 10));
+  } catch (e) {}
+}
+function persistQQToNative() {
+  var wsEl = document.getElementById('crWsUrl');
+  var wsVal = wsEl ? (wsEl.value || '').replace(/^\s+|\s+$/g, '') : '';
+  if (wsVal.indexOf('<VPS_DOMAIN>') >= 0) wsVal = '';
+  if ((qqState.uid && qqState.token) || wsVal) {
+    callNative('qqsavebind?payload=' + encodeURIComponent(JSON.stringify({
+      uid: qqState.uid ? String(qqState.uid) : '',
+      token: qqState.token ? String(qqState.token) : '',
+      coins: parseInt(qqState.coins, 10) || 0,
+      ante: parseInt(qqState.ante, 10) || 10,
+      wsUrl: wsVal
+    })));
+  }
+}
+window.persistQQBindingState = function() {
+  persistQQToLocalStorage();
+  persistQQToNative();
+};
+(function hydrateQQFromLocalStorage() {
+  try {
+    var u = localStorage.getItem('htt_qq_uid') || '';
+    var t = localStorage.getItem('htt_qq_token') || '';
+    var c = parseInt(localStorage.getItem('htt_qq_coins'), 10);
+    var a = parseInt(localStorage.getItem('htt_qq_ante'), 10);
+    if (u && t) {
+      qqState.uid = u;
+      qqState.token = t;
+      qqState.coins = isNaN(c) ? 0 : c;
+    }
+    if (!isNaN(a) && a >= 5) qqState.ante = a;
+  } catch (e) {}
+})();
+
 function openQQBindModal() {
   openModal('modalQQBind');
   updateQQCoinUI();
+  if (!qqState.uid || !qqState.token) {
+    callNative('qqloadstate');
+  }
 }
 function updateQQCoinUI() {
   var isBound = !!(qqState.uid && qqState.token);
@@ -2708,23 +2773,74 @@ function qqVerify() {
   document.getElementById('qqStatusBox').innerHTML = '正在校验验证码...';
   callNative('qqbindverify?payload=' + encodeURIComponent(JSON.stringify({ qq: q, code: c })));
 }
-function setQQAnte(amt) {
-  qqState.ante = amt;
-  if (window.crOpts) window.crOpts.base = amt;
+function setQQAnteUIOnly(amt) {
   var vals = [5, 10, 20, 50, 100];
   for (var i = 0; i < vals.length; i++) {
     var el = document.getElementById('ante_' + vals[i]);
     if (el) el.className = 'opt-pill' + (vals[i] === amt ? ' sel-gold' : '');
   }
+}
+function setQQAnte(amt) {
+  qqState.ante = amt;
+  if (window.crOpts) window.crOpts.base = amt;
+  setQQAnteUIOnly(amt);
+  persistQQToLocalStorage();
   callNative('qqsaveante?ante=' + amt);
 }
+window.onNativeQQRestore = function(uid, token, coins, ante, wsUrl) {
+  var hasNative = !!(uid && token);
+  if (hasNative) {
+    qqState.uid = String(uid);
+    qqState.token = String(token);
+    qqState.coins = parseInt(coins, 10) || 0;
+    if (ante && parseInt(ante, 10) >= 5) qqState.ante = parseInt(ante, 10);
+    persistQQToLocalStorage();
+  } else if (qqState.uid && qqState.token) {
+    persistQQToNative();
+  } else if (ante && parseInt(ante, 10) >= 5) {
+    qqState.ante = parseInt(ante, 10);
+  }
+  var cleanWs = (wsUrl && String(wsUrl).indexOf('<VPS_DOMAIN>') < 0) ? String(wsUrl).replace(/^\s+|\s+$/g, '') : '';
+  var wsInp = document.getElementById('crWsUrl');
+  if (cleanWs) {
+    if (wsInp) wsInp.value = cleanWs;
+    try { localStorage.setItem('htt_cr_ws_url', cleanWs); } catch (e) {}
+  } else {
+    var lsWs = '';
+    try { lsWs = localStorage.getItem('htt_cr_ws_url') || ''; } catch (e2) {}
+    if (lsWs && lsWs.indexOf('<VPS_DOMAIN>') < 0) {
+      if (wsInp) wsInp.value = lsWs;
+      callNative('savecrserver?payload=' + encodeURIComponent(JSON.stringify({ url: lsWs })));
+    }
+  }
+  if (window.crOpts && qqState.ante >= 5) window.crOpts.base = qqState.ante;
+  setQQAnteUIOnly(qqState.ante);
+  updateQQCoinUI();
+};
 window.onQQBindEvent = function(kind, ok, msg, coins, uid, tok) {
-  if (ok && (kind === 'verify' || kind === 'refresh')) {
-    qqState.coins = coins || 0;
-    if (uid) qqState.uid = uid;
-    if (tok) qqState.token = tok;
-  } else if (kind === 'unbind') {
+  if (kind === 'unbind') {
     qqState.uid = ''; qqState.token = ''; qqState.coins = 0;
+    persistQQToLocalStorage();
+    updateQQCoinUI();
+    document.getElementById('qqStatusBox').innerHTML = msg || '已解除 QQ 群金币绑定';
+    return;
+  }
+  if (ok && (kind === 'verify' || kind === 'refresh')) {
+    qqState.coins = parseInt(coins, 10) || 0;
+    if (uid) qqState.uid = String(uid);
+    if (tok) qqState.token = String(tok);
+    persistQQToLocalStorage();
+    persistQQToNative();
+    updateQQCoinUI();
+    document.getElementById('qqStatusBox').innerHTML = msg;
+    return;
+  }
+  if (kind === 'refresh' && !ok && qqState.uid && qqState.token) {
+    // NEVER clear persisted QQ binding on network/refresh failure!
+    updateQQCoinUI();
+    document.getElementById('qqStatusBox').innerHTML =
+      '已绑定 QQ：<b>' + qqState.uid + '</b> · 缓存金币：<b>' + qqState.coins + ' 金币</b><br><span style="color:#ff9aa5;">' + (msg || '刷新失败，已保留已绑定状态') + '</span>';
+    return;
   }
   updateQQCoinUI();
   document.getElementById('qqStatusBox').innerHTML = msg;
@@ -2744,7 +2860,7 @@ function rollFoodBox(cat) {
   var pool = (cat === 'all') ? FOODS.jp.concat(FOODS.cn).concat(FOODS.tea) : (FOODS[cat] || FOODS.jp);
   var pick = pool[Math.floor(Math.random() * pool.length)];
   document.getElementById('foodResult').innerHTML = '放课后茶会推荐：<b>' + pick + '</b>';
-  callNative('charvoice?id=' + (1 + Math.floor(Math.random() * 5)));
+  callNative('charvoice?id=' + (1 + Math.floor(Math.random() * 5)) + '&lang=' + CUR_VOICE_LANG);
 }
 var TRIVIAS = [
   'Q：平泽唯的吉他名叫什么？<br><b>A：吉太（Gibson Les Paul Standard Heritage Cherry Sunburst）</b>',
@@ -2795,17 +2911,40 @@ window.onNativeInit = function(songArr, cfg) {
     if (cfg.model) document.getElementById('aiModel').value = cfg.model;
     sysP2PSupported = !!cfg.p2pSupported;
     sysIOSVersion = cfg.iosVersion || '6.0';
-    qqState.uid = cfg.qqUid || '';
-    qqState.token = cfg.qqToken || '';
-    qqState.coins = cfg.qqCoins || 0;
-    qqState.ante = cfg.qqAnte || 10;
-    if (window.crOpts) window.crOpts.base = qqState.ante;
-    setQQAnte(qqState.ante);
+    if (typeof window.onNativeQQRestore === 'function') {
+      window.onNativeQQRestore(cfg.qqUid || '', cfg.qqToken || '', cfg.qqCoins || 0, cfg.qqAnte || 10, cfg.crWsUrl || '');
+    }
+    if (cfg.voiceLang === 'zh' || cfg.voiceLang === 'yue' || cfg.voiceLang === 'ja') {
+      CUR_VOICE_LANG = cfg.voiceLang;
+      try { localStorage.setItem('htt_voice_lang', CUR_VOICE_LANG); } catch (eVl) {}
+      updateVoiceLangBadge();
+    }
     if (!sysP2PSupported) setConnMode('online');
     document.getElementById('sysInfoLine').innerHTML =
       '当前系统：iOS ' + sysIOSVersion + ' · 面对面 P2P：' + (sysP2PSupported ? '已自动启用' : 'iOS 6 自动隐藏，请用在线联机');
-    updateQQCoinUI();
   }
+};
+
+window.__httHasActiveGameRoom = function() {
+  try {
+    if (typeof window.crHasActiveRoom === 'function' && window.crHasActiveRoom()) return true;
+    var gdMask = document.getElementById('ios6GdMask');
+    if (gdMask && gdMask.style.display !== 'none') return true;
+  } catch (e) {}
+  return false;
+};
+
+window.onAppForeground = function() {
+  try {
+    if (typeof window.crOnAppForeground === 'function') window.crOnAppForeground();
+  } catch (e) {}
+  try {
+    var gdMask = document.getElementById('ios6GdMask');
+    var gdFrame = document.getElementById('ios6GdFrame');
+    if (gdMask && gdMask.style.display !== 'none' && gdFrame && gdFrame.contentWindow && typeof gdFrame.contentWindow.onAppForeground === 'function') {
+      gdFrame.contentWindow.onAppForeground();
+    }
+  } catch (e2) {}
 };
 
 // Boot
@@ -2814,6 +2953,9 @@ updateCruiseIvUI();
 nextTrivia();
 renderStageCanvas();
 window.addEventListener('resize', renderStageCanvas, false);
+setTimeout(function() {
+  callNative('qqloadstate');
+}, 180);
 </script>
 
 <div class="modal-mask" id="modalWeatherDetail">
@@ -2849,7 +2991,10 @@ window.openIos6Deduction = function() {
   var nick = encodeURIComponent((document.getElementById('crNick') && document.getElementById('crNick').value) || 'iOS6怀旧');
   var ws = encodeURIComponent((document.getElementById('crWsUrl') && document.getElementById('crWsUrl').value) || 'wss://azusa.online/ddz');
   var cs = (typeof window.getParentCoinState === 'function') ? window.getParentCoinState() : { bound: false, uid: '', coins: 1000, ante: 10 };
-  if (typeof callNative === 'function') callNative('orientation?mode=landscape');
+  if (typeof callNative === 'function') {
+    callNative('gameroomstate?active=1');
+    callNative('orientation?mode=landscape');
+  }
   mask.style.display = 'block';
   fr.src = 'deduction/sakuragaoka_deduction.html?plat=ios6&mode=2d&nick=' + nick + '&ws=' + ws +
     '&qqCoins=' + encodeURIComponent(String(cs.coins)) +
@@ -2862,7 +3007,10 @@ window.closeIos6Deduction = function() {
   var fr = document.getElementById('ios6GdFrame');
   fr.src = 'about:blank';
   mask.style.display = 'none';
-  if (typeof callNative === 'function') callNative('orientation?mode=portrait');
+  if (typeof callNative === 'function') {
+    callNative('gameroomstate?active=0');
+    callNative('orientation?mode=portrait');
+  }
   if (typeof updateQQCoinUI === 'function') updateQQCoinUI();
 };
 </script>
