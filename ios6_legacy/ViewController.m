@@ -548,7 +548,7 @@ static NSString *const kHTTPlaceholderDomain = @"<VPS_DOMAIN>";
     NSString *qqToken = [ud stringForKey:@"htt_qq_token"] ? [ud stringForKey:@"htt_qq_token"] : @"";
     NSInteger qqCoins = [ud integerForKey:@"htt_qq_coins"];
     NSInteger qqAnte = [ud integerForKey:@"htt_qq_ante"];
-    if (qqAnte <= 0) qqAnte = 10;
+    if (qqAnte != 1 && qqAnte != 3 && qqAnte != 5) qqAnte = 1;
     NSString *crWsUrl = [ud stringForKey:@"htt_cr_ws_url"] ? [ud stringForKey:@"htt_cr_ws_url"] : @"";
     if (crWsUrl.length == 0) {
         NSString *dom = [self configuredVpsDomain];
@@ -584,7 +584,7 @@ static NSString *const kHTTPlaceholderDomain = @"<VPS_DOMAIN>";
     NSString *qqToken = [ud stringForKey:@"htt_qq_token"] ? [ud stringForKey:@"htt_qq_token"] : @"";
     NSInteger qqCoins = [ud integerForKey:@"htt_qq_coins"];
     NSInteger qqAnte = [ud integerForKey:@"htt_qq_ante"];
-    if (qqAnte <= 0) qqAnte = 10;
+    if (qqAnte != 1 && qqAnte != 3 && qqAnte != 5) qqAnte = 1;
     NSString *crWsUrl = [ud stringForKey:@"htt_cr_ws_url"] ? [ud stringForKey:@"htt_cr_ws_url"] : @"";
     if (crWsUrl.length == 0) {
         NSString *dom = [self configuredVpsDomain];
@@ -618,7 +618,7 @@ static NSString *const kHTTPlaceholderDomain = @"<VPS_DOMAIN>";
     }
     if (anteObj && [anteObj respondsToSelector:@selector(integerValue)]) {
         NSInteger a = [anteObj integerValue];
-        if (a >= 5) [ud setInteger:a forKey:@"htt_qq_ante"];
+        if (a >= 1) [ud setInteger:a forKey:@"htt_qq_ante"];
     }
     if ([wsUrl isKindOfClass:[NSString class]]) {
         NSString *trimmed = [wsUrl stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -2802,7 +2802,7 @@ static NSMutableArray *s_diagLogs = nil;
             self.inActiveGameRoom = ([query rangeOfString:@"active=1"].location != NSNotFound);
         } else if ([host isEqualToString:@"qqsaveante"]) {
             NSInteger ante = [[query stringByReplacingOccurrencesOfString:@"ante=" withString:@""] integerValue];
-            if (ante >= 5) {
+            if (ante >= 1) {
                 [[NSUserDefaults standardUserDefaults] setInteger:ante forKey:@"htt_qq_ante"];
                 [[NSUserDefaults standardUserDefaults] synchronize];
             }
