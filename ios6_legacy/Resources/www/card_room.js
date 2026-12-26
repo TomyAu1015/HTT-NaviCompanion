@@ -25,7 +25,19 @@
   W.crGame = 0; // 0=DDZ, 1=MJ, 2=RMK
   W.crConnMode = 'p2p';
   W.crCharIdx = 0;
-  W.crOpts = { rounds: 3, curRound: 1, base: 10, cap: 32, timer: 25, tracker: true, ai: 'std', rmkPlayers: 4 };
+  W.crOpts = { rounds: 3, curRound: 1, base: 1, cap: 32, timer: 25, tracker: true, ai: 'std', rmkPlayers: 4 };
+  W.crSyncedAnte = 0;
+  try {
+    var savedAnte = parseInt(localStorage.getItem('htt_qq_ante'), 10);
+    if (savedAnte === 1 || savedAnte === 3 || savedAnte === 5) W.crOpts.base = savedAnte;
+    var savedCapRaw = localStorage.getItem('htt_cr_cap');
+    if (savedCapRaw !== null && savedCapRaw !== '') {
+      var savedCap = parseInt(savedCapRaw, 10);
+      if (savedCap === 0 || savedCap === 8 || savedCap === 16 || savedCap === 32 || savedCap === 64) {
+        W.crOpts.cap = savedCap;
+      }
+    }
+  } catch (eOpt) {}
   W.crRoomActive = false;
   W.crIsHost = true;
   W.crMyReady = false;
@@ -89,10 +101,153 @@
       W.callNative('gameroomstate?active=' + (active ? '1' : '0'));
     }
   }
-  function getStake() {
-    var a = (W.qqState && W.qqState.ante > 0) ? W.qqState.ante : (W.crOpts.base || 10);
-    return Math.max(1, parseInt(a, 10) || 10);
+  function normalizeAnte(val) {
+    var n = parseInt(val, 10);
+    if (n === 1 || n === 3 || n === 5) return n;
+    return 1;
   }
+  function normalizeCap(val) {
+    var n = parseInt(val, 10);
+    if (n === 0 || n === 8 || n === 16 || n === 32 || n === 64) return n;
+    return 32;
+  }
+  function getStake() {
+    if (W.crSyncedAnte > 0) return W.crSyncedAnte;
+    var a = (W.crOpts && W.crOpts.base > 0) ? W.crOpts.base : ((W.qqState && W.qqState.ante > 0) ? W.qqState.ante : 1);
+    return Math.max(1, parseInt(a, 10) || 1);
+  }
+  function getCapMultiplier() {
+    if (!W.crOpts || typeof W.crOpts.cap !== 'number') return 32;
+    var c = parseInt(W.crOpts.cap, 10);
+    if (isNaN(c) || c < 0) return 32;
+    return c; // 0 = unlimited (不封顶)
+  }
+  function applyCapMultiplier(mult) {
+    var m = Math.max(1, parseInt(mult, 10) || 1);
+    var cap = getCapMultiplier();
+    return (cap > 0) ? Math.min(m, cap) : m;
+  }
+  function formatCapText(cap) {
+    var c = (typeof cap === 'number') ? cap : getCapMultiplier();
+    if (c === 0) return t3('\u4e0d\u5c01\u9876', '\u4e0d\u5c01\u9802', 'Unlimited');
+    return c + t3('\u500d', '\u500d', 'x');
+  }
+  function formatAnteCompact(ante) {
+    var a = (typeof ante === 'number' && ante > 0) ? ante : getStake();
+    return t3('\u5e95\u6ce8' + a + '\u5e01', '\u5e95\u6ce8' + a + '\u5e63', 'Ante ' + a);
+  }
+  function formatRuleSummaryText() {
+    var ante = getStake();
+    var cap = getCapMultiplier();
+    if (W.crGame === 2) {
+      return t3(
+        '\u5f53\u524d\u623f\u89c4\uff1a\u5e95\u6ce8 ' + ante + ' ' + coinUnit() + ' \u00b7 ' + (W.crOpts.rmkPlayers || 4) + '\u4eba\u5c40',
+        '\u7576\u524d\u623f\u898f\uff1a\u5e95\u6ce8 ' + ante + ' ' + coinUnit() + ' \u00b7 ' + (W.crOpts.rmkPlayers || 4) + '\u4eba\u5c40',
+        'Rules: Ante ' + ante + ' ' + coinUnit() + ' \u00b7 ' + (W.crOpts.rmkPlayers || 4) + 'P'
+      );
+    }
+    return t3(
+      '\u5f53\u524d\u623f\u89c4\uff1a\u5e95\u6ce8 ' + ante + ' ' + coinUnit() + ' \u00b7 \u500d\u6570\u5c01\u9876 ' + formatCapText(cap),
+      '\u7576\u524d\u623f\u898f\uff1a\u5e95\u6ce8 ' + ante + ' ' + coinUnit() + ' \u00b7 \u500d\u6578\u5c01\u9802 ' + formatCapText(cap),
+      'Rules: Ante ' + ante + ' ' + coinUnit() + ' \u00b7 Cap ' + formatCapText(cap)
+    );
+  }
+  function syncCRRuleUI() {
+    var ante = getStake();
+    var cap = getCapMultiplier();
+    var anteVals = [1, 3, 5];
+    var i, el;
+    for (i = 0; i < anteVals.length; i++) {
+      el = byId('crBase_' + anteVals[i]);
+      if (el) el.className = 'opt-pill' + (anteVals[i] === ante ? ' sel-gold' : '');
+      el = byId('ante_' + anteVals[i]);
+      if (el) el.className = 'opt-pill' + (anteVals[i] === ante ? ' sel-gold' : '');
+    }
+    var capVals = [8, 16, 32, 64, 0];
+    for (i = 0; i < capVals.length; i++) {
+      el = byId('crCap_' + capVals[i]);
+      if (el) {
+        el.className = 'opt-pill' + (capVals[i] === cap ? ' sel-purple' : '');
+        if (capVals[i] === 0) el.innerHTML = formatCapText(0);
+      }
+    }
+    var capRow = byId('crCapRow');
+    if (capRow) capRow.style.display = (W.crGame === 2) ? 'none' : 'block';
+    var sumEl = byId('crRuleSummary');
+    if (sumEl) sumEl.innerHTML = formatRuleSummaryText();
+  }
+  function broadcastRoomRules() {
+    if (!W.crIsHost || (!W.crRoomActive && W.crPeers.length === 0)) return;
+    var ante = getStake();
+    var cap = getCapMultiplier();
+    sendCRPacket({
+      kind: 'syncRules',
+      roomCode: wireRoomCodeForGame(W.crGame),
+      game: W.crGame,
+      senderPeerName: getMyNick(),
+      senderCharId: myCharId(),
+      totalRounds: W.crOpts.rounds,
+      currentRound: W.crOpts.curRound,
+      ante: ante,
+      coinAnte: ante,
+      maxMultiplier: cap,
+      capMultiplier: cap,
+      turnTimeLimit: W.crOpts.timer,
+      allowCardCounter: !!W.crOpts.tracker,
+      aiDifficulty: W.crOpts.ai
+    });
+  }
+  function applySyncedRoomRules(obj) {
+    if (!obj || typeof obj !== 'object') return false;
+    var changed = false;
+    var rawAnte = null;
+    if (typeof obj.coinAnte === 'number' && obj.coinAnte > 0) rawAnte = obj.coinAnte;
+    else if (typeof obj.ante === 'number' && obj.ante > 0) rawAnte = obj.ante;
+    if (rawAnte !== null) {
+      var aVal = parseInt(rawAnte, 10);
+      if (!isNaN(aVal) && aVal > 0) {
+        W.crSyncedAnte = aVal;
+        W.crOpts.base = aVal;
+        if (W.qqState) W.qqState.ante = aVal;
+        changed = true;
+      }
+    }
+    var rawCap = null;
+    if (typeof obj.capMultiplier === 'number') rawCap = obj.capMultiplier;
+    else if (typeof obj.maxMultiplier === 'number') rawCap = obj.maxMultiplier;
+    else if (typeof obj.cap === 'number') rawCap = obj.cap;
+    if (rawCap !== null && !isNaN(rawCap) && rawCap >= 0) {
+      W.crOpts.cap = parseInt(rawCap, 10);
+      changed = true;
+    }
+    if (typeof obj.totalRounds === 'number' && obj.totalRounds >= 0) {
+      W.crOpts.rounds = parseInt(obj.totalRounds, 10);
+      changed = true;
+    }
+    if (typeof obj.turnTimeLimit === 'number' && obj.turnTimeLimit >= 0) {
+      W.crOpts.timer = parseInt(obj.turnTimeLimit, 10);
+      changed = true;
+    }
+    if (typeof obj.allowCardCounter === 'boolean') {
+      W.crOpts.tracker = obj.allowCardCounter;
+      changed = true;
+    }
+    if (typeof obj.aiDifficulty === 'string' && obj.aiDifficulty) {
+      W.crOpts.ai = obj.aiDifficulty;
+      changed = true;
+    }
+    if (changed) {
+      syncCRRuleUI();
+      if (isCardTableVisible()) {
+        if (W.crGame === 0) ddzRender();
+        else if (W.crGame === 1) mjRender();
+        else rmkRender();
+      }
+    }
+    return changed;
+  }
+  W.syncCRRuleUI = syncCRRuleUI;
+  W.broadcastCRRoomRules = broadcastRoomRules;
   function getMyNick() {
     var el = byId('crNick');
     var v = el ? String(el.value || '').replace(/^\s+|\s+$/g, '') : '';
@@ -168,6 +323,7 @@
   // ==================== ROOM LOBBY & NETWORKING ====================
   W.openCardRoom = function () {
     if (typeof W.openModal === 'function') W.openModal('modalCardRoom');
+    syncCRRuleUI();
     W.renderCRSeats();
     if (typeof W.updateQQCoinUI === 'function') W.updateQQCoinUI();
     updateTableHeaderCoins();
@@ -216,12 +372,16 @@
       crPendingLeaveAction = actionFn;
       var m = byId('crForfeitMask');
       var txt = byId('crForfeitDesc');
-      var stake = getStake();
+      var g = getActiveGameObj();
+      var ante = getStake();
+      var effMult = (W.crGame === 0 || W.crGame === 1) ? applyCapMultiplier((g && g.multiplier) ? g.multiplier : 1) : 1;
+      var unitStake = ante * effMult;
+      var capTxt = formatCapText(getCapMultiplier());
       if (txt) {
         txt.innerHTML = t3(
-          '\u5f53\u524d\u4e3a\u771f\u4eba\u8054\u673a\u724c\u5c40\uff0c\u4e2d\u9014\u9000\u51fa\u5c06\u76f4\u63a5\u5224\u8d1f\u5e76\u6309\u5e95\u6ce8\u6263\u9664\u91d1\u5e01\uff08\u5e95\u6ce8 ' + stake + ' ' + coinUnit() + '\uff0cAI \u4e0d\u53c2\u4e0e\u7ed3\u7b97\uff09\u3002\u786e\u5b9a\u8981\u5f3a\u9000\u5417\uff1f',
-          '\u7576\u524d\u70ba\u771f\u4eba\u806f\u6a5f\u724c\u5c40\uff0c\u4e2d\u9014\u9000\u51fa\u5c07\u76f4\u63a5\u5224\u8ca0\u4e26\u6309\u5e95\u6ce8\u6263\u9664\u91d1\u5e63\uff08\u5e95\u6ce8 ' + stake + ' ' + coinUnit() + '\uff0cAI \u4e0d\u53c3\u8207\u7d50\u7b97\uff09\u3002\u78ba\u5b9a\u8981\u5f37\u9000\u55ce\uff1f',
-          'Leaving a multi-human match mid-game forfeits your stake (' + stake + ' coins; AI never settles). Quit anyway?'
+          '\u5f53\u524d\u4e3a\u771f\u4eba\u8054\u673a\u724c\u5c40\uff0c\u4e2d\u9014\u9000\u51fa\u5c06\u76f4\u63a5\u5224\u8d1f\u5e76\u6309\u5e95\u6ce8\u00d7\u500d\u6570\u6263\u9664\u91d1\u5e01\uff08\u5e95\u6ce8 ' + ante + ' ' + coinUnit() + ' \u00b7 x' + effMult + ' \u00b7 \u5c01\u9876 ' + capTxt + ' \u00b7 \u5355\u500d ' + unitStake + ' ' + coinUnit() + '\uff0cAI \u4e0d\u53c2\u4e0e\u7ed3\u7b97\uff09\u3002\u786e\u5b9a\u8981\u5f3a\u9000\u5417\uff1f',
+          '\u7576\u524d\u70ba\u771f\u4eba\u806f\u6a5f\u724c\u5c40\uff0c\u4e2d\u9014\u9000\u51fa\u5c07\u76f4\u63a5\u5224\u8ca0\u4e26\u6309\u5e95\u6ce8\u00d7\u500d\u6578\u6263\u9664\u91d1\u5e63\uff08\u5e95\u6ce8 ' + ante + ' ' + coinUnit() + ' \u00b7 x' + effMult + ' \u00b7 \u5c01\u9802 ' + capTxt + ' \u00b7 \u55ae\u500d ' + unitStake + ' ' + coinUnit() + '\uff0cAI \u4e0d\u53c3\u8207\u7d50\u7b97\uff09\u3002\u78ba\u5b9a\u8981\u5f37\u9000\u55ce\uff1f',
+          'Leaving a multi-human match mid-game forfeits your stake (Ante ' + ante + ' \u00d7 x' + effMult + ', Cap ' + capTxt + ', Unit ' + unitStake + ' coins; AI never settles). Quit anyway?'
         );
       }
       if (m) { m.style.display = 'block'; return; }
@@ -245,12 +405,20 @@
     if (!g || g.settled) return;
     g.settled = true;
 
-    var stake = getStake();
+    var ante = getStake();
+    var cap = getCapMultiplier();
+    var effMult = (W.crGame === 0 || W.crGame === 1) ? applyCapMultiplier(g.multiplier || 1) : 1;
+    var stake = ante * effMult;
     var mySeatIdx = g.mySeatIndex || 0;
     var otherHumans = [];
     for (var i = 0; i < g.seats.length; i++) {
       g.seats[i].lastRoundCoinDelta = 0;
-      if (!g.seats[i].isAI && i !== mySeatIdx) otherHumans.push(i);
+      if (g.seats[i].isAI) {
+        g.seats[i].coins = AI_DEFAULT_COINS;
+        g.seats[i].sessionCoinDelta = 0;
+      } else if (i !== mySeatIdx) {
+        otherHumans.push(i);
+      }
     }
     if (otherHumans.length === 0) return;
 
@@ -281,6 +449,11 @@
       game: W.crGame,
       senderPeerName: getMyNick(),
       senderCharId: myCharId(),
+      ante: ante,
+      coinAnte: ante,
+      maxMultiplier: cap,
+      capMultiplier: cap,
+      multiplier: effMult,
       stake: stake,
       penalty: penalty,
       deltas: deltas
@@ -303,7 +476,12 @@
     var remHumans = [];
     for (var k = 0; k < g.seats.length; k++) {
       g.seats[k].lastRoundCoinDelta = 0;
-      if (!g.seats[k].isAI && k !== qIdx) remHumans.push(k);
+      if (g.seats[k].isAI) {
+        g.seats[k].coins = AI_DEFAULT_COINS;
+        g.seats[k].sessionCoinDelta = 0;
+      } else if (k !== qIdx) {
+        remHumans.push(k);
+      }
     }
     if (remHumans.length === 0) return;
 
@@ -311,7 +489,9 @@
     clearAllGameTimers();
     g.phase = 'over';
 
-    var stake = (pkt && pkt.stake > 0) ? pkt.stake : getStake();
+    var ante = getStake();
+    var effMult = (W.crGame === 0 || W.crGame === 1) ? applyCapMultiplier((pkt && pkt.multiplier > 0) ? pkt.multiplier : (g.multiplier || 1)) : 1;
+    var stake = (pkt && pkt.stake > 0) ? pkt.stake : (ante * effMult);
     var penalty = (pkt && pkt.penalty > 0) ? pkt.penalty : (stake * remHumans.length);
     g.seats[qIdx].lastRoundCoinDelta = -penalty;
     g.seats[qIdx].coins = Math.max(0, (g.seats[qIdx].coins || AI_DEFAULT_COINS) - penalty);
@@ -393,6 +573,7 @@
       }
       var rmkRow = byId('crRmkCountRow');
       if (rmkRow) rmkRow.style.display = (idx === 2) ? 'block' : 'none';
+      syncCRRuleUI();
       resetAllReadyStates(true);
       W.renderCRSeats();
       if (isCardTableVisible()) {
@@ -429,10 +610,19 @@
   };
 
   W.pickCROpt = function (el, key, val, cls) {
-    W.crOpts[key] = val;
     if (key === 'base') {
+      val = normalizeAnte(val);
+      W.crOpts.base = val;
+      W.crSyncedAnte = 0;
       if (W.qqState) W.qqState.ante = val;
+      try { localStorage.setItem('htt_qq_ante', String(val)); } catch (eA) {}
       if (typeof W.callNative === 'function') W.callNative('qqsaveante?ante=' + val);
+    } else if (key === 'cap') {
+      val = normalizeCap(val);
+      W.crOpts.cap = val;
+      try { localStorage.setItem('htt_cr_cap', String(val)); } catch (eC) {}
+    } else {
+      W.crOpts[key] = val;
     }
     var siblings = el.parentNode.getElementsByTagName('span');
     for (var i = 0; i < siblings.length; i++) {
@@ -441,6 +631,8 @@
       }
     }
     el.className = 'opt-pill ' + cls;
+    syncCRRuleUI();
+    broadcastRoomRules();
     if (key === 'rmkPlayers') W.renderCRSeats();
   };
 
@@ -451,6 +643,7 @@
       b.className = 'opt-pill' + (W.crOpts.tracker ? ' sel-green' : '');
       b.innerHTML = W.crOpts.tracker ? t3('\u2713 \u8bb0\u724c\u5668', '\u2713 \u8a18\u724c\u5668', '\u2713 Counter') : t3('\u8bb0\u724c\u5668: \u5173', '\u8a18\u724c\u5668: \u95dc', 'Counter: Off');
     }
+    broadcastRoomRules();
   };
 
   function buildLobbySeatModels(need) {
@@ -648,9 +841,11 @@
     }
     W.crRoomActive = false;
     W.crSavedRoomCode = '';
+    W.crSyncedAnte = 0;
     W.crWsRetryCount = 0;
     W.crMyReady = false;
     W.crPeers = [];
+    syncCRRuleUI();
     notifyNativeGameRoomState(false);
   };
 
@@ -785,30 +980,51 @@
       return;
     }
     if (kind === 'legacySyncRequest' && W.crIsHost) {
+      var hostAnte = getStake();
+      var hostCap = getCapMultiplier();
       sendCRPacket({
         kind: 'roomRoster',
         roomCode: wireRoomCodeForGame(W.crGame),
         senderPeerName: getMyNick(),
         senderCharId: myCharId(),
         senderQQCoins: getMyCoins(),
-        coinAnte: getStake(),
+        ante: hostAnte,
+        coinAnte: hostAnte,
+        maxMultiplier: hostCap,
+        capMultiplier: hostCap,
+        totalRounds: W.crOpts.rounds,
+        turnTimeLimit: W.crOpts.timer,
         roomPeers: [{ name: getMyNick(), charId: myCharId(), coins: getMyCoins(), ready: !!W.crMyReady }].concat(W.crPeers)
       });
       if (isCardTableVisible()) broadcastStateSync(W.crGame);
       return;
+    }
+    if (kind === 'syncRules' || kind === 'fullState') {
+      if (!W.crIsHost) {
+        applySyncedRoomRules(msg);
+        W.renderCRSeats();
+      }
+      if (kind === 'syncRules') return;
     }
     if (kind === 'joinRequest') {
       var peerReady = (typeof msg.ready === 'boolean') ? msg.ready : undefined;
       addOrUpdatePeer(sender, msg.senderCharId || 2, typeof msg.senderQQCoins === 'number' ? msg.senderQQCoins : AI_DEFAULT_COINS, peerReady);
       W.renderCRSeats();
       if (W.crIsHost) {
+        var joinAnte = getStake();
+        var joinCap = getCapMultiplier();
         sendCRPacket({
           kind: 'roomRoster',
           roomCode: wireRoomCodeForGame(W.crGame),
           senderPeerName: getMyNick(),
           senderCharId: myCharId(),
           senderQQCoins: getMyCoins(),
-          coinAnte: getStake(),
+          ante: joinAnte,
+          coinAnte: joinAnte,
+          maxMultiplier: joinCap,
+          capMultiplier: joinCap,
+          totalRounds: W.crOpts.rounds,
+          turnTimeLimit: W.crOpts.timer,
           roomPeers: [{ name: getMyNick(), charId: myCharId(), coins: getMyCoins(), ready: !!W.crMyReady }].concat(W.crPeers)
         });
         if (isCardTableVisible()) broadcastStateSync(W.crGame);
@@ -831,7 +1047,7 @@
           addOrUpdatePeer(rp.name, rp.charId, rp.coins, rVal);
         }
       }
-      if (msg.coinAnte > 0 && W.qqState) W.qqState.ante = msg.coinAnte;
+      applySyncedRoomRules(msg);
       W.renderCRSeats();
       checkAllSeatsReadyAndAutoStart();
       return;
@@ -846,6 +1062,7 @@
       return;
     }
     if (kind === 'coinSettlement' && msg.deltas && isMatchActiveNow()) {
+      applySyncedRoomRules(msg);
       var g = getActiveGameObj();
       if (g && !g.settled) {
         g.settled = true;
@@ -855,6 +1072,7 @@
       return;
     }
     if (kind === 'legacyStateSync' && msg.state && !W.crIsHost) {
+      applySyncedRoomRules(msg);
       applyRemoteStateSync(msg.game, msg.state);
       return;
     }
@@ -866,15 +1084,21 @@
 
   function broadcastStateSync(gameIdx) {
     if (!W.crIsHost || W.crPeers.length === 0) return;
+    var ante = getStake();
+    var cap = getCapMultiplier();
     var st = null;
     if (gameIdx === 0) {
       st = {
         phase: ddz.phase, seats: ddz.seats, hole: ddz.hole,
         currentTurn: ddz.currentTurn, highestBid: ddz.highestBid,
         highestBidder: ddz.highestBidder, bidsCount: ddz.bidsCount,
-        multiplier: ddz.multiplier, lastValid: ddz.lastValid,
+        multiplier: ddz.multiplier, rawMultiplier: ddz.rawMultiplier,
+        landlordPlays: ddz.landlordPlays, peasantPlays: ddz.peasantPlays,
+        isSpring: ddz.isSpring, isAntiSpring: ddz.isAntiSpring,
+        lastValid: ddz.lastValid,
         lastPlaySeat: ddz.lastPlaySeat, winnerSeat: ddz.winnerSeat,
         status: ddz.status, settled: ddz.settled, multiHumanMatch: ddz.multiHumanMatch,
+        ante: ante, coinAnte: ante, maxMultiplier: cap, capMultiplier: cap,
         curRound: W.crOpts.curRound, rounds: W.crOpts.rounds, matchSession: crMatchSession
       };
     } else if (gameIdx === 1) {
@@ -884,7 +1108,9 @@
         pendingClaim: mj.pendingClaim, winnerSeat: mj.winnerSeat,
         winReason: mj.winReason, horseTiles: mj.horseTiles,
         hitHorseIds: mj.hitHorseIds, status: mj.status,
+        multiplier: mj.multiplier, rawMultiplier: mj.rawMultiplier,
         settled: mj.settled, multiHumanMatch: mj.multiHumanMatch,
+        ante: ante, coinAnte: ante, maxMultiplier: cap, capMultiplier: cap,
         curRound: W.crOpts.curRound, rounds: W.crOpts.rounds, matchSession: crMatchSession
       };
     } else if (gameIdx === 2) {
@@ -892,6 +1118,7 @@
         phase: rmk.phase, seats: rmk.seats, deckLen: rmk.deck.length,
         melds: rmk.melds, currentTurn: rmk.currentTurn, status: rmk.status,
         settled: rmk.settled, multiHumanMatch: rmk.multiHumanMatch,
+        ante: ante, coinAnte: ante,
         curRound: W.crOpts.curRound, rounds: W.crOpts.rounds, matchSession: crMatchSession
       };
     }
@@ -901,6 +1128,10 @@
         game: gameIdx,
         roomCode: wireRoomCodeForGame(gameIdx),
         senderPeerName: getMyNick(),
+        ante: ante,
+        coinAnte: ante,
+        maxMultiplier: cap,
+        capMultiplier: cap,
         state: st
       });
     }
@@ -909,6 +1140,7 @@
   function applyRemoteStateSync(gameIdx, st) {
     if (!st || !st.seats) return;
     W.crGame = gameIdx;
+    applySyncedRoomRules(st);
     if (typeof st.curRound === 'number' && st.curRound > 0) W.crOpts.curRound = st.curRound;
     if (typeof st.rounds === 'number' && st.rounds >= 0) W.crOpts.rounds = st.rounds;
     if (st.matchSession && typeof st.matchSession === 'object') {
@@ -937,6 +1169,9 @@
       ddz.hole = st.hole || []; ddz.currentTurn = st.currentTurn;
       ddz.highestBid = st.highestBid || 0; ddz.highestBidder = st.highestBidder;
       ddz.bidsCount = st.bidsCount || 0; ddz.multiplier = st.multiplier || 1;
+      ddz.rawMultiplier = st.rawMultiplier || ddz.multiplier;
+      ddz.landlordPlays = st.landlordPlays || 0; ddz.peasantPlays = st.peasantPlays || 0;
+      ddz.isSpring = !!st.isSpring; ddz.isAntiSpring = !!st.isAntiSpring;
       ddz.lastValid = st.lastValid || null; ddz.lastPlaySeat = st.lastPlaySeat;
       ddz.winnerSeat = st.winnerSeat; ddz.status = st.status || '';
       ddz.settled = !!st.settled; ddz.multiHumanMatch = !!st.multiHumanMatch;
@@ -951,6 +1186,7 @@
       mj.pendingClaim = st.pendingClaim || null; mj.winnerSeat = st.winnerSeat;
       mj.winReason = st.winReason || ''; mj.horseTiles = st.horseTiles || [];
       mj.hitHorseIds = st.hitHorseIds || {}; mj.status = st.status || '';
+      mj.multiplier = st.multiplier || 1; mj.rawMultiplier = st.rawMultiplier || mj.multiplier;
       mj.settled = !!st.settled; mj.multiHumanMatch = !!st.multiHumanMatch;
       mjRender();
       if (st.phase === 'over' && crMatchSession.finalSettled) {
@@ -1260,9 +1496,23 @@
       extra.style.display = extraHtml ? 'block' : 'none';
     }
     var modeNote = isMultiHuman
-      ? t3('\ud83c\udfc6 \u771f\u4eba\u91d1\u5e01\u7ed3\u7b97\uff08AI \u73a9\u5bb6\u4e0d\u6263\u4e5f\u4e0d\u53d1\u91d1\u5e01\uff09', '\ud83c\udfc6 \u771f\u4eba\u91d1\u5e63\u7d50\u7b97\uff08AI \u73a9\u5bb6\u4e0d\u6263\u4e5f\u4e0d\u767c\u91d1\u5e63\uff09', 'Real-Human Coin Settlement (AI Excluded)')
+      ? t3('\ud83c\udfc6 \u771f\u4eba\u91d1\u5e01\u7ed3\u7b97\uff08AI \u4fdd\u6301 1000 \u91d1\u5e01\u4e14\u4e0d\u53c2\u4e0e\u7ed3\u7b97\uff09', '\ud83c\udfc6 \u771f\u4eba\u91d1\u5e63\u7d50\u7b97\uff08AI \u4fdd\u6301 1000 \u91d1\u5e63\u4e14\u4e0d\u53c3\u8207\u7d50\u7b97\uff09', 'Real-Human Coin Settlement (AI stays 1000 & excluded)')
       : t3('\ud83e\udd16 \u5355\u4eba\u7ec3\u4e60\u5c40 \u00b7 \u91d1\u5e01\u4e0d\u6263\u4e0d\u52a0', '\ud83e\udd16 \u55ae\u4eba\u7df4\u7fd2\u5c40 \u00b7 \u91d1\u5e63\u4e0d\u6263\u4e0d\u52a0', 'Practice Match - Coins Unchanged');
-    var rows = '<div class="cr-settle-note">' + modeNote + '</div>';
+    var ante = getStake();
+    var cap = getCapMultiplier();
+    var ruleLine = '';
+    if (W.crGame === 0 || W.crGame === 1) {
+      var curMult = (opts && typeof opts.multiplier === 'number') ? opts.multiplier : (W.crGame === 0 ? ddz.multiplier : mj.multiplier);
+      var effM = applyCapMultiplier(curMult || 1);
+      var unitC = ante * effM;
+      ruleLine = '<div class="cr-settle-note" style="background:rgba(16,185,129,0.14);border-color:rgba(74,222,128,0.42);color:#bbf7d0;">' +
+        t3(
+          '\u5e95\u6ce8 ' + ante + ' ' + coinUnit() + ' \u00b7 \u500d\u6570 x' + effM + ' \u00b7 \u5c01\u9876 ' + formatCapText(cap) + ' \u00b7 \u5355\u500d ' + unitC + ' ' + coinUnit(),
+          '\u5e95\u6ce8 ' + ante + ' ' + coinUnit() + ' \u00b7 \u500d\u6578 x' + effM + ' \u00b7 \u5c01\u9802 ' + formatCapText(cap) + ' \u00b7 \u55ae\u500d ' + unitC + ' ' + coinUnit(),
+          'Ante ' + ante + ' ' + coinUnit() + ' \u00b7 Mult x' + effM + ' \u00b7 Cap ' + formatCapText(cap) + ' \u00b7 Unit ' + unitC
+        ) + '</div>';
+    }
+    var rows = '<div class="cr-settle-note">' + modeNote + '</div>' + ruleLine;
     for (var i = 0; i < seats.length; i++) {
       var s = seats[i];
       var d = s.lastRoundCoinDelta || 0;
@@ -1351,7 +1601,10 @@
     var modeNote = isMultiHuman
       ? t3('\ud83c\udfc6 ' + totalR + '\u5c40\u771f\u4eba\u91d1\u5e01\u603b\u7ed3\u7b97\uff08AI \u4fdd\u6301 1000 \u9ed8\u8ba4\u91d1\u5e01\u4e14\u4e0d\u53c2\u4e0e\u7ed3\u7b97\uff09', '\ud83c\udfc6 ' + totalR + '\u5c40\u771f\u4eba\u91d1\u5e63\u7e3d\u7d50\u7b97\uff08AI \u4fdd\u6301 1000 \u9810\u8a2d\u91d1\u5e63\u4e14\u4e0d\u53c3\u8207\u7d50\u7b97\uff09', totalR + '-Round Real-Human Coin Summary (AI stays 1000 & excluded)')
       : t3('\ud83e\udd16 ' + totalR + '\u5c40\u7ec3\u4e60\u8d5b\u5df2\u5b8c\u7ed3 \u00b7 \u91d1\u5e01\u4e0d\u6263\u4e0d\u52a0\uff08AI \u4fdd\u6301 1000 \u91d1\u5e01\uff09', '\ud83e\udd16 ' + totalR + '\u5c40\u7df4\u7fd2\u8cfd\u5df2\u5b8c\u7d50 \u00b7 \u91d1\u5e63\u4e0d\u6263\u4e0d\u52a0\uff08AI \u4fdd\u6301 1000 \u91d1\u5e63\uff09', totalR + '-Round Practice Complete (AI stays 1000 coins)');
-    var rows = '<div class="cr-settle-note">' + modeNote + '</div>';
+    var finalRuleNote = (W.crGame === 0 || W.crGame === 1)
+      ? ('<div class="cr-settle-note" style="background:rgba(16,185,129,0.14);border-color:rgba(74,222,128,0.42);color:#bbf7d0;">' + formatRuleSummaryText() + '</div>')
+      : '';
+    var rows = '<div class="cr-settle-note">' + modeNote + '</div>' + finalRuleNote;
     for (var r = 0; r < ranked.length; r++) {
       var item = ranked[r];
       var s2 = item.seat;
@@ -1480,11 +1733,12 @@
     var b = byId('crRuleBox');
     if (!b) return;
     if (b.style.display === 'block') { b.style.display = 'none'; return; }
-    b.innerHTML = (W.crGame === 0)
-      ? t3('\u6597\u5730\u4e3b\u89c4\u5219\uff1a54\u5f20\u8f7b\u97f3\u6251\u514b\uff0c\u53eb\u5206(1/2/3\u5206)\u5b9a\u5730\u4e3b\uff0c\u652f\u6301\u5355\u5f20/\u5bf9\u5b50/\u4e09\u5e26\u4e00/\u4e09\u5e26\u4e8c/\u987a\u5b50/\u8fde\u5bf9/\u98de\u673a/\u56db\u5e26\u4e8c/\u70b8\u5f39/\u738b\u70b8\u3002AI \u9ed8\u8ba4 1000 \u91d1\u5e01\u4e14\u4e0d\u53c2\u4e0e\u771f\u4eba\u7ed3\u7b97\u3002', '\u9b25\u5730\u4e3b\u898f\u5247\uff1a54\u5f35\u8f15\u97f3\u64b2\u514b\uff0c\u53eb\u5206(1/2/3\u5206)\u5b9a\u5730\u4e3b\uff0c\u652f\u6301\u5b8c\u6574\u724c\u578b\u3002AI \u9810\u8a2d 1000 \u91d1\u5e63\u4e14\u4e0d\u53c3\u8207\u771f\u4eba\u7d50\u7b97\u3002', 'Doudizhu: 54 K-ON cards, 1-3 pt bidding, all combos. AI shows 1000 coins & never settles with humans.')
+    var rulePrefix = '<b style="color:#fad048;">' + esc(formatRuleSummaryText()) + '</b><br>';
+    b.innerHTML = rulePrefix + ((W.crGame === 0)
+      ? t3('\u6597\u5730\u4e3b\u89c4\u5219\uff1a54\u5f20\u8f7b\u97f3\u6251\u514b\uff0c\u53eb\u5206(1/2/3\u5206)\u5b9a\u5730\u4e3b\uff0c\u70b8\u5f39/\u738b\u70b8/\u6625\u5929\u500d\u6570\u7ffb\u500d\uff0c\u6309\u300c\u5e95\u6ce8\u00d7\u500d\u6570\u300d\u7ed3\u7b97\u771f\u4eba\u91d1\u5e01\uff08\u5c01\u9876\u4e3a\u4e0d\u5c01\u9876\u65f6\u65e0\u4e0a\u9650\uff09\u3002AI \u9ed8\u8ba4 1000 \u91d1\u5e01\u4e14\u4e0d\u53c2\u4e0e\u7ed3\u7b97\u3002', '\u9b25\u5730\u4e3b\u898f\u5247\uff1a54\u5f35\u8f15\u97f3\u64b2\u514b\uff0c\u53eb\u5206(1/2/3\u5206)\u5b9a\u5730\u4e3b\uff0c\u70b8\u5f48/\u738b\u70b8/\u6625\u5929\u7ffb\u500d\uff0c\u6309\u300c\u5e95\u6ce8\u00d7\u500d\u6578\u300d\u7d50\u7b97\u771f\u4eba\u91d1\u5e63\u3002AI \u9810\u8a2d 1000 \u91d1\u5e63\u4e14\u4e0d\u53c3\u8207\u7d50\u7b97\u3002', 'Doudizhu: 54 K-ON cards, 1-3 pt bidding, bombs/rocket/spring double mult. Humans settle Ante \u00d7 Mult (uncapped when Unlimited). AI stays 1000 coins & excluded.')
       : (W.crGame === 1
-        ? t3('\u5e7f\u4e1c\u7ea2\u4e2d\u9ebb\u5c06\uff1a\u4e07/\u6761/\u7b52/\u5b57\u724c + 4\u5f20\u7ea2\u4e2d(\u4e07\u80fd\u8d56\u5b50)\uff0c\u4e0d\u80fd\u5403\u3001\u53ef\u78b0\u6760\u3001\u53ea\u80fd\u81ea\u6478\u80e1\uff0c\u6709\u7ea2\u4e2d\u64784\u9a6c/\u65e0\u7ea2\u4e2d\u64786\u9a6c(1/5/9/\u7ea2\u4e2d\u4e2d\u9a6c)\u3002\u70b9\u4e00\u4e0b\u9009\u724c\u3001\u518d\u70b9\u4e00\u4e0b\u6253\u51fa\u3002', '\u5ee3\u6771\u7d05\u4e2d\u9ebb\u96c0\uff1a\u7d05\u4e2d\u70ba\u842c\u80fd\u8cf4\u5b50\uff0c\u4e0d\u80fd\u4e0a\u3001\u53ef\u78b0\u69d3\u3001\u81ea\u6478\u7cca\u3001\u6709\u7d05\u4e2d4\u99ac/\u7121\u7d05\u4e2d6\u99ac\u3002\u9ede\u4e00\u4e0b\u9078\u724c\u3001\u518d\u9ede\u6253\u51fa\u3002', 'Hongzhong Mahjong: Red Dragon is wild, Pong/Kong allowed, Self-draw win + 4/6 Horse draw. Tap tile to select, tap again to discard.')
-        : t3('\u62c9\u5bc6\u6570\u5b57\u724c\uff1a106\u5f20\u8f7b\u97f3\u724c(4\u82721~13\u00d72 + 2\u6893\u55b5\u767e\u642d)\uff0c\u9996\u6b21\u7834\u51b0\u9700\u226530\u70b9\uff1b\u7834\u51b0\u540e\u53ef\u9009\u724c\u70b9\u51fb\u684c\u9762\u724c\u7ec4\u76f4\u63a5\u63a5\u724c\uff0c\u5148\u6e05\u7a7a\u624b\u724c\u83b7\u80dc\u3002', '\u62c9\u5bc6\u6578\u5b57\u724c\uff1a106\u5f35\u8f15\u97f3\u724c(4\u82721~13\u00d72 + 2\u767e\u642d)\uff0c\u9996\u6b21\u7834\u51b0\u9700\u226530\u9ede\uff1b\u7834\u51b0\u5f8c\u53ef\u9078\u724c\u9ede\u64ca\u684c\u9762\u724c\u7d44\u63a5\u724c\u3002', 'Rummikub: 106 K-ON tiles w/ 2 Jokers. 30pt icebreak; after icebreak tap a table meld to append selected tiles.'));
+        ? t3('\u5e7f\u4e1c\u7ea2\u4e2d\u9ebb\u5c06\uff1a\u4e07/\u6761/\u7b52/\u5b57\u724c + 4\u5f20\u7ea2\u4e2d(\u4e07\u80fd\u8d56\u5b50)\uff0c\u4e0d\u80fd\u5403\u3001\u53ef\u78b0\u6760\u3001\u53ea\u80fd\u81ea\u6478\u80e1\uff0c\u6709\u7ea2\u4e2d\u64784\u9a6c/\u65e0\u7ea2\u4e2d\u64786\u9a6c(1/5/9/\u7ea2\u4e2d\u4e2d\u9a6c)\uff0c\u6309\u300c\u5e95\u6ce8\u00d7\u500d\u6570\u300d\u7ed3\u7b97\u771f\u4eba\u91d1\u5e01\u3002AI \u9ed8\u8ba4 1000 \u91d1\u5e01\u4e14\u4e0d\u53c2\u4e0e\u7ed3\u7b97\u3002', '\u5ee3\u6771\u7d05\u4e2d\u9ebb\u96c0\uff1a\u7d05\u4e2d\u70ba\u842c\u80fd\u8cf4\u5b50\uff0c\u4e0d\u80fd\u4e0a\u3001\u53ef\u78b0\u69d3\u3001\u81ea\u6478\u7cca\u3001\u6709\u7d05\u4e2d4\u99ac/\u7121\u7d05\u4e2d6\u99ac\uff0c\u6309\u300c\u5e95\u6ce8\u00d7\u500d\u6578\u300d\u7d50\u7b97\u771f\u4eba\u91d1\u5e63\u3002AI \u9810\u8a2d 1000 \u91d1\u5e63\u4e14\u4e0d\u53c3\u8207\u7d50\u7b97\u3002', 'Hongzhong Mahjong: Red Dragon is wild, Pong/Kong allowed, Self-draw win + 4/6 Horse draw. Humans settle Ante \u00d7 Mult (uncapped when Unlimited). AI stays 1000 coins & excluded.')
+        : t3('\u62c9\u5bc6\u6570\u5b57\u724c\uff1a106\u5f20\u8f7b\u97f3\u724c(4\u82721~13\u00d72 + 2\u6893\u55b5\u767e\u642d)\uff0c\u9996\u6b21\u7834\u51b0\u9700\u226530\u70b9\uff1b\u7834\u51b0\u540e\u53ef\u9009\u724c\u70b9\u51fb\u684c\u9762\u724c\u7ec4\u76f4\u63a5\u63a5\u724c\uff0c\u5148\u6e05\u7a7a\u624b\u724c\u83b7\u80dc\u3002', '\u62c9\u5bc6\u6578\u5b57\u724c\uff1a106\u5f35\u8f15\u97f3\u724c(4\u82721~13\u00d72 + 2\u767e\u642d)\uff0c\u9996\u6b21\u7834\u51b0\u9700\u226530\u9ede\uff1b\u7834\u51b0\u5f8c\u53ef\u9078\u724c\u9ede\u64ca\u684c\u9762\u724c\u7d44\u63a5\u724c\u3002', 'Rummikub: 106 K-ON tiles w/ 2 Jokers. 30pt icebreak; after icebreak tap a table meld to append selected tiles.')));
     b.style.display = 'block';
   };
 
@@ -1509,6 +1763,11 @@
     highestBidder: -1,
     bidsCount: 0,
     multiplier: 1,
+    rawMultiplier: 1,
+    landlordPlays: 0,
+    peasantPlays: 0,
+    isSpring: false,
+    isAntiSpring: false,
     lastValid: null,
     lastPlaySeat: -1,
     winnerSeat: -1,
@@ -1764,6 +2023,11 @@
     ddz.highestBidder = -1;
     ddz.bidsCount = 0;
     ddz.multiplier = 1;
+    ddz.rawMultiplier = 1;
+    ddz.landlordPlays = 0;
+    ddz.peasantPlays = 0;
+    ddz.isSpring = false;
+    ddz.isAntiSpring = false;
     ddz.lastValid = null;
     ddz.lastPlaySeat = -1;
     ddz.winnerSeat = -1;
@@ -1853,7 +2117,8 @@
     if (score > ddz.highestBid) {
       ddz.highestBid = score;
       ddz.highestBidder = actor;
-      ddz.multiplier = Math.max(1, score);
+      ddz.rawMultiplier = Math.max(1, score);
+      ddz.multiplier = applyCapMultiplier(ddz.rawMultiplier);
     }
     ddz.bidsCount++;
     if (score === 3 || ddz.bidsCount >= 3) {
@@ -1891,10 +2156,12 @@
     ddz.seats[actor].hand = rem;
     ddz.seats[actor].lastPlayed = ddzSortHand(cards.slice());
     ddz.seats[actor].lastAction = ddzCatLabel(cls.t);
+    if (ddz.seats[actor].isLandlord) ddz.landlordPlays++;
+    else ddz.peasantPlays++;
 
     if (cls.t === 'bomb' || cls.t === 'rocket') {
-      var nm = ddz.multiplier * 2;
-      ddz.multiplier = (W.crOpts.cap > 0) ? Math.min(nm, W.crOpts.cap) : nm;
+      ddz.rawMultiplier = Math.max(1, ddz.rawMultiplier || ddz.multiplier || 1) * 2;
+      ddz.multiplier = applyCapMultiplier(ddz.rawMultiplier);
       safeGameVoice('ddz_bomb', ddz.seats[actor].charId);
     } else if (actor === ddz.mySeatIndex) {
       safeCharVoice(ddz.seats[actor].charKey);
@@ -1948,12 +2215,32 @@
     ddz.winnerSeat = winnerIdx;
 
     var landlordWon = !!ddz.seats[winnerIdx].isLandlord;
-    var stake = getStake();
+    if (landlordWon && ddz.peasantPlays === 0) {
+      ddz.isSpring = true;
+      ddz.rawMultiplier = Math.max(1, ddz.rawMultiplier || ddz.multiplier || 1) * 2;
+    } else if (!landlordWon && ddz.landlordPlays <= 1) {
+      ddz.isAntiSpring = true;
+      ddz.rawMultiplier = Math.max(1, ddz.rawMultiplier || ddz.multiplier || 1) * 2;
+    }
+    var cap = getCapMultiplier();
+    var rawMult = Math.max(1, ddz.rawMultiplier || ddz.multiplier || 1);
+    var effMult = applyCapMultiplier(rawMult);
+    var wasCapped = (cap > 0 && rawMult > cap);
+    ddz.multiplier = effMult;
+
+    var ante = getStake();
+    var unitStake = ante * effMult;
     var i;
-    for (i = 0; i < 3; i++) ddz.seats[i].lastRoundCoinDelta = 0;
+    for (i = 0; i < 3; i++) {
+      ddz.seats[i].lastRoundCoinDelta = 0;
+      if (ddz.seats[i].isAI) {
+        ddz.seats[i].coins = AI_DEFAULT_COINS;
+        ddz.seats[i].sessionCoinDelta = 0;
+      }
+    }
 
     if (ddz.multiHumanMatch) {
-      // Strictly exclude AI from coin settlement! Only real humans transfer coins.
+      // Strictly exclude AI from coin settlement! Only real humans transfer coins at Ante * Multiplier.
       var winHumans = [], loseHumans = [];
       for (i = 0; i < 3; i++) {
         if (ddz.seats[i].isAI) continue;
@@ -1962,16 +2249,16 @@
       }
       if (winHumans.length > 0 && loseHumans.length > 0) {
         if (loseHumans.length === 1 && winHumans.length === 2) {
-          ddz.seats[loseHumans[0]].lastRoundCoinDelta = -(stake * 2);
-          ddz.seats[winHumans[0]].lastRoundCoinDelta = stake;
-          ddz.seats[winHumans[1]].lastRoundCoinDelta = stake;
+          ddz.seats[loseHumans[0]].lastRoundCoinDelta = -(unitStake * 2);
+          ddz.seats[winHumans[0]].lastRoundCoinDelta = unitStake;
+          ddz.seats[winHumans[1]].lastRoundCoinDelta = unitStake;
         } else if (winHumans.length === 1 && loseHumans.length === 2) {
-          ddz.seats[winHumans[0]].lastRoundCoinDelta = stake * 2;
-          ddz.seats[loseHumans[0]].lastRoundCoinDelta = -stake;
-          ddz.seats[loseHumans[1]].lastRoundCoinDelta = -stake;
+          ddz.seats[winHumans[0]].lastRoundCoinDelta = unitStake * 2;
+          ddz.seats[loseHumans[0]].lastRoundCoinDelta = -unitStake;
+          ddz.seats[loseHumans[1]].lastRoundCoinDelta = -unitStake;
         } else {
-          ddz.seats[winHumans[0]].lastRoundCoinDelta = stake;
-          ddz.seats[loseHumans[0]].lastRoundCoinDelta = -stake;
+          ddz.seats[winHumans[0]].lastRoundCoinDelta = unitStake;
+          ddz.seats[loseHumans[0]].lastRoundCoinDelta = -unitStake;
         }
         var deltas = {};
         for (i = 0; i < 3; i++) {
@@ -1982,7 +2269,16 @@
           if (ddz.seats[i].isMe) applyMyCoinDelta(d);
           else ddz.seats[i].coins = Math.max(0, (ddz.seats[i].coins || AI_DEFAULT_COINS) + d);
         }
-        sendCRPacket({ kind: 'coinSettlement', roomCode: wireRoomCodeForGame(0), deltas: deltas });
+        sendCRPacket({
+          kind: 'coinSettlement',
+          roomCode: wireRoomCodeForGame(0),
+          ante: ante,
+          coinAnte: ante,
+          maxMultiplier: cap,
+          capMultiplier: cap,
+          multiplier: effMult,
+          deltas: deltas
+        });
         if (isQQBound() && typeof W.callNative === 'function') {
           setTimeout(function () { W.callNative('qqcoinsrefresh'); }, 1500);
         }
@@ -1998,7 +2294,9 @@
     var myWon = (ddz.seats[ddz.mySeatIndex].isLandlord === landlordWon);
     safeGameVoice(myWon ? 'ddz_win' : 'ddz_lose', myCharId());
     var title = landlordWon ? t3('\ud83c\udfa9 \u5730\u4e3b\u83b7\u80dc\uff01', '\ud83c\udfa9 \u5730\u4e3b\u7372\u52dd\uff01', 'Landlord Wins!') : t3('\ud83c\udf3e \u519c\u6c11\u8054\u624b\u83b7\u80dc\uff01', '\ud83c\udf3e \u8fb2\u6c11\u806f\u624b\u7372\u52dd\uff01', 'Peasants Win!');
-    var sub = '[' + ddz.seats[winnerIdx].name + '] ' + t3('\u7387\u5148\u51fa\u5b8c\u624b\u724c \u00b7 \u500d\u6570 x' + ddz.multiplier, '\u7387\u5148\u51fa\u5b8c\u624b\u724c \u00b7 \u500d\u6578 x' + ddz.multiplier, 'cleared hand (x' + ddz.multiplier + ')');
+    var springTag = ddz.isSpring ? t3(' \u00b7 \u6625\u5929x2', ' \u00b7 \u6625\u5929x2', ' \u00b7 Spring x2') : (ddz.isAntiSpring ? t3(' \u00b7 \u53cd\u6625x2', ' \u00b7 \u53cd\u6625x2', ' \u00b7 Anti-Spring x2') : '');
+    var capNote = wasCapped ? t3('(\u5df2\u5c01\u9876)', '(\u5df2\u5c01\u9802)', '(Capped)') : (cap === 0 ? t3('(\u4e0d\u5c01\u9876)', '(\u4e0d\u5c01\u9802)', '(Unlimited)') : '');
+    var sub = '[' + ddz.seats[winnerIdx].name + '] ' + t3('\u7387\u5148\u51fa\u5b8c\u624b\u724c' + springTag + ' \u00b7 \u5e95\u6ce8' + ante + '\u5e01 \u00b7 \u500d\u6570 x' + effMult + capNote, '\u7387\u5148\u51fa\u5b8c\u624b\u724c' + springTag + ' \u00b7 \u5e95\u6ce8' + ante + '\u5e63 \u00b7 \u500d\u6578 x' + effMult + capNote, 'cleared hand' + springTag + ' \u00b7 Ante ' + ante + ' \u00b7 x' + effMult + ' ' + capNote);
     ddz.status = title + ' ' + sub;
     if (isCurrentRoundFinal()) {
       crMatchSession.finalSettled = true;
@@ -2008,7 +2306,7 @@
     } else {
       ddzRender();
       broadcastStateSync(0);
-      showSettlementModal(title, sub, ddz.seats, ddz.multiHumanMatch, null);
+      showSettlementModal(title, sub, ddz.seats, ddz.multiHumanMatch, null, { multiplier: effMult });
     }
   }
 
@@ -2167,7 +2465,9 @@
       }
     }
     byId('ddzHoleRow').innerHTML = holeHtml;
-    byId('ddzMultPill').innerHTML = 'x' + ddz.multiplier;
+    var ddzAnteEl = byId('ddzAntePill');
+    if (ddzAnteEl) ddzAnteEl.innerHTML = formatAnteCompact(getStake());
+    byId('ddzMultPill').innerHTML = 'x' + ddz.multiplier + '/' + formatCapText(getCapMultiplier());
     byId('ddzRoundPill').innerHTML = t3('\u7b2c' + W.crOpts.curRound + '/' + (W.crOpts.rounds || '\u221e') + '\u5c40', '\u7b2c' + W.crOpts.curRound + '/' + (W.crOpts.rounds || '\u221e') + '\u5c40', 'R' + W.crOpts.curRound);
     var trBtn = byId('ddzTrackerToggle');
     if (trBtn) {
@@ -2290,6 +2590,8 @@
     winReason: '',
     horseTiles: [],
     hitHorseIds: {},
+    multiplier: 1,
+    rawMultiplier: 1,
     status: '',
     settled: false,
     multiHumanMatch: false,
@@ -2524,6 +2826,8 @@
     mj.winReason = '';
     mj.horseTiles = [];
     mj.hitHorseIds = {};
+    mj.multiplier = 1;
+    mj.rawMultiplier = 1;
     mj.phase = 'play';
     mj.currentTurn = dealerIdx;
     mj.status = '\ud83c\udc04 \u7b2c ' + W.crOpts.curRound + ' \u5c40\u5f00\u59cb\uff01[' + mj.seats[dealerIdx].name + '] \u5750\u5e84\u5148\u51fa\u724c\uff08\u7ea2\u4e2d=\u8d56\u5b50\uff09';
@@ -2772,16 +3076,33 @@
       var isHit = ht.isLaizi || ((ht.suit === 'W' || ht.suit === 'T' || ht.suit === 'D') && (ht.rank === 1 || ht.rank === 5 || ht.rank === 9));
       if (isHit) { hits++; mj.hitHorseIds[ht.id] = true; }
     }
-    var mult = (2 + hits) * (laiziCnt >= 4 ? 2 : (hasRed ? 1 : 2));
-    var stake = getStake();
-    for (i = 0; i < 4; i++) mj.seats[i].lastRoundCoinDelta = 0;
+    var kongCnt = 0;
+    for (i = 0; i < wSeat.melds.length; i++) {
+      if (wSeat.melds[i].kind === 'exposedKong' || wSeat.melds[i].kind === 'concealedKong') kongCnt++;
+    }
+    var rawMult = (2 + hits) * (laiziCnt >= 4 ? 2 : (hasRed ? 1 : 2)) * Math.pow(2, kongCnt);
+    var cap = getCapMultiplier();
+    var mult = applyCapMultiplier(rawMult);
+    var wasCapped = (cap > 0 && rawMult > cap);
+    mj.rawMultiplier = rawMult;
+    mj.multiplier = mult;
+
+    var ante = getStake();
+    var unitStake = ante * mult;
+    for (i = 0; i < 4; i++) {
+      mj.seats[i].lastRoundCoinDelta = 0;
+      if (mj.seats[i].isAI) {
+        mj.seats[i].coins = AI_DEFAULT_COINS;
+        mj.seats[i].sessionCoinDelta = 0;
+      }
+    }
 
     if (mj.multiHumanMatch && !wSeat.isAI) {
-      // Only real humans settle coins; AI excluded!
+      // Only real humans settle coins at Ante * Effective Multiplier; AI stays 1000 & excluded!
       var otherHumans = [];
       for (i = 0; i < 4; i++) if (!mj.seats[i].isAI && i !== winnerIdx) otherHumans.push(i);
       if (otherHumans.length > 0) {
-        var gain = stake * otherHumans.length;
+        var gain = unitStake * otherHumans.length;
         wSeat.lastRoundCoinDelta = gain;
         wSeat.sessionCoinDelta = (wSeat.sessionCoinDelta || 0) + gain;
         var deltas = {};
@@ -2790,13 +3111,22 @@
         else wSeat.coins = Math.max(0, (wSeat.coins || AI_DEFAULT_COINS) + gain);
         for (var j = 0; j < otherHumans.length; j++) {
           var oi = otherHumans[j];
-          mj.seats[oi].lastRoundCoinDelta = -stake;
-          mj.seats[oi].sessionCoinDelta = (mj.seats[oi].sessionCoinDelta || 0) - stake;
-          deltas[mj.seats[oi].peerName] = -stake;
-          if (mj.seats[oi].isMe) applyMyCoinDelta(-stake);
-          else mj.seats[oi].coins = Math.max(0, (mj.seats[oi].coins || AI_DEFAULT_COINS) - stake);
+          mj.seats[oi].lastRoundCoinDelta = -unitStake;
+          mj.seats[oi].sessionCoinDelta = (mj.seats[oi].sessionCoinDelta || 0) - unitStake;
+          deltas[mj.seats[oi].peerName] = -unitStake;
+          if (mj.seats[oi].isMe) applyMyCoinDelta(-unitStake);
+          else mj.seats[oi].coins = Math.max(0, (mj.seats[oi].coins || AI_DEFAULT_COINS) - unitStake);
         }
-        sendCRPacket({ kind: 'coinSettlement', roomCode: wireRoomCodeForGame(1), deltas: deltas });
+        sendCRPacket({
+          kind: 'coinSettlement',
+          roomCode: wireRoomCodeForGame(1),
+          ante: ante,
+          coinAnte: ante,
+          maxMultiplier: cap,
+          capMultiplier: cap,
+          multiplier: mult,
+          deltas: deltas
+        });
         if (isQQBound() && typeof W.callNative === 'function') {
           setTimeout(function () { W.callNative('qqcoinsrefresh'); }, 1500);
         }
@@ -2808,7 +3138,9 @@
     mj.pendingClaim = null;
     mj.winnerSeat = winnerIdx;
     mj.phase = 'over';
-    mj.winReason = (laiziCnt >= 4 ? '\u56db\u7ea2\u4e2d\u81ea\u6478' : '\u81ea\u6478\u80e1\u724c') + ' (x' + mult + ') \u00b7 ' + (hasRed ? '\u6709\u7ea2\u4e2d4\u9a6c' : '\u65e0\u7ea2\u4e2d6\u9a6c') + ' \u4e2d' + hits + '\u9a6c';
+    var kongTxt = kongCnt > 0 ? t3(' \u00b7 \u6760\u00d7' + Math.pow(2, kongCnt), ' \u00b7 \u69d3\u00d7' + Math.pow(2, kongCnt), ' \u00b7 Kong x' + Math.pow(2, kongCnt)) : '';
+    var capNote = wasCapped ? t3('\u00b7\u5df2\u5c01\u9876', '\u00b7\u5df2\u5c01\u9802', '\u00b7Capped') : (cap === 0 ? t3('\u00b7\u4e0d\u5c01\u9876', '\u00b7\u4e0d\u5c01\u9802', '\u00b7Unlimited') : '');
+    mj.winReason = (laiziCnt >= 4 ? '\u56db\u7ea2\u4e2d\u81ea\u6478' : '\u81ea\u6478\u80e1\u724c') + ' (x' + mult + capNote + ') \u00b7 ' + formatAnteCompact(ante) + kongTxt + ' \u00b7 ' + (hasRed ? '\u6709\u7ea2\u4e2d4\u9a6c' : '\u65e0\u7ea2\u4e2d6\u9a6c') + ' \u4e2d' + hits + '\u9a6c';
     wSeat.lastAction = '\ud83c\udf89 \u81ea\u6478\u80e1!';
     mj.status = '\ud83c\udf89 [' + wSeat.name + '] ' + mj.winReason;
     safeGameVoice('mj_hu', wSeat.charId);
@@ -2846,7 +3178,7 @@
     } else {
       mjRender();
       broadcastStateSync(1);
-      showSettlementModal('\ud83c\udf89 ' + t3('\u80e1\u724c\u5927\u5409\uff01', '\u7cca\u724c\u5927\u5409\uff01', 'Mahjong Win!'), '[' + wSeat.name + '] ' + mj.winReason, mj.seats, mj.multiHumanMatch, extra);
+      showSettlementModal('\ud83c\udf89 ' + t3('\u80e1\u724c\u5927\u5409\uff01', '\u7cca\u724c\u5927\u5409\uff01', 'Mahjong Win!'), '[' + wSeat.name + '] ' + mj.winReason, mj.seats, mj.multiHumanMatch, extra, { multiplier: mult });
     }
   }
 
@@ -2944,14 +3276,17 @@
 
     byId('mjBanner').innerHTML = '\ud83c\udc04 ' + esc(mj.status);
 
-    // Top row: Opposite seat badge + standing green tile backs + Wall badge
+    // Top row: Opposite seat badge + standing green tile backs + Wall & Ante/Cap badges
+    var mjCapLbl = formatCapText(getCapMultiplier());
+    var mjAnteCapTxt = formatAnteCompact(getStake()) + ' \u00b7 ' + (getCapMultiplier() === 0 ? mjCapLbl : (t3('\u5c01\u9876', '\u5c01\u9802', 'Cap ') + mjCapLbl));
     byId('mjTopRow').innerHTML =
       '<table style="width:100%;border-collapse:collapse;"><tr>' +
       '<td style="vertical-align:middle;white-space:nowrap;">' + mjSeatBadgeHtml(opp, mj.currentTurn === oppIdx && mj.phase !== 'over') + '</td>' +
       '<td style="vertical-align:middle;text-align:center;white-space:nowrap;">' +
       '<span class="mj-back-tray">' + mjBackRowHtml(opp.hand.length, false) + '</span></td>' +
       '<td style="vertical-align:middle;text-align:right;white-space:nowrap;">' +
-      '<span class="mj-wall-pill">\u4f59 ' + mj.wall.length + ' \u5f20 \u00b7 \u7b2c' + W.crOpts.curRound + '/' + (W.crOpts.rounds || '\u221e') + '\u5c40 \u00b7 <span id="mjTimerPill">\u23f1' + W.crTurnSec + 's</span></span></td>' +
+      '<div><span class="mj-wall-pill">\u4f59 ' + mj.wall.length + ' \u5f20 \u00b7 \u7b2c' + W.crOpts.curRound + '/' + (W.crOpts.rounds || '\u221e') + '\u5c40 \u00b7 <span id="mjTimerPill">\u23f1' + W.crTurnSec + 's</span></span></div>' +
+      '<div style="margin-top:2px;"><span class="ddz-pill" id="mjAnteCapPill" style="margin-left:0;">' + esc(mjAnteCapTxt) + '</span></div></td>' +
       '</tr></table>';
 
     byId('mjOppRiver').innerHTML = mjMeldsHtml(opp.melds, true) + mjRiverHtml(opp.discards, 14);
@@ -3655,8 +3990,11 @@
       bound: isQQBound(),
       uid: (W.qqState && W.qqState.uid) ? W.qqState.uid : '',
       coins: getMyCoins(),
-      ante: getStake()
+      ante: getStake(),
+      cap: getCapMultiplier()
     };
   };
+
+  syncCRRuleUI();
 
 })(window);

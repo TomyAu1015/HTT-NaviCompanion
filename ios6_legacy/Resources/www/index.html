@@ -1295,19 +1295,19 @@ body {
           <span class="opt-pill" onclick="playTap();pickCROpt(this,'rounds',10,'sel-red')">10局</span>
           <span class="opt-pill" onclick="playTap();pickCROpt(this,'rounds',0,'sel-red')">无限局</span>
         </div>
-        <div class="opt-row"><span class="opt-lbl" data-i18n="cr_base">每局底注:</span>
-          <span class="opt-pill" onclick="playTap();pickCROpt(this,'base',5,'sel-gold')">5金币</span>
-          <span class="opt-pill sel-gold" onclick="playTap();pickCROpt(this,'base',10,'sel-gold')">10金币</span>
-          <span class="opt-pill" onclick="playTap();pickCROpt(this,'base',20,'sel-gold')">20金币</span>
-          <span class="opt-pill" onclick="playTap();pickCROpt(this,'base',50,'sel-gold')">50金币</span>
-          <span class="opt-pill" onclick="playTap();pickCROpt(this,'base',100,'sel-gold')">100金币</span>
+        <div class="opt-row" id="crBaseRow"><span class="opt-lbl" data-i18n="cr_base">每局底注:</span>
+          <span class="opt-pill sel-gold" id="crBase_1" onclick="playTap();pickCROpt(this,'base',1,'sel-gold')">1金币</span>
+          <span class="opt-pill" id="crBase_3" onclick="playTap();pickCROpt(this,'base',3,'sel-gold')">3金币</span>
+          <span class="opt-pill" id="crBase_5" onclick="playTap();pickCROpt(this,'base',5,'sel-gold')">5金币</span>
         </div>
-        <div class="opt-row"><span class="opt-lbl" data-i18n="cr_cap">倍数封顶:</span>
-          <span class="opt-pill" onclick="playTap();pickCROpt(this,'cap',16,'sel-purple')">16倍</span>
-          <span class="opt-pill sel-purple" onclick="playTap();pickCROpt(this,'cap',32,'sel-purple')">32倍</span>
-          <span class="opt-pill" onclick="playTap();pickCROpt(this,'cap',64,'sel-purple')">64倍</span>
-          <span class="opt-pill" onclick="playTap();pickCROpt(this,'cap',0,'sel-purple')">不封顶</span>
+        <div class="opt-row" id="crCapRow"><span class="opt-lbl" data-i18n="cr_cap">倍数封顶:</span>
+          <span class="opt-pill" id="crCap_8" onclick="playTap();pickCROpt(this,'cap',8,'sel-purple')">8倍</span>
+          <span class="opt-pill" id="crCap_16" onclick="playTap();pickCROpt(this,'cap',16,'sel-purple')">16倍</span>
+          <span class="opt-pill sel-purple" id="crCap_32" onclick="playTap();pickCROpt(this,'cap',32,'sel-purple')">32倍</span>
+          <span class="opt-pill" id="crCap_64" onclick="playTap();pickCROpt(this,'cap',64,'sel-purple')">64倍</span>
+          <span class="opt-pill" id="crCap_0" onclick="playTap();pickCROpt(this,'cap',0,'sel-purple')">不封顶</span>
         </div>
+        <div id="crRuleSummary" style="font-size:10px;color:#ffe49c;background:rgba(250,208,72,0.12);border:1px solid rgba(250,208,72,0.34);border-radius:7px;padding:3px 7px;margin-bottom:5px;">当前房规：底注 1 金币 · 封顶 32倍</div>
         <div class="opt-row"><span class="opt-lbl" data-i18n="cr_timer">出牌限时:</span>
           <span class="opt-pill" onclick="playTap();pickCROpt(this,'timer',15,'sel-blue')">15秒</span>
           <span class="opt-pill sel-blue" onclick="playTap();pickCROpt(this,'timer',25,'sel-blue')">25秒</span>
@@ -1358,7 +1358,8 @@ body {
           <tr>
             <td id="ddzHoleRow" style="text-align:left;white-space:nowrap;"></td>
             <td style="text-align:right;white-space:nowrap;">
-              <span class="ddz-pill" id="ddzMultPill">x1</span>
+              <span class="ddz-pill" id="ddzAntePill">底注1币</span>
+              <span class="ddz-pill" id="ddzMultPill">x1/32倍</span>
               <span class="ddz-pill" id="ddzTimerPill">⏱25s</span>
               <span class="ddz-pill" id="ddzRoundPill">第1/3局</span>
               <span class="ddz-pill-btn on" id="ddzTrackerToggle" onclick="playTap();ddzToggleTracker()"># 记牌器</span>
@@ -1486,11 +1487,9 @@ body {
     </div>
     <div style="margin-bottom:8px;font-size:11px;" id="qqAnteRow">
       <span style="color:#d6ccb8;" data-i18n="qq_ante">每局底注金币：</span>
+      <span class="opt-pill sel-gold" id="ante_1" onclick="playTap();setQQAnte(1)">1金币</span>
+      <span class="opt-pill" id="ante_3" onclick="playTap();setQQAnte(3)">3金币</span>
       <span class="opt-pill" id="ante_5" onclick="playTap();setQQAnte(5)">5金币</span>
-      <span class="opt-pill sel-gold" id="ante_10" onclick="playTap();setQQAnte(10)">10金币</span>
-      <span class="opt-pill" id="ante_20" onclick="playTap();setQQAnte(20)">20金币</span>
-      <span class="opt-pill" id="ante_50" onclick="playTap();setQQAnte(50)">50金币</span>
-      <span class="opt-pill" id="ante_100" onclick="playTap();setQQAnte(100)">100金币</span>
     </div>
     <table style="width:100%;border-collapse:separate;border-spacing:5px 0;margin:0 -5px;table-layout:fixed;">
       <tr>
@@ -1677,6 +1676,7 @@ function applyLang() {
   document.getElementById('langBadge').innerHTML = tr('lang_badge');
   updatePoseBadge();
   updateQQCoinUI();
+  if (typeof syncCRRuleUI === 'function') syncCRRuleUI();
   renderCRSeats();
 }
 
@@ -2691,7 +2691,12 @@ window.onCloudAIReply = function(ok, text) {
 };
 
 // ==================== 6. QQ 群金币绑定 (永久持久化 NSUserDefaults + localStorage 双保险) ====================
-var qqState = { uid: '', token: '', coins: 0, ante: 10 };
+var qqState = { uid: '', token: '', coins: 0, ante: 1 };
+function normalizeCRBaseAnte(val) {
+  var n = parseInt(val, 10);
+  if (n === 1 || n === 3 || n === 5) return n;
+  return 1;
+}
 function persistQQToLocalStorage() {
   try {
     if (qqState.uid && qqState.token) {
@@ -2703,7 +2708,7 @@ function persistQQToLocalStorage() {
       localStorage.removeItem('htt_qq_token');
       localStorage.removeItem('htt_qq_coins');
     }
-    localStorage.setItem('htt_qq_ante', String(parseInt(qqState.ante, 10) || 10));
+    localStorage.setItem('htt_qq_ante', String(normalizeCRBaseAnte(qqState.ante)));
   } catch (e) {}
 }
 function persistQQToNative() {
@@ -2715,7 +2720,7 @@ function persistQQToNative() {
       uid: qqState.uid ? String(qqState.uid) : '',
       token: qqState.token ? String(qqState.token) : '',
       coins: parseInt(qqState.coins, 10) || 0,
-      ante: parseInt(qqState.ante, 10) || 10,
+      ante: normalizeCRBaseAnte(qqState.ante),
       wsUrl: wsVal
     })));
   }
@@ -2735,7 +2740,7 @@ window.persistQQBindingState = function() {
       qqState.token = t;
       qqState.coins = isNaN(c) ? 0 : c;
     }
-    if (!isNaN(a) && a >= 5) qqState.ante = a;
+    if (a === 1 || a === 3 || a === 5) qqState.ante = a;
   } catch (e) {}
 })();
 
@@ -2774,31 +2779,38 @@ function qqVerify() {
   callNative('qqbindverify?payload=' + encodeURIComponent(JSON.stringify({ qq: q, code: c })));
 }
 function setQQAnteUIOnly(amt) {
-  var vals = [5, 10, 20, 50, 100];
+  var a = normalizeCRBaseAnte(amt);
+  var vals = [1, 3, 5];
   for (var i = 0; i < vals.length; i++) {
     var el = document.getElementById('ante_' + vals[i]);
-    if (el) el.className = 'opt-pill' + (vals[i] === amt ? ' sel-gold' : '');
+    if (el) el.className = 'opt-pill' + (vals[i] === a ? ' sel-gold' : '');
+    var lb = document.getElementById('crBase_' + vals[i]);
+    if (lb) lb.className = 'opt-pill' + (vals[i] === a ? ' sel-gold' : '');
   }
 }
 function setQQAnte(amt) {
-  qqState.ante = amt;
-  if (window.crOpts) window.crOpts.base = amt;
-  setQQAnteUIOnly(amt);
+  var a = normalizeCRBaseAnte(amt);
+  qqState.ante = a;
+  if (window.crOpts) window.crOpts.base = a;
+  setQQAnteUIOnly(a);
   persistQQToLocalStorage();
-  callNative('qqsaveante?ante=' + amt);
+  callNative('qqsaveante?ante=' + a);
+  if (typeof window.syncCRRuleUI === 'function') window.syncCRRuleUI();
+  if (typeof window.broadcastCRRoomRules === 'function') window.broadcastCRRoomRules();
 }
 window.onNativeQQRestore = function(uid, token, coins, ante, wsUrl) {
   var hasNative = !!(uid && token);
+  var parsedAnte = parseInt(ante, 10);
   if (hasNative) {
     qqState.uid = String(uid);
     qqState.token = String(token);
     qqState.coins = parseInt(coins, 10) || 0;
-    if (ante && parseInt(ante, 10) >= 5) qqState.ante = parseInt(ante, 10);
+    if (parsedAnte === 1 || parsedAnte === 3 || parsedAnte === 5) qqState.ante = parsedAnte;
     persistQQToLocalStorage();
   } else if (qqState.uid && qqState.token) {
     persistQQToNative();
-  } else if (ante && parseInt(ante, 10) >= 5) {
-    qqState.ante = parseInt(ante, 10);
+  } else if (parsedAnte === 1 || parsedAnte === 3 || parsedAnte === 5) {
+    qqState.ante = parsedAnte;
   }
   var cleanWs = (wsUrl && String(wsUrl).indexOf('<VPS_DOMAIN>') < 0) ? String(wsUrl).replace(/^\s+|\s+$/g, '') : '';
   var wsInp = document.getElementById('crWsUrl');
@@ -2813,8 +2825,10 @@ window.onNativeQQRestore = function(uid, token, coins, ante, wsUrl) {
       callNative('savecrserver?payload=' + encodeURIComponent(JSON.stringify({ url: lsWs })));
     }
   }
-  if (window.crOpts && qqState.ante >= 5) window.crOpts.base = qqState.ante;
+  qqState.ante = normalizeCRBaseAnte(qqState.ante);
+  if (window.crOpts) window.crOpts.base = qqState.ante;
   setQQAnteUIOnly(qqState.ante);
+  if (typeof window.syncCRRuleUI === 'function') window.syncCRRuleUI();
   updateQQCoinUI();
 };
 window.onQQBindEvent = function(kind, ok, msg, coins, uid, tok) {
@@ -2912,7 +2926,7 @@ window.onNativeInit = function(songArr, cfg) {
     sysP2PSupported = !!cfg.p2pSupported;
     sysIOSVersion = cfg.iosVersion || '6.0';
     if (typeof window.onNativeQQRestore === 'function') {
-      window.onNativeQQRestore(cfg.qqUid || '', cfg.qqToken || '', cfg.qqCoins || 0, cfg.qqAnte || 10, cfg.crWsUrl || '');
+      window.onNativeQQRestore(cfg.qqUid || '', cfg.qqToken || '', cfg.qqCoins || 0, cfg.qqAnte || 1, cfg.crWsUrl || '');
     }
     if (cfg.voiceLang === 'zh' || cfg.voiceLang === 'yue' || cfg.voiceLang === 'ja') {
       CUR_VOICE_LANG = cfg.voiceLang;
@@ -2990,7 +3004,7 @@ window.openIos6Deduction = function() {
   var fr = document.getElementById('ios6GdFrame');
   var nick = encodeURIComponent((document.getElementById('crNick') && document.getElementById('crNick').value) || 'iOS6怀旧');
   var ws = encodeURIComponent((document.getElementById('crWsUrl') && document.getElementById('crWsUrl').value) || 'wss://azusa.online/ddz');
-  var cs = (typeof window.getParentCoinState === 'function') ? window.getParentCoinState() : { bound: false, uid: '', coins: 1000, ante: 10 };
+  var cs = (typeof window.getParentCoinState === 'function') ? window.getParentCoinState() : { bound: false, uid: '', coins: 1000, ante: 1 };
   if (typeof callNative === 'function') {
     callNative('gameroomstate?active=1');
     callNative('orientation?mode=landscape');
@@ -3000,7 +3014,7 @@ window.openIos6Deduction = function() {
     '&qqCoins=' + encodeURIComponent(String(cs.coins)) +
     '&qqBound=' + (cs.bound ? '1' : '0') +
     '&qqUid=' + encodeURIComponent(cs.uid || '') +
-    '&ante=' + encodeURIComponent(String(cs.ante || 10));
+    '&ante=' + encodeURIComponent(String(cs.ante || 1));
 };
 window.closeIos6Deduction = function() {
   var mask = document.getElementById('ios6GdMask');
